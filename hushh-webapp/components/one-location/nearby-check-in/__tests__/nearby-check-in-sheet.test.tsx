@@ -3141,5 +3141,46 @@ describe("NearbyCheckInSheet", () => {
       expect(screen.getByRole("button", { name: "Check in" })).toBeDisabled();
       expect(service.checkInNearby).not.toHaveBeenCalled();
     });
+
+    it("lets the user save a selected nearby venue to favorites before checking in", async () => {
+      savedPlaces.loadSavedLocations.mockResolvedValue([]);
+      savedPlaces.addSavedLocation.mockResolvedValue([]);
+
+      render(
+        <NearbyCheckInSheet
+          open
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          vaultKey="vault-key"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        await screen.findByRole("radio", { name: /Stanford University/ }),
+      );
+      const saveFavBtn = await screen.findByTestId(
+        "nearby-save-selected-favorite",
+      );
+      expect(saveFavBtn).toHaveTextContent("Save to favorites");
+
+      fireEvent.click(saveFavBtn);
+      await waitFor(() =>
+        expect(savedPlaces.addSavedLocation).toHaveBeenCalledWith(
+          expect.objectContaining({
+            input: expect.objectContaining({
+              category: "other",
+              label: "Stanford University",
+            }),
+          }),
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("nearby-save-selected-favorite"),
+        ).toHaveTextContent("Saved to favorites"),
+      );
+    });
   });
 });

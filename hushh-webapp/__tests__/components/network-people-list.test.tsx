@@ -184,7 +184,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     state.list.mockResolvedValue({ ...page(), items: [] });
     state.summary.mockResolvedValue({ person: { publicPersonRef: "target" }, mutualConnectionCount: 0, networkDegree: null, canBrowseConnections: false });
     act(() => dispatchConnectionGraphChanged("acct_recreated_owner"));
-    await screen.findByText("No profiles to show right now.");
+    await screen.findByText("No connections yet");
     expect(screen.queryByRole("button", { name: "2 mutual connections" })).toBeNull();
     expect(screen.queryByRole("button", { name: "View connections" })).toBeNull();
   });
@@ -224,7 +224,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     state.list.mockResolvedValue({ ...page(), items: [] });
     rerender(<NetworkPeopleList mode="discovery" visitKey="auth-race" />);
     await act(async () => finish(page()));
-    await screen.findByText("No profiles to show right now.");
+    await screen.findByText("No connections yet");
     expect(screen.queryByText("Person 1")).toBeNull();
   });
 
@@ -253,7 +253,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     state.list.mockResolvedValue({ ...page(), hasMore: false, items: [] });
     act(() => dispatchConnectionGraphChanged("acct_recreated_owner"));
     expect(screen.queryByRole("button", { name: "Open Peer's profile" })).toBeNull();
-    await screen.findByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
+    await screen.findByText("No extended network yet");
   });
 
   it("revalidates every discovery filter after a stream gap without blanking retained rows", async () => {
@@ -448,7 +448,10 @@ describe("network permission and journey return @feature_connected_profiles", ()
     const dismiss = vi.fn();
     render(<NetworkPeopleList mode="discovery" visitKey="new-network" onDismiss={dismiss} />);
     fireEvent.click(screen.getByRole("button", { name: "Extended network" }));
-    await screen.findByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
+    const heading = await screen.findByText("No extended network yet");
+    const empty = heading.closest('[role="status"]');
+    expect(empty).toHaveTextContent("Connect with people you know to grow your network.");
+    expect(empty?.querySelector('[data-slot="empty-icon"] svg')).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Extended network people" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to Find people" }));
     expect(dismiss).toHaveBeenCalledOnce();
@@ -520,7 +523,7 @@ describe("network permission and journey return @feature_connected_profiles", ()
     view.unmount();
     state.list.mockResolvedValue({ ...page(), hasMore: false, items: [] });
     render(<NetworkPeopleList mode="discovery" visitKey="unlisted-return" />);
-    await screen.findByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
+    await screen.findByText("No extended network yet");
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Search people by name" })).toHaveFocus());
     expect(screen.queryByRole("button", { name: "Open Public person's profile" })).toBeNull();
   });

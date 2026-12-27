@@ -828,7 +828,7 @@ export const AgentBubble = memo(function AgentBubble({
               aria-expanded={thoughtExpandedInline || thoughtOpen}
               title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
               className={cn(
-                "group relative inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+                "group relative inline-flex min-h-7 [@media(pointer:coarse)]:min-h-11 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
               {isThinkingStreaming ? (
@@ -877,7 +877,7 @@ export const AgentBubble = memo(function AgentBubble({
                   setThoughtExpandedInline(false);
                   setThoughtOpen(true);
                 }}
-                className="relative inline-flex size-6 shrink-0 touch-manipulation items-center justify-center overflow-hidden rounded-md text-muted-foreground/60 transition-[color,background-color,opacity] duration-[120ms] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="relative inline-flex size-6 [@media(pointer:coarse)]:size-11 shrink-0 touch-manipulation items-center justify-center overflow-hidden rounded-md text-muted-foreground/60 transition-[color,background-color,opacity] duration-[120ms] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <Maximize2 className="size-3" aria-hidden="true" />
                 <MaterialRipple variant="none" effect="glass" />

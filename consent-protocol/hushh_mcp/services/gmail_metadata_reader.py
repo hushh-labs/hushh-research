@@ -170,6 +170,10 @@ _NUDGE_QUERY = (
 # Per-message reads for one listing page run concurrently, bounded so a page
 # never opens more than this many provider requests at once.
 _FETCH_CONCURRENCY = 8
+# Recent mail read for its people: messages from each of Sent and Inbox, bytes, and people returned.
+_PEOPLE_MESSAGES = 50
+_PEOPLE_BUDGET = 1024 * 1024
+_MAX_PEOPLE = 200
 _HYBRID_FETCH_CONCURRENCY = 16
 _MAX_HYBRID_QUERIES = 3
 # One hybrid search returns at most this many rows. The chat tool advertises
@@ -2276,6 +2280,80 @@ class GmailMetadataReader:
 
         result: dict[str, Any] = await self._session(body, reads_bodies=False)
         return result
+
+    async def recent_people(self) -> list[dict[str, str]]:
+        """Who the owner wrote to and heard from lately, for To, Cc and Bcc. Addresses and names only.
+
+        One page of Sent and one of the Inbox, headers only: at most two lists and
+        ``2 * _PEOPLE_MESSAGES`` small reads. A message that cannot be read is left out.
+        """
+
+        async def body(client: httpx.AsyncClient, token: str) -> list[dict[str, str]]:
+            async def listed(label: str) -> list[str]:
+                query = {"q": _ORDINARY_MAIL} if label == "INBOX" else {}
+                page = await self._get(
+                    client,
+                    token,
+                    "/messages",
+                    {
+                        "labelIds": label,
+                        "maxResults": _PEOPLE_MESSAGES,
+                        "fields": "messages(id)",
+                        **query,
+                    },
+                    recheck=False,
+                )
+                ids = [row.get("id") for row in page.get("messages") or [] if isinstance(row, dict)]
+                return [item for item in ids if isinstance(item, str) and _ID.fullmatch(item)][
+                    :_PEOPLE_MESSAGES
+                ]
+
+            async def fetch(identity: str) -> dict[str, Any]:
+                try:
+                    message = await self._get(
+                        client,
+                        token,
+                        f"/messages/{identity}",
+                        {
+                            "format": "metadata",
+                            "metadataHeaders": ["From", "To", "Cc"],
+                            "fields": "labelIds,payload/headers",
+                        },
+                        recheck=False,
+                    )
+                    _validate_message(message)
+                    return message
+                except GmailMetadataError as exc:
+                    # Only a message that went, or that cannot be used, is passed over. Asked to
+                    # slow down, this stops at once: the names are an extra.
+                    if exc.code not in {"source_changed", "invalid_response"}:
+                        raise
+                    return {}
+
+            sent, received = await asyncio.gather(listed("SENT"), listed("INBOX"))
+            await self.require_current()
+            found: dict[str, str] = {}
+            messages = await in_listing_order(list(dict.fromkeys([*sent, *received])), fetch)
+            for message in messages:
+                wanted = {"to", "cc"} if "SENT" in message.get("labelIds", []) else {"from"}
+                headers = (message.get("payload") or {}).get("headers") or []
+                values = [h["value"] for h in headers if h["name"].lower() in wanted]
+                for name, address in getaddresses(values):
+                    address = address.strip().lower()
+                    if "@" not in address or len(address) > 254:
+                        continue
+                    # The first name seen stands. An address alone gives way to a name seen later.
+                    found[address] = found.get(address) or _label(name, 160)[0]
+            found.pop((self._account_email or "").strip().lower(), None)
+            return [
+                {"name": name, "address": address}
+                for address, name in list(found.items())[:_MAX_PEOPLE]
+            ]
+
+        people: list[dict[str, str]] = await self._session(
+            body, reads_bodies=False, budget=_PEOPLE_BUDGET
+        )
+        return people
 
     async def _label_id(self, client: httpx.AsyncClient, token: str, name: str) -> str:
         """Map a label the person named to its ID: their own labels, or a star/importance."""

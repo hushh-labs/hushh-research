@@ -85,6 +85,12 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
   const linkedRun = occurrenceId
     ? task?.last_run?.id === occurrenceId ? task.last_run : task?.recent_runs?.find(run => run.id === occurrenceId)
     : null;
+  // A notice about an agent update names a run that never started. Show the schedule itself,
+  // and keep showing it once the owner has approved it.
+  const onHold = !linkedRun && task?.state === "needs_review" && !task.review_available;
+  const [openedOnHold, setOpenedOnHold] = useState(false);
+  if (onHold && !openedOnHold) setOpenedOnHold(true);
+  const showSchedule = !occurrenceId || onHold || openedOnHold;
   const canReview = task?.capability === ONE_TASK_TEMPLATE && task.state === "needs_review" &&
     task.last_run?.state === "needs_review" && task.review_available &&
     (!occurrenceId || occurrenceId === task.last_run.id) &&
@@ -119,7 +125,7 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
             <div className={styles.sourceLabels}><span><CalendarClock aria-hidden /> Scheduled run</span></div>
             <div className={styles.divider} />
             <div className={styles.detailMeta}>
-              {occurrenceId ? linkedRun ? (
+              {!showSchedule ? linkedRun ? (
                 <>
                   <p>{runSummary(linkedRun)}</p>
                   {renderResult?.(linkedRun)}
@@ -139,7 +145,7 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
           {canReview && client && (
             <Button disabled={busy || model.checking} onClick={() => setReviewOpen(true)}>Review action</Button>
           )}
-          {!occurrenceId && <ScheduledRunActions task={task} model={model} />}
+          {showSchedule && <ScheduledRunActions task={task} model={model} />}
         </footer>
       )}
       {reviewOpen && canReview && task && client && (

@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 _memory_replay: tuple[Any, Any] | None = None
 _WIKI_HYGIENE_MIN_INTERVAL_SECONDS = 300.0
 _LAST_WIKI_HYGIENE_AT: dict[str, float] = {}
-_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS = 45.0
+# Time for a review that ran out of budget to record that it did.
+_CATCH_UP_REVIEW_CLOSE_GRACE_SECONDS = 10.0
 _FRESH_INCARNATION_CATCH_UP_WAIT_SECONDS = 4.0
 _GOALS_GROUNDING_TIMEOUT_SECONDS = 1.5
 # Goals reads still running, by log identity and owner. The running task holds its
@@ -180,9 +181,16 @@ class PodChatMemory(BaseMemoryService):
 
         from api.routes.one.pod_memory import review_policy_for_session
         from hushh_mcp.one_adk.text_runtime import _catch_up_memory_review
+        from hushh_mcp.services.pod_config import active_pod_config
         from hushh_mcp.services.pod_subject_work import ends_on_revoke
 
         review_policy = review_policy_for_session(getattr(self.context, "claims", None))
+
+        # The review must reach its own limit first. Stopped from outside, it leaves
+        # no checkpoint, and every later turn pays for the same records again.
+        timeout_seconds = (
+            active_pod_config().memory_review_budget_seconds + _CATCH_UP_REVIEW_CLOSE_GRACE_SECONDS
+        )
 
         async def _run_catch_up() -> None:
             try:
@@ -197,24 +205,22 @@ class PodChatMemory(BaseMemoryService):
                             session_owner_id=self.context.hushh_id,
                             review_policy=review_policy,
                         ),
-                        timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                        timeout=timeout_seconds,
                     )
             except asyncio.CancelledError:
                 raise
             except TimeoutError:
                 logger.warning(
-                    "pod_chat.catch_up_review_timeout owner=%s timeout_s=%.1f",
-                    owner_key,
-                    _CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                    "pod_chat.catch_up_review_timeout timeout_s=%.1f",
+                    timeout_seconds,
                 )
             except Exception as exc:  # noqa: BLE001 - background review must never disrupt turns
                 logger.warning(
-                    "pod_chat.catch_up_review_failed owner=%s kind=%s",
-                    owner_key,
+                    "pod_chat.catch_up_review_failed kind=%s",
                     type(exc).__name__,
                 )
 
-        task = asyncio.create_task(_run_catch_up(), name=f"pod_catch_up_review:{owner_key}")
+        task = asyncio.create_task(_run_catch_up(), name="pod_catch_up_review")
         _BACKGROUND_REVIEW_TASKS.add(task)
         _ACTIVE_OWNER_REVIEW_TASKS[owner_key] = task
         self._catch_up_task = task
@@ -228,8 +234,7 @@ class PodChatMemory(BaseMemoryService):
             exc = done_task.exception()
             if exc is not None:
                 logger.warning(
-                    "pod_chat.catch_up_review_unhandled owner=%s kind=%s",
-                    owner_key,
+                    "pod_chat.catch_up_review_unhandled kind=%s",
                     type(exc).__name__,
                 )
 
@@ -367,11 +372,7 @@ class PodChatMemory(BaseMemoryService):
                     )
                 except TimeoutError:
                     logger.info(
-                        "pod_chat.fresh_incarnation_catch_up_wait_elapsed owner=%s timeout_s=%.1f",
-                        str(
-                            getattr(self.context, "hushh_id", "")
-                            or getattr(self.context, "owner", "")
-                        ),
+                        "pod_chat.fresh_incarnation_catch_up_wait_elapsed timeout_s=%.1f",
                         self._catch_up_wait_seconds,
                     )
                 except Exception:  # noqa: BLE001 - catch-up errors must never block digest reads

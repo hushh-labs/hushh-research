@@ -487,7 +487,7 @@ def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -
 
     req = build_background_agency_push("information_request_ready", ref_id="req_77")
     assert req["body"] == "Document request ready to allow"
-    assert req["deep_link"] == "/consents?tab=requests"
+    assert req["deep_link"] == "/one/consent?tab=requests"
 
     brief = build_background_agency_push("pod_brief_updated", ref_id="brf_11")
     assert brief["body"] == "One updated your workspace brief"

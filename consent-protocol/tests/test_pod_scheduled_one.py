@@ -1509,3 +1509,62 @@ async def test_sealed_scheduled_discovery_once(
     document = await read_memory_document(task.world.log, **owner, background=True)
     assert document.pending_facts == ((fact,) if expected else ())
     assert document.markdown.count(fact) == int(expected)
+
+
+async def test_an_updated_agent_continues_a_goal_only_after_the_owner_approves_it_again(
+    one_scheduler, monkeypatch
+):
+    world = one_scheduler
+    clock = world.task.clock
+    monkeypatch.setattr(ScheduledOneTask, "_manifest_version", staticmethod(lambda: "1.0.0"))
+    created, _ = await _create(world, repeat="daily", authorization_expires_at=clock[0] + 3 * 86400)
+    monkeypatch.setattr(ScheduledOneTask, "_manifest_version", staticmethod(lambda: "1.0.1"))
+    token, _ = await _cold_restart(world, incarnation="next-serving-incarnation")
+    shown = await world.task.runtime.get(created["id"])
+    assert (shown["state"], shown["approval_needed"]) == ("needs_review", True)
+    body = {
+        "schedule_id": created["id"],
+        "revision": shown["revision"],
+        "operation": "approve_again",
+        "confirmed": True,
+    }
+    stranger = await _owner_request(world, "not-an-owner", monkeypatch, "control", body)
+    assert stranger.status_code == 401
+    unconfirmed = await _owner_request(
+        world, token, monkeypatch, "control", {**body, "confirmed": False}
+    )
+    assert unconfirmed.json()["detail"]["code"] == "SCHEDULE_APPROVAL_REQUIRED"
+    response = await _owner_request(world, token, monkeypatch, "control", body)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "scheduled"
+    rows, _ = await world.task.runtime.journal.snapshot()
+    terms = rows[created["id"]]["terms"]
+    assert (terms["goal"], terms["agent_version"]) == ("Complete this synthetic task.", "1.0.1")
+    # The renewed terms are the ones a run checks before it starts.
+    await world.cap.model_for(terms, world.task.authority.require_held)
+
+
+async def test_approving_again_accepts_a_newer_model_but_never_another_ai_choice():
+    from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledModelBinding
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from hushh_mcp.services.pod_scheduled_model import require_same_ai_choice
+
+    approved = {
+        "provider": "gemini",
+        "model": "older-default",
+        "runtime_mode": "vertex",
+        "selection_revision": 3,
+        "destination": {"project": "owner-project"},
+    }
+    current = ScheduledModelBinding(**approved)
+    require_same_ai_choice(approved, current.model_copy(update={"model": "newer-default"}))
+    for change in (
+        {"provider": "openai"},
+        {"selection_revision": 4},
+        {"runtime_mode": "api"},
+        {"destination": {"project": "another-project"}},
+    ):
+        with pytest.raises(ScheduleRefused, match="SCHEDULE_MODEL_CHANGED"):
+            require_same_ai_choice(approved, current.model_copy(update=change))
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_TERMS_CHANGED"):
+        require_same_ai_choice(None, current)

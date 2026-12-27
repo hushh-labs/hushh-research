@@ -5698,6 +5698,210 @@
       }
     },
     {
+      "action_id": "files.expand_wiki_matches",
+      "surface_id": "one_files",
+      "label": "Show all wiki matches",
+      "aliases": [
+        "expand personal wiki matches"
+      ],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "expand",
+        "matches"
+      ],
+      "meaning": "Shows all matching Personal wiki pages when Files has additional results for the current search.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/files"
+        ],
+        "screens": [
+          "one_files"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "signed-in owner; library access requires an unlocked vault; private-pod access additionally requires an admitted Files-capable owner pod"
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "vault_unlocked"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "files.expand_wiki_matches"
+      },
+      "control_ids": [
+        "files-show-all-wiki-matches"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/operations/hosting/private-files-library.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "The mounted action reports its browser-observed outcome."
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.files.expand_wiki_matches",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "files.expand_wiki_matches",
+            "label": "Show all wiki matches",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "files.collapse_wiki_matches",
+      "surface_id": "one_files",
+      "label": "Show fewer wiki matches",
+      "aliases": [
+        "collapse personal wiki matches"
+      ],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "collapse",
+        "matches"
+      ],
+      "meaning": "Returns the expanded Personal wiki results in Files to the first five matches.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/files"
+        ],
+        "screens": [
+          "one_files"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "signed-in owner; library access requires an unlocked vault; private-pod access additionally requires an admitted Files-capable owner pod"
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "vault_unlocked"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "files.collapse_wiki_matches"
+      },
+      "control_ids": [
+        "files-show-fewer-wiki-matches"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/operations/hosting/private-files-library.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "The mounted action reports its browser-observed outcome."
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.files.collapse_wiki_matches",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "files.collapse_wiki_matches",
+            "label": "Show fewer wiki matches",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "route.kai_analysis",
       "surface_id": "kai_analysis",
       "label": "Open Analysis Surface",

@@ -510,14 +510,20 @@ class JobRunner:
         if "run" in step:
             return self._run_script(step, ctx, env, deadline)
         uses = str(step["uses"])
-        inputs = (
-            {
-                k: gha.render_value(v, ctx, status=self._status())
-                for k, v in (step.get("with") or {}).items()
+        action = uses.split("@")[0]
+        raw_with = step.get("with") or {}
+        if action in CACHE_ACTIONS:
+            # key/restore-keys use hashFiles(), which gha_workflow does not evaluate;
+            # render only path so immutable GCS restore can match hushh-webapp/.next/cache.
+            inputs = (
+                {"path": gha.render_value(raw_with["path"], ctx, status=self._status())}
+                if "path" in raw_with
+                else {}
+            )
+        else:
+            inputs = {
+                k: gha.render_value(v, ctx, status=self._status()) for k, v in raw_with.items()
             }
-            if uses.split("@")[0] not in CACHE_ACTIONS
-            else {}
-        )
         return self._use(uses, inputs, step, ctx, deadline)
 
     def _run_script(

@@ -347,6 +347,17 @@ _LOCATION_PUBLIC_INVITE_KEEP = (
     "locationAvailable",
 )
 
+#: An outstanding one-time connection invite link. No bearer URL or secret token.
+_LOCATION_CIRCLE_INVITE_KEEP = (
+    "id",
+    "ownerUserId",
+    "status",
+    "durationHours",
+    "expiresAt",
+    "createdAt",
+    "updatedAt",
+)
+
 #: Someone asking the owner for access. ``requesterMaskedPhone`` is dropped like
 #: every other masked-phone join; the display name and message are what the
 #: specialist needs to answer "who is requesting access to my location".
@@ -435,6 +446,7 @@ def project_location_state(raw: dict[str, Any]) -> dict[str, Any]:
         "ownerGrants": [],
         "receivedGrants": [],
         "publicInvites": [],
+        "circleInvites": [],
         "requests": [],
         "capabilityScopes": [],
     }
@@ -455,6 +467,9 @@ def project_location_state(raw: dict[str, Any]) -> dict[str, Any]:
         ],
         "publicInvites": [
             _pick(p, _LOCATION_PUBLIC_INVITE_KEEP) for p in (raw.get("publicInvites") or [])
+        ],
+        "circleInvites": [
+            _pick(i, _LOCATION_CIRCLE_INVITE_KEEP) for i in (raw.get("circleInvites") or [])
         ],
         "requests": [_pick(q, _LOCATION_REQUEST_KEEP) for q in (raw.get("requests") or [])],
         # Coerced to plain strings so a future structured entry cannot ride through.

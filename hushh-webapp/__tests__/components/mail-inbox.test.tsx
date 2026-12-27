@@ -339,6 +339,8 @@ describe("Places in Mail", () => {
 
     it("goes back a month at a time for a year, asks for each once, and has no month after this one", async () => {
       mail.receiptsSince.mockImplementation(async (_box, _since, _signal, before) => ({ net: before ? [] : [{ currency: "USD", amount: "412.60" }], counted: before ? 0 : 14, not_counted: 0, partial: false, rows: [] }));
+      // Months redraw the list too. One email is enough here, and 50 made this the slowest case.
+      folders({ receipts: 1 });
       render(<Sections start="receipts" />);
       await waitFor(() => expect(total()).toHaveTextContent("$412.60"));
       // By label: about 35 lookups by role here take most of the 5 second limit.

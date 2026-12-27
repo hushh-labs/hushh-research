@@ -53,8 +53,8 @@ export class MailPeople {
   /** Every word in a sender or a subject, in lower case, and as it was first written. */
   private written = new Map<string, string>();
 
-  readonly add = (items: readonly InboxItem[]) => {
-    for (const { sender, sender_address: given, subject, box } of items) {
+  readonly add = (items: readonly (Pick<InboxItem, "sender" | "sender_address" | "box"> & { subject?: string })[]) => {
+    for (const { sender, sender_address: given, subject = "", box } of items) {
       for (const word of `${sender} ${subject}`.match(LETTERS) ?? []) {
         if (word.length > 3 && !this.written.has(word.toLowerCase())) this.written.set(word.toLowerCase(), word);
       }

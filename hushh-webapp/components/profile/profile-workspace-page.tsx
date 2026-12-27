@@ -2,17 +2,19 @@
 
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
-import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel, PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
+import { EMAIL_UPDATES_DESCRIPTION } from "@/components/account/marketing-preference-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 import {
   ACTION_REMINDERS_DESCRIPTION,
-  ACTION_REMINDERS_TITLE,
-  LifecycleEmailPreferencePanel,
   NUDGES_AND_GUIDES_DESCRIPTION,
-  NUDGES_AND_GUIDES_TITLE,
   QUIET_HOURS_DESCRIPTION,
   QUIET_HOURS_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
+import {
+  EMAIL_MASTER_TITLE,
+  formatEmailPreferencesSummary,
+  UnifiedEmailPreferencesPanel,
+} from "@/components/account/unified-email-preferences-panel";
 import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-service";
@@ -3826,13 +3828,19 @@ function ProfilePageContent({
       </SettingsGroup>
       <ProfileDisclosureGroup
         icon={PROFILE_ICONS.mail}
-        title="Email updates"
-        description="Product news and account reminders."
+        title={EMAIL_MASTER_TITLE}
+        description={
+          emailPreference.value || lifecycleEmailPreference.value
+            ? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference)
+            : "Optional reminders and product news."
+        }
         testId="account-email-updates-toggle"
       >
         <div id="email-updates">
-          <MarketingPreferencePanel model={emailPreference} title={PRODUCT_UPDATES_TITLE} />
-          <LifecycleEmailPreferencePanel model={lifecycleEmailPreference} />
+          <UnifiedEmailPreferencesPanel
+            marketing={emailPreference}
+            lifecycle={lifecycleEmailPreference}
+          />
         </div>
       </ProfileDisclosureGroup>
       <ProfileDisclosureGroup
@@ -5325,6 +5333,29 @@ function ProfilePageContent({
   const legalParent = profileLegalParentForPresentation(panePresentation?.history);
   const nativeLegal = projectNativeProfileLegal(activeDetail === "privacy" || activeDetail === "terms" ? activeDetail : null,
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
+  const nativeMarketingLoaded = Boolean(emailPreference.value);
+  const nativeLifecycleLoaded = Boolean(lifecycleEmailPreference.value);
+  const nativeEmailAnyLoaded = nativeMarketingLoaded || nativeLifecycleLoaded;
+  const nativeEmailLoading = emailPreference.loading || lifecycleEmailPreference.loading;
+  const nativeEmailBusy = emailPreference.busy || lifecycleEmailPreference.busy;
+  const nativeAnyEmailDraft = Boolean(
+    (nativeMarketingLoaded && emailPreference.enabledDraft) ||
+      (nativeLifecycleLoaded &&
+        (lifecycleEmailPreference.actionRemindersDraft ||
+          lifecycleEmailPreference.nudgesAndGuidesDraft)),
+  );
+  const nativeHasReminderDraft = Boolean(
+    nativeLifecycleLoaded &&
+      (lifecycleEmailPreference.actionRemindersDraft ||
+        lifecycleEmailPreference.nudgesAndGuidesDraft),
+  );
+  const nativeEmailHasChanges =
+    (nativeMarketingLoaded && emailPreference.hasChanges) ||
+    (nativeLifecycleLoaded && lifecycleEmailPreference.hasChanges);
+  const nativeEmailActiveError =
+    (nativeMarketingLoaded ? emailPreference.error : null) ??
+    (nativeLifecycleLoaded ? lifecycleEmailPreference.error : null);
+  const nativeEmailAllError = emailPreference.error ?? lifecycleEmailPreference.error;
   const nativeAccountPage: NativeProfilePage = { id: "account", title: PROFILE_LABELS.account, sections: [
     { id: "account-portrait", rows: [
       { id: "account-photo", label: sanitizeDisplayName(user.displayName, applicationOwnerId) || "Your account", detail: user.email || undefined, enabled: true, portrait: true,
@@ -5341,39 +5372,36 @@ function ProfilePageContent({
     { id: "account-payments", title: "Payments", rows: [
       { id: "account-payments-open", label: "Payments and earnings", enabled: true, artworkId: "account-wallet", chevron: true },
     ] },
-    { id: "account-email-updates", title: "Email", rows: [
-      ...(emailPreference.value ? [
-        { id: "email-updates-choice", label: PRODUCT_UPDATES_TITLE, detail: emailPreference.error ?? EMAIL_UPDATES_DESCRIPTION,
-          enabled: !!emailPreference.value && !emailPreference.busy, pending: emailPreference.loading || emailPreference.busy, toggle: true,
-          options: [{ id: "email-updates-on", label: "On", selected: emailPreference.enabledDraft },
-            { id: "email-updates-off", label: "Off", selected: !emailPreference.enabledDraft }] },
-        ...(emailPreference.showFrequency ? [{ id: "email-updates-frequency", label: "Email frequency", enabled: !emailPreference.busy,
-          options: [{ id: "email-updates-weekly", label: "Weekly digest", selected: emailPreference.frequencyDraft === "weekly" },
+    { id: "account-email-updates", title: "Email", rows: nativeEmailAnyLoaded ? [
+      { id: "email-master-choice", label: EMAIL_MASTER_TITLE,
+        detail: nativeEmailActiveError ?? formatEmailPreferencesSummary(emailPreference, lifecycleEmailPreference),
+        enabled: !nativeEmailBusy, pending: nativeEmailBusy, toggle: true,
+        options: [
+          { id: "email-master-on", label: "On", selected: nativeAnyEmailDraft },
+          { id: "email-master-off", label: "Off", selected: !nativeAnyEmailDraft },
+        ] },
+      ...(nativeAnyEmailDraft && nativeLifecycleLoaded ? [
+        { id: "email-cat-action", label: "Action reminders", detail: ACTION_REMINDERS_DESCRIPTION,
+          enabled: !nativeEmailBusy, selected: lifecycleEmailPreference.actionRemindersDraft },
+        { id: "email-cat-nudges", label: "Follow-ups & guides", detail: NUDGES_AND_GUIDES_DESCRIPTION,
+          enabled: !nativeEmailBusy, selected: lifecycleEmailPreference.nudgesAndGuidesDraft },
+      ] : []),
+      ...(nativeAnyEmailDraft && nativeMarketingLoaded ? [
+        { id: "email-cat-product", label: "Product news", detail: EMAIL_UPDATES_DESCRIPTION,
+          enabled: !nativeEmailBusy, selected: emailPreference.enabledDraft },
+      ] : []),
+      ...(nativeAnyEmailDraft && nativeMarketingLoaded && emailPreference.enabledDraft ? [
+        { id: "email-updates-frequency", label: "Product news cadence", enabled: !nativeEmailBusy,
+          options: [
+            { id: "email-updates-weekly", label: "Weekly digest", selected: emailPreference.frequencyDraft === "weekly" },
             { id: "email-updates-daily", label: "Daily tips", selected: emailPreference.frequencyDraft === "daily" },
-            { id: "email-updates-news", label: "Product updates only", selected: emailPreference.frequencyDraft === "updates" }] }] : []),
-        ...(emailPreference.hasChanges || emailPreference.busy ? [
-          { id: "email-updates-save", label: emailPreference.busy ? "Saving…" : "Save email preference", enabled: !emailPreference.busy, pending: emailPreference.busy },
-        ] : []),
-      ] : [{ id: "email-updates-retry", label: emailPreference.loading ? "Loading email preference…" : "Retry email preference",
-        detail: emailPreference.error ?? undefined, enabled: !emailPreference.loading, pending: emailPreference.loading }]),
-      ...(lifecycleEmailPreference.value ? [
-        { id: "email-action-reminders-choice", label: ACTION_REMINDERS_TITLE,
-          detail: lifecycleEmailPreference.error ?? ACTION_REMINDERS_DESCRIPTION,
-          enabled: !lifecycleEmailPreference.busy, pending: lifecycleEmailPreference.busy, toggle: true,
-          options: [
-            { id: "email-action-reminders-on", label: "On", selected: lifecycleEmailPreference.actionRemindersDraft },
-            { id: "email-action-reminders-off", label: "Off", selected: !lifecycleEmailPreference.actionRemindersDraft },
+            { id: "email-updates-news", label: "Product updates only", selected: emailPreference.frequencyDraft === "updates" },
           ] },
-        { id: "email-nudges-guides-choice", label: NUDGES_AND_GUIDES_TITLE,
-          detail: NUDGES_AND_GUIDES_DESCRIPTION,
-          enabled: !lifecycleEmailPreference.busy, pending: lifecycleEmailPreference.busy, toggle: true,
-          options: [
-            { id: "email-nudges-guides-on", label: "On", selected: lifecycleEmailPreference.nudgesAndGuidesDraft },
-            { id: "email-nudges-guides-off", label: "Off", selected: !lifecycleEmailPreference.nudgesAndGuidesDraft },
-          ] },
+      ] : []),
+      ...(nativeHasReminderDraft ? [
         { id: "email-quiet-hours-choice", label: QUIET_HOURS_TITLE,
           detail: QUIET_HOURS_DESCRIPTION,
-          enabled: !lifecycleEmailPreference.busy, pending: lifecycleEmailPreference.busy, toggle: true,
+          enabled: !nativeEmailBusy, pending: nativeEmailBusy, toggle: true,
           options: [
             { id: "email-quiet-hours-on", label: "On", selected: lifecycleEmailPreference.quietHoursDraft },
             { id: "email-quiet-hours-off", label: "Off", selected: !lifecycleEmailPreference.quietHoursDraft },
@@ -5381,25 +5409,42 @@ function ProfilePageContent({
         ...(lifecycleEmailPreference.quietHoursDraft ? [{
           id: "email-quiet-hours-tz",
           label: "Quiet hours time zone",
-          enabled: !lifecycleEmailPreference.busy,
+          enabled: !nativeEmailBusy,
           options: nativeQuietTimeZoneOptions.map((tz) => ({
             id: `email-quiet-tz:${tz.value}`,
             label: tz.label,
             selected: (lifecycleEmailPreference.timeZoneDraft ?? nativeQuietTimeZoneOptions[0]?.value) === tz.value,
           })),
         }] : []),
-        ...(lifecycleEmailPreference.hasChanges || lifecycleEmailPreference.busy ? [{
-          id: "email-lifecycle-save",
-          label: lifecycleEmailPreference.busy ? "Saving…" : "Save reminder preferences",
-          enabled: !lifecycleEmailPreference.busy,
-          pending: lifecycleEmailPreference.busy,
-        }] : []),
-      ] : [{ id: "email-lifecycle-retry",
+      ] : []),
+      ...(!nativeMarketingLoaded ? [{
+        id: "email-marketing-retry",
+        label: emailPreference.loading ? "Loading product news…" : "Retry product news preferences",
+        detail: emailPreference.error ?? undefined,
+        enabled: !emailPreference.loading,
+        pending: emailPreference.loading,
+      }] : []),
+      ...(!nativeLifecycleLoaded ? [{
+        id: "email-lifecycle-retry",
         label: lifecycleEmailPreference.loading ? "Loading reminder preferences…" : "Retry reminder preferences",
         detail: lifecycleEmailPreference.error ?? undefined,
         enabled: !lifecycleEmailPreference.loading,
-        pending: lifecycleEmailPreference.loading }]),
-    ] },
+        pending: lifecycleEmailPreference.loading,
+      }] : []),
+      ...(nativeEmailHasChanges || nativeEmailBusy ? [{
+        id: "email-unified-save",
+        label: nativeEmailBusy ? "Saving…" : "Save email preferences",
+        enabled: !nativeEmailBusy,
+        pending: nativeEmailBusy,
+        prominent: true,
+      }] : []),
+    ] : [{
+      id: "email-unified-retry",
+      label: nativeEmailLoading ? "Loading email preferences…" : "Retry email preferences",
+      detail: nativeEmailAllError ?? undefined,
+      enabled: !nativeEmailLoading,
+      pending: nativeEmailLoading,
+    }] },
     { id: "account-operations", title: "Account actions", rows: [
       { id: "account-reset", label: "Reset account", detail: resetRowDescription, enabled: !isResetting, artworkId: "account-reset", chevron: true },
       { id: "account-delete", label: deleteButtonLabel, detail: deleteRowDescription, enabled: !isDeleting, destructive: true, artworkId: "account-delete", chevron: true },
@@ -5550,28 +5595,74 @@ function ProfilePageContent({
         ["account-phone", () => { if (phoneLookupPending) { void retryPhoneLookup(); return; } updateProfileView({ panel: "account", detail: "phone" }, "push"); }],
         ["account-wallet", () => router.push(ROUTES.ONE_WALLET_CARD)],
         ["account-payments-open", () => openVaultBackedPanel("payouts")],
-        ["email-updates-on", () => emailPreference.edit(true, emailPreference.frequencyDraft)],
-        ["email-updates-off", () => emailPreference.edit(false, emailPreference.frequencyDraft)],
+        ["email-master-on", () => {
+          if (nativeLifecycleLoaded) {
+            lifecycleEmailPreference.edit({ actionRemindersEnabled: true });
+          } else if (nativeMarketingLoaded) {
+            emailPreference.edit(true, emailPreference.frequencyDraft);
+          }
+        }],
+        ["email-master-off", () => {
+          if (nativeMarketingLoaded && emailPreference.enabledDraft) {
+            emailPreference.edit(false, emailPreference.frequencyDraft);
+          }
+          if (
+            nativeLifecycleLoaded &&
+            (lifecycleEmailPreference.actionRemindersDraft ||
+              lifecycleEmailPreference.nudgesAndGuidesDraft ||
+              lifecycleEmailPreference.quietHoursDraft)
+          ) {
+            lifecycleEmailPreference.edit({
+              actionRemindersEnabled: false,
+              nudgesAndGuidesEnabled: false,
+              quietHoursEnabled: false,
+            });
+          }
+        }],
+        ["email-cat-action", () => {
+          if (!nativeLifecycleLoaded) return;
+          const nextAction = !lifecycleEmailPreference.actionRemindersDraft;
+          const stillHasReminders = nextAction || lifecycleEmailPreference.nudgesAndGuidesDraft;
+          lifecycleEmailPreference.edit({
+            actionRemindersEnabled: nextAction,
+            ...(stillHasReminders ? {} : { quietHoursEnabled: false }),
+          });
+        }],
+        ["email-cat-nudges", () => {
+          if (!nativeLifecycleLoaded) return;
+          const nextNudges = !lifecycleEmailPreference.nudgesAndGuidesDraft;
+          const stillHasReminders = lifecycleEmailPreference.actionRemindersDraft || nextNudges;
+          lifecycleEmailPreference.edit({
+            nudgesAndGuidesEnabled: nextNudges,
+            ...(stillHasReminders ? {} : { quietHoursEnabled: false }),
+          });
+        }],
+        ["email-cat-product", () => {
+          if (!nativeMarketingLoaded) return;
+          emailPreference.edit(!emailPreference.enabledDraft, emailPreference.frequencyDraft);
+        }],
         ["email-updates-weekly", () => emailPreference.edit(emailPreference.enabledDraft, "weekly")],
         ["email-updates-daily", () => emailPreference.edit(emailPreference.enabledDraft, "daily")],
         ["email-updates-news", () => emailPreference.edit(emailPreference.enabledDraft, "updates")],
-        ["email-updates-save", () => {
-          if (emailPreference.hasChanges) void emailPreference.save(emailPreference.enabledDraft, emailPreference.frequencyToSave);
-        }],
-        ["email-updates-retry", () => { void emailPreference.refresh(); }],
-        ["email-action-reminders-on", () => lifecycleEmailPreference.edit({ actionRemindersEnabled: true })],
-        ["email-action-reminders-off", () => lifecycleEmailPreference.edit({ actionRemindersEnabled: false })],
-        ["email-nudges-guides-on", () => lifecycleEmailPreference.edit({ nudgesAndGuidesEnabled: true })],
-        ["email-nudges-guides-off", () => lifecycleEmailPreference.edit({ nudgesAndGuidesEnabled: false })],
         ["email-quiet-hours-on", () => lifecycleEmailPreference.edit({ quietHoursEnabled: true })],
         ["email-quiet-hours-off", () => lifecycleEmailPreference.edit({ quietHoursEnabled: false })],
         ...nativeQuietTimeZoneOptions.map(
           (tz) => [`email-quiet-tz:${tz.value}`, () => lifecycleEmailPreference.edit({ timeZone: tz.value })] as const,
         ),
-        ["email-lifecycle-save", () => {
-          if (lifecycleEmailPreference.hasChanges) void lifecycleEmailPreference.save();
+        ["email-unified-save", () => {
+          if (nativeMarketingLoaded && emailPreference.hasChanges) {
+            void emailPreference.save(emailPreference.enabledDraft, emailPreference.frequencyToSave);
+          }
+          if (nativeLifecycleLoaded && lifecycleEmailPreference.hasChanges) {
+            void lifecycleEmailPreference.save();
+          }
         }],
+        ["email-marketing-retry", () => { void emailPreference.refresh(); }],
         ["email-lifecycle-retry", () => { void lifecycleEmailPreference.refresh(); }],
+        ["email-unified-retry", () => {
+          if (!nativeMarketingLoaded) void emailPreference.refresh();
+          if (!nativeLifecycleLoaded) void lifecycleEmailPreference.refresh();
+        }],
         ["account-reset", handleResetClick],
         ["account-delete", handleDeleteClick],
         ["account-confirmation-cancel", dismissAccountConfirmation],

@@ -173,6 +173,7 @@ export function EditMemorySheet({
   vaultKey,
   getToken,
   onSaved,
+  backRoute = ROUTES.ONE_FILES,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -180,6 +181,8 @@ export function EditMemorySheet({
   vaultKey: string;
   getToken: () => string | null;
   onSaved?: () => Promise<unknown>;
+  /** The page the sheet is opened on, so the app's Back closes it there. */
+  backRoute?: string;
 }) {
   const isMobile = useIsMobile();
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -191,7 +194,7 @@ export function EditMemorySheet({
   const listEnd = useRef<HTMLDivElement | null>(null);
   const input = useRef<HTMLTextAreaElement | null>(null);
 
-  useBackLayer(ROUTES.ONE_FILES, open ? 3 : 0, () => {
+  useBackLayer(backRoute, open ? 3 : 0, () => {
     onOpenChange(false);
     return true;
   });

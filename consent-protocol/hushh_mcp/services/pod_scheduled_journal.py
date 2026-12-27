@@ -25,6 +25,7 @@ from hushh_mcp.services.pod_scheduled_contracts import (
     ScheduleRefused,
     _ScheduleRecord,
 )
+from hushh_mcp.services.pod_scheduled_recurrence import needs_approval_again
 
 KIND = "pod_scheduled_task_v1"
 MAX_SCHEDULES = 50
@@ -433,6 +434,8 @@ class ScheduledTaskJournal:
         ):
             if result["state"] not in {"cancelled", "completed"}:
                 result["state"] = "needs_review"
+        if needs_approval_again(row, self.access.incarnation, self.clock()):
+            result["approval_needed"] = True
         last_run = row.get("last_run")
         if last_run and last_run["state"] == "running" and last_run["lease_until"] <= self.clock():
             result["state"] = "needs_review"

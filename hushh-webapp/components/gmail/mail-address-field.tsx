@@ -6,6 +6,7 @@ import { z } from "zod";
 import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { typedPerson } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import { recentPeople } from "@/lib/mail/mail-recent-people";
 import { MailPeople, type MailPerson } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { MailSmallFace } from "./mail-card-avatars";
@@ -37,7 +38,7 @@ export type KnownPeople = {
 };
 
 /**
- * People the owner has mail from, for To, Cc and Bcc. The same lookup as the search box, in memory only.
+ * People the owner wrote to or has mail from, for To, Cc and Bcc. The same lookup as the search box, in memory only.
  * Nothing is read until a name is typed. When mail cannot be read, addresses can still be typed.
  */
 export function useKnownPeople(boxes: readonly FollowupMailbox[]): KnownPeople {
@@ -51,14 +52,22 @@ export function useKnownPeople(boxes: readonly FollowupMailbox[]): KnownPeople {
   };
   useEffect(() => () => { stop(); newest.current?.abort(); newest.current = null; }, []);
 
-  const read = (input: Omit<Parameters<typeof MailInboxService.page>[1], "folder">, signal: AbortSignal) => {
-    for (const box of boxes) {
-      void MailInboxService.page(box, { folder: "all", ...input }, signal).then(({ items }) => {
-        if (signal.aborted) return;
-        people.add(items.map((row) => ({ ...row, box })));
-        setRead((count) => count + 1);
-      }, () => undefined);
-    }
+  type Found = Parameters<MailPeople["add"]>[0];
+  const add = (items: Found, signal: AbortSignal) => {
+    if (signal.aborted) return;
+    people.add(items);
+    setRead((count) => count + 1);
+  };
+  const read = async (box: FollowupMailbox, input: Omit<Parameters<typeof MailInboxService.page>[1], "folder">, signal: AbortSignal) => {
+    const { items } = await MailInboxService.page(box, { folder: "all", ...input }, signal);
+    add(items.map((row) => ({ ...row, box })), signal);
+  };
+  /** Gmail matches whole words only, so a name that is half typed is found among recent people. */
+  const readRecent = async (box: FollowupMailbox, signal: AbortSignal) => {
+    const found = await recentPeople(box);
+    if (found) return add(found.map(({ name, address }) => ({ sender: name, sender_address: address, box })), signal);
+    // An older agent cannot say who they are. The newest mail names some of them.
+    if (!signal.aborted) await read(box, {}, signal);
   };
   function look(text: string) {
     stop();
@@ -66,9 +75,11 @@ export function useKnownPeople(boxes: readonly FollowupMailbox[]): KnownPeople {
     if (!from || text.trim().length < MIN_LETTERS || !parseAddresses(text).problem) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      // Gmail matches whole words only. The newest mail also answers a name that is half typed.
-      if (!newest.current) read({}, (newest.current = new AbortController()).signal);
-      read({ filters: { from } }, controller.signal);
+      const first = newest.current ? null : (newest.current = new AbortController()).signal;
+      for (const box of boxes) {
+        if (first) void readRecent(box, first).catch(() => undefined);
+        void read(box, { filters: { from } }, controller.signal).catch(() => undefined);
+      }
     }, PAUSE_MS);
     asked.current = { timer, controller };
   }

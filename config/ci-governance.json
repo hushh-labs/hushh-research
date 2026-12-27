@@ -301,10 +301,11 @@
     "project": "hussh-ci-compute",
     "region": "us-central1",
     "worker_pool": "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror",
-    "dependency_cache_bucket": "",
+    "dependency_cache_bucket": "hussh-ci-dependency-cache",
     "worker_pool_machine_type": "e2-standard-4",
     "fallback_machine_type": "E2_HIGHCPU_32",
     "worker_service_account": "hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com",
+    "cache_seeder_service_account": "hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com",
     "submitter_service_account": "hussh-ci-cloudbuild-submitter@hussh-ci-compute.iam.gserviceaccount.com",
     "workload_identity_provider": "projects/834516781809/locations/global/workloadIdentityPools/github-actions-ci-mirror/providers/hushh-research-ci",
     "logs_bucket": "hussh-ci-cloudbuild-logs-ci",
@@ -335,7 +336,7 @@
     },
     "quota": {
       "max_ongoing_builds": 96,
-      "daily_spend_cap_usd": 750.00
+      "daily_spend_cap_usd": 200.00
     },
     "retry": {
       "max_infra_retries": 1

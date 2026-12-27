@@ -7874,12 +7874,21 @@ export function OneLocationAgentPageContent({
   const handleRevoke = useCallback(
     async (grantId: string) => {
       if (!vaultOwnerToken) return false;
+      const ownerGrant = activeOwnerGrants.find((grant) => grant.id === grantId);
+      const receivedGrant = !ownerGrant
+        ? activeReceivedGrants.find((grant) => grant.id === grantId)
+        : undefined;
       // Track the specific grant being revoked so only its "Stop sharing" card
       // shows the loading state, not every active share at once.
       setRevokingGrantId(grantId);
       try {
         await OneLocationService.revokeGrant({ vaultOwnerToken, grantId });
-        toast.success("Sharing stopped.");
+        const stopMessage = ownerGrant
+          ? `Stopped sharing with ${grantCounterpartyLabel(ownerGrant)}.`
+          : receivedGrant
+            ? `Stopped viewing ${receivedGrantOwnerLabel(receivedGrant)}’s location.`
+            : "Sharing stopped.";
+        toast.success(stopMessage);
         scheduleOneLocationStateRefresh("location_share_revoked");
         return true;
       } catch (error) {
@@ -7891,7 +7900,12 @@ export function OneLocationAgentPageContent({
         setRevokingGrantId(null);
       }
     },
-    [scheduleOneLocationStateRefresh, vaultOwnerToken],
+    [
+      activeOwnerGrants,
+      activeReceivedGrants,
+      scheduleOneLocationStateRefresh,
+      vaultOwnerToken,
+    ],
   );
 
   /**

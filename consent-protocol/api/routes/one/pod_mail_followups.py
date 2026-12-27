@@ -30,6 +30,7 @@ from hushh_mcp.services.pod_mail_followups import (
     RecentSelection,
     Reconcile,
     Search,
+    Selection,
     Source,
     Track,
     Tracked,
@@ -42,6 +43,7 @@ router = APIRouter(prefix="/api/one/pod", route_class=PrivateNoStoreRoute)
 MailOperation = Literal[
     "brief",
     "recent",
+    "people",
     "inbox",
     "account",
     "search",
@@ -58,6 +60,7 @@ MailOperation = Literal[
 REQUEST_TYPES: dict[MailOperation, type[BaseModel]] = {
     "brief": BriefSelection,
     "recent": RecentSelection,
+    "people": Selection,
     "inbox": InboxPage,
     "account": AccountSelection,
     "search": Search,

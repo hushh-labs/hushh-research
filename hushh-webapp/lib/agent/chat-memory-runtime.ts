@@ -296,6 +296,8 @@ export function createChatMemoryRuntime(deps: {
   let retryAt = 0;
   let rejectedRuns = 0;
   let backsOff = false;
+  /** The rewrite was paid for, but memory refused it. It waits like a thrown failure. */
+  let refusedSave = false;
   // Removals not to report as failed: saved already, or reported once and still being retried.
   const settledRemovals = new Set<string>();
   /** Told "will try again", so they are owed the outcome. */
@@ -867,7 +869,7 @@ export function createChatMemoryRuntime(deps: {
       await assertCurrent();
       // The coordinator can also return a failed result for an aborted effect.
       if (!result || withdrawn() || result.conflict) continue;
-      if (!result.success) { reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
+      if (!result.success) { refusedSave = true; reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
       rejectedRuns = 0;
       if (dropped) {
         // Its notice says "say remember to try again", which is the wrong advice after a request to forget.
@@ -915,8 +917,19 @@ export function createChatMemoryRuntime(deps: {
       rerun ||= !snapshot.coversWindow;
       return true;
     }
+    refusedSave = true;
     reportFailedRemoval(pending.messages, "MEMORY_CHANGED_ELSEWHERE");
     return false;
+  }
+
+  function backOff(unsupported = false): void {
+    if (!backsOff) return;
+    failures += 1;
+    const backoffBaseMs = Math.max(deps.idleMs ?? 0, DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS);
+    // Replaying the same incompatible payload cannot fix an old Pod.
+    // Keep the encrypted batch for an upgrade or an explicit owner retry.
+    retryAt = Date.now() + (unsupported ? MAX_RETRY_MS
+      : Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1)));
   }
 
   function trigger(reason: ChatMemoryTrigger): Promise<boolean> {
@@ -937,6 +950,7 @@ export function createChatMemoryRuntime(deps: {
       let wrote = false;
       do {
         rerun = false;
+        refusedSave = false;
         const activeReason = pendingReason;
         runningReason = activeReason;
         pickedUp = null;
@@ -951,18 +965,11 @@ export function createChatMemoryRuntime(deps: {
           throw error;
         }
       } while (rerun && current());
-      failures = 0; retryAt = 0;
+      if (refusedSave) backOff();
+      else { failures = 0; retryAt = 0; }
       return wrote;
     })().catch((error: unknown) => {
-      if (backsOff) {
-        failures += 1;
-        const backoffBaseMs = Math.max(deps.idleMs ?? 0, DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS);
-        // Replaying the same incompatible payload cannot fix an old Pod.
-        // Keep the encrypted batch for an upgrade or an explicit owner retry.
-        const unsupported = error instanceof Error && error.message === "POD_MEMORY_FORMAT_UNSUPPORTED";
-        retryAt = Date.now() + (unsupported ? MAX_RETRY_MS
-          : Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1)));
-      }
+      backOff(error instanceof Error && error.message === "POD_MEMORY_FORMAT_UNSUPPORTED");
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
       reportFailedRemoval(pending.messages, error instanceof Error ? error.message : "");
       throw error;
@@ -1024,7 +1031,8 @@ export function createChatMemoryRuntime(deps: {
       }
     };
     const deadline = Date.now() + Math.max(0, maxWaitMs);
-    if (registrations.size && !(await waitBounded(Promise.all(registrations), deadline - Date.now()))) return false;
+    // One failed registration must not release the reader ahead of a sibling save.
+    if (registrations.size && !(await waitBounded(Promise.allSettled(registrations), deadline - Date.now()))) return false;
     if (!(await waitBounded(serial, deadline - Date.now()))) return false;
     if (disposed || !current()) return true;
     const unclaimed = (message: ChatMemoryMessage) =>

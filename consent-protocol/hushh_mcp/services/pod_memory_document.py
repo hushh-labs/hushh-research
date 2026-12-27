@@ -36,7 +36,7 @@ from datetime import UTC, date, datetime
 from functools import cached_property, lru_cache
 from typing import Any, Final
 
-from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation, record_memory_event
 
 logger = logging.getLogger(__name__)
 
@@ -926,7 +926,6 @@ def _remaining_facts(
     return tuple(kept)
 
 
-@measure_memory_operation("memory_autowriter")
 async def append_reviewed_memory_fact(
     log: Any, *, hushh_id: str, owner_user_id: str, fact: str, scheduled: bool = False
 ) -> str | None:
@@ -935,6 +934,28 @@ async def append_reviewed_memory_fact(
     None means this Pod has no document. A cleared, foreign or unreadable copy
     must never divert a review into a second store.
     """
+    started = time.perf_counter()
+    outcome = "failed"
+    try:
+        claim, outcome = await _append_reviewed_fact(
+            log, hushh_id=hushh_id, owner_user_id=owner_user_id, fact=fact, scheduled=scheduled
+        )
+        return claim
+    except MemoryDocumentRefused:
+        outcome = "refused"
+        raise
+    finally:
+        record_memory_event(
+            "memory_autowriter",
+            outcome,
+            int(outcome == "accepted"),
+            round((time.perf_counter() - started) * 1000),
+        )
+
+
+async def _append_reviewed_fact(
+    log: Any, *, hushh_id: str, owner_user_id: str, fact: str, scheduled: bool
+) -> tuple[str | None, str]:
     from hushh_mcp.one_adk.memory_page_tools import accepts_pending_page, memory_claim_id
     from hushh_mcp.services.pod_commit_log import PodLogConflict
     from hushh_mcp.services.pod_config import resolve_pod_config
@@ -958,7 +979,7 @@ async def append_reviewed_memory_fact(
         await log.require_open(force=True)
         raw, generation = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
         if raw is None:
-            return None
+            return None, "absent"
         record = _open(log, raw, hushh_id, owner_user_id)
         if (
             not record
@@ -985,13 +1006,21 @@ async def append_reviewed_memory_fact(
         ):
             raise MemoryDocumentRefused("MEMORY_BACKGROUND_DISABLED")
         await log.require_open(force=True)
+        if pending == tuple(record.get("pending_facts", ())):
+            # Recheck the generation after the permission reads. A concurrent edit
+            # or opt-out must make even an idempotent acknowledgement retry.
+            _, latest = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
+            if latest != generation:
+                continue
+            await log.require_open(force=True)
+            return memory_claim_id(fact), "unchanged"
         sealed = log._seal({**record, "pending_facts": list(pending)})
         if (
             await log.object_store.put_if_generation(MEMORY_DOCUMENT_KEY, sealed, generation)
             is not None
         ):
             await log.require_open(force=True)
-            return memory_claim_id(fact)
+            return memory_claim_id(fact), "accepted"
     raise PodLogConflict("The memory document kept changing")
 
 

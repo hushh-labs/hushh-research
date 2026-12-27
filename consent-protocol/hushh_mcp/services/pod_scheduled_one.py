@@ -11,7 +11,11 @@ from hushh_mcp.services.pod_scheduled_authority import ScheduledGrantAuthority
 from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledModelBinding
 from hushh_mcp.services.pod_scheduled_contracts import ScheduledContinuation, ScheduleRefused
 from hushh_mcp.services.pod_scheduled_lease import ScheduledExecutionLease
-from hushh_mcp.services.pod_scheduled_model import ScheduledModel, resolve_scheduled_model
+from hushh_mcp.services.pod_scheduled_model import (
+    ScheduledModel,
+    require_same_ai_choice,
+    resolve_scheduled_model,
+)
 
 
 class ScheduledOneParameters(BaseModel):
@@ -65,6 +69,17 @@ class ScheduledOneTask:
             "agent_version": self._manifest_version(),
             "model_binding": model.binding.model_dump(),
         }
+
+    async def renew(self, terms: dict) -> dict:
+        """The same goal for the updated agent, checked as strictly as a first approval."""
+        renewed = await self.prepare(
+            {key: terms[key] for key in ("goal", "goal_id") if terms.get(key) is not None}
+        )
+        require_same_ai_choice(
+            terms.get("model_binding"),
+            ScheduledModelBinding.model_validate(renewed["model_binding"]),
+        )
+        return renewed
 
     async def check_continuation(self, row: dict) -> None:
         from hushh_mcp.one_adk.scheduled_action_approval import (

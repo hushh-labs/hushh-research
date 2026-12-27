@@ -27,6 +27,27 @@ class ScheduledFileOrganization:
             terms["model_binding"] = model.binding.model_dump()
         return terms
 
+    async def renew(self, terms: dict) -> dict:
+        """The same file, unchanged since it was approved, for the updated agent."""
+        renewed = await self.prepare(
+            {
+                "file_id": terms["file_id"],
+                "expected_file_revision": terms["file_revision"],
+                "expected_analysis_revision": terms["analysis_revision"],
+            }
+        )
+        if "model_binding" in terms or "model_binding" in renewed:
+            from hushh_mcp.services.pod_scheduled_checkpoint import ScheduledModelBinding
+            from hushh_mcp.services.pod_scheduled_model import require_same_ai_choice
+
+            if "model_binding" not in renewed:
+                raise ScheduleRefused("SCHEDULE_MODEL_CHANGED")
+            require_same_ai_choice(
+                terms.get("model_binding"),
+                ScheduledModelBinding.model_validate(renewed["model_binding"]),
+            )
+        return renewed
+
     async def _prepare_file(self, parameters: dict, *, check) -> dict:
         from hushh_mcp.one_adk.agent_tree import _load_product_agent_manifest
 

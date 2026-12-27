@@ -78,6 +78,7 @@ import { feedItemPresentationTime } from "@/lib/feed/feed-pagination";
 import { selectKycRequestFromFeed } from "@/lib/feed/kyc-selection";
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import { ROUTES } from "@/lib/navigation/routes";
+import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { getAppScrollRoot } from "@/lib/navigation/use-scroll-reset";
 import { listKaiActionsForSurface } from "@/lib/finance/actions/finance-action-gateway";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
@@ -524,13 +525,14 @@ function FeedPageSession({
   // Import the old per-device Clear once, then retire it. A failed request
   // leaves the old watermark in place for another attempt on the next visit.
   useEffect(() => {
-    if (!userId || !clearedIdStorageKey) return;
+    if (!userId || !clearedIdStorageKey || shouldSkipReviewerBackgroundWritesForAutomation()) return;
     const oldWatermark = readFeedClearedThroughId(userId);
     if (!oldWatermark) return;
     let active = true;
     void (async () => {
       try {
         const idToken = await getSessionToken();
+        if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
         await FeedService.clear({ idToken, userId, upToId: oldWatermark, isEffectCurrent: isSessionCurrent });
         if (!active) return;
         try {
@@ -625,6 +627,7 @@ function FeedPageSession({
   }, [visiblePage]);
 
   const markSeen = useCallback(() => {
+    if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
     // An opted-in capped view must never acknowledge its hidden legacy page.
     // Checking the switch first also prevents an initial mount race.
     if (attention.modeRef.current !== "legacy") return;
@@ -642,7 +645,16 @@ function FeedPageSession({
     void (async () => {
       try {
         const idToken = await getSessionToken();
-        if(searchingActivityRef.current || attention.modeRef.current !== "legacy"){markedReadUpToRef.current=null;CacheSyncService.onFeedReadFailed(userId);dispatchFeedStateChanged("read");return;}
+        if (
+          shouldSkipReviewerBackgroundWritesForAutomation() ||
+          searchingActivityRef.current ||
+          attention.modeRef.current !== "legacy"
+        ) {
+          markedReadUpToRef.current = null;
+          CacheSyncService.onFeedReadFailed(userId);
+          dispatchFeedStateChanged("read");
+          return;
+        }
         await FeedService.markRead({ idToken, upToId: latestId, throughTime, snapshotFingerprint, isEffectCurrent: isSessionCurrent });
         CacheSyncService.onFeedReadSettled(userId);
         // Recount after success so a row that arrived above the posted
