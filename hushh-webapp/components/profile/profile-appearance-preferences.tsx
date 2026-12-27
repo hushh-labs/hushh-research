@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight as CaretRight } from "@/components/icons";
+import { Briefcase, ChevronRight as CaretRight } from "@/components/icons";
 import { useSettingsRowIconMotion } from "@/components/app-ui/settings-ui";
 import {
   ProfilePreferenceAccentIcon,
@@ -32,6 +32,7 @@ const ACCENT_LABELS: Readonly<Record<AppAccent, string>> = {
 type AppearancePreferencesProps = {
   accent: AppAccent;
   onAccentChange: (accent: AppAccent) => void;
+  onFinanceClick?: () => void;
   onGeminiClick: () => void;
   onVoiceClick: () => void;
   onCoreFilesClick: () => void;
@@ -52,6 +53,7 @@ function RowCopy({ title, description }: { title: string; description?: string }
 export function ProfileAppearancePreferences({
   accent,
   onAccentChange,
+  onFinanceClick,
   onGeminiClick,
   onVoiceClick,
   onCoreFilesClick,
@@ -60,6 +62,7 @@ export function ProfileAppearancePreferences({
   const appearanceMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
   const accentMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
   const reasoningMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const financeMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const aiMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const voiceMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const coreFilesMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
@@ -171,6 +174,27 @@ export function ProfileAppearancePreferences({
             />
           </span>
         </div>
+
+        {onFinanceClick ? (
+          <button
+            type="button"
+            className={`${styles.row} ${styles.action}`}
+            onClick={onFinanceClick}
+            data-testid="profile-preferences-finance-row"
+            {...financeMotion}
+          >
+            <span className={styles.icon}>
+              <Briefcase className="size-4 text-[color:var(--app-accent)]" aria-hidden="true" />
+            </span>
+            <RowCopy
+              title="Finance & Investing"
+              description="Risk profile, horizon, and loss comfort."
+            />
+            <span className={`${styles.trailing} ${styles.chevron}`}>
+              <CaretRight aria-hidden="true" />
+            </span>
+          </button>
+        ) : null}
 
         <button
           type="button"

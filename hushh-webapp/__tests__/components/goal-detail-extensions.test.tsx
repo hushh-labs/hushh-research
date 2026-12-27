@@ -110,4 +110,39 @@ describe("Goal progress", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(10);
     expect(entries[0].note).toBe("Walk 0");
   });
+
+  it("rejects negative progress and percentages over 100, formats % without space, and labels boundary as Rule / limit", async () => {
+    const save = setup({
+      measureUnit: "%",
+      entries: [
+        { id: "e1", at: goal.createdAt, kind: "progress", value: 100, unit: "%", note: "Milestone" },
+        { id: "e2", at: goal.createdAt, kind: "boundary", note: "Weekdays only" },
+      ],
+    });
+    expect(screen.getByText("100%")).toBeVisible();
+    expect(screen.queryByText("100 %")).toBeNull();
+    expect(screen.getByText("Rule / limit")).toBeVisible();
+
+    click("Log progress");
+    expect(screen.getByRole("button", { name: "Rule / limit" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Boundary" })).toBeNull();
+
+    fill("Progress value", "-10");
+    fill("Entry note", "Negative test");
+    click("Save entry");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter 0 or a positive number.");
+    expect(save).not.toHaveBeenCalled();
+
+    fill("Progress value", "150");
+    fill("Entry note", "Over 100 test");
+    click("Save entry");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a percentage between 0 and 100.");
+    expect(save).not.toHaveBeenCalled();
+
+    fill("Progress value", "85");
+    click("Save entry");
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      kind: "progress", value: 85, unit: "%", note: "Over 100 test",
+    }));
+  });
 });

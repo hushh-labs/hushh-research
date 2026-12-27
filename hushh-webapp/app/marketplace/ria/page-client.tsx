@@ -277,15 +277,22 @@ export default function MarketplaceRiaProfilePageClient() {
           <RiaSurface>
             <div className="flex flex-wrap gap-3">
               {activePersona === "investor" && isConnectable ? (
-                <Button
-                  type="button"
-                  size="action"
-                  data-voice-control-id="marketplace_ria_request_advisory"
-                  onClick={() => setConfirmRequestOpen(true)}
-                  disabled={actionLoading}
-                >
-                  {actionLoading ? "Sending request..." : "Request advisory"}
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    size="action"
+                    data-voice-control-id="marketplace_ria_request_advisory"
+                    onClick={() => setConfirmRequestOpen(true)}
+                    disabled={actionLoading}
+                  >
+                    {actionLoading ? "Sending request..." : "Request advisory"}
+                  </Button>
+                  <Button asChild size="action" variant="outline">
+                    <Link href={`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors`}>
+                      Request portfolio review
+                    </Link>
+                  </Button>
+                </>
               ) : null}
               {activePersona === "ria" ? (
                 <Button asChild size="action">
@@ -338,7 +345,7 @@ export default function MarketplaceRiaProfilePageClient() {
                 <button
                   type="button"
                   data-testid="marketplace-ria-connect-confirm-send"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background disabled:opacity-50"
+                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-[var(--app-accent)] px-5 text-sm font-medium text-[var(--app-accent-fg)] hover:bg-[var(--app-accent-hover)] disabled:opacity-50"
                   disabled={actionLoading}
                   onClick={() => {
                     setConfirmRequestOpen(false);

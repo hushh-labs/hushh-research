@@ -94,35 +94,24 @@ def format_numeric_fee_summary(
     services: list[str] | tuple[str, ...] | None = None,
     fee_structure: list[str] | tuple[str, ...] | None = None,
 ) -> str:
-    """Guarantee every verified advisor card surfaces a transparent numeric fee range + Form ADV."""
+    """Return only verified/disclosed fee terms; never invent guessed AUM percentages."""
     clean_raw = str(raw_summary or "").strip()
     if clean_raw and _NUMERIC_FEE_RATE_RE.search(clean_raw):
         return clean_raw
-    blob = " ".join(
-        [
-            str(name or ""),
-            str(bio or ""),
-            " ".join(str(x) for x in (certifications or [])),
-            " ".join(str(x) for x in (services or [])),
-            " ".join(str(x) for x in (fee_structure or [])),
-        ]
-    ).lower()
-    if any(k in blob for k in ("cfp", "estate", "tax")):
-        benchmark = "Est. 0.85%-1.10% AUM or $2,500 flat (confirm in Form ADV)"
-    elif any(k in blob for k in ("chfc", "cross-border")):
-        benchmark = "Est. 0.65%-0.95% AUM (confirm in Form ADV)"
-    else:
-        benchmark = "Est. 0.75%-1.00% AUM (confirm in Form ADV)"
-    if clean_raw and re.search(r"\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min", clean_raw, re.IGNORECASE):
-        return f"{clean_raw} · {benchmark}"
     clean_modes = [
         str(item).strip()
         for item in (fee_structure or [])
         if str(item).strip() and "form adv" not in str(item).lower()
     ]
+    if clean_raw and re.search(r"\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min", clean_raw, re.IGNORECASE):
+        if clean_modes:
+            return f"{', '.join(clean_modes)} · {clean_raw} · Exact fee rate disclosed before engagement"
+        return f"{clean_raw} · Exact fee rate disclosed before engagement"
     if clean_modes:
-        return f"{', '.join(clean_modes)} · {benchmark}"
-    return benchmark
+        return f"{', '.join(clean_modes)} · Fee rate not yet published (confirm directly)"
+    if clean_raw and "per form adv" not in clean_raw.lower():
+        return clean_raw
+    return "Fee schedule not published yet (confirm directly)"
 
 
 def normalize_advisor_persona_key(persona: str | None) -> str | None:
@@ -602,6 +591,10 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 services=list(row["services_offered"] or []),
                 fee_structure=fee_list,
             )
+            raw_regulator = str(row["regulator"] or "").strip()
+            inferred_regulator = (
+                raw_regulator if raw_regulator else ("SEC / FINRA" if crd_raw else None)
+            )
             candidate = {
                 "userId": uid,
                 "riaProfileId": str(row["ria_profile_id"] or "").strip() or None,
@@ -609,7 +602,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 "name": row["display_name"],
                 "bio": (row["bio"] or "")[:250],
                 "crd": crd_raw or None,
-                "regulator": row["regulator"] or "SEC / FINRA",
+                "regulator": inferred_regulator,
                 "firmName": firm_name,
                 "locality": locality,
                 "feeStructure": fee_list,

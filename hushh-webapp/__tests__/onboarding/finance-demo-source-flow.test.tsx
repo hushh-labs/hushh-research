@@ -307,7 +307,7 @@ it("opens a 3-question quick profile with portfolio inference and updates the sa
       updates: {
         investment_horizon: "short_term",
         drawdown_response: "buy_more",
-        volatility_preference: "large",
+        volatility_preference: null,
         loss_capacity: "essentials",
         detailed_assessment_v1: null,
       },
@@ -315,7 +315,7 @@ it("opens a 3-question quick profile with portfolio inference and updates the sa
   );
   expect(onSaved).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Back to analysis" }));
-  expect(screen.getByText("Growth-oriented")).toBeVisible();
+  expect(screen.getByText("Mixed preferences")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Refine persona" }));
   expect(screen.getByRole("button", { name: /Invest more at lower prices/ })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: /Invest more at lower prices/ }));

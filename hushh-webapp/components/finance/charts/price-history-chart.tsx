@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, CHART_ANIMATION_ACTIVE, CHART_TOOLTIP_TRIGGER } from "@/components/ui/chart";
 import {
@@ -90,9 +90,15 @@ export function PriceHistoryChart({
 
   const ranges = useMemo<PriceRange[]>(() => {
     const namedRanges = priceHistoryRanges(dailyPoints);
+    const spanDays =
+      dailyPoints.length >= 2
+        ? (Date.parse(dailyPoints.at(-1)!.date) - Date.parse(dailyPoints[0]!.date)) / 86_400_000
+        : 0;
     const longestNamed = namedRanges.at(-1);
     const longestSliceLen = longestNamed ? slicePriceHistory(dailyPoints, longestNamed).length : 0;
-    const includeAll = !longestNamed || dailyPoints.length > longestSliceLen;
+    const includeAll =
+      (!longestNamed && !hasIntraday) ||
+      (spanDays > 35 && (!longestNamed || dailyPoints.length > longestSliceLen));
     return [
       ...(hasIntraday ? (["1d"] as const) : []),
       ...namedRanges,
@@ -102,6 +108,7 @@ export function PriceHistoryChart({
 
   const [userSelectedRange, setUserSelectedRange] = useState<PriceRange | null>(null);
   const [autoSwitchedLive, setAutoSwitchedLive] = useState(false);
+  const [inspectedIndex, setInspectedIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (isLive && hasIntraday && !autoSwitchedLive && userSelectedRange === null) {
@@ -119,6 +126,10 @@ export function PriceHistoryChart({
     () => (showingIntraday ? intradayPoints : slicePriceHistory(dailyPoints, selectedRange)),
     [dailyPoints, intradayPoints, selectedRange, showingIntraday],
   );
+
+  useEffect(() => {
+    setInspectedIndex(null);
+  }, [selectedRange, visible.length]);
 
   const first = visible[0];
   const last = visible.at(-1);
@@ -257,7 +268,7 @@ export function PriceHistoryChart({
         </p>
       ) : null}
       <div
-        className="my-3 grid auto-cols-fr grid-flow-col items-center gap-1 border-y border-border/60 py-1"
+        className="my-3 inline-flex w-full items-center gap-1 rounded-xl border border-border/60 bg-muted/40 p-1"
         role="group"
         aria-label={`${label} range`}
       >
@@ -268,10 +279,10 @@ export function PriceHistoryChart({
             aria-pressed={selectedRange === option}
             onClick={() => setUserSelectedRange(option)}
             className={cn(
-              "min-h-11 min-w-11 rounded-full px-3 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-9 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               selectedRange === option
-                ? "bg-accent-surface text-accent-strong ring-1 ring-accent-border"
-                : "text-muted-foreground hover:bg-muted",
+                ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {PRICE_RANGE_LABELS[option]}
@@ -282,6 +293,31 @@ export function PriceHistoryChart({
         <span>Date</span>
         <span>Price ({currency})</span>
       </div>
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label={`${label} chart. Use left and right arrow keys to inspect prices.`}
+        className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+          if (visible.length < 2) return;
+          const lastIdx = visible.length - 1;
+          if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            setInspectedIndex((prev) => (prev === null ? lastIdx : Math.max(0, prev - 1)));
+          } else if (event.key === "ArrowRight") {
+            event.preventDefault();
+            setInspectedIndex((prev) => (prev === null ? 0 : Math.min(lastIdx, prev + 1)));
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            setInspectedIndex(0);
+          } else if (event.key === "End") {
+            event.preventDefault();
+            setInspectedIndex(lastIdx);
+          } else if (event.key === "Escape") {
+            setInspectedIndex(null);
+          }
+        }}
+      >
       <ChartContainer config={{ value: { label: currency, color } }} className="aspect-auto w-full" style={{ height }}>
         <AreaChart data={visible} accessibilityLayer margin={{ top: 12, right: 6, left: 2, bottom: 0 }}>
           <defs>
@@ -328,7 +364,16 @@ export function PriceHistoryChart({
             animationDuration={350}
             activeDot={{ r: 4, stroke: "var(--background)", strokeWidth: 2 }}
           />
-          {isLive ? (
+          {inspectedIndex !== null && visible[inspectedIndex] ? (
+            <ReferenceDot
+              x={visible[inspectedIndex]!.date}
+              y={visible[inspectedIndex]!.value}
+              r={5}
+              fill="var(--foreground)"
+              stroke="var(--background)"
+              strokeWidth={2}
+            />
+          ) : isLive ? (
             <ReferenceDot
               x={last.date}
               y={last.value}
@@ -340,9 +385,17 @@ export function PriceHistoryChart({
           ) : null}
         </AreaChart>
       </ChartContainer>
-      <p className="mt-3 text-xs leading-[18px] text-muted-foreground">
-        {dateLabel(first.date)} - {dateLabel(last.date)} · {currency} · Tap a point or use arrow keys to inspect
+      </div>
+      <p className="mt-3 text-xs leading-[18px] text-muted-foreground" data-testid="price-history-footer">
+        {inspectedIndex !== null && visible[inspectedIndex]
+          ? `Selected: ${dateLabel(visible[inspectedIndex]!.date)} · ${money(visible[inspectedIndex]!.value)}`
+          : `${dateLabel(first.date)} - ${dateLabel(last.date)} · ${currency} · Tap a point or use arrow keys to inspect`}
       </p>
+      <span className="sr-only" aria-live="polite">
+        {inspectedIndex !== null && visible[inspectedIndex]
+          ? `${dateLabel(visible[inspectedIndex]!.date)}: ${money(visible[inspectedIndex]!.value)}`
+          : ""}
+      </span>
     </section>
   );
 }

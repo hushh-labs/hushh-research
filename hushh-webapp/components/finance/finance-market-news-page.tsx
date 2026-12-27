@@ -20,8 +20,10 @@ import {
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
+import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { getCompanyLogoUrl, symbolAvatarFallback } from "@/components/finance/shared/symbol-avatar";
 import { OneMarketNewsRow } from "@/components/finance/cards/market-news-briefing";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
@@ -40,10 +42,12 @@ const PAGE_SIZE = 12;
 
 function formatPublishedAt(value: string | null | undefined): string {
   const date = new Date(String(value || ""));
-  if (Number.isNaN(date.getTime())) return "Recent";
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 2000) return "Date unavailable";
+  const now = new Date();
   return date.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
+    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
     hour: "numeric",
     minute: "2-digit",
   });
@@ -299,7 +303,7 @@ function UsMarketNewsPage() {
   const content = (
     <AppPageShell ref={nativeFrame}
       width="agent"
-      className="app-type-compact"
+      className={cn("app-type-compact", financeStyles.workspace)}
       data-one-type-scale="16-14-12"
       nativeTest={{
         routeId: ROUTES.KAI_NEWS,
@@ -468,7 +472,7 @@ function KaiIndiaMarketNewsPage() {
   return (
     <AppPageShell
       width="agent"
-      className="app-type-compact"
+      className={cn("app-type-compact", financeStyles.workspace)}
       data-one-type-scale="16-14-12"
       nativeTest={{ routeId: ROUTES.KAI_NEWS, marker: "native-route-kai-news", authState: "authenticated", dataState }}
     >

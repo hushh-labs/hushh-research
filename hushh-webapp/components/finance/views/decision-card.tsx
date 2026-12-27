@@ -851,8 +851,12 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
             </div>
 
             {!decisionPresentation.recommendationUnavailable ? (
-              <span className="ml-auto text-sm text-muted-foreground">
-                <strong className="text-foreground">{confidencePercent}%</strong> confidence
+              <span
+                className="ml-auto text-sm text-muted-foreground"
+                title={`${confidencePercent}/100 research agreement across fundamentals, sentiment, and valuation, not a probability of gain`}
+              >
+                <strong className="text-foreground">{confidencePercent}%</strong> confidence{" "}
+                <span className="text-xs text-muted-foreground">(research agreement)</span>
               </span>
             ) : null}
         </div>

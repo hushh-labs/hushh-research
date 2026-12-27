@@ -25,6 +25,23 @@ function formatEntryDate(iso: string): string {
   return ENTRY_DATE_FORMAT.format(parsed);
 }
 
+function isPercentUnit(unit: string | undefined): boolean {
+  const normalized = (unit ?? "").trim().toLowerCase();
+  return normalized === "%" || normalized === "percent" || normalized === "pct";
+}
+
+function formatEntryKindLabel(kind: GoalEntryKind): string {
+  if (kind === "boundary") return "Rule / limit";
+  if (kind === "progress") return "Progress";
+  return "Note";
+}
+
+function formatEntryMeasurement(value: number, unit?: string): string {
+  const trimmedUnit = unit?.trim();
+  if (!trimmedUnit) return String(value);
+  return trimmedUnit === "%" ? `${value}%` : `${value} ${trimmedUnit}`;
+}
+
 export function GoalDetailExtensions({
   goal,
   tasksById,
@@ -44,17 +61,31 @@ export function GoalDetailExtensions({
   const [entryNote, setEntryNote] = useState("");
   const [entryValue, setEntryValue] = useState("");
   const [entryUnit, setEntryUnit] = useState(goal.measureUnit ?? "");
+  const [entryError, setEntryError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!addingEntry) {
       setEntryUnit(goal.measureUnit ?? "");
+      setEntryError(null);
     }
   }, [addingEntry, goal.measureUnit]);
 
   async function submitEntry(event: React.FormEvent) {
     event.preventDefault();
     if (!entryNote.trim() || saving || goal.status !== "active") return;
-    const numeric = entryKind === "progress" && entryValue.trim() ? Number(entryValue) : undefined;
+    const rawValue = entryValue.trim();
+    const numeric = entryKind === "progress" && rawValue ? Number(rawValue) : undefined;
+    if (numeric !== undefined) {
+      if (!Number.isFinite(numeric) || numeric < 0) {
+        setEntryError("Enter 0 or a positive number.");
+        return;
+      }
+      if (isPercentUnit(entryUnit) && numeric > 100) {
+        setEntryError("Enter a percentage between 0 and 100.");
+        return;
+      }
+    }
+    setEntryError(null);
     const ok = await onLogEntry({
       kind: entryKind,
       note: entryNote.trim(),
@@ -65,6 +96,7 @@ export function GoalDetailExtensions({
       setEntryKind("progress");
       setEntryNote("");
       setEntryValue("");
+      setEntryError(null);
       setAddingEntry(false);
     }
   }
@@ -83,7 +115,7 @@ export function GoalDetailExtensions({
               : "This goal’s target date has passed."}
           </p>
           <HelperText as="p" className="mt-1">
-            Check off finished steps above, or tap Rename to adjust the target date.
+            Check off finished steps above, or tap Edit goal to adjust the target date.
           </HelperText>
         </SurfaceCard>
       ) : null}
@@ -145,7 +177,7 @@ export function GoalDetailExtensions({
           </div>
           {canLog && addingEntry ? (
             <SurfaceCard className="p-4">
-              <form onSubmit={submitEntry} className="space-y-3">
+              <form noValidate onSubmit={submitEntry} className="space-y-3">
                 <div className="flex flex-wrap gap-1.5">
                   {(["progress", "note", "boundary"] as const).map((kind) => (
                     <Button
@@ -160,56 +192,104 @@ export function GoalDetailExtensions({
                       }
                       aria-pressed={entryKind === kind}
                       disabled={saving}
-                      onClick={() => setEntryKind(kind)}
+                      onClick={() => {
+                        setEntryKind(kind);
+                        setEntryError(null);
+                      }}
                     >
-                      {kind === "progress" ? "Progress" : kind === "boundary" ? "Boundary" : "Note"}
+                      {formatEntryKindLabel(kind)}
                     </Button>
                   ))}
                 </div>
+                <HelperText as="p">
+                  {entryKind === "progress"
+                    ? "Log a number or milestone toward this goal."
+                    : entryKind === "boundary"
+                      ? "Save a personal rule or limit to stay on track (for example, max 30 min on weekdays)."
+                      : "Add a quick note or reflection for this goal."}
+                </HelperText>
                 {entryKind === "progress" ? (
                   <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      aria-label="Progress value"
-                      type="number"
-                      step="any"
-                      placeholder="Value (optional)"
-                      value={entryValue}
-                      onChange={(event) => setEntryValue(event.target.value)}
-                    />
-                    <Input
-                      aria-label="Unit"
-                      placeholder="Unit (kg, $, hrs)"
-                      maxLength={32}
-                      value={entryUnit}
-                      onChange={(event) => setEntryUnit(event.target.value)}
-                    />
+                    <div className="space-y-1">
+                      <label htmlFor="goal-entry-value" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                        Value (optional)
+                      </label>
+                      <Input
+                        id="goal-entry-value"
+                        aria-label="Progress value"
+                        type="number"
+                        min={0}
+                        max={isPercentUnit(entryUnit) ? 100 : undefined}
+                        step="any"
+                        placeholder="e.g. 500 or 20"
+                        value={entryValue}
+                        onChange={(event) => {
+                          setEntryValue(event.target.value);
+                          setEntryError(null);
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="goal-entry-unit" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                        Unit (optional)
+                      </label>
+                      <Input
+                        id="goal-entry-unit"
+                        aria-label="Unit"
+                        placeholder="kg, $, hrs, %"
+                        maxLength={32}
+                        value={entryUnit}
+                        onChange={(event) => {
+                          setEntryUnit(event.target.value);
+                          setEntryError(null);
+                        }}
+                      />
+                    </div>
                   </div>
                 ) : null}
-                <Input
-                  aria-label="Entry note"
-                  required
-                  maxLength={500}
-                  placeholder={
-                    entryKind === "boundary"
-                      ? "e.g. Home workouts only, max 30 min on weekdays"
-                      : "Write a quick update..."
-                  }
-                  value={entryNote}
-                  onChange={(event) => setEntryNote(event.target.value)}
-                />
-                <div className="flex justify-end gap-2">
-                  <ActionButton
-                    type="button"
-                    size="compact"
-                    variant="secondary"
-                    disabled={saving}
-                    onClick={() => setAddingEntry(false)}
-                  >
-                    Cancel
-                  </ActionButton>
-                  <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
-                    Save entry
-                  </ActionButton>
+                {entryError ? (
+                  <HelperText as="p" role="alert" className="text-destructive">
+                    {entryError}
+                  </HelperText>
+                ) : null}
+                <div className="space-y-1">
+                  <label htmlFor="goal-entry-note" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                    {entryKind === "boundary" ? "Rule or limit" : "Update note"} <span aria-hidden="true">*</span>
+                  </label>
+                  <Input
+                    id="goal-entry-note"
+                    aria-label="Entry note"
+                    required
+                    maxLength={500}
+                    placeholder={
+                      entryKind === "boundary"
+                        ? "e.g. Home workouts only, max 30 min on weekdays"
+                        : "Write a quick update..."
+                    }
+                    value={entryNote}
+                    onChange={(event) => setEntryNote(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!entryNote.trim() ? (
+                    <HelperText as="p">
+                      Add a short note above to enable Save entry.
+                    </HelperText>
+                  ) : <span />}
+                  <div className="flex justify-end gap-2">
+                    <ActionButton
+                      type="button"
+                      size="compact"
+                      variant="secondary"
+                      disabled={saving}
+                      onClick={() => setAddingEntry(false)}
+                    >
+                      Cancel
+                    </ActionButton>
+                    <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
+                      Save entry
+                    </ActionButton>
+                  </div>
                 </div>
               </form>
             </SurfaceCard>
@@ -221,14 +301,13 @@ export function GoalDetailExtensions({
                 {visibleEntries.map((entry) => (
                   <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
                     <div data-one-type-role="caption" className="flex items-center justify-between gap-2 text-one-caption text-[color:var(--app-secondary-label)]">
-                      <span className="capitalize">{entry.kind}</span>
+                      <span>{formatEntryKindLabel(entry.kind)}</span>
                       <time dateTime={entry.at}>{formatEntryDate(entry.at)}</time>
                     </div>
                     <p className="mt-0.5 text-one-body text-foreground">
                       {entry.value !== undefined ? (
                         <strong className="mr-1.5">
-                          {entry.value}
-                          {entry.unit ? ` ${entry.unit}` : ""}
+                          {formatEntryMeasurement(entry.value, entry.unit)}
                         </strong>
                       ) : null}
                       {entry.note}

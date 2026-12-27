@@ -89,14 +89,13 @@ export function mailReplyFailureCopy(error: MailOverviewError): MailFailureCopy 
   }
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Mail that just arrived can look slightly ahead of a device whose clock is behind. */
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**
- * A received time for a row: the clock time when it is under 24 hours old, then a
- * short date, with the year once it is a different one. A later date, such as a wrong
- * sender clock, shows as a date. Local to the device; the source instant is unchanged.
+ * A received time for a row: the clock time when it came today, then a short
+ * date, with the year once it is a different one. A later date, such as a wrong sender
+ * clock, shows as a date. Local to the device; the source instant is unchanged.
  */
 export function formatMailTime(
   iso: string | null,
@@ -107,7 +106,7 @@ export function formatMailTime(
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
   const age = now.getTime() - date.getTime();
-  if (age >= -CLOCK_SKEW_MS && age < DAY_MS) {
+  if (age >= -CLOCK_SKEW_MS && date.toDateString() === now.toDateString()) {
     return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
   }
   if (date.getFullYear() === now.getFullYear()) {
@@ -167,22 +166,23 @@ export function mailBriefFailureCopy(
   }
 }
 
-/** A message's day as the brief shows it, e.g. "20 Nov 2026". Fixed like Receipts' dates, so the two never differ. */
-export function formatEvidenceDay(day: string): string {
+/** A message's day as every Mail row shows one, e.g. "Nov 20", with the year when it is another one. */
+export function formatEvidenceDay(day: string, now: Date = new Date()): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return day;
   const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   if (Number.isNaN(date.getTime())) return day;
-  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+  const sameYear = Number(match[1]) === now.getFullYear();
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" }).format(date);
 }
 
-/** When a confirmed send happened, e.g. "22 Nov 2026 · 9:38 AM", in the viewer's own time zone. */
-export function formatSentStamp(iso: string): string {
+/** When an email was sent, e.g. "Nov 22, 9:38 AM", in the viewer's own time zone. */
+export function formatSentStamp(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(date);
-  const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(date);
-  return `${day} · ${time}`;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
 }
 
 

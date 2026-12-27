@@ -9,6 +9,7 @@ import { buildOrganizationGraph } from "@/lib/seo/structured-data";
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
+import "./surface-tokens.css";
 import { RootLayoutClient } from "./layout-client";
 import {
   resolveAnalyticsMeasurementId,

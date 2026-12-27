@@ -153,15 +153,6 @@ export function HoldingDetailsDrawer({
   const nextStep = plainVerdict?.action === "UNANALYZED" && !hasHistory
     ? "Analysis needs a listed ticker symbol, so it is not available for this holding."
     : plainVerdict?.whatToWatch;
-  const chartDecision = useMemo(() => {
-    if (!plainVerdict || !analyzed) return null;
-    const action: "Buy" | "Hold" | "Sell" =
-      plainVerdict.action === "BUY" ? "Buy" : plainVerdict.action === "REDUCE" ? "Sell" : "Hold";
-    return {
-      action,
-      detail: plainVerdict.headline,
-    };
-  }, [analyzed, plainVerdict]);
 
   const canonicalSector = useMemo(() => {
     if (!holding) return "Unclassified";
@@ -398,7 +389,7 @@ export function HoldingDetailsDrawer({
                   active={open}
                   liveQuote={spotLiveQuote}
                   enableLiveIntraday
-                  decision={chartDecision}
+                  decision={null}
                   onLatestPoint={setLatestMarketPoint}
                 />
               </div> : null}
@@ -422,6 +413,9 @@ export function HoldingDetailsDrawer({
                   />
                 ) : null}
                 <DetailRow label="Cost basis" value={money(holding?.costBasis ?? null, holding?.currency)} />
+                {holding?.acquisitionDate ? (
+                  <DetailRow label="Acquired" value={holding.acquisitionDate} />
+                ) : null}
                 <DetailRow
                   label="Portfolio weight"
                   value={holding?.portfolioWeightPct != null ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
@@ -439,6 +433,28 @@ export function HoldingDetailsDrawer({
                 />
                 <DetailRow label={holding?.valuationKind === "statement" ? "Statement as of" : "Price as of"} value={statementDateLabel} />
               </dl>
+              {(() => {
+                const effectiveGainPct =
+                  liveHeadlineHolding?.gainLossPct ?? holding?.gainLossPct ?? null;
+                if (holding?.isCash || effectiveGainPct === null || effectiveGainPct < 300) {
+                  return null;
+                }
+                return (
+                  <div
+                    data-testid="holding-extreme-gain-explainer"
+                    className="mx-5 mb-3 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    <p className="font-semibold text-foreground">
+                      Why this return is +{effectiveGainPct.toFixed(0)}%
+                    </p>
+                    <p className="mt-0.5">
+                      This reflects cumulative growth since your original cost basis (
+                      {money(holding?.costBasis ?? null, holding?.currency)}
+                      {holding?.acquisitionDate ? `, acquired ${holding.acquisitionDate}` : ""}) to the current value. Selling appreciated shares may trigger capital gains tax, so review lot dates before trimming.
+                    </p>
+                  </div>
+                );
+              })()}
               {entries ? <>
                 <HoldingEntryList entries={entries} compact={Boolean(onManageEntries)} editable={canManageHoldings && !onManageEntries}
                   onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />

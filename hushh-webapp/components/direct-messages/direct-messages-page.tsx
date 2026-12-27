@@ -24,8 +24,7 @@ import {
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
-import { commitThemeTransition } from "@/lib/theme/theme-preference";
+import { useStableThemeSelection } from "@/components/theme-toggle";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
@@ -523,8 +522,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const profileAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const ownerId = userId;
   const vault = useContext(VaultContext);
-  const { theme, resolvedTheme, setTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
+  const { activeTheme, isDark, selectTheme } = useStableThemeSelection();
   const router = useRouter();
   const requestedPersonRef = selection?.kind === "person" ? selection.ref : "";
   const requestedConversationId = selection?.kind === "conversation" ? selection.ref : "";
@@ -2941,7 +2939,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     </div>
   ), [lane, chooseLane, peopleCountLabel, peopleBadge, circleCount]);
   const normalizedThemeMode: "light" | "system" | "dark" =
-    theme === "light" || theme === "dark" ? theme : "system";
+    activeTheme ?? "system";
   const nextThemeMode: "light" | "system" | "dark" =
     normalizedThemeMode === "light"
       ? "system"
@@ -2954,7 +2952,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
       title={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
+      onClick={() => selectTheme(nextThemeMode)}
     >
       {normalizedThemeMode === "light" ? (
         <SunIcon className="h-5 w-5" aria-hidden="true" />
@@ -2964,7 +2962,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <DesktopIcon className="h-5 w-5" aria-hidden="true" />
       )}
     </button>
-  ), [normalizedThemeMode, nextThemeMode, setTheme]);
+  ), [normalizedThemeMode, nextThemeMode, selectTheme]);
   const profileDisplayName = user?.displayName;
   const hasSignedInUser = Boolean(user);
   const profileAction = useMemo(
