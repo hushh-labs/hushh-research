@@ -746,7 +746,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
   test(`writes and schedules a reply in One at ${width}px`, async ({ page }, testInfo) => {
     const errors = await open(page, width, theme);
     await row(page, /Sam Iyer/).click();
-    await page.getByRole("group", { name: "Email actions" }).getByRole("button", { name: "Reply" }).click();
+    await page.getByRole("button", { name: /^Reply to/ }).last().click();
     const dialog = page.getByRole("dialog", { name: "Reply" });
     const message = dialog.getByLabel("Message", { exact: true });
     await expect(message).toBeFocused();

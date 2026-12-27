@@ -12,8 +12,8 @@ const lane = (box: typeof work) => ({ accountId: box.account, credentialId: box.
 const item = { source: "ms1.one", subject: "Venue", sender: "Ada", sender_address: "ada@example.test", box: home };
 const composer = vi.hoisted(() => vi.fn());
 vi.mock("@/components/gmail/mail-inbox", () => ({
-  MailInbox: ({ onReply, onCompose, onDraft, draftsChanged }: MailInboxProps) => (
-    <><button onClick={() => onReply(item as never)}>Reply</button><button onClick={onCompose}>Compose</button><button onClick={() => onDraft?.(item as never)}>Draft {draftsChanged}</button><button onClick={() => onDraft?.(item as never, true)}>Delete</button></>
+  MailInbox: ({ onReply, onForward, onCompose, onDraft, draftsChanged }: MailInboxProps) => (
+    <><button onClick={() => onReply(item as never)}>Reply</button><button onClick={() => onReply(item as never, true)}>Everyone</button><button onClick={() => onForward?.(item as never, { title: "Forward" } as never)}>Forward</button><button onClick={onCompose}>Compose</button><button onClick={() => onDraft?.(item as never)}>Draft {draftsChanged}</button><button onClick={() => onDraft?.(item as never, true)}>Delete</button></>
   ),
 }));
 vi.mock("@/components/gmail/mail-composer", () => ({ MailComposer: (props: unknown) => { composer(props); return null; } }));
@@ -29,6 +29,10 @@ it("opens a reply in the email's own mailbox and a new email in the default one"
   expect(composer.mock.lastCall![0]).toMatchObject({ request: null, boxes: [work, home] });
   fireEvent.click(screen.getByText("Reply"));
   expect(composer.mock.lastCall![0].request).toEqual({ kind: "reply", box: home, source: "ms1.one", subject: "Venue", to: "ada@example.test" });
+  fireEvent.click(screen.getByText("Everyone"));
+  expect(composer.mock.lastCall![0].request).toMatchObject({ kind: "reply", source: "ms1.one", replyAll: true });
+  fireEvent.click(screen.getByText("Forward"));
+  expect(composer.mock.lastCall![0].request).toEqual({ kind: "new", box: home, prefill: { title: "Forward" } });
   fireEvent.click(screen.getByText("Compose"));
   expect(composer.mock.lastCall![0].request).toEqual({ kind: "new", box: home });
   fireEvent.click(screen.getByText("Draft 0"));

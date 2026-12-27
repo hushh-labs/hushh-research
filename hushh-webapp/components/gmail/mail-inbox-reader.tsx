@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { Archive, ArrowBendUpLeft, ChevronLeft, Clock3, Mail, Star, Trash2 } from "@/components/icons";
+import { Archive, ChevronLeft, Clock3, Mail, Star, Trash2 } from "@/components/icons";
+import type { MailForward } from "@/lib/mail/mail-forward";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import type { MailRowKind } from "./mail-message-list";
@@ -10,14 +11,15 @@ import { MailThread } from "./mail-thread";
 import styles from "./mail-inbox.module.css";
 
 /** An opened conversation, in the list's place. Everything a swipe or a hover does is a button here. */
-export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, onReply, onChange, onSnooze, tools }: {
+export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, onReply, onForward, onChange, onSnooze, tools }: {
   item: InboxItem;
   kind: MailRowKind;
   backLabel: string;
   /** All Mail names the mailbox; one mailbox on screen needs no name. */
   showMailbox: boolean;
   onBack: () => void;
-  onReply: (item: InboxItem) => void;
+  onReply: (item: InboxItem, all?: boolean) => void;
+  onForward?: (prefill: MailForward) => void;
   /** The change was made; the ones that take the conversation out of the list also go back to it. */
   onChange: (action: MailInboxAction) => void;
   onSnooze?: () => void;
@@ -48,14 +50,13 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
             </>
           ) : null}
           <button type="button" aria-label="Delete" title="Delete" onClick={() => onChange("trash")}><Trash2 aria-hidden="true" /></button>
-          <button type="button" className={styles.reply} onClick={() => onReply(item)}><ArrowBendUpLeft aria-hidden="true" />Reply</button>
         </div>
       </div>
       <div className={`${styles.card} ${styles.readerCard}`}>
         {showMailbox ? <p className={styles.readerMailbox}>{box.address}</p> : null}
         {tools}
         <MailThread box={box} source={source} subject={item.subject} sender={item.sender} receivedAt={item.received_at} count={item.message_count} marked={null}
-          onReply={(from) => onReply({ ...item, source: from })} />
+          onReply={(from) => onReply({ ...item, source: from })} onReplyAll={(from) => onReply({ ...item, source: from }, true)} onForward={onForward} />
       </div>
     </article>
   );

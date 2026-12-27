@@ -126,8 +126,10 @@ export const evidenceSchema = z.object({
   /** The body as its sender formatted it: untrusted, shown only through `emailPage`. Absent from older pods. */
   html: z.string().optional(),
   files: z.array(z.string()),
-  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods. */
-  file_details: z.array(z.object({ name: z.string(), size: z.number().int().nonnegative().nullable() })).optional(),
+  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods, and so are its type and its place on the email. */
+  file_details: z.array(z.object({
+    name: z.string(), size: z.number().int().nonnegative().nullable(), type: z.string().nullish(), index: z.number().int().positive().nullish(),
+  })).optional(),
 });
 
 /** What became of the follow-up the owner approved, read from its scheduled send. */

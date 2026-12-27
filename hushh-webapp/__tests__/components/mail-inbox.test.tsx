@@ -978,8 +978,8 @@ describe("Reading and the view", () => {
     expect(await screen.findByText("The whole letter.")).toBeVisible();
     expect(mail.act.mock.calls[0]!.slice(1, 3)).toEqual(["mark_read", [rowsOf("work", 1)[0]!.source]]);
     const actions = within(screen.getByRole("group", { name: "Email actions" }));
-    expect(actions.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Star", "Archive", "Mark unread", "Delete", "Reply"]);
-    fireEvent.click(actions.getByRole("button", { name: "Reply" }));
+    expect(actions.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Star", "Archive", "Mark unread", "Delete"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Reply/ }));
     expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ source: rowsOf("work", 1)[0]!.source, box: work }));
     act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
     expect(row(/^Sender 1, work subject 1,/)).toHaveFocus();

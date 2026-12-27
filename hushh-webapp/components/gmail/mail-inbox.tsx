@@ -7,6 +7,7 @@ import { Archive, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersInAddress, type MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import type { MailForward } from "@/lib/mail/mail-forward";
 import { MailInboxChanges, type ChangeOutcome } from "@/lib/mail/mail-inbox-changes";
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
 import { MailInboxList, type InboxItem, type KnownMail } from "@/lib/mail/mail-inbox-list";
@@ -59,7 +60,9 @@ export type MailInboxProps = {
   section?: MailPlace;
   onSection?: (place: MailPlace, leave?: LeaveMailPlace) => void;
   /** Opens the reviewed reply. Nothing is sent from here. */
-  onReply: (item: InboxItem) => void;
+  onReply: (item: InboxItem, all?: boolean) => void;
+  /** Opens the reviewed forward of an open email. */
+  onForward?: (item: InboxItem, prefill: MailForward) => void;
   onCompose: () => void;
   /** Opens a draft in the mail window. `opener` gives what takes the focus back, though the draft may be gone. */
   onDraft?: (item: InboxItem, remove: boolean, opener: () => HTMLElement | null) => void;
@@ -124,7 +127,7 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
   });
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
@@ -493,7 +496,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             onChange={(action) => {
               change(action, [openedNow]);
               if (action !== "star" && action !== "unstar") close();
-            }} />
+            }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
         </>
       ) : null}
       <section ref={frame} tabIndex={-1} aria-label={search ? "Results" : elsewhere ? undefined : placeLabel(listed)} className={styles.place}
