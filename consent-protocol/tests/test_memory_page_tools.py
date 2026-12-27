@@ -322,3 +322,51 @@ async def test_a_forget_never_hides_a_new_or_similar_fact(log):
     await _save(log, None, minute=12)
     found = await tools.search_wiki("pecans", _context(**{"hussh:pkm_context": back}))
     assert found["status"] == "ok"
+
+
+#: Shared with hushh-webapp/__tests__/lib/pkm/memory-v3.test.ts.
+DIFFERENT_FACTS = [
+    ("Blood type is A+.", "wcl_981b21f16f24f025", "Blood type is A-.", "wcl_5fa36ab4a915b1f6"),
+    ("Writes C++ at work", "wcl_02d148fe0da14cc3", "Writes C# at work", "wcl_6bfd9c1d81a8130a"),
+    ("Left lens is -2.5", "wcl_53017b2b1baf7773", "Left lens is +2.5", "wcl_4bd424e86aece31a"),
+    ("Rent is $900", "wcl_fc88ce67c80edee2", "Rent is €900", "wcl_f326ed0f4744e7ab"),
+    ("Tips 20% at lunch", "wcl_1364a787800848fc", "Tips 20 at lunch", "wcl_df4c758e9a334629"),
+    ("Works 9-5", "wcl_ae649ca5a2c04e5c", "Works 9.5", "wcl_78efb47893385369"),
+    ("Resting pulse > 60", "wcl_f1512a3dc1a8f05c", "Resting pulse < 60", "wcl_918cf051e02132be"),
+    ("👍 olives", "wcl_d6279d168d0647d6", "👎 olives", "wcl_65787dd99f322cef"),
+    ("Got A* in maths", "wcl_7c7a3a3957b626fc", "Got A in maths", "wcl_86747a836351cfc6"),
+]
+SAME_FACT = [
+    ("Blood type is A-", "blood type is **A−**."),
+    ("Rent is $900", "Rent is $ 900!"),
+    ("Likes masala chai, no sugar.", "likes masala chai no sugar"),
+    ("A well-known fact", "A well known fact"),
+    ("Tea - and coffee", "Tea and coffee"),
+]
+
+
+@pytest.mark.parametrize(("one", "one_id", "other", "other_id"), DIFFERENT_FACTS)
+def test_facts_that_differ_by_a_symbol_are_both_kept(one, one_id, other, other_id):
+    assert (tools.memory_claim_id(one), tools.memory_claim_id(other)) == (one_id, other_id)
+    page = "<!-- PAGE: memory -->\n# memory.md\n"
+    markdown = tools.with_pending_facts(tools.with_pending_facts(page, [one]), [one, other])
+    claims = [c for p in tools.MemoryDocumentPages(markdown).pages for c in p["claims"]]
+    assert [c["statement"] for c in claims] == [one, other]
+
+
+@pytest.mark.parametrize(("one", "other"), SAME_FACT)
+def test_case_spacing_and_ordinary_punctuation_are_still_one_fact(one, other):
+    assert tools.memory_claim_id(one) == tools.memory_claim_id(other)
+
+
+def test_an_old_id_still_finds_its_fact_and_is_never_given_to_the_wrong_one():
+    positive, negative = "Blood type is A+", "Blood type is A-"
+    old = tools.memory_claim_id("Blood type is A")
+    assert tools.current_claim_ids([positive])[old] == tools.memory_claim_id(positive)
+    assert old not in tools.current_claim_ids([positive, negative])
+    assert tools.current_claim_ids([positive, "Blood type is A"])[old] == old
+
+
+def test_a_symbol_is_read_with_the_word_it_changes():
+    text = "Blood type A+, C#, $900, > 20\nTea (well-known), 9.5, **bold** and 20 %"
+    assert tools.symbol_words(text) == {"a+", "c#", "$900", ">20", "9.5", "20%"}

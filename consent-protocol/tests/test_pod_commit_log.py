@@ -1858,3 +1858,53 @@ async def test_shared_replay_outlives_a_cancelled_caller_but_not_the_last_one(tm
     await asyncio.sleep(0)
     assert shared is not None and shared.task.cancelled()  # no waiter left: walk stopped
     assert log._replay_flight is None
+
+
+@pytest.mark.parametrize(("history", "gap", "most"), [(2_100, 20, 3), (2_100, 400, 3)])
+async def test_a_short_catch_up_does_not_list_the_whole_log(history, gap, most):
+    store = await _capped_history(history, cap_records=1_000)
+    reader = PodCommitLog(store, KEY)
+    _, cursor = await reader.replay_since(None)
+    writer = PodCommitLog(store, KEY)
+    for index in range(gap):
+        await writer.append("note", {"index": history + index})
+    pages, list_page = [], store.list_page
+
+    async def counted(prefix: str, cursor: str = "", limit: int = 100):
+        pages.append(limit)
+        return await list_page(prefix, cursor, limit)
+
+    store.list_page = counted  # type: ignore[method-assign]
+    records, _ = await reader.replay_since(cursor)
+
+    assert [record["payload"]["index"] for record in records] == list(range(history, history + gap))
+    assert len(pages) <= most
+
+
+@pytest.mark.parametrize(("head", "gap", "listed"), [(30_000, 20, False), (20_000, 20, True)])
+async def test_a_listing_longer_than_the_records_it_saves_is_skipped(head, gap, listed):
+    store, pages = _CappedBatchStore(cap=1), []
+
+    async def counted(prefix: str, cursor: str = "", limit: int = 100):
+        pages.append(limit)
+        return [], ""
+
+    store.list_page = counted  # type: ignore[method-assign]
+    await PodCommitLog(store, KEY)._list_prefetch_record_keys(
+        anchor_seq=head - gap, head_seq=head, cursor=None
+    )
+    assert bool(pages) is listed
+
+
+async def test_a_store_that_allows_only_small_pages_still_catches_up():
+    store = await _capped_history(300, cap_records=1_000)
+    list_page = store.list_page
+
+    async def small(prefix: str, cursor: str = "", limit: int = 100):
+        if limit > 100:
+            raise ValueError("invalid page request")
+        return await list_page(prefix, cursor, limit)
+
+    store.list_page = small  # type: ignore[method-assign]
+    assert len(await PodCommitLog(store, KEY).replay()) == 300
+    assert store.batches
