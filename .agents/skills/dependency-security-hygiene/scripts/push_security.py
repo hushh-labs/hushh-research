@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -21,6 +22,32 @@ ORIGINS = {p + DEFAULT_REPO + suffix for p in ("https://github.com/", "git@githu
 ALLOWED = {"npm": {"hushh-webapp/package-lock.json", "hushh-webapp/package.json"},
            "pip": {"consent-protocol/uv.lock", "consent-protocol/requirements.txt",
                    "consent-protocol/requirements-dev.txt", "consent-protocol/pyproject.toml"}}
+EPHEMERAL_POOL_REL = Path(".local") / "share" / "hushh-task-worktrees" / ".security-ephemeral"
+STALE_EPHEMERAL_SECONDS = 1800
+SYMLINK_DIRS = ("hushh-webapp/node_modules", "consent-protocol/.venv")
+SPARSE_COMMON = (
+    ".githooks/",
+    "consent-protocol/ops/monorepo/pre-commit.sh",
+    "consent-protocol/ops/monorepo/pre-push.sh",
+    "scripts/ci/check-dco-signoff.sh",
+    "scripts/git/check-main-sync.sh",
+    "hushh-webapp/scripts/architecture/ui-review-receipts.mjs",
+)
+SPARSE_BY_ECOSYSTEM = {
+    "npm": (
+        *SPARSE_COMMON,
+        "hushh-webapp/package.json",
+        "hushh-webapp/package-lock.json",
+    ),
+    "pip": (
+        *SPARSE_COMMON,
+        "consent-protocol/pyproject.toml",
+        "consent-protocol/uv.lock",
+        "consent-protocol/requirements.txt",
+        "consent-protocol/requirements-dev.txt",
+        "consent-protocol/scripts/sync_runtime_requirements.sh",
+    ),
+}
 
 
 def command(*args, root=REPO_ROOT, timeout=60):
@@ -128,38 +155,126 @@ def publish(root, sha, ecosystem, rows):
     return {"status": "auto_merge_requested", "url": url, "head": head}
 
 
-def reconcile(sha, report, dispatch):
+def _memoized_failure(previous_receipt, sha, ecosystem, packages):
+    if not isinstance(previous_receipt, dict) or previous_receipt.get("target") != sha:
+        return None
+    for item in previous_receipt.get("results") or ():
+        if (
+            isinstance(item, dict)
+            and item.get("status") == "review_required"
+            and item.get("ecosystem") == ecosystem
+            and item.get("error")
+            and item.get("packages") == packages
+        ):
+            return {
+                "status": "review_required",
+                "ecosystem": ecosystem,
+                "error": item["error"],
+                "packages": packages,
+                "memoized": True,
+                "reason": "Previous attempt failed on unchanged origin/dev SHA; skipping duplicate worktree churn.",
+            }
+    return None
+
+
+def reconcile(sha, report, dispatch, previous_receipt=None):
     batches = list(groups(report, sha))
     claims = {}
     for row in report["claimed_by_open_pr"]:
         claims.setdefault(row.get("claimed_by_pr"), []).append(row["package"])
     results = [pending_pr(url, packages) for url, packages in claims.items()]
     for ecosystem, rows in batches:
+        packages = sorted({r["package"] for r in rows})
+        memoized = _memoized_failure(previous_receipt, sha, ecosystem, packages)
+        if memoized is not None:
+            results.append(memoized)
+            continue
         try:
             results.append(dispatch(sha, ecosystem, rows))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             # Never write subprocess output, environment or transport credentials to the receipt.
             results.append({"status": "review_required", "ecosystem": ecosystem,
                             "error": type(error).__name__, **safe_reason(error),
-                            "packages": sorted({r["package"] for r in rows})})
+                            "packages": packages})
     manual = sorted({r["package"] for r in report["breaking_project_79_issue"] + [
         r for r in report["non_breaking_companion_pr"] if r["ecosystem"] not in ALLOWED]})
     return {"target": sha, "at": int(time.time()), "manual_review": manual, "results": results}
 
 
+def _unlink_symlinks(root: Path):
+    for directory in SYMLINK_DIRS:
+        link = root / directory
+        if link.is_symlink():
+            link.unlink()
+
+
+def _cleanup_ephemeral(tree: Path, parent: Path, *, strict: bool):
+    _unlink_symlinks(tree)
+    try:
+        try:
+            command("git", "worktree", "unlock", str(tree))
+        except (OSError, subprocess.SubprocessError):
+            pass
+        is_worktree = False
+        if (tree / ".git").exists():
+            try:
+                is_worktree = command("git", "rev-parse", "--show-toplevel", root=tree) == str(tree.resolve())
+            except (OSError, subprocess.SubprocessError):
+                is_worktree = True
+        elif strict:
+            # Support mocked tests where tree is not materialized on disk.
+            try:
+                is_worktree = command("git", "rev-parse", "--show-toplevel", root=tree) == str(tree.resolve())
+            except (OSError, subprocess.SubprocessError):
+                is_worktree = False
+        if is_worktree:
+            command("git", "worktree", "remove", "--force", str(tree))
+    except (OSError, subprocess.SubprocessError):
+        if strict:
+            raise
+    finally:
+        shutil.rmtree(parent, ignore_errors=True)
+        try:
+            command("git", "worktree", "prune")
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def sweep_stale_ephemerals(pool: Path, max_age_seconds: int = STALE_EPHEMERAL_SECONDS):
+    if not pool.is_dir():
+        return 0
+    now = time.time()
+    cleaned = 0
+    for parent in sorted(pool.iterdir()):
+        if not parent.is_dir() or parent.is_symlink() or not parent.name.startswith("security-dev-"):
+            continue
+        try:
+            age = now - parent.stat().st_mtime
+        except OSError:
+            continue
+        if age < max_age_seconds:
+            continue
+        tree = parent / "hushh-research"
+        _cleanup_ephemeral(tree, parent, strict=False)
+        cleaned += 1
+    return cleaned
+
+
 def isolated(sha, ecosystem, rows):
-    pool = Path.home() / ".codex" / "worktrees"
+    pool = Path.home() / EPHEMERAL_POOL_REL
     pool.mkdir(parents=True, exist_ok=True)
     parent = Path(tempfile.mkdtemp(prefix="security-dev-", dir=pool))
     tree = parent / "hushh-research"
-    command("git", "worktree", "add", "--detach", str(tree), sha)
+    created = False
     try:
+        command("git", "worktree", "add", "--no-checkout", "--detach", str(tree), sha)
+        created = True
+        command("git", "sparse-checkout", "init", "--no-cone", root=tree)
+        command("git", "sparse-checkout", "set", "--no-cone", *SPARSE_BY_ECOSYSTEM[ecosystem], root=tree)
+        command("git", "checkout", "--detach", sha, root=tree)
         return publish(tree, sha, ecosystem, rows)
     finally:
-        # Only the newly allocated, disposable checkout is eligible for cleanup.
-        if command("git", "rev-parse", "--show-toplevel", root=tree) == str(tree.resolve()):
-            command("git", "worktree", "remove", "--force", str(tree))
-            parent.rmdir()
+        _cleanup_ephemeral(tree, parent, strict=created)
 
 
 def main():
@@ -193,12 +308,19 @@ def main():
             print(json.dumps({"status": "already_running"}))
             return 0
         try:
+            sweep_stale_ephemerals(Path.home() / EPHEMERAL_POOL_REL)
+            previous_receipt = None
+            if receipt.is_file():
+                try:
+                    previous_receipt = json.loads(receipt.read_text())
+                except (OSError, json.JSONDecodeError):
+                    previous_receipt = None
             sha = live_dev()
             path = Path(__file__).resolve().parent.relative_to(REPO_ROOT)
             if command("git", "diff", "--name-only", sha, "--", str(path), ".githooks/pre-push"):
                 raise ValueError("reviewed automation differs")
             report = run_check(repo=DEFAULT_REPO, base_ref="dev", base_sha=sha)
-            outcome = reconcile(sha, report, isolated)
+            outcome = reconcile(sha, report, isolated, previous_receipt=previous_receipt)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             outcome = {"status": "unavailable", "at": int(time.time()),
                        "error": type(error).__name__, **safe_reason(error)}

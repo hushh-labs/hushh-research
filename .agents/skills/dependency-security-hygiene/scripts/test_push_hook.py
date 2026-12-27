@@ -151,6 +151,22 @@ sys.exit(7)
         self.invoke(f"HEAD {self.sha} refs/heads/topic {ZERO}\n", launches=1)
         self.invoke(f"HEAD {self.sha} refs/heads/codex/security-dev-npm-abc {ZERO}\n")
 
+    def test_worker_launches_in_new_detached_session(self):
+        sid_file = self.repo / "worker.sid"
+        (self.repo / WORKER).write_text(
+            "import os, sys\n"
+            f"open({str(sid_file)!r}, 'w').write(str(os.getsid(0)))\n"
+            "os.write(int(os.environ['RECORD']), (' '.join(sys.argv[1:]) + '\\n').encode())\n"
+            "os.read(int(os.environ['RELEASE']), 1)\n"
+        )
+        self.git("add", WORKER)
+        self.sha = self.git("write-tree")
+        self.git("update-ref", "refs/remotes/origin/dev", self.sha)
+        self.branch = f"refs/heads/topic/fixture {self.sha} refs/heads/topic/$literal;one {self.sha}\n"
+        self.invoke(self.branch, launches=1)
+        self.assertTrue(sid_file.is_file())
+        self.assertNotEqual(int(sid_file.read_text().strip()), os.getsid(0))
+
 
 if __name__ == "__main__":
     unittest.main()
