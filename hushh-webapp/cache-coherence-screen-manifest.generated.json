@@ -16,8 +16,8 @@
     "surface_map_count": 183,
     "class_counts": {
       "public/auth-split": 1,
-      "redirect/alias": 60,
-      "vault-backed": 69,
+      "redirect/alias": 61,
+      "vault-backed": 68,
       "hidden flow": 25,
       "auth/pre-vault": 7,
       "RIA/provider": 8,
@@ -6184,47 +6184,42 @@
     {
       "route": "/one/setup",
       "page_file": "app/one/setup/page.tsx",
-      "route_contract_mode": "standard",
-      "screen_class": "vault-backed",
-      "cache_policy": "memory-only",
+      "route_contract_mode": "redirect",
+      "screen_class": "redirect/alias",
+      "cache_policy": "none",
       "cache_keys": [],
       "resource_classes": [
         "unknown"
       ],
       "sensitivity_class": "app-metadata",
-      "ttl_class": "CACHE_TTL.MEDIUM",
-      "warm_source": "Route-local resource loader",
-      "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
-      "mutation_invalidator": "CacheSyncService user/session invalidation",
+      "ttl_class": "none",
+      "warm_source": "none",
+      "refresh_trigger": "none",
+      "mutation_invalidator": "none",
       "best_available_ux_path": [
-        "fresh memory",
-        "cold loader"
+        "static render"
       ],
       "readiness_kpis": [
-        "route_readiness_completed",
-        "cache_resource_resolved",
-        "route_refresh_completed"
+        "route_readiness_completed"
       ],
       "realtime_policy": "not realtime",
       "reviewer_fixture": "/login?redirect=%2Fone%2Fsetup",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": true,
+        "cache_service": false,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": false,
         "cache_sync": false,
-        "resource_wrapper": true,
+        "resource_wrapper": false,
         "direct_fetch": false,
-        "api_service": true,
-        "hushh_loader": true,
+        "api_service": false,
+        "hushh_loader": false,
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": [
-        "loader detected; verify warm cache path avoids blocking loader"
-      ]
+      "findings": []
     },
     {
       "route": "/one/setup/[capability]",
@@ -8239,5 +8234,5 @@
       ]
     }
   ],
-  "content_sha256": "186b6ecc2ceb232879745e1fa9e9f0307dbb205a6e8d82d6655b044a2aec142f"
+  "content_sha256": "1a57b85884ec6844dc432df25ef69a4ae5873a25e77e1b60a1fc567fa6566d9b"
 }

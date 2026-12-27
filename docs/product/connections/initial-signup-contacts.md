@@ -2,8 +2,7 @@
 
 [Connections](README.md)
 
-The initial signup journey can find familiar people before a new user opens an
-agent. The feature uses the existing contact matcher, Connections, named Circles,
+An owner can explicitly ask to find familiar people during signup. The feature uses the existing contact matcher, Connections, named Circles,
 profile avatars, member picker, contact invitations and referral share flows.
 Existing Connect and Location contact acquisition stays unchanged.
 
@@ -28,18 +27,16 @@ initials fallback as Connect. No invented people or inferred trust appears.
 | Apple, web | Saved Google Contacts | Optional explicit Google Contacts action after phone verification |
 | Established returning account | Existing behavior | No new enrollment or automatic Circle fill |
 
-New-account welcome enrollment is always active and has no rollout input. While
-Contacts awaits public OAuth verification, the canonical production environment
-uses authentication-only Google sign-in on all platforms and hides the inline
-Contacts checkbox. The new account still enrolls with Google as its deferred
-source and can choose the optional existing Contacts authorization after phone
-verification. Apple routing is unchanged. The central AuthService readiness
-boundary must be updated only after Google approves public use and the live
-production client is verified; this is not a per-deployment onboarding toggle.
-The live production project (`hushh-pda`) was checked on 2026-10-14: Contacts
-is listed as not yet verified, and branding/data access review is in progress.
-
-First enrollment requires positive Firebase new-user metadata and explicitly incomplete One setup. Unknown metadata and nullable legacy setup remain on the existing flow. Only an already enrolled, unfinished signup may resume. The explicit returning Sign in action requests authentication scopes only; if it creates a genuinely new account, that account still enrolls and can optionally find contacts after verification. Signup consent is requested before Google returns the selected account's new-user status, and established accounts never start a contact read, Circle fill or welcome enrollment from that result.
+Sign-in defaults to authentication only. Where Google Contacts signup is
+available, the owner must select “Find people I know” before signing in.
+Only an explicitly requested, verified new signup can begin enrollment.
+For an enrolled signup, the protected chat entry carries the welcome as its
+return path through phone verification and vault completion. A provider
+callback or setup child keeps its own destination.
+Established accounts and unknown signup states remain untouched. Existing
+grants and pending returns can resume on an explicit visit to `/one/welcome`.
+Ordinary login, phone verification and vault completion continue to chat or
+the saved destination without a Contacts detour.
 
 On Android, Google identity authentication and the platform's resource
 authorization are separate SDK operations in the same signup journey. First-time
@@ -89,9 +86,8 @@ client configuration, not a welcome-enrollment flag.
 3. Signup matching uses `context: signup`, which cannot reconnect a revoked
    relationship. Explicit Connect/Location resync retains its existing behavior.
 4. Root setup and vault creation finish through the existing encrypted boundary.
-   The optional welcome then precedes agents. Finance import/preferences and
-   invitation destinations survive the welcome. The chat entry marker is queued
-   on Continue, after acknowledgment settlement.
+   An explicitly opened welcome preserves Finance and invitation destinations.
+   Continue acknowledges the welcome independently of first-chat naming.
 5. The Firebase-only bootstrap can create an empty ordinary shared Circle named
    Contacts and its owner/code. A transaction stores its exact reference in
    `vault_keys`; concurrent retries reuse that reference. Renaming is respected;

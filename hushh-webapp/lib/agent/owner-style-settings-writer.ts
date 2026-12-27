@@ -15,7 +15,6 @@ import {
 } from "@/lib/agent/owner-style-settings";
 import { projectStyleSettingsToFile } from "@/lib/pkm/style-file-projection";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
-import { mergeCommunicationPreferences } from "@/lib/agent/chat-onboarding/chat-onboarding-preferences";
 import { PREFERRED_NAME_MAX, sanitizeStyleText } from "@/lib/agent/owner-style-settings";
 import { containsSecretSpan } from "@/lib/pkm/secret-patterns";
 
@@ -40,7 +39,14 @@ export async function saveChatPreferredName(params: {
     mayPublish: params.mayPublish,
     confirmation: { confirmedByUser: true, surface: "chat", source: "one_chat_preferred_name" },
     build: (context) => ({
-      domainData: mergeCommunicationPreferences(context.currentDomainData, { name: params.name, tone: null }, savedAt),
+      domainData: {
+        ...context.currentDomainData,
+        [OWNER_STYLE_BRANCH]: {
+          ...(context.currentDomainData?.[OWNER_STYLE_BRANCH] as Record<string, unknown> | undefined),
+          preferred_name: params.name,
+          updated_at: savedAt,
+        },
+      },
       summary: { communication_preferences_updated: true },
     }),
   });

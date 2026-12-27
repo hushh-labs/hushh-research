@@ -797,7 +797,9 @@ def project_conversation_history(
                         "locationChatProposal": combined_props[0],
                         "locationChatProposals": combined_props,
                     }
-            action_cards = turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            action_cards = turn_action_cards(
+                turn_events.get(turn, []), latest=turn == newest_turn, include_records=True
+            )
             if action_cards:
                 metadata = {**(metadata or {}), "actionCards": action_cards}
             if is_model_text and answer_index == index:

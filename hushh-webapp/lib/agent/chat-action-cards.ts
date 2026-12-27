@@ -39,6 +39,7 @@ export type ChatActionCard = { id: string } & (
   | { kind: "goal"; proposal: GoalPlanProposal }
   | { kind: "saved_goals"; offer: SavedGoalsOffer }
   | { kind: "schedule"; proposal: FileScheduleProposal | PodScheduleReview }
+  | { kind: "record"; names: string[] }
   | { kind: "app"; directive: ChatAppDirective }
   | { kind: "unavailable"; of: ChatActionCardGroup }
 );
@@ -80,6 +81,11 @@ function readActionCard(value: unknown): ChatActionCard | null {
   const entry = record(value);
   if (!entry || typeof entry.id !== "string" || !CARD_ID.test(entry.id) || typeof entry.tool !== "string") return null;
   const { id, tool, payload } = entry;
+  if (tool === "app_record") {
+    const names = record(payload)?.names;
+    if (!Array.isArray(names) || names.length > 10 || !names.every(name => typeof name === "string")) return null;
+    return { id, kind: "record", names };
+  }
   const of = GROUP_BY_TOOL[tool];
   if (!of) return null;
   if (of === "app") {
@@ -110,6 +116,7 @@ export function readActionCards(value: unknown): ChatActionCard[] {
 }
 
 export function actionCardGroup(card: ChatActionCard): ChatActionCardGroup {
+  if (card.kind === "record") return "app";
   if (card.kind === "unavailable") return card.of;
   return card.kind === "saved_goals" ? "goal" : card.kind;
 }
