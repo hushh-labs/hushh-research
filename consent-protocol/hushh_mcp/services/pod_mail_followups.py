@@ -33,6 +33,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     _NUDGE_QUERY,
     GmailMetadataError,
     GmailMetadataReader,
+    attached_files,
 )
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
@@ -406,11 +407,7 @@ def verified_match(match, eligible, document):
         for left, right in quoted_or_signature_regions(body)
     ):
         return None
-    files = {
-        file["filename"]
-        for file in row.get("attachment_details", [])
-        if (file.get("size_bytes") or 0) > 0
-    }
+    files = {file["filename"] for file in attached_files(row) if (file.get("size_bytes") or 0) > 0}
     if (document or match.filename) and match.filename not in files:
         return None
     return identity
@@ -604,9 +601,7 @@ async def arrivals_elsewhere(reader, selection, origin, origin_thread):
             or row.get("body_truncated")
             or len(senders) != 1
             or senders[0][1].casefold() != debtor.casefold()
-            or not any(
-                (file.get("size_bytes") or 0) > 0 for file in row.get("attachment_details") or []
-            )
+            or not any((file.get("size_bytes") or 0) > 0 for file in attached_files(row))
         ):
             continue
         ref = f"other:{len(found) + 1}"
@@ -1595,7 +1590,7 @@ async def assess_mail(
                                     "received_at": row.get("received_at"),
                                     "sent_by_owner": "SENT"
                                     in (row.get("headers_metadata", {}).get("labels") or []),
-                                    "files": row.get("attachment_details", []),
+                                    "files": attached_files(row),
                                 }
                                 for ref, (_, row) in candidates.items()
                             ],
@@ -1842,7 +1837,7 @@ async def assess_mail(
             return recorded
     files = [
         file["filename"]
-        for file in row.get("attachment_details", [])
+        for file in attached_files(row)
         if file.get("size_bytes") != 0  # None is a size Gmail did not give.
     ]
     raw = await run_email_gene(
