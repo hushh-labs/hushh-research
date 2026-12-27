@@ -103,6 +103,16 @@ def test_orders_priced_with_a_dollar_sign_join_the_usd_total():
             "Total $45.00 before tip",
             "53.00",
         ),
+        # The total after the discount is printed as a second subtotal.
+        (
+            "Subtotal $50.00\nDiscount $5.00\nSubtotal $45.00\nTip $8.00\nTotal $53.00",
+            "53.00",
+        ),
+        (
+            "Subtotal $50.00\nDiscount $5.00\nSubtotal $45.00\nShipping $7.00\nTax $3.60\n"
+            "Total $55.60",
+            "55.60",
+        ),
         # The list price above also adds up, but it was never paid.
         (
             "List total $60.00\nSale $10.00\nSubtotal $50.00\nDiscount $5.00\nTotal $45.00",
