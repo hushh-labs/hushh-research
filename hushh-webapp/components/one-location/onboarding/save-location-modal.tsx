@@ -1171,18 +1171,21 @@ export function SaveLocationModal({
   };
 
   const handleSkip = () => {
+    if (interactionBusy || unifiedSaveInFlightRef.current) return;
+    // Back can revisit an in-progress draft. Explicitly skipping ends it.
+    unifiedSessionInitializedRef.current = false;
     clearSaveError();
     onSkip();
   };
 
   const handleSurfaceOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && !interactionBusy) {
-      clearSaveError();
       if (unifiedOnboarding && onBack) {
+        clearSaveError();
         onBack();
         return;
       }
-      onSkip();
+      handleSkip();
     }
   };
 
@@ -1315,7 +1318,7 @@ export function SaveLocationModal({
                 onConfirm={handleConfirmMapPick}
                 onSelectionChange={updateUnifiedPickedLocation}
                 onReadyChange={setMapReady}
-                onCancel={onBack ?? onSkip}
+                onCancel={onBack ?? handleSkip}
                 rendererDisclosureAccepted={rendererReady}
                 onAcceptRendererDisclosure={handleAcceptRendererDisclosure}
               />
@@ -1349,7 +1352,7 @@ export function SaveLocationModal({
           <header className="grid min-h-[72px] shrink-0 grid-cols-[minmax(64px,1fr)_minmax(120px,220px)_minmax(64px,1fr)] items-center gap-2 border-b border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-2 pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-6">
             <button
               type="button"
-              onClick={onBack ?? onSkip}
+              onClick={onBack ?? handleSkip}
               disabled={interactionBusy}
               aria-label="Back to what One Location does"
               className="press-scale flex h-11 w-11 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill-strong)] text-[color:var(--app-label)] disabled:opacity-50"
@@ -1407,7 +1410,7 @@ export function SaveLocationModal({
                       onConfirm={handleConfirmMapPick}
                       onSelectionChange={updateUnifiedPickedLocation}
                       onReadyChange={setMapReady}
-                      onCancel={onBack ?? onSkip}
+                      onCancel={onBack ?? handleSkip}
                       rendererDisclosureAccepted={rendererReady}
                       onAcceptRendererDisclosure={
                         handleAcceptRendererDisclosure
@@ -1498,7 +1501,7 @@ export function SaveLocationModal({
               </button>
               <button data-location-type-role="utility-action"
                 type="button"
-                onClick={onSkip}
+                onClick={handleSkip}
                 disabled={interactionBusy}
                 className={cn(
                   secondaryActionClassName,
@@ -1546,7 +1549,7 @@ export function SaveLocationModal({
             onReadyChange={setMapReady}
             onCancel={() => {
               if (startWithMapPicker) {
-                onSkip();
+                handleSkip();
                 return;
               }
               setFlowStep("summary");

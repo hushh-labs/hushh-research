@@ -1005,11 +1005,6 @@ export function NearbyCheckInSheet({
         automaticPlacesRef.current = boundedSuggestions;
         setAutomaticPlaces(boundedSuggestions);
         setDiscoveryIncomplete(suggestions.discoveryIncomplete === true);
-        if (boundedSuggestions.length === 0 && !suggestions.discoveryIncomplete) {
-          setPlacesError(
-            "No places found. Search another place or update your location.",
-          );
-        }
         return boundedSuggestions;
       } catch (error) {
         if (
@@ -1162,7 +1157,13 @@ export function NearbyCheckInSheet({
           return;
         }
 
-        const nextPoint = await captureCurrentPosition();
+        // Keep held fixes on the labelled last-known path. The map and
+        // nearby search must use the same measured point when available.
+        const nextPoint = await captureCurrentPosition({
+          fresh: true,
+          requireMeasurement: true,
+          fastNetworkFallback: true,
+        });
         if (
           ownerEpochRef.current !== expectedOwnerEpoch ||
           requestGenerationRef.current !== generation
@@ -1542,11 +1543,6 @@ export function NearbyCheckInSheet({
             return;
           }
           setSearchResults(suggestions);
-          if (suggestions.length === 0) {
-            setPlacesError(
-              NEARBY_EMPTY_MESSAGE
-            );
-          }
         })
         .catch((error) => {
           if (
@@ -2626,6 +2622,14 @@ export function NearbyCheckInSheet({
     }
   };
 
+  const hasDraft =
+    (viewState === "setup" &&
+      (search.length > 0 || selectedPlaceId !== "" || category !== "all" ||
+        durationMinutes !== resolvedInitialDuration || allowConnectionRequests)) ||
+    (viewState === "completed" && completedCheckIn?.rateable &&
+      !completedCheckIn.ratingSaved && (completedCheckIn.rating !== null || ratingNote.length > 0));
+  const emptyResults = point && !capturing && !searching && !placesError && !places.length;
+
   // Deliberately NOT modal, and deliberately without a scrim.
   //
   // Check-in is a question about the map -- "which of these nearby places are
@@ -2664,6 +2668,11 @@ export function NearbyCheckInSheet({
           showOverlay={false}
           portalContainer={portalContainer}
           onCloseButtonClick={onExit}
+          onEscapeKeyDown={(event) => {
+            if (!hasDraft) return;
+            event.preventDefault();
+            if (!event.repeat) toast.info("Your edits are still here. Choose Close to discard them.");
+          }}
           onInteractOutside={(event) => event.preventDefault()}
           // The map is a native view below the WebView, so a tap that lands on it
           // never reaches Radix as a normal outside-pointer event on some
@@ -3209,6 +3218,9 @@ export function NearbyCheckInSheet({
                       <p data-location-type-role="row-title" className="mt-2 text-sm font-medium">
                         Nobody nearby yet
                       </p>
+                      <p data-location-type-role="row-description" className="mt-1 text-sm text-muted-foreground">
+                        Check back later or end your check-in when you leave.
+                      </p>
                     </div>
                   )}
                 </section>
@@ -3513,10 +3525,19 @@ export function NearbyCheckInSheet({
                           </Button>
                         </div>
                       ) : null}
-                      {!typedSearchActive && discoveryIncomplete && places.length < 4 ? (
+                      {typedSearchActive && emptyResults ? (
+                        <p role="status" data-location-type-role="row-description" className="mt-2 text-sm text-muted-foreground">
+                          {NEARBY_EMPTY_MESSAGE} Try another name or clear your search to browse nearby places.
+                        </p>
+                      ) : null}
+                      {!typedSearchActive && (discoveryIncomplete
+                        ? places.length < 4
+                        : emptyResults && !automaticPlaces.length) ? (
                         <div className="mt-2 space-y-2" role="status">
                           <p data-location-type-role="row-description" className="text-sm text-muted-foreground">
-                            Some nearby places may be missing. Retry or search by name.
+                            {discoveryIncomplete
+                              ? "Some nearby places may be missing. Retry or search by name."
+                              : "No places found within 500 m. Search by name or retry with your current location."}
                           </p>
                           <Button data-location-type-role="compact-action"
                             type="button"

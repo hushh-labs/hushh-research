@@ -1848,6 +1848,18 @@ describe("SaveLocationModal", () => {
       expect(onBack).toHaveBeenCalledTimes(1);
     });
 
+    it("discards a Home selection on Skip before returning to setup", () => {
+      const props = unifiedProps();
+      const view = render(<SaveLocationModal {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
+      fireEvent.click(screen.getByRole("button", { name: "Skip saving this place" }));
+      expect(baseProps.onSkip).toHaveBeenCalledOnce();
+      expect(baseProps.onSave).not.toHaveBeenCalled();
+      view.rerender(<SaveLocationModal {...props} open={false} />);
+      view.rerender(<SaveLocationModal {...props} />);
+      expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-pressed", "false");
+    });
+
     it.each([false, true])("submits the atomic pin and form through retry (compact=%s)", async (compact) => {
       const onSave = vi
         .fn()
