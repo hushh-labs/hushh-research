@@ -641,6 +641,7 @@ export function PrivateMailOverview({
         key={JSON.stringify([scope, lanes.map(({ box }) => placeOf(box))])}
         pending={pending}
         needs={(cards ?? []).filter(ownerActs).map(card => `${card.origin?.account ?? ""}/${card.id}`)}
+        unsure={lanes.reduce((sum, lane) => sum + (lane.brief?.verification?.threads ?? 0), 0)}
         failed={lanes.some(lane => lane.error)}
         listing={lanes.some(lane => lane.brief?.coverage?.extendingSince)}
         busy={lanes.some(lane => lane.updating)}

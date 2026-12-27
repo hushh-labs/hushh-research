@@ -28,21 +28,23 @@ function readOf(before: ListedConversation[] | null, pending: readonly Waiting[]
 }
 
 /** The owner's own ask. `begun` once the check it started is under way. */
-type Ask = { count: number; waiting: ListedConversation[] | null; needs: ReadonlySet<string>; begun: boolean };
+type Ask = { count: number; waiting: ListedConversation[] | null; needs: ReadonlySet<string>; unsure: number; begun: boolean };
 
 /** What the owner's check came to. `found` only grows, and is `settled` once another check starts. */
-type Outcome = { count: number; read: ListedConversation[]; needs: ReadonlySet<string>; found: readonly string[]; settled: boolean };
+type Outcome = { count: number; read: ListedConversation[]; /** Conversations it read and could not be sure about. */ unsure: number; needs: ReadonlySet<string>; found: readonly string[]; settled: boolean };
 
 /**
  * Mail One has listed and not checked yet, and the way to have it checked. One entry per mailbox shown.
  * After the owner asks it says that One is checking, and then what came of it.
  */
-export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed: checkFailed = false, listing = false, stopped = false, onResume, onOpen }: {
+export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], unsure = 0, failed: checkFailed = false, listing = false, stopped = false, onResume, onOpen }: {
   pending: readonly Waiting[];
   busy: boolean;
   onReadNow: () => void;
   /** What needs the owner now, by id, so the outcome can say how many of them are new. */
   needs?: readonly string[];
+  /** Conversations One has read and could not be sure about. */
+  unsure?: number;
   /** A mailbox could not be checked. */
   failed?: boolean;
   /** Older mail is still being listed, so the number is not final. */
@@ -62,7 +64,7 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
   if (ask && !ask.begun && busy) setAsk({ ...ask, begun: true });
   if (ask?.begun && !busy) {
     setAsk(null);
-    setDone(failed ? null : { count: ask.count - count, read: readOf(ask.waiting, pending), needs: ask.needs, found: [], settled: false });
+    setDone(failed ? null : { count: ask.count - count, read: readOf(ask.waiting, pending), unsure: Math.max(0, unsure - ask.unsure), needs: ask.needs, found: [], settled: false });
   }
   // Follow-ups found by the check arrive a moment after it ends, so they are added until another check starts.
   // A card the owner puts away was still found by it.
@@ -71,9 +73,10 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
     if (busy || late.length) setDone({ ...done, found: [...done.found, ...late], settled: busy });
   }
   const found = done?.found.length ?? 0;
-  const outcome = !done ? null : done.count <= 0 ? "That check did not get to them. Try again in a few minutes." : `One checked ${emails(done.count)}. ${found
-    ? `${found} new ${found === 1 ? "one needs" : "ones need"} you, under Needs your attention.`
-    : "Nothing new needs you."}`;
+  const news = found ? `${found} new ${found === 1 ? "one needs" : "ones need"} you, under Needs your attention.` : "";
+  const unsureOf = done?.unsure ? `It could not be sure about ${done.unsure === 1 ? "1 conversation" : `${done.unsure} conversations`}, so please look yourself.` : "";
+  const outcome = !done ? null : done.count <= 0 ? "That check did not get to them. Try again in a few minutes."
+    : [`One checked ${emails(done.count)}.`, news, unsureOf, news || unsureOf ? "" : "Nothing new needs you."].filter(Boolean).join(" ");
   if (!count && !ask && !outcome && !stopped) return null;
   const line = ask ? `One is checking ${emails(ask.count)}. This can take a minute.`
     : stopped ? `One stopped going through older mail. What it has done is saved.${count ? ` ${emails(count)} found so far.` : ""}`
@@ -91,7 +94,7 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
       {count && !ask && !listing && !stopped ? (
         <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => {
           setDone(null);
-          setAsk({ count, waiting: named(pending), needs: new Set(needs), begun: false });
+          setAsk({ count, waiting: named(pending), needs: new Set(needs), unsure, begun: false });
           onReadNow();
         }}>
           {failed ? "Try again" : `Check ${emails(count)} now`}

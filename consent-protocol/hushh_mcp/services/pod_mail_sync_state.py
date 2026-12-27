@@ -274,6 +274,9 @@ class MailboxLedger:
         self.invalidated_at = 0.0
         # With one-request reading on: conversations not read yet, thread -> [priority, since, emails].
         self.waiting: dict[str, list] = {}
+        # Conversations that wait although an answer was given: the model did not decide them, or it
+        # said something their mail does not prove. Kept with the signature they were asked with.
+        self.unproven: dict[str, str] = {}
         self.read_after = 0.0  # no automatic AI read before this
         self.first_read = False  # the whole-window read has not succeeded yet
         # The group-read record when nothing durable holds it (`update_group`); never dumped.
@@ -673,6 +676,7 @@ class MailboxLedger:
         closings: list[dict] | None = None,
     ) -> None:
         self.waiting.pop(thread, None)
+        self.unproven.pop(thread, None)
         held = self.threads.get(thread)
         # The same conversation failing again counts as another attempt; a conversation that changed
         # starts over.
@@ -722,6 +726,7 @@ class MailboxLedger:
 
     def drop(self, thread: str) -> None:
         waited = self.waiting.pop(thread, None)
+        self.unproven.pop(thread, None)
         if self.threads.pop(thread, None) is not None or waited:
             self.dirty = True
 
@@ -804,6 +809,7 @@ class MailboxLedger:
             "threads": self.threads,
             "invalidatedAt": self.invalidated_at,
             **({"waiting": self.waiting} if self.waiting else {}),
+            **({"unproven": self.unproven} if self.unproven else {}),
             **({"readAfter": self.read_after} if self.read_after else {}),
             **({"firstRead": True} if self.first_read else {}),
         }
@@ -913,6 +919,12 @@ class MailboxLedger:
                 str(thread): list(entry)
                 for thread, entry in raw["waiting"].items()
                 if isinstance(entry, list) and len(entry) == 3
+            }
+        if isinstance(raw.get("unproven"), dict):
+            ledger.unproven = {
+                str(thread): held
+                for thread, held in raw["unproven"].items()
+                if isinstance(held, str) and thread in ledger.waiting
             }
         if isinstance(raw.get("readAfter"), (int, float)):
             ledger.read_after = float(raw["readAfter"])

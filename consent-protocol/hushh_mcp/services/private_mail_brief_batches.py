@@ -1249,7 +1249,9 @@ class _Run:
                 raise failure
 
     async def _keep_group(self, batch, rows, packet, others, raw) -> None:
-        """Save what one answer proved. A conversation it did not prove stays not read."""
+        """Save what one answer proved. A conversation it did not prove stays not read, and is asked
+        about once more. After that it is shown as not verified, so it does not cost a request for
+        every check and still never get an answer."""
         everything = ("attention", "updates")
         verified = brief.verify_items(
             raw,
@@ -1306,6 +1308,10 @@ class _Run:
                 kept.append(entry)
             elif thread in reviewed and thread not in flagged:
                 kept.append(entry)
+            elif self.ledger.unproven.get(thread) == entry[2]:
+                unverified[thread] = everything
+                self._why[thread] = ("unproven",)
+                kept.append(entry)
             else:
                 unread.append(entry)
                 if any(found[thread]):
@@ -1315,6 +1321,7 @@ class _Run:
         self._remember_relations(rows, found)
         await self._keep(kept, (found, unverified))
         self._hold([(thread, members, signature) for thread, _, signature, _, members in unread])
+        self.ledger.unproven.update({entry[0]: entry[2] for entry in unread})
 
     async def _read_waiting(self, requests: int = MAX_FIRST_REQUESTS) -> AsyncIterator[None]:
         """Read what waits, with the whole window listed, and show it only once it is all answered."""
