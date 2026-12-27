@@ -1,3 +1,4 @@
+import { isMemoryShare } from "@/lib/agent/memory-share";
 import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
 import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
@@ -632,6 +633,9 @@ function localClientActionNeedsCard(actionId: string, payload: Record<string, un
  * Either side alone keeps it.
  */
 function directiveApproval(actionId: string, payload: Record<string, unknown> | null, slots: Record<string, unknown>, needsCard: boolean) {
+  if (actionId === "messages.send_direct" && isMemoryShare(slots)) {
+    return { requiresConfirmation: true, trustedActivationRequired: true };
+  }
   const autoRun = needsCard && payload?.needsConfirmation === false && payload.trustedActivationRequired !== true &&
     approvalTier(actionId, slots) === "auto_execute";
   return {
@@ -652,6 +656,7 @@ export function parseNativeClientDirectiveToToolEvent(
   const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
   if (!actionId || (!action && !localActionLabel)) return null;
   const explicitSlots = asRecord(payload.slots);
+  if (explicitSlots && actionId === "messages.send_direct" && isMemoryShare(payload)) return null;
   const slots: Record<string, unknown> = explicitSlots ? { ...explicitSlots } : { ...payload };
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
@@ -671,7 +676,7 @@ export function parseNativeClientDirectiveToToolEvent(
     action?.execution_policy === "confirm_required");
   const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
-    payload.trustedActivationRequired === true ||
+    approval.trustedActivationRequired === true || payload.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
   const directiveId = directive.id;
   const callId = `${threadId}:native-directive:${directiveId}`;
@@ -710,6 +715,7 @@ export function parseStateActionDirective(
   const payload = asRecord(record.payload);
   const actionId = String(payload?.actionId || "").trim();
   const explicitSlots = asRecord(payload?.slots);
+  if (payload && explicitSlots && actionId === "messages.send_direct" && isMemoryShare(payload)) return null;
   const action = getKaiActionById(actionId);
   const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
   if (!actionId || (!action && !localActionLabel)) return null;
@@ -737,7 +743,7 @@ export function parseStateActionDirective(
     action?.execution_policy === "confirm_required");
   const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
-    payload?.trustedActivationRequired === true ||
+    approval.trustedActivationRequired === true || payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
   const directiveId = path.slice("/".length);
   const callId = `${threadId}:state:${directiveId}`;
@@ -4288,7 +4294,7 @@ async function streamAgentChatAttempt(input: {
           }, parked.slots, parked.needsConfirmation || action?.execution_policy === "confirm_required");
           const parkedRequiresConfirmation = approval.requiresConfirmation;
           const parkedTrustedActivationRequired =
-            parked.trustedActivationRequired ||
+            approval.trustedActivationRequired === true || parked.trustedActivationRequired ||
             action?.activation_policy === "trusted_activation_required";
           handlers.onToolWaiting?.({
             callId: `${event.toolCallId}:directive`,

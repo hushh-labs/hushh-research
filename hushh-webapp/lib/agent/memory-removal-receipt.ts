@@ -3,7 +3,9 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { meaningfulTokens, parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import type { MemoryRemovalResult } from "./chat-memory-runtime";
+import type { ChatMemorySession, MemoryRemovalResult } from "./chat-memory-runtime";
+import { singleMemoryItem } from "./memory-item-undo";
+import { memoryUndoAction } from "./memory-save-receipt";
 
 const factLines = (markdown: string) => {
   const parsed = parseMemoryV2(markdown);
@@ -50,7 +52,7 @@ export type MemoryRemovalNote = {
   isCurrent: () => boolean;
 };
 let openChat: ((note: MemoryRemovalNote) => boolean) | null = null;
-const latest = new Map<string, string>();
+const latest = new Map<string, { text: string }>();
 
 // What the header shows. Two removals can overlap in one chat, so each has its own entry.
 const running = new Set<{ conversationId: string }>();
@@ -108,7 +110,7 @@ export async function toastMemoryRemoval({ text, toastText, failed, isCurrent }:
 
 /** The line is not part of the conversation, so One's next turn is told what the owner read. */
 export function memoryRemovalForAgent(conversationId: string | null): string {
-  const text = conversationId && latest.get(conversationId);
+  const text = conversationId && latest.get(conversationId)?.text;
   if (!text) return "";
   return `LATEST MEMORY REMOVAL RESULT (the app already told the person this, in your voice): "${text}" ` +
     "If they ask about that removal, answer from this. For what is saved now, go by the saved memory.";
@@ -151,8 +153,10 @@ const THAT = "that";
  */
 export async function reportMemoryRemoval(
   userId: string, result: MemoryRemovalResult, isCurrent: () => boolean,
+  getSession?: () => ChatMemorySession | null,
 ): Promise<void> {
   let say: (that: string) => string;
+  let canUndo = false;
   let toastText: string | undefined;
   const editedByOwner = result.failure?.code === "MEMORY_EDITED_BY_OWNER";
   if (editedByOwner) {
@@ -177,13 +181,22 @@ export async function reportMemoryRemoval(
         ? "I didn't remove anything. You can see what I have saved in Memory."
         : `I updated your memory, but I can't tell if ${that} was removed. You can check in Memory.`;
     } else {
+      // Only a single removal or a shortened fact. A batch may include unrelated saves.
+      if (getSession) {
+        const item = singleMemoryItem(result.previousMarkdown, result.markdown);
+        if (item?.before) {
+          const original = new Set(meaningfulWords(item.before));
+          canUndo = !item.after || meaningfulWords(item.after).every(word => original.has(word));
+        }
+      }
       const [{ peekMarkdownMemory }, { syncMemoryDocumentToPod }] = await Promise.all([
         import("@/lib/pkm/markdown-memory"),
         import("@/lib/services/pod-memory-document-sync"),
       ]);
       const saved = peekMarkdownMemory(userId);
-      const confirmed = saved &&
-        await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt });
+      const confirmed = saved?.markdown === result.markdown &&
+        await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt }).catch(() => false) &&
+        peekMarkdownMemory(userId)?.markdown === result.markdown;
       if (!confirmed) toastText = "Removed, but your private agent hasn't confirmed it yet.";
       say = (that) => !confirmed
         ? `I've removed ${that}, but your private agent hasn't confirmed it yet. I may still mention it.`
@@ -193,8 +206,29 @@ export async function reportMemoryRemoval(
   // Waiting can outlast the unlocked vault.
   if (!isCurrent()) return;
   const text = say("what you asked me to forget");
-  latest.set(result.conversationId, text);
+  const receipt = { text };
+  latest.set(result.conversationId, receipt);
   const note = { conversationId: result.conversationId, text, textRightAfter: say(THAT), request: result.request,
     failed: result.markdown === null && !editedByOwner, toastText, isCurrent };
-  if (!openChat?.(note)) await toastMemoryRemoval(note);
+  const shown = openChat?.(note);
+  if (!canUndo || !getSession || !result.markdown) {
+    if (!shown) await toastMemoryRemoval(note);
+    return;
+  }
+  // Keep the documents out of the chat note. Only the temporary action needs them.
+  const session = () => {
+    const live = isCurrent() ? getSession() : null;
+    return live?.userId === userId ? live : null;
+  };
+  const { toast } = await import("sonner");
+  if (!session()) return;
+  const action = memoryUndoAction({
+    getSession: session, previousMarkdown: result.previousMarkdown, markdown: result.markdown,
+  }, () => {
+    if (latest.get(note.conversationId) !== receipt) return;
+    const restored = "You undid the removal in your Personal wiki.";
+    receipt.text = restored;
+    openChat?.({ ...note, text: restored, textRightAfter: restored, toastText: restored });
+  });
+  toast(toastText ?? "Removed from your Personal wiki.", { action: { ...action, label: "Undo forget" }, position: "bottom-center" });
 }

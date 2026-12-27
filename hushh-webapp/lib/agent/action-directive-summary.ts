@@ -19,6 +19,7 @@
  * unit test asserts that against every branch.
  */
 
+import { isMemoryShare, memoryShareProposal } from "@/lib/agent/memory-share";
 import { chatNavigation } from "./chat-navigation";
 import { connectPersonCard } from "./connect-person-card";
 import {
@@ -251,6 +252,7 @@ export function coreFileReplacement(slots: Record<string, unknown>) {
 
 /** Review and sending must use the same resolved person and message. */
 export function directMessageProposal(slots: Record<string, unknown>) {
+  if (isMemoryShare(slots)) return null;
   const personRef = slots.recipientPersonRef ?? slots.recipient_person_ref;
   const name = slots.recipientName ?? slots.recipient_name;
   const body = slots.body;
@@ -527,6 +529,8 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     }
   }
   if (actionId === "messages.send_direct") {
+    const share = memoryShareProposal(slots);
+    if (share) return { summary: `Choose memories to share with ${share.name}.`, details: [] };
     const message = directMessageProposal(slots);
     if (message) return {
       summary: `Send a message to ${message.name}?`,

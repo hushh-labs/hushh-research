@@ -8,6 +8,7 @@ import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoin
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
 import { measureMemoryOperation } from "./memory-autowriter-telemetry";
 import { hasExplicitMemoryAsk, hasWikiCredential, wikiChatSource } from "@/lib/files/wiki/canonical-autowriter";
+import { addsInvalidMemoryDate, INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { forgetRequest } from "@/lib/pkm/forget-request";
 import { removesFromDraft } from "./action-lifecycle";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
@@ -239,7 +240,7 @@ export function createChatMemoryRuntime(deps: {
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[];
     explicitChatSave?: boolean; surface?: "web" | "chat";
     /** Saved from chat without being asked about, and not a request to forget. */
-    quietly?: boolean }) => Promise<void>;
+    reviewed?: boolean; quietly?: boolean }) => Promise<void>;
   /** v2: the owner wants to see a change before it is saved. "Remember" and "forget" are already an answer. */
   askBeforeSaving?: () => boolean;
   /** v2: show a held change and call `answer` once. Returns what takes the question away. */
@@ -599,6 +600,7 @@ export function createChatMemoryRuntime(deps: {
         console.warn(`[ChatMemory] v2_${input.mode}_rejected reason=${verdict.reason.split(":")[0]}`);
         return { ok: false, reason: verdict.reason };
       }
+      if (addsInvalidMemoryDate(currentMarkdown, verdict.markdown)) return { ok: false, reason: INVALID_MEMORY_DATE };
       const { restoredPages } = verdict;
       if (!verdict.changedPages.length) return { ok: true, changedPages: [], restoredPages };
       const { markdown, changedPages } = shortIndex(verdict, input.mode === "import" ? currentMarkdown : undefined);
@@ -812,6 +814,10 @@ export function createChatMemoryRuntime(deps: {
           if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error(`MEMORY_REWRITE_REJECTED:${verdict.reason.split(":")[0]}`);
           nextMarkdown = currentMarkdown;
           dropped = verdict.reason;
+        } else if (addsInvalidMemoryDate(currentMarkdown, verdict.markdown)) {
+          // Consume the rejected source once without publishing or asking to approve invalid data.
+          nextMarkdown = currentMarkdown;
+          dropped = "invalid_date";
         } else {
           ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict, currentMarkdown));
           removalPages = verdict.removalPages;
@@ -867,6 +873,7 @@ export function createChatMemoryRuntime(deps: {
             // A fast consolidation trigger is not permission to project every fact.
             explicitChatSave: !snapshot.messages.some(asksToForget) &&
               (Boolean(agreed) || (snapshot.messages.length > 0 && snapshot.messages.every(asksExplicitly))),
+            reviewed: Boolean(agreed) && !snapshot.messages.some(asksToForget),
             quietly: !agreed && !snapshot.messages.some(asksToForget) })
             .catch(() => undefined);
         }

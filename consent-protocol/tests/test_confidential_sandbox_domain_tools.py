@@ -659,6 +659,118 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
 
 
 @pytest.mark.asyncio
+async def test_dm_memory_share_only_offers_exact_current_items_for_owner_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.one_adk.external_read_boundary import after_external_read_tool
+    from hushh_mcp.services import pod_memory_document, pod_memory_service
+
+    first, second = "I like tea.", "I speak Hindi."
+    pending = "Unconfirmed detail"
+    private = "Never selected"
+    document = pod_memory_document.MemoryDocument(
+        markdown=f"<!-- PAGE: memory -->\n- {first}\n- {second}\n- {pending}\n- {private}",
+        updated_at="2026-12-01",
+        pending_facts=(pending,),
+    )
+    fence = pod_memory_document.MemoryDeletionFence(POD, OWNER, has_document=True)
+
+    async def read(log: object, *, hushh_id: str, owner_user_id: str):
+        assert (log, hushh_id, owner_user_id) == ("owner-log", POD, OWNER)
+        return document
+
+    async def messages(owner: str) -> dict[str, Any]:
+        assert owner == OWNER
+        return {
+            "conversations": [
+                {
+                    "conversationId": "thread-1",
+                    "peerDisplayName": "Alex Smith",
+                    "peerPersonRef": "person-1",
+                    "canSend": True,
+                }
+            ]
+        }
+
+    async def circles(owner: str) -> dict[str, Any]:
+        assert owner == OWNER
+        return {"circles": []}
+
+    monkeypatch.setenv("HUSSH_ID", POD)
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda: "owner-log")
+    monkeypatch.setattr(pod_memory_document, "read_memory_document", read)
+    monkeypatch.setattr(pod_memory_document, "get_cached_deletion_fence", lambda **kw: fence)
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx(extra_state={"temp:one_verified_approvals": ["direct_messages"]})
+    ctx.invocation_id = "turn-1"
+    key = f"{STATE_PENDING_DIRECTIVE}:dm_send"
+    direct = messages_circle_tools.propose_send_message
+    ordinary = await direct("Alex Smith", "Hello", ctx)
+    assert ordinary["directive"]["payload"]["alwaysAllowed"] is True
+    ctx.state.pop(key)
+    after_external_read_tool(SimpleNamespace(name="read_wiki_page"), {}, ctx, {"status": "ok"})
+    assert (await direct("Alex Smith", first, ctx))["code"] == "MESSAGE_MEMORY_ITEMS_REQUIRED"
+    for items in ([], [first, first], [first, pending], [first, "I like tea!"], ["- " + first]):
+        denied = await direct("Alex Smith", private, ctx, memory_items=items)
+        assert denied["code"] == "MESSAGE_MEMORY_ITEMS_UNVERIFIED"
+        assert private not in repr(denied) and first not in repr(denied)
+        assert key not in ctx.state
+
+    proposed = await direct("Alex Smith", private, ctx, memory_items=[second, first])
+    assert proposed["status"] == "confirmation_required" and proposed["sent"] is False
+    payload = ctx.state.pop(key)["payload"]
+    assert payload["recipientPersonRef"] == "person-1"
+    assert payload["memoryItems"] == [second, first]
+    assert payload["trustedActivationRequired"] is True and payload["needsConfirmation"] is True
+    assert "alwaysAllowed" not in payload and "body" not in payload and "body" not in proposed
+    assert private not in repr(proposed) and pending not in repr(proposed)
+
+    document = None
+    ctx.state["hussh:pkm_context"] = f"<!-- PAGE: memory -->\n- {first}"
+    refused = await direct("", "", ctx, "thread-1", memory_items=[first])
+    assert refused["code"] == "MESSAGE_MEMORY_ITEMS_UNVERIFIED"
+    assert key not in ctx.state
+
+
+@pytest.mark.asyncio
+async def test_dm_memory_share_requires_one_exact_connected_recipient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peer = {
+        "conversationId": "thread-1",
+        "peerDisplayName": "Alex Smith",
+        "peerPersonRef": "person-1",
+        "canSend": True,
+    }
+
+    async def messages(owner: str) -> dict[str, Any]:
+        return {"conversations": [peer]}
+
+    async def circles(owner: str) -> dict[str, Any]:
+        member = {"displayName": "Alex Smith", "personRef": "person-2", "relationship": "connected"}
+        return {"circles": [{"members": [member]}]}
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    for name, thread, code in (
+        ("Alex", "", "MESSAGE_RECIPIENT_NOT_FOUND"),
+        ("Alex Smith", "", "MESSAGE_RECIPIENT_AMBIGUOUS"),
+        ("Other Person", "thread-1", "MESSAGE_RECIPIENT_NOT_FOUND"),
+        ("", "thread-1", "DIRECT_MESSAGE_DISCONNECTED"),
+    ):
+        if not name:
+            peer["canSend"] = False
+        result = await messages_circle_tools.propose_send_message(
+            name, "", ctx, thread, memory_items=["Saved fact"]
+        )
+        assert result["code"] == code and result["sent"] is False
+        assert "Saved fact" not in repr(result)
+        assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+
+@pytest.mark.asyncio
 async def test_dm_proposal_never_guesses_an_ambiguous_or_missing_recipient(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
