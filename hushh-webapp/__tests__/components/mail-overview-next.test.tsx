@@ -448,6 +448,12 @@ describe("Reminders", () => {
     expect(screen.getByTestId("when-tomorrow")).toBeVisible();
     fireEvent.click(screen.getByTestId("when-suggested"));
     await waitFor(() => expect(spies.reminder.set).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }), new Date(2026, 11, 10, 9, 0)));
+    // It names the reminder, and Undo gives back the time it had.
+    await waitFor(() => expect(toasts.show.mock.lastCall?.[0]).toMatch(/^Reminder set for .+: Offer reply due$/));
+    const [, options] = toasts.show.mock.lastCall as unknown as [string, { action: { label: string; onClick: () => void } }];
+    expect(options.action.label).toBe("Undo");
+    options.action.onClick();
+    await waitFor(() => expect(spies.reminder.restore).toHaveBeenLastCalledWith(expect.objectContaining({ key: "rem_b", remindAt: at })));
   });
 
   it("starts a change at the time that is set, ticks it, and can take it off again", async () => {

@@ -76,8 +76,8 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
       <span className={styles.sender}>
         {kind === "draft" ? <span className={styles.draft}>Draft</span> : null}
         <span className={cn(styles.clip, !item.sender.trim() && styles.missing)}>{sender}</span>
-        {item.message_count > 1 ? <span className={styles.count} title={`${item.message_count} messages`}>{item.message_count}</span> : null}
-        {item.has_attachment ? <span className={styles.file} title="Has attachment"><Paperclip aria-hidden="true" /></span> : null}
+        {item.message_count > 1 ? <span className={styles.count} title={`${item.message_count} messages`}>{item.message_count}<span className={styles.unit}> emails</span></span> : null}
+        {item.has_attachment ? <span className={styles.file} title="Has attachment"><Paperclip aria-hidden="true" /><span className={styles.unit}>Attachment</span></span> : null}
       </span>
       <span className={styles.marks}>
         {time ? <time dateTime={item.received_at!} title={formatMailMoment(item.received_at) ?? undefined}>{time}</time> : null}

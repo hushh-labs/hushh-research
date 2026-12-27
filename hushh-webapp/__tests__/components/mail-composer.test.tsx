@@ -300,6 +300,20 @@ describe("the 30 seconds before an email goes out", () => {
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
   });
 
+  it("moves the notice off the buttons of a mail window that opens on a wide screen, and back when it closes", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(min-width: 768px)", addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const { view } = await onItsWay();
+    const at = () => (toast.noticeText.mock.lastCall![1] as { position: string }).position;
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(at()).toBe("bottom-center"));
+    view.rerender(<MailComposer request={fresh} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(at()).toBe("top-center"));
+    view.unmount();
+    expect(at()).toBe("bottom-center");
+    await act(async () => hold.over!());
+    vi.unstubAllGlobals();
+  });
+
   it("brings back every word, recipient and file on Undo, and that email is not sent", async () => {
     const { view, undo } = await onItsWay();
     view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
@@ -1183,6 +1197,30 @@ describe("a draft", () => {
     expect(sentDraft()).toMatchObject({ delegate: true, saved: { draft: kept.draft, source: kept.source, tried: [] }, cc: ["lee@example.test"], attachments: [file] });
     // Saved, saved again to be sent, and gone from Drafts.
     await waitFor(() => expect(onDrafts).toHaveBeenCalledTimes(3));
+  });
+
+  it("is scheduled as that same Gmail draft, so no second copy can go out", async () => {
+    pod.later = true;
+    mail.scheduleReply.mockResolvedValue({});
+    await open({ attachments: [] });
+    type("Message", "The small one.");
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for .+\. It stays in Drafts until then\. Changing it stops the send\.$/)));
+    expect(drafts.saveMailDraft.mock.calls[0]![1]).toMatchObject({ saved: { draft: kept.draft }, draft: { body: "The small one." } });
+    expect(mail.scheduleReply.mock.calls[0]![1]).toMatchObject({ source: names.source, draft: { body: "The small one.", saved: { draft: kept.draft, source: names.source } } });
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    expect(onDrafts).toHaveBeenCalled();
+  });
+
+  it("does not schedule a draft that changed in Gmail", async () => {
+    pod.later = true;
+    drafts.saveMailDraft.mockRejectedValue(new DraftRefused("This draft changed in Gmail after you opened it. Nothing was saved.", "GMAIL_DRAFT_CHANGED"));
+    await open({ attachments: [] });
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await screen.findByText(/changed in Gmail/);
+    expect(mail.scheduleReply).not.toHaveBeenCalled();
   });
 
   it("warns once, before changed words lose their formatting", async () => {

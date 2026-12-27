@@ -81,15 +81,22 @@ const KINDS: readonly (readonly [name: string, words: RegExp])[] = [
 ];
 /** "Resume the project" is not a document. It is one only at the end of the subject, or before "for" or "of". */
 const RESUMING = /\bresumes?\b(?! ?$| (?:for|of|from|and)\b)/;
+/** Onboarding is no kind of document, and most papers belong to it. One about money does not. */
+const ONBOARDING = /\bonboarding\b/;
+const FINANCE = /\b(?:finances?|financials?|budgets?|balance sheet|profit and loss)\b/;
 const kindsIn = (text: string) => KINDS.filter(([, words]) => words.test(text)).map(([name]) => name);
 
 /** The subject names one kind of document and every file's name names another. Nothing is said when either is unclear. */
 export function documentDoubt({ subject, attachments = [] }: Pick<NonNullable<MailFollowup["draft"]>, "subject" | "attachments">): string {
   const about = words(subject).join(" ");
   const wanted = kindsIn(about);
-  if (wanted.length !== 1 || RESUMING.test(about) || !attachments.length) return "";
+  if (!attachments.length) return "";
   // "JaneDoe_Resume2024.pdf" is three words and a number.
-  const kinds = attachments.map(({ name }) => kindsIn(words(name.replace(/\.[^.]+$/, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")).join(" ")));
+  const names = attachments.map(({ name }) => words(name.replace(/\.[^.]+$/, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")).join(" "));
+  if (ONBOARDING.test(about) && !FINANCE.test(about) && names.every((name) => FINANCE.test(name) && !ONBOARDING.test(name)))
+    return `The subject is about onboarding, but the ${names.length === 1 ? "file looks" : "files look"} like finance.`;
+  if (wanted.length !== 1 || RESUMING.test(about)) return "";
+  const kinds = names.map(kindsIn);
   if (kinds.some((found) => found.length !== 1 || found[0] === wanted[0])) return "";
   return attachments.length === 1
     ? `The subject is about ${wanted[0]}, but the file looks like ${kinds[0]![0]}.`

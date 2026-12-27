@@ -174,9 +174,20 @@ function showWaiting() {
     id: NOTICE, duration: Infinity, dismissible: false, closeButton: false,
     // The one Undo the native notice knows. It only names the kind of button. The email sent last opens first.
     action: { token: "undo-feed-removal", label: rows.length === 1 ? "Undo" : "Undo all", onClick: () => { for (const row of [...rows].reverse()) row.takeBack(); } },
+    ...(writing && wide() ? ABOVE : { position: "bottom-center" as const }),
   });
   // Any other notice takes this one away. Undo comes back when that one ends.
   showing = setInterval(() => { if (!toast.getToasts().length) showWaiting(); }, 1000);
+}
+let writing = 0;
+const wide = () => Boolean(globalThis.matchMedia?.("(min-width: 768px)").matches);
+/** At the very top: the window covers the app's top bar, so the notice does not have to stay below it. */
+const ABOVE = { position: "top-center" as const, className: "mt-[calc(-1*var(--notice-top,0px))]" };
+/** On a wide screen an open mail window has its buttons where this notice is, so the notice goes above them. Call the result when the window closes. */
+export function noticeAbove() {
+  const move = (by: number) => { writing += by; if (waiting.size && wide()) showWaiting(); };
+  move(1);
+  return () => move(-1);
 }
 let count = 0;
 let stillWaiting = 0;

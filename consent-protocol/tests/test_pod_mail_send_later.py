@@ -24,6 +24,7 @@ from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurren
 from hushh_mcp.services.pod_scheduled_mail import CAPABILITY, LATEST_SEND_S, ScheduledMailFollowup
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
 from tests import pod_connector_harness as h
+from tests import test_pod_mail_saved_drafts as saved_drafts
 from tests.test_pod_mail_inbox import ACCOUNT, GRANT, SESSION, _connect, _login, _source
 from tests.test_pod_mail_inbox import gmail as gmail
 
@@ -589,3 +590,21 @@ async def test_the_same_email_written_again_cannot_go_out_beside_its_scheduled_c
     assert len(gmail.sent) == 2
     # Once it went out, writing the same words again is a new email.
     assert _confirm(client, _approve(client, **terms)).status_code == 200
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_gmail_draft_waits_as_itself_and_goes_out_once(gmail, client, agent, changed):
+    """The opened draft is what goes out, so no copy stays behind. Changed meanwhile, nothing goes."""
+    drafts = saved_drafts.Drafts(gmail)
+    draft_id = drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    prepared = saved_drafts._propose(client, "send_email", opened)
+    assert prepared.status_code == 200, prepared.text
+    answer = _schedule(client, agent, prepared.json())
+    assert answer.status_code == 200, answer.text
+    assert (gmail.sent, list(drafts.held)) == ([], [draft_id])
+    if changed:
+        drafts.put(saved_drafts._written("From Gmail"), draft_id=draft_id)
+    assert (await agent.due(answer.json()))["state"] == ("needs_review" if changed else "completed")
+    assert len(gmail.sent) == (0 if changed else 1)
+    assert list(drafts.held) == ([draft_id] if changed else [])

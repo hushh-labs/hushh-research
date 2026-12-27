@@ -14,7 +14,7 @@ import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/m
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, noticeAbove, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, documentDoubt, greetingDoubt, ownWords, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -145,6 +145,8 @@ export function MailComposer({ request: asked, onClose, ...rest }: MailComposerP
   const later = Boolean(asked && held && !held.error);
   useEffect(() => { if (later) toast("Not sent. That email opens when you close this one."); }, [later]);
   const request = asked ?? back;
+  const writing = Boolean(request);
+  useEffect(() => (writing ? noticeAbove() : undefined), [writing]);
   const [shown, setShown] = useState({ request, count: 0 });
   // Kept while the window closes, and replaced by the next request.
   if (request && request !== shown.request) setShown({ request, count: shown.count + 1 });
@@ -303,13 +305,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     return () => controller.abort();
   }, [saved, readAgain]);
   useEffect(() => {
-    if (saved || schedule !== undefined || !userId || !areScheduledTasksAvailable()) return;
+    if (schedule !== undefined || !userId || !areScheduledTasksAvailable()) return;
     const controller = new AbortController();
     // An extra: when it cannot be checked it is simply not offered.
     new PodScheduledTasksClient(userId).status(controller.signal)
       .then((status) => { if (!controller.signal.aborted) setCanSendLater(Boolean(status.available && status.mail_send_later)); }, () => undefined);
     return () => controller.abort();
-  }, [saved, schedule, userId]);
+  }, [schedule, userId]);
   const start = useEffectEvent(() => { if (reply?.ask || card?.draft) void write(true); });
   useEffect(() => start(), []);
 
@@ -484,6 +486,19 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       if (sendAt) {
         const when = new Date(sendAt);
         if (schedule) return schedule.send(draft, when, signal);
+        if (kept) {
+          // It waits as that same Gmail draft, so no second copy of it is left to send.
+          const ready = await keepForSending({
+            owner: userId!, box, draft, saved: over ? await overGmail(signal) : kept, answering: answered, tried,
+            allowed: () => isVaultUnlockGenerationCurrent(unlocked),
+          }, signal);
+          if (!ready) throw new Error("Your private agent needs an update to schedule this draft.");
+          setKept(ready.kept);
+          await MailFollowupsService.scheduleReply(box, { owner: userId!, source: ready.kept.source, draft: ready.draft, sendAt: when }, signal);
+          if (held) reopened.close(held);
+          refresh.current?.();
+          return `Scheduled for ${whenLabel(when)}. It stays in Drafts until then. Changing it stops the send.`;
+        }
         await MailFollowupsService.scheduleReply(box, { owner: userId!, source, draft, sendAt: when }, signal);
         return `Scheduled for ${whenLabel(when)}.`;
       }
@@ -871,7 +886,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : null}
                 {sendAt ? (
                   <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
-                ) : (schedule || canSendLater) && !files.length && !(card && !bound) ? (
+                ) : (schedule || canSendLater) && !files.length && !(card && !bound) && !held?.onSent ? (
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
