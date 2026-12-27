@@ -212,7 +212,7 @@ describe("the connection card for someone on Hussh", () => {
     expect(reply).toContain('answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })');
     // A word list can turn a card down, never approve it. One's reading approves, by the tap's own path.
     expect(reply).not.toContain("sendAllFromConnectCard(");
-    expect(between("const cardForWords = (", "standingAskNoteRef.current =")).toContain("sendAllFromConnectCard(connect.pending,");
+    expect(between("const cardForWords = (", "const answerWaitingCards = (")).toContain("sendAllFromConnectCard(connect.pending,");
     expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pending, people)}");
   });
 
@@ -235,9 +235,11 @@ describe("the connection card for someone on Hussh", () => {
   it("records a receipt only for a sent request and resumes only a waiting task", () => {
     const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
     expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
+    expect(receipt).toContain("event.directiveId ?? proposalId");
+    expect(receipt).toContain("reviewRow(");
     const settle = between("const settleConnectCard = (", "const answerPendingRequest");
     // A mixed card acknowledges completed sends once but keeps pending decisions open.
-    expect(settle).toMatch(/if \(sendsSettled && !connectCardProgress\(previous, id, open\.card\.people\)\.sendsSettled\) \{\s*showConnectReceipt\(sent, id\.proposalId\)/);
+    expect(settle).toMatch(/if \(sendsSettled && !connectCardProgress\(previous, id, open\.card\.people\)\.sendsSettled\) \{\s*showConnectReceipt\(sent, open\.pending\)/);
     expect(settle).toMatch(/if \(!settled\) return;\s*closeConnectCard\(open\.pending\)/);
     expect(settle.indexOf("closeConnectCard(open.pending)")).toBeLessThan(settle.indexOf("open.card.resume"));
     expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));

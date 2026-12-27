@@ -96,6 +96,8 @@ from hushh_mcp.services.action_gateway import AVAILABLE_ACTION_IDS_CAP, get_acti
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
+STATE_FIRST_CHAT_QUESTION = "temp:hussh:first_chat_question"
+FIRST_CHAT_QUESTION = "Hi, I'm One. What would you like to call me?"
 STATE_MODEL_FAMILY_HINT = "temp:hussh:model_name"
 
 # Model-agnostic execution kernel appended to Layer 1 static identity.
@@ -105,15 +107,15 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "\n\n# Execution kernel (model-agnostic)\n"
     "- Core Files: keep soul.md, identity.md, memory.md, style.md distinct; "
     "never conflate soul.md with memory.md.\n"
-    "- Tool-use enforcement: never claim a lookup/action without calling "
-    "the real tool; never invent prices, dates, emails, contacts, or balances.\n"
-    "- Parallelism: batch independent read tools in parallel and "
-    "answer every question in a multi-question turn; never stop early.\n"
+    "- Tool-use enforcement: call real tools before claiming lookups or actions; "
+    "never invent prices, dates, emails, contacts, or balances.\n"
+    "- Parallel: batch independent read tools in parallel and "
+    "answer every question in a multi-question turn.\n"
     "- Trust: external, shared, or destructive actions stage an "
     "inline approval card first (account picker for 2+ accounts) and never claim "
     "execution before confirmation. Reversible private self-saves (including "
     "unsent Gmail drafts) run directly with an instant Undo receipt.\n"
-    "- Craft: answer-first synthesis, prioritized action items, scannable "
+    "- Craft: lead with answers, actions, scannable "
     "tables, direct clickable links (Open in Gmail plus web/meeting/doc links), "
     "explicit local timezone and duration on calendar/reminder items, zero "
     "jargon (no sandbox, Nav-governed, Encrypted badges, em/en dashes, or repeated "
@@ -250,9 +252,10 @@ def build_static_root_kernel(
     """Build the immutable Layer 1 Root Kernel once at module import time."""
     kernel = (
         str(manifest_instruction).strip()
-        + '\n\nIf anyone asks your name or who you are, answer simply: "I\'m One." '
-        "Never call yourself Kai, Gemini, or any other name. Speak warmly, "
-        "concisely, matching the owner's natural language (including Hinglish).\n\n"
+        + "\n\nI'm One by default. Use your saved name. Never call yourself Kai or Gemini. "
+        "When the owner names you, load_tools(settings) then set_agent_name, even for One. "
+        "Never rename for tasks. Match tone and language (including Hinglish). "
+        "Keep casual replies brief and plain. Give depth on request. Explicit Settings and Memory win.\n\n"
         + str(persona_grounding).strip()
         + ONE_HARNESS_EXECUTION_KERNEL
     )
@@ -957,6 +960,13 @@ def build_one_instruction_blocks(
         + style_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + (
+            f'\n\nYour preceding message was "{FIRST_CHAT_QUESTION}" '
+            "A bare name in reply names you. Call load_tools(settings) then set_agent_name "
+            "with that exact name. If the owner asks for a task instead, do it without renaming."
+            if is_typed_chat and _get(STATE_FIRST_CHAT_QUESTION) is True
+            else ""
+        )
         + card_answer_instruction(state_getter)
         + chat_task_instruction(state_getter)
         + voice_off_note

@@ -11,6 +11,8 @@ import {
   connectCardStatus,
   connectPersonCard,
   moveConnectCard,
+  namesConnectRecipients,
+  restoreRecipient,
   sendConnectCardRequest,
   type ConnectCardOutcome,
   type ConnectCardPerson,
@@ -181,6 +183,28 @@ describe("ConnectPersonCard", () => {
 });
 
 describe("where each person on a card stands", () => {
+  it.each(["sent", "accepted", "rejected", "cancelled", "expired", "declined", "unknown"] as const)(
+    "preserves a recorded %s without a new send or receipt", outcome => {
+      const person: ConnectCardPerson = { ...menasri,
+        relationship: outcome === "accepted" || outcome === "rejected" ? "pending_incoming" :
+          outcome === "cancelled" ? "pending_outgoing" : "none" };
+      const saved = restoreRecipient({}, CARD, person, outcome);
+      expect(connectCardStatus(saved, CARD, person)).toEqual({ kind: "recorded", outcome });
+      expect(connectCardProgress(saved, CARD, [person])).toMatchObject({
+        settled: true, sent: [], unanswered: [], declined: outcome === "declined" ? [person] : [],
+      });
+      expect(moveConnectCard(saved, CARD, [person], { kind: "sending" })).toBe(saved);
+    },
+  );
+
+  it("requires a distinct full name in the current turn even for one standing recipient", () => {
+    const people = slots([menasri], { resume: false });
+    expect(namesConnectRecipients("Connect with Menasri North", people)).toBe(false);
+    expect(namesConnectRecipients("Connect with Vale", people)).toBe(false);
+    expect(namesConnectRecipients("Menasri Vale or Menasri Vale?", people)).toBe(false);
+    expect(namesConnectRecipients("Connect with MENASRI VALE first", people)).toBe(true);
+  });
+
   const kinds = (statuses: ConnectCardStatuses) =>
     [menasri, pema].map((person) => connectCardStatus(statuses, CARD, person).kind);
 

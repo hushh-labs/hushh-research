@@ -1,3 +1,4 @@
+import json
 import threading
 
 import pytest
@@ -330,10 +331,10 @@ class _FakeQuery:
             return _FakeResponse(None if self.db.get("_delete_returns_none") else [])
 
         if self._op == "update":
-            for row in self.db[self.table_name]:
-                if all(row.get(key) == value for key, value in self._filters.items()):
-                    row.update(self._update_data)
-            return _FakeResponse(self._filtered_rows())
+            matched = self._filtered_rows()
+            for row in matched:
+                row.update(self._update_data)
+            return _FakeResponse(matched)
 
         if self._op == "insert":
             rows = self._insert_data if isinstance(self._insert_data, list) else [self._insert_data]
@@ -1229,6 +1230,7 @@ async def test_pre_vault_update_persists_bounded_chat_onboarding_progress():
     )
     assert first["oneChatOnboarding"] == {
         "version": 1,
+        "firstChat": True,
         "status": "in_progress",
         "answered": ["name"],
         "skipped": [],
@@ -1499,3 +1501,71 @@ async def test_initial_contacts_enrollment_cannot_race_root_completion(monkeypat
     row = next(row for row in fake.db["vault_keys"] if row["user_id"] == "race-owner")
     assert row["setup_completed"] is True
     assert row.get("initial_contacts_welcome_acknowledged") is None
+
+
+@pytest.mark.asyncio
+async def test_first_chat_insert_only_and_terminal():
+    service = VaultKeysService()
+    service._db = _FakeDb()
+    owner = "fresh"
+    first = await service.get_pre_vault_state(user_id=owner)
+    marker = first["oneChatOnboarding"]
+    assert marker["status"] == "in_progress"
+    assert marker["firstChat"] is True
+    assert set(marker["skipped"]) == {"focus", "tone"}
+    done = {**marker, "status": "completed", "answered": ["name"]}
+    settled = await service.update_pre_vault_state(user_id=owner, one_chat_onboarding=done)
+    assert settled["oneChatOnboarding"]["status"] == "completed"
+    for retry in (marker, done, {**done, "answered": []}):
+        state = await service.update_pre_vault_state(user_id=owner, one_chat_onboarding=retry)
+        assert state["oneChatOnboarding"] == settled["oneChatOnboarding"]
+
+    service._db.db["vault_keys"][0]["one_chat_onboarding"] = None
+    state = await service.update_pre_vault_state(user_id=owner, one_chat_onboarding=marker)
+    assert state["oneChatOnboarding"] is None
+
+
+async def test_root_replay_preserves_first_chat_and_qualifies_once(monkeypatch):
+    service = VaultKeysService()
+    service._db = _FakeDb()
+    qualified = []
+    monkeypatch.setattr(service, "_sync_referral_qualification", qualified.append)
+    original = await service.get_pre_vault_state("owner")
+    for done in (True, True, False):
+        result = await service.update_pre_vault_state(user_id="owner", setup_completed=done)
+        assert result["setupCompleted"] is True
+        assert result["oneChatOnboarding"] == original["oneChatOnboarding"]
+    await service.update_pre_vault_state(user_id="owner", setup_capability_ids=["gmail"])
+    assert qualified == ["owner"]
+
+
+async def test_legacy_progress_cannot_mint_first_chat():
+    service = VaultKeysService()
+    service._db = _FakeDb()
+    state = await service.get_pre_vault_state("owner")
+    issued = state["oneChatOnboarding"]
+    legacy = {k: v for k, v in issued.items() if k != "firstChat"}
+    service._db.db["vault_keys"][0]["one_chat_onboarding"] = json.dumps(legacy)
+    result = await service.update_pre_vault_state(user_id="owner", one_chat_onboarding=issued)
+    assert result["oneChatOnboarding"] == legacy
+
+
+async def test_concurrent_first_chat_cannot_replace_committed_answer(monkeypatch):
+    service = VaultKeysService()
+    service._db = _FakeDb()
+    marker = (await service.get_pre_vault_state("owner"))["oneChatOnboarding"]
+    winner = {**marker, "status": "completed", "answered": ["name"]}
+    winner.pop("firstChat")
+    execute = _FakeQuery.execute
+
+    def interleave(query):
+        if query._op == "update" and "one_chat_onboarding" in query._update_data:
+            service._db.db["vault_keys"][0]["one_chat_onboarding"] = json.dumps(winner)
+        return execute(query)
+
+    monkeypatch.setattr(_FakeQuery, "execute", interleave)
+    result = await service.update_pre_vault_state(
+        user_id="owner",
+        one_chat_onboarding={**marker, "status": "completed", "skipped": ["name"]},
+    )
+    assert result["oneChatOnboarding"] == winner

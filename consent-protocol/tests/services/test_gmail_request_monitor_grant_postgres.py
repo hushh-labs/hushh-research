@@ -202,12 +202,22 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
                 "UPDATE schema_migrations SET deploy_sha=$1 WHERE migration_id='504'", push
             )
             await verify(conn, db, target)
-            await verify(conn, db, "b" * 40)
+            # 505 through 508 must still be attested to this exact application.
+            with pytest.raises(ValueError, match="ledger"):
+                await verify(conn, db, "b" * 40)
             await conn.execute(earlier.format(push))
             with pytest.raises(ValueError, match="ledger"):
                 await verify(conn, db, target)
             await carried.rollback()
             for change in (
+                "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='505'",
+                "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='506'",
+                "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='507'",
+                "DELETE FROM schema_migrations WHERE migration_id='507'",
+                "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='508'",
+                "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='508'",
+                "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='508'",
+                "DELETE FROM schema_migrations WHERE migration_id='508'",
                 "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='504'",
                 "UPDATE schema_migrations SET deploy_sha=repeat('c',40) WHERE migration_id='504'",
                 "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='504'",

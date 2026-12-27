@@ -97,10 +97,11 @@ def answered(events):
 @pytest.mark.asyncio
 async def test_a_plain_answer_settles_the_card_and_ends_the_turn(monkeypatch):
     asked, events, told = await turn(monkeypatch, reading([1], [2]))
-    assert answered(events) == {"cardId": "card-1", "approve": [1], "decline": [2], "more": False}
+    assert answered(events)["activity"] == "connect.send_request"
+    assert answered(events)["approve"] == [1] and answered(events)["decline"] == [2]
     assert not told  # One's own model never ran.
     frames = b"".join(encode_native_chat_output(event) for event in events).decode()
-    assert "Sending your connection request to Manish Rao. Leaving Chris Dunn out." in frames
+    assert "Sending" not in frames and "Leaving" not in frames
     assert '"actionId":"chat.answer_card"' in frames
     assert asked[0]["owner"] == "connect pannu"
 
@@ -156,6 +157,13 @@ async def test_a_turn_that_read_something_outside_never_answers(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_stale_internal_card_cannot_reach_the_reader(monkeypatch):
+    state = {card_answer.STATE_WAITING_CARD: {**CARD, "fresh": False}}
+    asked, events, _ = await turn(monkeypatch, reading([1]), state=state)
+    assert not asked and answered(events) is None
+
+
+@pytest.mark.asyncio
 async def test_no_card_means_no_extra_call(monkeypatch):
     asked, events, told = await turn(monkeypatch, reading([1]), card=None)
     assert not asked and answered(events) is None and told == [""]
@@ -188,6 +196,7 @@ def test_only_smart_approval_cards_are_admitted():
     for action in ("location.share_live", "gmail.send", "account.delete", "made.up", "", None, 4):
         assert admit(action_id=action) is None
     assert admit(options=[]) is None and admit(options=["x"] * 11) is None
+    assert admit(fresh=False) is None and admit(fresh=1) is None
     assert admit(card_id="") is None
     assert admit(options=["a@b.co", "+91 98765 43210", "Asha"])["options"] == ["", "", "Asha"]
 
