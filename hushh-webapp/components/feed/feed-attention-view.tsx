@@ -350,6 +350,7 @@ function attentionCategoryKey(agent?: string | null): string {
 
 function attentionCategoryLabel(agent?: string | null): string {
   const key = attentionCategoryKey(agent);
+  if (key === "mail") return "Mail";
   if (key === "wallet") return "Wallet";
   if (key === "general") return "Updates";
   return feedScopeLabel(key);
@@ -423,6 +424,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
     }
     return [];
   }, [matchedActions, item, onOpenItem, open]);
+  const showFullCopy = expanded || inlineButtons.length > 0;
   return <div className={inCategory ? "py-2.5" : "px-3 py-2"} data-testid="feed-attention-row" data-expanded={expanded ? "true" : "false"}>
     <div className="flex items-center gap-1.5">
       <button type="button" onClick={open} className="flex min-h-[56px] min-w-0 flex-1 items-start gap-2.5 rounded-xl py-1 text-left text-[color:var(--app-label)] active:opacity-75">
@@ -442,13 +444,13 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
             as="span"
             data-slot="settings-row-title"
             data-profile-role="name"
-            className={expanded ? "mt-0.5 block leading-snug break-words" : "mt-0.5 block truncate leading-snug"}
+            className={showFullCopy ? "mt-0.5 block leading-snug break-words" : "mt-0.5 block truncate leading-snug"}
           >
             {attentionTitle(item, actions)}
           </RowLabel>
           <RowDescription
             as="span"
-            className={expanded ? "mt-0.5 block leading-snug break-words text-[color:var(--app-secondary-label)]" : "mt-0.5 block truncate leading-snug text-[color:var(--app-secondary-label)]"}
+            className={showFullCopy ? "mt-0.5 block leading-snug break-words text-[color:var(--app-secondary-label)]" : "mt-0.5 block truncate leading-snug text-[color:var(--app-secondary-label)]"}
           >
             {item.why}
           </RowDescription>
@@ -468,7 +470,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
           setExpanded(prev => !prev);
         }}
       >
-        <ChevronDown className={`size-4 transition-transform duration-150 ${expanded ? "rotate-180" : ""}`} />
+        <ChevronDown className={`size-4 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
       </Button>
       {!item.protected ? <DropdownMenu open={menu} onOpenChange={setMenu}>
         <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" aria-label="Feed options" data-voice-control-id="feed.attention.options">More</Button></DropdownMenuTrigger>
@@ -971,7 +973,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
                 </span>
                 <ChevronRight
                   aria-hidden="true"
-                  className={`size-[14px] text-[color:var(--app-tertiary-label)] transition-transform duration-200 ${isOpen ? "rotate-90" : ""}`}
+                  className={`size-[14px] text-[color:var(--app-tertiary-label)] transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`}
                 />
               </button>
               {isOpen ? (

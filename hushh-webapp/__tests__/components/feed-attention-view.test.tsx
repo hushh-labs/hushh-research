@@ -1095,6 +1095,11 @@ it("resets category expansion on owner switch, keeps summary aligned with Needs 
   const summary = await screen.findByTestId("feed-attention-summary");
   expect(summary).toHaveTextContent("1 need you · 1 emergency");
 
+  // Mail group renders "Mail" (never falling back to "One").
+  const mailGroup = screen.getByTestId("feed-attention-category-group-mail");
+  expect(within(mailGroup).getByText("Mail")).toBeInTheDocument();
+  expect(within(mailGroup).queryByText("One")).not.toBeInTheDocument();
+
   // Open Connect group, expand malformed-date item, and verify "Invalid Date" never renders.
   const connectGroup = screen.getByTestId("feed-attention-category-group-connections");
   fireEvent.click(within(connectGroup).getByRole("button", { name: /Connect/i }));
