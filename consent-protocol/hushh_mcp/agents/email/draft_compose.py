@@ -68,6 +68,7 @@ async def compose_email_draft_from_instruction(
         "Name each person whose address is not known in missing_recipients instead: the field they belong in, "
         "their name as the instruction gives it or an empty name, and one short question for the owner. "
         "Write body as polished compact email text: use real paragraph breaks, a greeting and sign-off when appropriate, "
+        'with a plain "Thanks," as the sign-off unless the instruction shows another one, '
         "and use Markdown only when helpful: **bold**, *italic*, ++underline++, # through ### headings, "
         "- bullets, 1. numbered items, [label](https://example.com) links, > quotes, and :::center/:::right blocks. "
         "Do not emit literal backslash-n sequences." + owner_identity_instruction + "\n\n"

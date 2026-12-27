@@ -41,7 +41,7 @@ const allowed = (typed: string) => (typed.length < 4 ? 0 : typed.length < 8 ? 1 
 export class MailPeople {
   private byAddress = new Map<string, MailPerson>();
 
-  readonly add = (items: readonly InboxItem[]) => {
+  readonly add = (items: readonly Pick<InboxItem, "sender" | "sender_address" | "box">[]) => {
     for (const { sender, sender_address: given, box } of items) {
       const address = given?.trim().toLowerCase();
       if (!address || !/^[^\s"(){}]+@[^\s"(){}]+$/.test(address) || address === box.address.toLowerCase() || this.byAddress.has(address)) continue;
