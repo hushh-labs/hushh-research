@@ -171,6 +171,10 @@ export function holdSend(email: HeldSend): void {
   stillWaiting += 1;
   window.addEventListener("beforeunload", leaving);
   let waiting = true;
+  const left = () => {
+    stillWaiting -= 1;
+    if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
+  };
   /** Ends the wait. Only the first caller gets true, so an email is either sent or taken back. */
   const end = () => {
     if (!waiting) return false;
@@ -179,8 +183,6 @@ export function holdSend(email: HeldSend): void {
     clearInterval(showing);
     unwatch();
     waits.forget(mark);
-    stillWaiting -= 1;
-    if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
     toast.dismiss(id);
     return true;
   };
@@ -192,6 +194,7 @@ export function holdSend(email: HeldSend): void {
   };
   const unwatch = subscribeVaultSessionEpoch(() => {
     if (allowed() || !end()) return;
+    left();
     held.delete(id);
     toast(`Your email was not sent. ${IN_DRAFTS}`);
   });
@@ -210,6 +213,7 @@ export function holdSend(email: HeldSend): void {
     } catch (cause) {
       notSent(now, sendFailure(cause));
     } finally {
+      left(); // The browser also asks while the email is on its way.
       if (!await unsettled(email.owner, email.box, email.draft)) sending.forget(email.reviewed);
       held.delete(id);
       email.onDrafts?.();
@@ -219,7 +223,7 @@ export function holdSend(email: HeldSend): void {
     toast.noticeText(`Sending in ${Math.max(1, Math.round((due - Date.now()) / 1000))} seconds. Keep the app open.`, {
       id, duration: Infinity, dismissible: false, closeButton: false,
       // The one Undo the native notice knows. It only names the kind of button.
-      action: { token: "undo-feed-removal", label: "Undo", onClick: () => { if (end()) { held.delete(id); reopen(email, allowed); } } },
+      action: { token: "undo-feed-removal", label: "Undo", onClick: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } },
     });
   };
   show();
