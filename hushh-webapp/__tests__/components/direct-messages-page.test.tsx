@@ -1577,7 +1577,7 @@ describe("DirectMessagesPage", () => {
     expect(laneTabs.getByRole("tab", { name: "People 1" })).toHaveAttribute("aria-selected", "true");
     expect(laneTabs.getByRole("tab", { name: "Circles count unavailable" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByLabelText("Search conversations")).toBeVisible();
-    expect(screen.getByText("Select a conversation to see the chat here.")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Select a conversation" })).getByText("Start a conversation")).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
     expect(screen.getByTestId("shared-chat-dock")).not.toBeVisible();
 
