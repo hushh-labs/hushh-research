@@ -60,91 +60,27 @@ case "$ENVIRONMENT:$LANE" in
   *) echo "Invalid rollback environment or service lane." >&2; exit 1 ;;
 esac
 
-verify_rollback_target_posture() {
-  local service="$1" region="$2" project="$3" revision="$4"
-  local svc_cmd=(gcloud run services describe "$service" "--region=$region" --format=json)
-  local rev_cmd=(gcloud run revisions describe "$revision" "--region=$region" --format=json)
-  if [ -n "$project" ]; then
-    svc_cmd+=("--project=$project")
-    rev_cmd+=("--project=$project")
-  fi
-  local svc_json rev_json
-  if ! svc_json="$("${svc_cmd[@]}" 2>/dev/null)"; then
-    echo "[resolve-rollback-target] Refusing rollback target '${revision}': unable to inspect Cloud Run service '${service}' traffic posture." >&2
-    return 1
-  fi
-  if ! rev_json="$("${rev_cmd[@]}" 2>/dev/null)"; then
-    echo "[resolve-rollback-target] Refusing rollback target '${revision}': unable to inspect Cloud Run revision metadata." >&2
-    return 1
-  fi
-  ROLLBACK_SVC_JSON="$svc_json" ROLLBACK_REV_JSON="$rev_json" python3 - "$revision" <<'PY'
-import json
-import os
-import sys
-
-revision = sys.argv[1]
-try:
-    svc = json.loads(os.environ["ROLLBACK_SVC_JSON"])
-    rev = json.loads(os.environ["ROLLBACK_REV_JSON"])
-except (KeyError, json.JSONDecodeError) as exc:
-    raise SystemExit(
-        f"[resolve-rollback-target] Refusing rollback target '{revision}': invalid Cloud Run metadata."
-    ) from exc
-
-if not isinstance(svc, dict) or not isinstance(rev, dict):
-    raise SystemExit(
-        f"[resolve-rollback-target] Refusing rollback target '{revision}': invalid Cloud Run metadata."
-    )
-
-for section in ("status", "spec"):
-    traffic = (svc.get(section) or {}).get("traffic") or []
-    if not isinstance(traffic, list):
-        raise SystemExit(
-            f"[resolve-rollback-target] Refusing rollback target '{revision}': unreadable service traffic."
-        )
-    for row in traffic:
-        if not isinstance(row, dict) or row.get("revisionName") != revision:
-            continue
-        tag = str(row.get("tag") or "").strip()
-        if tag == "stage" or tag.startswith("dark-"):
-            raise SystemExit(
-                f"[resolve-rollback-target] Refusing rollback target '{revision}': revision carries staged tag '{tag}'."
-            )
-
-labels = ((rev.get("metadata") or {}).get("labels") or {})
-if isinstance(labels, dict) and str(labels.get("traffic-posture") or "").strip().lower() == "stage_dark":
-    raise SystemExit(
-        f"[resolve-rollback-target] Refusing rollback target '{revision}': revision label indicates stage_dark posture."
-    )
-
-containers = ((rev.get("spec") or {}).get("containers") or [])
-if not isinstance(containers, list):
-    raise SystemExit(
-        f"[resolve-rollback-target] Refusing rollback target '{revision}': unreadable revision containers."
-    )
-for container in containers:
-    if not isinstance(container, dict):
-        continue
-    for entry in container.get("env") or []:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("name") == "HUSHH_TRAFFIC_POSTURE":
-            posture = str(entry.get("value") or "").strip().lower()
-            if posture == "stage_dark":
-                raise SystemExit(
-                    f"[resolve-rollback-target] Refusing rollback target '{revision}': revision was deployed with HUSHH_TRAFFIC_POSTURE=stage_dark."
-                )
-PY
-}
-
 VERIFY_SERVICE="${ROLLBACK_VERIFY_SERVICE:-}"
 VERIFY_REGION="${ROLLBACK_VERIFY_REGION:-}"
 VERIFY_PROJECT="${ROLLBACK_VERIFY_PROJECT:-}"
+# Retention may request name resolution only. Never silently downgrade a
+# requested posture check when the CLI or one of its coordinates is missing.
+if [[ -n "$VERIFY_SERVICE$VERIFY_REGION$VERIFY_PROJECT" ]]; then
+  [[ -n "$VERIFY_SERVICE" && -n "$VERIFY_REGION" && -n "$VERIFY_PROJECT" ]] &&
+    command -v gcloud >/dev/null 2>&1 || {
+      echo "Incomplete rollback verification context." >&2
+      exit 1
+    }
+fi
+
+verify_rollback_target_posture() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/cloudrun-rollback.sh" --verify-posture "$1"
+}
 
 if [ -n "$EXPLICIT" ]; then
   validate_revision "$LANE" "$EXPLICIT"
-  if [ -n "$VERIFY_SERVICE" ] && [ -n "$VERIFY_REGION" ] && command -v gcloud >/dev/null 2>&1; then
-    verify_rollback_target_posture "$VERIFY_SERVICE" "$VERIFY_REGION" "$VERIFY_PROJECT" "$EXPLICIT"
+  if [[ -n "$VERIFY_SERVICE" ]]; then
+    verify_rollback_target_posture "$EXPLICIT"
   fi
   printf '%s\n' "$EXPLICIT"
   exit 0
@@ -180,7 +116,7 @@ validate_revision "$LANE" "$REVISION"
 # cloudrun-rollback.sh a dead name and produces a gcloud error in the middle
 # of an incident, at the one moment nobody has attention to spare for it.
 # Check here instead, and say what IS still available.
-if [ -n "$VERIFY_SERVICE" ] && [ -n "$VERIFY_REGION" ] && command -v gcloud >/dev/null 2>&1; then
+if [[ -n "$VERIFY_SERVICE" ]]; then
   # --project explicitly rather than leaning on ambient `gcloud config` state:
   # the wrong project answers with an empty list, which this code reads as
   # "lookup failed, stay quiet" — a silent skip of the very check being added.
@@ -207,7 +143,7 @@ if [ -n "$VERIFY_SERVICE" ] && [ -n "$VERIFY_REGION" ] && command -v gcloud >/de
     } >&2
     exit 1
   fi
-  verify_rollback_target_posture "$VERIFY_SERVICE" "$VERIFY_REGION" "$VERIFY_PROJECT" "$REVISION"
+  verify_rollback_target_posture "$REVISION"
 fi
 
 printf '%s\n' "$REVISION"
