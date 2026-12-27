@@ -162,7 +162,7 @@ describe("Goals workspace", () => {
     expect(mutation).toHaveBeenCalledOnce();
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
     if (kind === "delete") expect(screen.queryByText(goal.title)).toBeNull();
-    else expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    else expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     if (kind === "add") expect(screen.getByRole("button", { name: `Rename ${nextStep.title}` })).toBeVisible();
   });
 
@@ -311,7 +311,7 @@ describe("Goals workspace", () => {
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
     expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
     await act(async () => { readback.resolve({ goals: [goal], tasks: [task] }); });
-    expect(await screen.findByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
   });
 
@@ -737,7 +737,7 @@ describe("Goals workspace", () => {
     expect(current().contentKey).toBe(goal.id);
     expect(screen.getByText("1 of 1 steps done")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
-    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
     expect(screen.getByLabelText("Target date (optional)")).toHaveValue("2028-02-29");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark complete", exact: true }));
@@ -779,7 +779,7 @@ describe("Goals workspace", () => {
     await screen.findByRole("alert");
     expect(screen.getByLabelText("Goal name")).toHaveValue(name);
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    await screen.findByRole("button", { name: "Rename", exact: true });
+    await screen.findByRole("button", { name: "Edit goal", exact: true });
     const first = mocks.create.mock.calls[0];
     expect(first?.[0]).toMatchObject({ title: name, outcome: name, taskIds: [], category: null });
     const saved = goalInput(first[0]);
@@ -799,10 +799,10 @@ describe("Goals workspace", () => {
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.queryByRole("textbox", { name: "Write the step" })).toBeNull();
     expect(mocks.savePlan).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Private unsaved edit" } });
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
-    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(false); });
@@ -1202,7 +1202,7 @@ describe("Goals workspace", () => {
     expect(screen.queryByRole("textbox", { name: "Write the step" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-empty");
     expect(screen.getByText("Manage this goal’s steps in Tasks")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
   });
