@@ -29,7 +29,8 @@ from hushh_mcp.services.gmail_metadata_reader import (
 from hushh_mcp.services.gmail_nudges import _ics_unfold
 
 logger = logging.getLogger(__name__)
-_SECONDS = 1.5
+# The Inbox waits this long at most. What was read by then is kept, so the next visit gets the rest.
+_SECONDS = 1.0
 _BUDGET = 2 * 1024 * 1024
 _MOST_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9_-]{1,512}")

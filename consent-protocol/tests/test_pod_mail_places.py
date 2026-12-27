@@ -87,6 +87,26 @@ async def test_only_the_owners_own_session_is_told_where_mail_is(agent):
         )
 
 
+async def test_no_mailbox_is_opened_before_access_is_checked(agent, monkeypatch):
+    _login, google = agent
+    _with_files(google, "m1")
+    opened = []
+
+    async def refused() -> None:
+        raise PermissionError("access ended")
+
+    async def read_login(*args):
+        opened.append(args)
+
+    monkeypatch.setattr(store, "read_login", read_login)
+    port = PodLocalEmailReadPort(h.OWNER_UID, owner_session=True)
+    with pytest.raises(PermissionError):
+        await port.mail_places(
+            user_id=h.OWNER_UID, require_access=refused, emails=[("default", "m1")]
+        )
+    assert opened == []
+
+
 async def test_mail_newer_than_the_last_check_is_listed_by_sender_and_subject(agent):
     login, google = agent
     asked = []

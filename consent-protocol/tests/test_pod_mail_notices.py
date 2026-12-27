@@ -116,3 +116,15 @@ def test_the_inbox_still_opens_when_a_calendar_file_cannot_be_read(gmail, client
     assert page.status_code == 200
     assert "notice" not in page.json()["items"][0]
     assert not pod_mail_notices._read  # So the next visit tries again.
+
+
+def test_a_damaged_calendar_file_costs_only_its_own_row(gmail, client):  # noqa: F811
+    good = base64.urlsafe_b64encode(_ics().encode()).decode()
+    for thread, data in (("t1", "a"), ("t2", good)):  # "a" is not a whole file in base64.
+        gmail.add(thread, _notice(_ics(), attached=True))
+        gmail.broken[("GET", f"/messages/{thread}m1/attachments/file-1")] = lambda _r, data=data: (
+            gmail._json({"size": 900, "data": data})
+        )
+    page = _page(client)
+    assert page.status_code == 200
+    assert sorted("notice" in row for row in page.json()["items"]) == [False, True]
