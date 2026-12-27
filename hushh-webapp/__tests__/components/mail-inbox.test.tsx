@@ -683,7 +683,7 @@ describe("Places in Mail", () => {
       expect(screen.queryByText("kept subject 2")).toBeNull();
       expect(await screen.findByText("kept subject 2")).toBeVisible();
       expect(screen.getByText("1 to 50 of 60")).toBeVisible();
-      expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t remove the star. Try again.", expect.objectContaining({ action: undefined }));
+      expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t remove the star. Try again.", expect.not.objectContaining({ action: expect.anything() }));
     });
 
     it("keeps the open email open, and the row in every other list", async () => {
