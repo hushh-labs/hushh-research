@@ -12,7 +12,7 @@ from web_ci_lane_fixture import ROOT, _bash
 
 
 class ProtocolManifestTransportTest(unittest.TestCase):
-    def _run_manifest(self, manifest, partition=None, missing=(), shard=None, failure=0):
+    def _run_manifest(self, manifest, partition=None, missing=(), shard=None, failure=0, exits=None):
         with tempfile.TemporaryDirectory(prefix="protocol-manifest-") as temporary:
             root = Path(temporary)
             for test_path in set(manifest) - set(missing):
@@ -32,6 +32,10 @@ class ProtocolManifestTransportTest(unittest.TestCase):
                 "    args.extend(Path(arg[1:]).read_text().splitlines() if arg.startswith('@') else [arg])\n"
                 "with open(os.environ['PYTEST_TRANSPORT_LOG'],'a') as log:\n"
                 "    log.write(json.dumps(args)+'\\n')\n"
+                "print('ran', *args, 'shared' if os.environ.get('ONE_COMMAND_TEST_DATABASE_URL') else 'alone')\n"
+                f"exits={exits or {}!r}\n"
+                "for arg in args:\n"
+                "    if arg in exits: sys.exit(exits[arg])\n"
                 f"sys.exit({failure} if '-n' in args else 0)\n"
             )
             env = {
@@ -49,6 +53,10 @@ class ProtocolManifestTransportTest(unittest.TestCase):
                 env["PROTOCOL_TEST_PARTITION"] = partition
             if shard is not None:
                 env.update(shard)
+            if "ONE_COMMAND_TEST_DATABASE_URL" in env:
+                # Stand in for the real admission check of the shared service.
+                (root / "tests/helpers").mkdir()
+                (root / "tests/helpers/isolated_postgres.py").touch()
             result = subprocess.run(
                 [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
                 cwd=root, env=env, capture_output=True, text=True, timeout=30,
@@ -278,17 +286,34 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = calls[0][1:]
         slow = [
-            {"tests/test_private_agent_adoption_postgres.py"},
-            {"tests/test_account_erasure_lock_timeout_postgres.py",
+            {"tests/test_private_agent_adoption_postgres.py",
              "tests/services/test_drive_pay_stream_acceptance_postgres.py"},
-            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py",
+            {"tests/test_account_erasure_lock_timeout_postgres.py",
+             "tests/test_azure_resource_teardown_postgres.py",
+             "tests/services/test_drive_autoshare_pay_then_stream_postgres.py"},
+            {"tests/test_hosted_pilot_admission_postgres.py",
+             "tests/test_pod_files_selection_postgres.py",
+             "tests/test_azure_vm_upgrade_postgres.py",
+             "tests/test_azure_setup_authority_postgres.py",
+             "tests/test_byoc_setup_job_azure_admission_postgres.py",
+             "tests/test_floci_umbrella_cell_and_hosted_azure.py",
              "tests/services/test_drive_request_bulk_postgres.py",
              "tests/services/test_drive_reusable_packets_postgres.py"},
             {"tests/test_hosted_pod_preparation_postgres.py",
-             "tests/test_hosted_pilot_admission_postgres.py",
-             "tests/test_legacy_cloud_removal_postgres.py"},
+             "tests/test_legacy_cloud_removal_postgres.py",
+             "tests/services/test_drive_packet_public_preferences_postgres.py"},
         ]
         every_slow = set().union(*slow)
+        runner = (ROOT / "consent-protocol/scripts/run-test-ci.sh").read_text(encoding="utf-8")
+        listed = runner.split('PRIVATE_SERVER_FILES="\n', 1)[1].split('"', 1)[0].split()
+        private = set(listed)
+        self.assertEqual(len(listed), len(private))
+        self.assertIn("tests/test_private_agent_adoption_postgres.py", private)
+        # A private-server file never opens the shared database, so it cannot race that line.
+        self.assertLessEqual(private, set(expected))
+        for name in private:
+            text = (ROOT / "consent-protocol" / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"ONE_COMMAND_TEST|helpers[. ].*isolated_postgres|command_postgres", name)
         # A renamed slow file would quietly rejoin the rotation.
         self.assertLessEqual(every_slow, set(expected))
         for count in (2, 4):
@@ -298,11 +323,42 @@ esac
                     "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
                 })
                 self.assertEqual(result.returncode, 0, result.stderr)
-                shards.append(calls[0][1:])
+                # The private-server line runs beside the shared one, so either may log first.
+                self.assertEqual(len(calls), 2, calls)
+                lines = [call[1:] for call in calls]
+                beside = [line for line in lines if private.intersection(line)]
+                self.assertEqual(len(beside), 1, "One line owns every private-server file of its shard")
+                self.assertLessEqual(set(beside[0]), private)
+                shards.append(lines[0] + lines[1])
+                self.assertEqual(private.intersection(shards[-1]), set(beside[0]))
             self.assertCountEqual([name for shard in shards for name in shard], expected)
-            ordinary = [len(set(shard) - every_slow) for shard in shards]
+            ordinary = [len(set(shard) - every_slow - private) for shard in shards]
             self.assertLessEqual(max(ordinary) - min(ordinary), 1)
         self.assertEqual([set(shard) & every_slow for shard in shards], slow)
+
+    def test_private_server_line_reports_every_failure_and_leaves_nothing_behind(self):
+        private = "tests/test_private_agent_adoption_postgres.py"
+        files = [private, "tests/a_postgres.py"]
+        shard = {"PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": "1",
+                 "ONE_COMMAND_TEST_DATABASE_URL": "shared"}
+        for exits, expected in (
+            ({}, 0), ({private: 1}, 1), ({files[1]: 1}, 1), ({private: 1, files[1]: 1}, 1),
+            # Interrupted or unusable pytest runs abort, whichever line they came from.
+            ({private: 2}, 130), ({files[1]: 2}, 130), ({private: 4}, 126), ({files[1]: 4}, 126),
+        ):
+            with self.subTest(exits=exits):
+                result, calls = self._run_manifest(files, "database", shard=shard, exits=exits)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertCountEqual(calls, [["-q", private], ["-q", files[1]]])
+                # Only the shared line is told where the shared database is.
+                self.assertIn(f"[private server] ran -q {private} alone\n", result.stdout)
+                self.assertIn(f"ran -q {files[1]} shared\n", result.stdout)
+        # A shard that holds only private-server files still runs them.
+        result, calls = self._run_manifest([private], "database", shard=shard)
+        self.assertEqual((result.returncode, calls), (0, [["-q", private]]), result.stderr)
+        # Unsharded runs keep the single serial line.
+        result, calls = self._run_manifest(files, "database")
+        self.assertEqual((result.returncode, calls), (0, [["-q", *files]]), result.stderr)
 
     def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
         replay = "tests/test_migrations_are_replay_safe.py"

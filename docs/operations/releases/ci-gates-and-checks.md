@@ -735,6 +735,13 @@ contract checks, lint and types, the second the security scan, and the third the
 whole-tree import check. Each job starts its slowest files first. A run with one
 Python job (affected-only, Production recovery or local) runs every check there.
 
+**Four database jobs (2026-12-27).** Each `Protocol Database` job runs its
+shared-database files one after another. Beside them, a second serial line runs
+the files that only use their own disposable PostgreSQL server; its output is
+marked `[private server]`. The job waits for both lines and fails if either does.
+That second line never receives the shared database's address. New files run on
+the shared line until they are listed in `run-test-ci.sh`.
+
 Measured 2026-09-26 on a 16-core Mac shared with other agent sessions (so the
 spread is load, not the suite): the full manifest serially took 599 s (6,388
 passed, 203 skipped); three parallel runs each passed the same 6,388 with the
