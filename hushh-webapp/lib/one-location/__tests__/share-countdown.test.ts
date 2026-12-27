@@ -3,9 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   describeShareElapsed,
   describeShareRemaining,
+  formatExpiresAtLabel,
+  formatLocationPrecisionLabel,
   formatShareDuration,
+  formatShareEndsAt,
   parseTimestamp,
+  resolveEffectiveGrantPrecision,
   shareProgressRatio,
+  summarizeActiveSharesPrecision,
 } from "@/lib/one-location/share-countdown";
 
 const SECOND = 1000;
@@ -98,5 +103,103 @@ describe("parseTimestamp", () => {
     expect(parseTimestamp(null)).toBeNull();
     expect(parseTimestamp("")).toBeNull();
     expect(parseTimestamp("not a date")).toBeNull();
+  });
+});
+
+describe("formatShareEndsAt and formatExpiresAtLabel", () => {
+  it("always uses 12-hour AM/PM time with timezone and adds the date when crossing midnight", () => {
+    const morning = new Date(2026, 7, 16, 10, 0, 0).getTime();
+    const sameDay = new Date(2026, 7, 16, 14, 30, 0).getTime();
+    const nextDay = new Date(2026, 7, 17, 14, 30, 0).getTime();
+
+    const sameDayFormatted = formatShareEndsAt(sameDay, morning);
+    expect(sameDayFormatted).toMatch(/2:30\s?PM/i);
+    expect(sameDayFormatted).not.toMatch(/Aug\s+16/);
+
+    const nextDayFormatted = formatShareEndsAt(nextDay, morning);
+    expect(nextDayFormatted).toMatch(/Aug\s+17/);
+    expect(nextDayFormatted).toMatch(/2:30\s?PM/i);
+
+    expect(formatExpiresAtLabel(new Date(nextDay).toISOString(), morning)).toBe(
+      `Expires ${nextDayFormatted}`,
+    );
+    expect(formatExpiresAtLabel(null, morning)).toBe("Active");
+  });
+});
+
+describe("formatLocationPrecisionLabel", () => {
+  it("labels precise and approximate modes consistently", () => {
+    expect(formatLocationPrecisionLabel("approximate")).toBe(
+      "Nearby area (~1 km)",
+    );
+    expect(formatLocationPrecisionLabel("precise")).toBe("Exact spot");
+    expect(formatLocationPrecisionLabel(undefined)).toBe("Exact spot");
+  });
+});
+
+describe("resolveEffectiveGrantPrecision and summarizeActiveSharesPrecision", () => {
+  it("resolves per-grant, SMS, fixed pin, and unknown older-Pod precisions honestly", () => {
+    expect(
+      resolveEffectiveGrantPrecision({ shareKind: "sos" }, "approximate"),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision(
+        { shareKind: "share", precision: "precise" },
+        "approximate",
+      ),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision({ shareKind: "pin" }, "approximate"),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision(
+        { shareKind: "share", precision: "legacy_zone" },
+        "approximate",
+      ),
+    ).toBe("unknown");
+    expect(resolveEffectiveGrantPrecision({ shareKind: "share" }, null)).toBe(
+      "unknown",
+    );
+  });
+
+  it("never understates exact or SMS disclosure on cold start, mixed audiences, or pins", () => {
+    expect(
+      summarizeActiveSharesPrecision([], "approximate", { serverLoaded: false }),
+    ).toBeNull();
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "sos" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Exact spot");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Nearby area (~1 km) (SMS: exact spot)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share" }, { shareKind: "pin" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Mixed precision (exact spot active)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share", precision: "legacy_zone" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Mixed precision (SMS: exact spot)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share", precision: "legacy_zone" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBeNull();
   });
 });

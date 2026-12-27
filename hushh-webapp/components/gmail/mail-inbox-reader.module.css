@@ -1,5 +1,5 @@
 /* Named, and set apart from the buttons that take nothing away. The repeated class outweighs the bar's square buttons. */
-.delete.delete.delete {
+.named.named.named {
   display: inline-flex;
   align-items: center;
   gap: 6px;

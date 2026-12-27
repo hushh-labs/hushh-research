@@ -39,8 +39,8 @@
   .compose > button {
     position: fixed;
     right: max(var(--page-inline-gutter-standard, 16px), env(safe-area-inset-right));
-    /* 12px above the "Talk to One" bar, from the same place that bar is measured. */
-    bottom: calc(var(--agent-bar-with-nav-bottom, 96px) + 3rem + 12px);
+    /* 12px above the measured bars at the bottom of the app. */
+    bottom: calc(var(--bottom-chrome-stack-height, var(--app-bottom-shell-height, 160px)) + 12px);
     z-index: 30;
     min-height: 48px;
     padding-inline: 18px;

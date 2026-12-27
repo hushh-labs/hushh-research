@@ -41,7 +41,7 @@ import list from "./mail-list.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars, MailRowFace } from "./mail-card-avatars";
 import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
-import { MailHero } from "./mail-hero";
+import { MailLine } from "./mail-hero";
 import { MailReviewDialog } from "./mail-review-dialog";
 import { MailDraftGuidance } from "./mail-draft-guidance";
 import { ownerActs, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -744,10 +744,9 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
       /> : null}
       </div>
       <div className={styles.view} hidden={view !== "followups"}>
-        {/* The same banner as the other tabs, so the search and the list stay where they are from one tab to the next. */}
-        <MailHero variant="followups">
+        <MailLine variant="followups">
           <h2>{waitingRows.length ? `${waitingRows.length} waiting on someone else` : "Your follow-ups"}</h2>
-        </MailHero>
+        </MailLine>
         {drawn && (brief.data || props.followups) ? (
           <FollowupsSection {...props} {...listing} away={view !== "followups" || settling}
             rows={waitingRows} heading={followupsHeading} />

@@ -408,3 +408,90 @@ def test_batched_reads_keep_bound_values_timestamp_parity_and_independent_fallba
         "first": [{"owner_user_id": "one"}],
         "second": [],
     }
+
+
+def test_list_state_excludes_self_shares_from_owner_and_received_grants():
+    """A user must never appear as sharing their own live location with themselves."""
+
+    now = datetime.now(timezone.utc)
+    later = now + timedelta(hours=1)
+    captured_sql: list[str] = []
+
+    class _SelfGrantService(OneLocationAgentService):
+        def _expire_stale_grants(self, user_id: str) -> None:  # noqa: ARG002
+            return None
+
+        def list_verified_recipients(self, *, owner_user_id: str, limit: int = 50):  # noqa: ARG002
+            return []
+
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured_sql.append(sql)
+            if "r.display_name AS recipient_display_name" in sql:
+                return [
+                    {
+                        "id": "grant-self",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "recipient_display_name": "Self User",
+                    },
+                    {
+                        "id": "grant-peer",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_peer",
+                        "recipient_key_id": "key_peer",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "recipient_display_name": "Peer User",
+                    },
+                ]
+            if "o.display_name AS owner_display_name" in sql:
+                return [
+                    {
+                        "id": "recv-self",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "owner_display_name": "Self User",
+                    },
+                    {
+                        "id": "recv-peer",
+                        "owner_user_id": "user_peer",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "owner_display_name": "Peer User",
+                    },
+                ]
+            return []
+
+    state = _SelfGrantService().list_state(user_id="user_self")
+    assert [g["id"] for g in state["ownerGrants"]] == ["grant-peer"]
+    assert [g["id"] for g in state["receivedGrants"]] == ["recv-peer"]
+    owner_sql = next(
+        s
+        for s in captured_sql
+        if "jsonb_agg" not in s and "r.display_name AS recipient_display_name" in s
+    )
+    assert "g.recipient_user_id <> :user_id" in owner_sql

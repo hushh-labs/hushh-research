@@ -7,6 +7,7 @@ import type { MailInboxProps } from "@/components/gmail/mail-inbox";
 import { reopened } from "@/lib/mail/mail-held-sends";
 import { chosenFiles } from "@/lib/mail/mail-attachments";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
+import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 
 const work = { account: "work", connection: "grant-work", address: "work@example.test" };
@@ -14,8 +15,10 @@ const home = { account: "home", connection: "grant-home", address: "home@example
 const lane = (box: typeof work) => ({ accountId: box.account, credentialId: box.connection, email: box.address }) as PrivateMailAccount;
 const item = { source: "ms1.one", subject: "Venue", sender: "Ada", sender_address: "ada@example.test", box: home };
 const composer = vi.hoisted(() => vi.fn());
+const vault = vi.hoisted(() => ({ current: {} as { vaultKey?: string; vaultOwnerToken?: string } }));
+const inbox = vi.hoisted(() => ({ onSnooze: undefined as MailInboxProps["onSnooze"] }));
 vi.mock("@/components/gmail/mail-inbox", () => ({
-  MailInbox: ({ onReply, onForward, onCompose, onDraft, draftsChanged }: MailInboxProps) => (
+  MailInbox: ({ onReply, onForward, onCompose, onDraft, draftsChanged, onSnooze }: MailInboxProps) => (inbox.onSnooze = onSnooze,
     <><button onClick={() => onReply(item as never)}>Reply</button><button onClick={() => onReply(item as never, true)}>Everyone</button><button onClick={() => onForward?.(item as never, { title: "Forward", attachments: [{ id: "att_plan" }] } as never)}>Forward</button><button onClick={onCompose}>Compose</button><button onClick={() => onDraft?.(item as never)}>Draft {draftsChanged}</button><button onClick={() => onDraft?.(item as never, true)}>Delete</button></>
   ),
 }));
@@ -24,8 +27,8 @@ vi.mock("@/lib/mail/private-mail-session", () => ({
   usePrivateMailSession: () => ({ viewAll: true, lanes: [{ mailbox: lane(work) }, { mailbox: lane(home) }], readableLanes: [{ mailbox: lane(work) }, { mailbox: lane(home) }], mailItems: [] }),
 }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
-vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({}) }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => vault.current }));
+afterEach(() => { vault.current = {}; cleanup(); vi.restoreAllMocks(); });
 
 it("opens a reply in the email's own mailbox and a new email in the default one", () => {
   render(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
@@ -66,4 +69,15 @@ it("leaves an email that came back from Undo alone when a forward is ready late"
   fireEvent.click(screen.getByText("Forward"));
   expect(composer.mock.lastCall![0].request).toBeNull();
   expect(discard).toHaveBeenCalledExactlyOnceWith(["att_plan"]);
+});
+
+it("saves a snooze under the guard of the session that asked for it, and offers none while locked", async () => {
+  const decide = vi.spyOn(TodoListPkmService, "decideMailItem").mockResolvedValue({ success: true } as never);
+  const { rerender } = render(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
+  expect(inbox.onSnooze).toBeUndefined();
+  vault.current = { vaultKey: "key", vaultOwnerToken: "token" };
+  rerender(<MailInboxPanel mailbox={lane(home)} active onAllowChanges={vi.fn()} />);
+  const isCurrent = () => true;
+  await inbox.onSnooze!({ ...item, thread_ref: "venue" } as never, null, isCurrent);
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ userId: "owner", ...vault.current }, expect.objectContaining({ status: "deleted" }), isCurrent);
 });

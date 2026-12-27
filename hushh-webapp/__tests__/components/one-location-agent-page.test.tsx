@@ -1055,7 +1055,14 @@ async function openShareConfirmStep() {
   expect(
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
-  expect(screen.getByText("They'll be notified and see your live location until sharing ends. You can stop sharing at any time.")).toBeVisible();
+  expect(
+    screen.getByText((_, node) =>
+      node?.tagName === "P" &&
+      /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
+        node.textContent ?? "",
+      ),
+    ),
+  ).toBeVisible();
 }
 
 async function openAskFlow() {
@@ -2501,7 +2508,7 @@ describe("OneLocationAgentPage", () => {
       }),
     ).toBeTruthy();
     expect(within(actions).getByText("Ask for location")).toBeTruthy();
-    expect(within(actions).getByText("Check In")).toBeTruthy();
+    expect(within(actions).getByText("Check in")).toBeTruthy();
     const retiredActionLabel = ["Their", "Location"].join(" ");
     expect(actions.textContent).not.toContain(retiredActionLabel);
     expect(within(actions).queryByText("Confirm Arrival")).toBeNull();
@@ -9653,7 +9660,12 @@ describe("OneLocationAgentPage", () => {
       await screen.findByRole("heading", { name: "Manage sharing" });
       fireEvent.click(screen.getByRole("button", { name: "Stop all", exact: true }));
       const dialog = screen.getByRole("alertdialog", { name: "Stop all shares?" });
-      expect(dialog).toHaveTextContent("2 active shares, including your active SMS alert.");
+      expect(dialog).toHaveTextContent(
+        "Stop 3 active shares with 2 people, including your active SMS alert.",
+      );
+      expect(dialog).toHaveTextContent(
+        "Emergency contacts will stop receiving live updates and be notified that the alert ended.",
+      );
       expect(dialog).toHaveTextContent("Public location links and nearby check-ins will stay active.");
       expect(mockRevokeAllOwnerGrants).not.toHaveBeenCalled();
       if (succeeds) {
@@ -9681,6 +9693,427 @@ describe("OneLocationAgentPage", () => {
       }
     } finally { vi.useRealTimers(); }
   });
+
+  it("never understates precision as Nearby area alone on active-shares when SMS shares are active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("action=active-shares");
+    LocationAccountSettingsResource.write(
+      "user_a",
+      normalizeLocationAccountSettings({
+        sharing_state: "on",
+        precision: "approximate",
+      }),
+    );
+    const base = multiGrantLocationState();
+    const smsOnlyState = {
+      ...base,
+      ownerGrants: base.ownerGrants.map((grant, idx) => ({
+        ...grant,
+        id: `grant-sms-${idx}`,
+        shareKind: "sos" as const,
+      })),
+    };
+    mockGetState.mockResolvedValue(smsOnlyState);
+    try {
+      const { unmount } = render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Manage sharing" });
+      const activeShares = screen.getByTestId("one-location-active-shares");
+      expect(activeShares).toHaveTextContent(
+        "2 people can see your location · Exact spot.",
+      );
+      expect(activeShares).not.toHaveTextContent("Nearby area (~1 km)");
+      unmount();
+
+      const mixedState = {
+        ...base,
+        ownerGrants: [
+          base.ownerGrants[0]!,
+          { ...base.ownerGrants[1]!, id: "grant-sms-mixed", shareKind: "sos" as const },
+        ],
+      };
+      mockGetState.mockResolvedValue(mixedState);
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Manage sharing" });
+      const mixedActiveShares = screen.getByTestId("one-location-active-shares");
+      expect(mixedActiveShares).toHaveTextContent(
+        "2 people can see your location · Nearby area (~1 km) (SMS: exact spot).",
+      );
+      expect(
+        within(mixedActiveShares).getAllByTestId(
+          "one-location-share-lane-precision",
+        ).map((node) => node.textContent),
+      ).toEqual(expect.arrayContaining([" · Nearby area (~1 km)", " · Exact spot"]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discloses active pins and SMS alerts in the Now Stop all confirmation dialog", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("");
+    const base = multiGrantLocationState();
+    const stateWithPinAndSms = {
+      ...base,
+      ownerGrants: [
+        base.ownerGrants[0]!,
+        {
+          ...base.ownerGrants[1]!,
+          id: "grant-pin-1",
+          shareKind: "pin" as const,
+          shareMode: "static_pin" as const,
+        },
+        {
+          ...base.ownerGrants[0]!,
+          id: "grant-sms-now",
+          recipientUserId: "user_sms_extra",
+          recipientDisplayName: "Emergency Contact",
+          shareKind: "sos" as const,
+        },
+      ],
+    };
+    mockGetState.mockResolvedValue(stateWithPinAndSms);
+    try {
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      const stopAllBtn = await screen.findByTestId(
+        "one-location-live-share-stop-all",
+      );
+      fireEvent.click(stopAllBtn);
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Stop all shares?",
+      });
+      expect(dialog).toHaveTextContent("3 active shares with 3 people");
+      expect(dialog).toHaveTextContent("1 shared pin");
+      expect(dialog).toHaveTextContent("your active SMS alert");
+      expect(dialog).toHaveTextContent(
+        "Emergency contacts will stop receiving live updates and be notified that the alert ended.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("withholds cached Connection invite URL on cross-device mismatch and checks clipboard write result", async () => {
+    mockLocationSearchParams("tab=links");
+    const inviteA = {
+      id: "invite_device_a",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:00:00.000Z",
+      expiresAt: "2026-08-17T09:00:00.000Z",
+    };
+    const inviteB = {
+      id: "invite_device_b",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:30:00.000Z",
+      expiresAt: "2026-08-17T09:30:00.000Z",
+    };
+
+    // 1. Invite created on another device (no local URL): Copy and Share must be withheld, Revoke kept.
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [inviteB],
+    });
+    const { unmount } = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    const inviteCard = await screen.findByTestId(
+      "one-location-links-invite-link",
+    );
+    expect(
+      within(inviteCard).getByTestId("one-location-links-invite-unavailable"),
+    ).toHaveTextContent(/another device/i);
+    expect(
+      within(inviteCard).queryByRole("button", { name: /Copy link/i }),
+    ).toBeNull();
+    expect(
+      within(inviteCard).queryByRole("button", { name: /^Share$/i }),
+    ).toBeNull();
+    expect(
+      within(inviteCard).getByRole("button", { name: /Revoke link/i }),
+    ).toBeEnabled();
+    unmount();
+
+    // 2. Invite created locally on this device: failed clipboard write must NOT show "Copied".
+    mockLocationSearchParams("action=invite");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [],
+    });
+    mockCreateCircleInvite.mockResolvedValueOnce({
+      invite: inviteA,
+      inviteToken: "token_a",
+      inviteUrl: "https://one.hussh.ai/invite/token_a",
+    });
+    mockCopyToClipboard.mockResolvedValueOnce(true);
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Create invite" }));
+    await screen.findByTestId("one-location-invite-created-url");
+
+    mockCopyToClipboard.mockResolvedValueOnce(false);
+    const copyBtn = screen.getByRole("button", { name: /Copy link/i });
+    fireEvent.click(copyBtn);
+    await waitFor(() =>
+      expect(mockCopyToClipboard).toHaveBeenCalledWith(
+        "https://one.hussh.ai/invite/token_a",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /^Copied$/i })).toBeNull();
+  });
+
+  it("guards Connection invite clipboard writes, notices, state, and refresh across an owner switch without remounting", async () => {
+    mockLocationSearchParams("action=invite");
+    const inviteA = {
+      id: "invite_owner_a",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:00:00.000Z",
+      expiresAt: "2026-08-17T09:00:00.000Z",
+    };
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [],
+    });
+    let resolveCreate!: (value: {
+      invite: typeof inviteA;
+      inviteToken: string;
+      inviteUrl: string;
+    }) => void;
+    mockCreateCircleInvite.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+
+    const view = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Create invite" }));
+    await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(1));
+
+    // Switch active owner A -> B -> A without remounting while invite creation is still in flight.
+    const priorAuth = mockUseRequireAuth.mock.results.at(-1)!.value;
+    window.localStorage.setItem("one_location_onboarding_v2:user_b", "1");
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    mockCopyToClipboard.mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    const stateCallsBeforeLateResolve = mockGetState.mock.calls.length;
+
+    await act(async () => {
+      resolveCreate({
+        invite: inviteA,
+        inviteToken: "token_owner_a",
+        inviteUrl: "https://one.hussh.ai/invite/token_owner_a",
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(mockGetState.mock.calls.length).toBe(stateCallsBeforeLateResolve);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+    // Switching back to user_a must also never resurrect the stale invite URL,
+    // and an even later resolve from an earlier user_a epoch must still be rejected.
+    mockUseRequireAuth.mockReturnValue(priorAuth);
+    view.rerender(<OneLocationAgentPage />);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+    let resolveRoundTrip!: (value: {
+      invite: typeof inviteA;
+      inviteToken: string;
+      inviteUrl: string;
+    }) => void;
+    mockCreateCircleInvite.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRoundTrip = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(2));
+
+    // Switch user_a -> user_b -> user_a while the second create is still in flight.
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    mockUseRequireAuth.mockReturnValue(priorAuth);
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    mockCopyToClipboard.mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    const stateCallsBeforeRoundTripResolve = mockGetState.mock.calls.length;
+
+    await act(async () => {
+      resolveRoundTrip({
+        invite: { ...inviteA, id: "invite_owner_a_old_epoch" },
+        inviteToken: "token_owner_a_old_epoch",
+        inviteUrl: "https://one.hussh.ai/invite/token_owner_a_old_epoch",
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(mockGetState.mock.calls.length).toBe(stateCallsBeforeRoundTripResolve);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+
+    // Also guard in-flight copy notices when the active owner switches before clipboard resolves.
+    mockCreateCircleInvite.mockResolvedValueOnce({
+      invite: { ...inviteA, id: "invite_copy_guard" },
+      inviteToken: "token_copy_guard",
+      inviteUrl: "https://one.hussh.ai/invite/token_copy_guard",
+    });
+    mockCopyToClipboard.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    expect(
+      await screen.findByTestId("one-location-invite-created-url"),
+    ).toBeInTheDocument();
+
+    let resolveCopy!: (copied: boolean) => void;
+    mockCopyToClipboard.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Copy link/i }));
+    await waitFor(() => expect(resolveCopy).toBeDefined());
+
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    await act(async () => {
+      resolveCopy(true);
+      await Promise.resolve();
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(["revoked", "expired"] as const)(
+    "clears cached Connection invite URL without remounting when refresh confirms %s",
+    async (terminalStatus) => {
+      mockLocationSearchParams("action=invite");
+      const inviteA = {
+        id: `invite_${terminalStatus}_1`,
+        ownerUserId: "user_a",
+        status: "active" as const,
+        durationHours: 24,
+        createdAt: "2026-08-16T09:00:00.000Z",
+        expiresAt: "2026-08-17T09:00:00.000Z",
+      };
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [],
+      });
+      mockCreateCircleInvite.mockResolvedValueOnce({
+        invite: inviteA,
+        inviteToken: `token_${terminalStatus}`,
+        inviteUrl: `https://one.hussh.ai/invite/token_${terminalStatus}`,
+      });
+      mockCopyToClipboard.mockResolvedValueOnce(true);
+
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+      const createBtn = await screen.findByRole("button", {
+        name: "Create invite",
+      });
+
+      // After create, the server confirms the invite active on refresh.
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [inviteA],
+      });
+      fireEvent.click(createBtn);
+      await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(1));
+      expect(
+        await screen.findByTestId("one-location-invite-created-url"),
+      ).toBeInTheDocument();
+      const callsAfterActiveRefresh = mockGetState.mock.calls.length;
+
+      // Next refresh without remounting confirms revocation or expiry.
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [{ ...inviteA, status: terminalStatus }],
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() =>
+        expect(mockGetState.mock.calls.length).toBeGreaterThan(
+          callsAfterActiveRefresh,
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull(),
+      );
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+      // A later refresh where the server omits the inactive row must NOT resurrect the cached URL.
+      const callsAfterTerminalRefresh = mockGetState.mock.calls.length;
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [],
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() =>
+        expect(mockGetState.mock.calls.length).toBeGreaterThan(
+          callsAfterTerminalRefresh,
+        ),
+      );
+      expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+    },
+  );
 
   it.each([false, true])("keeps the duration dialog modal and restores its grant control (replaced trigger: %s)", async (replaceTrigger) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

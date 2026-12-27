@@ -49,7 +49,7 @@ describe("Manage mailboxes", () => {
 
   it("brings a dismissed banner back, and keeps what the banner offered meanwhile", () => {
     render(<>
-      <MailHero variant="overview" keep action={<button type="button">Review emails</button>}><h2>2 emails need you</h2></MailHero>
+      <MailHero keep action={<button type="button">Review emails</button>}><h2>2 emails need you</h2></MailHero>
       <MailManageMailboxes open={false} onOpenChange={vi.fn()} mailboxes={[box("a")]} busy={false} onDisconnect={vi.fn()} />
     </>);
     expect(screen.queryByRole("button", { name: "Show banner" })).toBeNull();
@@ -60,6 +60,12 @@ describe("Manage mailboxes", () => {
     expect(screen.getByRole("heading", { name: "2 emails need you" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show banner" }));
     expect(screen.getByRole("button", { name: "Hide banner" })).toBeVisible();
+  });
+
+  it("offers to bring the banner back only where there is one", () => {
+    window.localStorage.setItem("hushh:mail-banner", "hidden");
+    render(<MailManageMailboxes open={false} onOpenChange={vi.fn()} bannerHere={false} mailboxes={[box("a")]} busy={false} onDisconnect={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Show banner" })).toBeNull();
   });
 
   it("adds another mailbox, and offers it only while one fits", async () => {

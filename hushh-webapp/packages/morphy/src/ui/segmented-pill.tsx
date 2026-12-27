@@ -171,10 +171,8 @@ export const SegmentedPill = React.forwardRef<
       options.length,
       1,
     );
-    const activeIndex = Math.max(
-      0,
-      options.findIndex((option) => option.value === value),
-    );
+    const selectedIndex = options.findIndex((option) => option.value === value);
+    const activeIndex = Math.max(0, selectedIndex);
     const formatIndicatorTransform = React.useCallback(
       (slotPos: number, slotVel: number) => {
         const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
@@ -394,6 +392,8 @@ export const SegmentedPill = React.forwardRef<
           ref={indicatorRef}
           aria-hidden
           data-segment-indicator
+          // Nothing is chosen, so nothing is marked.
+          hidden={selectedIndex < 0}
           className={cn(
             "pointer-events-none absolute left-1 top-1 bottom-1 origin-center overflow-hidden rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] will-change-transform dark:bg-white/[0.14] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]",
             liquidGlide

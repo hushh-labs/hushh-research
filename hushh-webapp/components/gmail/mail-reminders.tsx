@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useId, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { Bell, CalendarClock, CalendarPlus, Plus, X } from "@/components/icons";
 import { mailDay } from "@/lib/mail/mail-time";

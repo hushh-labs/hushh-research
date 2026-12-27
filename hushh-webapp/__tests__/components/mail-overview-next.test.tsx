@@ -13,7 +13,7 @@ import { reminderRows, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 
 const toasts = vi.hoisted(() => ({ show: vi.fn(), error: vi.fn() }));
-vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: toasts.error }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: toasts.error, dismiss: vi.fn() }) }));
 
 const calendar = vi.hoisted(() => ({ accounts: [] as object[], review: vi.fn(), execute: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));

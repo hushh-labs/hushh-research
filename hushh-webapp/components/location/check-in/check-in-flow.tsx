@@ -408,7 +408,7 @@ export function CheckInFlow({
     <section className="space-y-5" data-testid="one-location-check-in">
       <TaskFlowHeader
         eyebrow="Location"
-        title="Check-In"
+        title="Check in"
         description="One person sees where you are for an hour, with a note if you like."
       />
 

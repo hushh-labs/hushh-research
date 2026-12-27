@@ -26,7 +26,7 @@ import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSear
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { whenLabel } from "./mail-brief-menu";
 import { MailFilterRow } from "./mail-filter-row";
 import type { MailboxUnread } from "./mail-header";
@@ -43,6 +43,7 @@ import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
+import { MAIL_NOTICE, failedNotice, startTurn, undoNotice } from "./mail-undo";
 import { useDraftCount } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
@@ -77,8 +78,8 @@ export type MailInboxProps = {
   onAllowChanges: (box: FollowupMailbox) => void;
   /** The owner's saved Tasks, which hold the snoozes. */
   tasks?: readonly TodoItem[];
-  /** Saves a snooze, or ends it with null. Without it there is no Snooze. */
-  onSnooze?: (item: InboxItem, until: Date | null) => Promise<void>;
+  /** Saves a snooze, or ends it with null, only while the session it was asked in lasts. Without it there is no Snooze. */
+  onSnooze?: (item: InboxItem, until: Date | null, isCurrent: () => boolean) => Promise<void>;
   /** Where the owner's answers about unclear receipts are kept. Without it they are not asked. */
   answers?: ReceiptAnswerStore;
   /** Where the owner's categories, filed receipts and "not recurring" are kept. */
@@ -97,6 +98,11 @@ export function MailInbox(props: MailInboxProps) {
   return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
 }
 
+/** Whether the vault session of this moment still lasts: not locked, renewed or handed to another account. */
+function sessionGuard() {
+  const epoch = snapshotVaultSessionEpoch();
+  return () => isVaultSessionEpochCurrent(epoch);
+}
 const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
 type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 
@@ -293,26 +299,26 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
 
   const change = useCallback((action: MailInboxAction, items: readonly InboxItem[], quiet = false) => {
     if (!items.length) return;
-    const id = `mail-change-${crypto.randomUUID()}`;
+    let id: string | undefined;
     const report = (made: MailInboxAction, outcome: ChangeOutcome) => {
       if (!outcome.why) return;
       if (outcome.why === "permission") {
         // The notice in the list says why and holds the one button that fixes it.
-        toast.dismiss(id);
+        if (id) toast.dismiss(id);
         setBlocked(outcome.failed[0]?.box ?? null);
         return;
       }
       // Gmail did not say which of them changed, so the list is read again rather than guessed at.
       if (outcome.why === "unknown") void list.reload();
-      if (!quiet) toast.error(changeFailureCopy(made, outcome.why, outcome.failed.length), { id, action: undefined });
+      if (!quiet) failedNotice(changeFailureCopy(made, outcome.why, outcome.failed.length), id);
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
     // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
     const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
-    if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
+    if (said) id = undoNotice(said, () => {
       void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
-    } } });
+    });
   }, [changes, list, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
@@ -320,7 +326,10 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     // The Inbox is where it hides, so it is tied to the message the Inbox shows, wherever it was snoozed.
     const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
-    const id = `mail-snooze-${key}`;
+    const turn = startTurn(JSON.stringify(["snooze", item.box.account, item.box.connection, key]));
+    // Undo keeps the credentials of the session that offered it, so it ends with that session.
+    const isCurrent = sessionGuard();
+    let id: string | undefined;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
       const next = new Map(old);
       if (value === undefined) next.delete(key);
@@ -331,18 +340,27 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       setNow(new Date());
       put(to && { item, until: to });
       try {
-        await onSnooze(item, to);
+        await onSnooze(item, to, isCurrent);
         return true;
       } catch {
+        // A newer snooze of this email, or bringing it back, already says what happens to it.
+        // After a lock or an account change there is no list here to put it back in.
+        if (!turn.current() || !isCurrent()) return false;
         put(undefined);
-        toast.error(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", { id, action: undefined });
+        failedNotice(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", id);
         return false;
       }
     };
     const saving = save(until);
-    // Undo waits for the save it takes back.
-    if (until) toast(`Snoozed until ${whenLabel(until)}`, { id, action: { label: "Undo", onClick: () => { void saving.then((saved) => saved && save(null)); } } });
-    else toast("Back in your inbox", { id, action: undefined });
+    // Undo waits for the save it takes back, and by then the email may have been snoozed again.
+    if (until) {
+      id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => void saving.then((saved) => {
+        if (!saved || !turn.current()) return;
+        if (isCurrent()) void save(null);
+        else failedNotice("Couldn’t bring this email back. Try again.", id);
+      }));
+      turn.offers(id);
+    } else toast("Back in your inbox", MAIL_NOTICE);
   }, [onSnooze]);
   // A new message ends a snooze early, so its Task must not remind the owner later as well.
   const woken = useRef(new Set<string>());
@@ -353,7 +371,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
       woken.current.add(held.item.source);
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
-      void onSnooze(held.item, null).catch(() => undefined);
+      void onSnooze(held.item, null, sessionGuard()).catch(() => undefined);
     }
   }, [inside, onSnooze, pages, page, saved, now]);
 
@@ -503,11 +521,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : kind === "trash" ? (
-              <button type="button" className={styles.link} onClick={() => { change("untrash", [openedNow]); close(); }}>Restore from Trash</button>
-            ) : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
-              if (kind === "trash" && action === "trash") return void toast("Already in Trash");
               change(action, [openedNow]);
               if (action === "archive" || action === "trash" || action === "untrash") close();
             }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
@@ -522,7 +537,6 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           unreadIn={section === "inbox" && !search ? unreadIn : undefined}
           snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
-          onCheck={state.status === "loading" ? undefined : () => void refresh()}
           compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
           tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length} onClick={() => setChosen(new Set())} />}
           choosing={chosen ? <>
