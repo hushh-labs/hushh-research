@@ -116,7 +116,7 @@ class SelectionTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("python3 scripts/ci/database_lane_selection.py --event pull_request", workflow)
         self.assertIn("${{ toJSON(steps.filter.outputs.queue_selection_files) }}", workflow)
-        self.assertEqual(len(re.findall(r"outputs\.database != 'false'", workflow)), 8)
+        self.assertEqual(len(re.findall(r"outputs\.database != 'false'", workflow)), 4)
 
 
 if __name__ == "__main__":

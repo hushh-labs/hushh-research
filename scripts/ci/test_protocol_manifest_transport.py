@@ -177,18 +177,15 @@ esac
         self.assertCountEqual(observed, expected[0][1:])
         self.assertEqual(len(set(observed)), len(observed))
 
-        for count in (2, 4, 8):
-            observed_n = []
-            for index in range(1, count + 1):
-                result, calls = self._run_manifest(files, "database", shard={
-                    "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
-                })
-                if count <= len(expected[0]) - 1:
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    observed_n.extend(calls[0][1:])
-            if count <= len(expected[0]) - 1:
-                self.assertCountEqual(observed_n, expected[0][1:])
-                self.assertEqual(len(set(observed_n)), len(observed_n))
+        observed_four = []
+        for index in ("1", "2", "3", "4"):
+            result, calls = self._run_manifest(files, "database", shard={
+                "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": index,
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            observed_four.extend(calls[0][1:])
+        self.assertCountEqual(observed_four, expected[0][1:])
+        self.assertEqual(len(set(observed_four)), len(observed_four))
 
         parallel_files = ["tests/p1.py", "tests/p2.py", "tests/p3.py", "tests/p4.py", "tests/a_postgres.py"]
         observed_parallel = []
@@ -215,19 +212,19 @@ esac
         expected = calls[0][1:]
         slow = [
             {"tests/test_private_agent_adoption_postgres.py"},
-            {"tests/test_account_erasure_lock_timeout_postgres.py"},
-            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py"},
-            {"tests/test_hosted_pod_preparation_postgres.py"},
-            {"tests/services/test_drive_pay_stream_acceptance_postgres.py"},
-            {"tests/test_hosted_pilot_admission_postgres.py"},
-            {"tests/services/test_drive_request_bulk_postgres.py",
+            {"tests/test_account_erasure_lock_timeout_postgres.py",
+             "tests/services/test_drive_pay_stream_acceptance_postgres.py"},
+            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py",
+             "tests/services/test_drive_request_bulk_postgres.py",
              "tests/services/test_drive_reusable_packets_postgres.py"},
-            {"tests/test_legacy_cloud_removal_postgres.py"},
+            {"tests/test_hosted_pod_preparation_postgres.py",
+             "tests/test_hosted_pilot_admission_postgres.py",
+             "tests/test_legacy_cloud_removal_postgres.py"},
         ]
         every_slow = set().union(*slow)
         # A renamed slow file would quietly rejoin the rotation.
         self.assertLessEqual(every_slow, set(expected))
-        for count in (2, 4, 8):
+        for count in (2, 4):
             shards = []
             for index in range(1, count + 1):
                 result, calls = self._run_manifest(manifest, "database", shard={

@@ -60,10 +60,6 @@ EXPECTED_JOBS = {
     "protocol-database-check-two": {"backend"},
     "protocol-database-check-three": {"backend"},
     "protocol-database-check-four": {"backend"},
-    "protocol-database-check-five": {"backend"},
-    "protocol-database-check-six": {"backend"},
-    "protocol-database-check-seven": {"backend"},
-    "protocol-database-check-eight": {"backend"},
     "mcp-package-check": {"backend"},
     "integration-check": {"frontend", "backend", "document"},
 }

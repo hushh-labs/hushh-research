@@ -22,7 +22,7 @@ names and pass or fail rules.
 4. **Same lane selection and shards.** Lanes are chosen by evaluating the same
    `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
-   database runs eight shards with a pgvector service.
+   database runs four shards with a pgvector service.
 5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
