@@ -22,12 +22,12 @@ def test_only_base_sources_run_with_the_review_token():
     assert (workflow.get("on") or workflow[True]) == {
         "pull_request": {
             "branches": ["dev", "uat", "main"],
-            "types": ["opened", "synchronize", "reopened", "ready_for_review"],
+            "types": ["opened", "reopened", "ready_for_review"],
         }
     }
     assert workflow["permissions"] == {"contents": "read", "pull-requests": "write"}
     assert workflow["concurrency"] == {
-        "group": "review-routing-${{ github.event.number }}", "cancel-in-progress": False,
+        "group": "review-routing-${{ github.event.number }}", "cancel-in-progress": True,
     }
     (job,) = workflow["jobs"].values()
     assert job["runs-on"] == "ubuntu-24.04"
