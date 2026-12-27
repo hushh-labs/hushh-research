@@ -20,7 +20,8 @@ import { rewriteChatMemory } from "./chat-memory-rewrite";
 import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
 import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
 import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
-import { asksBeforeSavingMemory } from "@/lib/pkm/markdown-memory";
+import { INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
+import { asksBeforeSavingMemory, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
@@ -631,15 +632,15 @@ export function ownerChatMemory(input: {
     getSession,
     memoryFormat: () => resolveMemoryFormatForSaving(input.userId),
     onV2Dropped: (reason) => {
-      void import("sonner").then(({ toast }) => toast.error(reason === "too_large"
+      void import("sonner").then(({ toast }) => current() && toast.error(reason === "invalid_date" ? INVALID_MEMORY_DATE : reason === "too_large"
         ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
         : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
     },
     onV2RemovalStarted: startMemoryRemoval,
-    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
+    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current, getSession),
     askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
     onV2Held: (change) => askToSaveMemory(change),
-    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly, explicitChatSave, surface }) => {
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly, reviewed, explicitChatSave, surface }) => {
       const session = getSession();
       if (!session) return;
       // Forget reaches this same committed-save path. The removal callback only reports the result.
@@ -650,8 +651,25 @@ export function ownerChatMemory(input: {
       ]);
       clearCoreAgentMarkdownCache(session.userId);
       clearAgentPkmContext(session.userId, { preserveMarkdown: true });
-      if (quietly) showMemorySaved({ getSession, previousMarkdown, markdown });
       await syncStyleFromMemoryV2({ ...session, previousMarkdown, markdown, changedPages });
+      if (!(quietly || reviewed) || !current()) return;
+      const saved = peekMarkdownMemory(session.userId);
+      if (!saved?.persisted || !saved.updatedAt || saved.markdown !== markdown || saved.syncStatus !== "synced") return;
+      // Never re-enqueue a stale copy or block the next turn behind Pod retries.
+      const { confirmedMemoryCopy } = await import("@/lib/services/pod-memory-document-sync");
+      void confirmedMemoryCopy(session.userId, markdown, saved.updatedAt).catch(() => false).then(async confirmed => {
+        const latest = peekMarkdownMemory(session.userId);
+        if (!current() || latest?.markdown !== markdown || latest.updatedAt !== saved.updatedAt ||
+            latest.dataVersion !== saved.dataVersion || latest.syncStatus !== "synced") return;
+        if (!confirmed) {
+          const { toast } = await import("sonner");
+          if (current()) toast("Memory updated in your vault. One hasn't confirmed sync yet.");
+          return;
+        }
+        clearCoreAgentMarkdownCache(session.userId);
+        clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+        showMemorySaved({ getSession, previousMarkdown, markdown });
+      });
     },
     rewrite: async (request) => {
       const session = getSession();

@@ -2193,7 +2193,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const after = before.replace("- Address is 12 Example Street\n", "");
     await markdown.replaceChatMarkdownMemory({ markdown: before,
       checkpoint: { version: 1, editGeneration: 0, conversations: {}, requests: [] } } as never);
-    vi.spyOn(markdown, "peekMarkdownMemory").mockReturnValue({ markdown: after, updatedAt: "2026-12-22T10:00:00.000Z" } as never);
+    vi.spyOn(markdown, "peekMarkdownMemory").mockImplementation(() => ({ markdown: memory.replace.mock.lastCall?.[0]?.markdown ?? after, updatedAt: "2026-12-22T10:00:00.000Z" }) as never);
     vi.spyOn(await import("@/lib/services/pod-memory-document-sync"), "syncMemoryDocumentToPod").mockResolvedValue(true);
     let answer!: () => void;
     memory.rewrite.mockImplementation(() => new Promise((resolve, reject) => {
