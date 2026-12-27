@@ -138,6 +138,12 @@ export async function saveConnectorMemoryReview(input: MemorySession & {
     recordMemoryCheck("import", input.cards.length, "held");
     return null;
   }
+  const confirmation = {
+    confirmedByUser: true as const,
+    surface: "chat" as const,
+    source: input.source,
+    sharingImpactAcknowledged: input.sharingImpactAcknowledged === true,
+  };
   const result = await measureMemoryOperation(
     "commit",
     "import",
@@ -153,12 +159,7 @@ export async function saveConnectorMemoryReview(input: MemorySession & {
       businessOrigin: input.businessOrigin,
       beforeEffect: input.assertCurrent,
       mayPublish: input.isCurrent,
-      confirmation: {
-        confirmedByUser: true,
-        surface: "chat",
-        source: input.source,
-        sharingImpactAcknowledged: input.sharingImpactAcknowledged === true,
-      },
+      confirmation,
     }),
     (saved) => (saved.saved > 0 && saved.failed === 0 ? "saved" : "failed"),
   );
