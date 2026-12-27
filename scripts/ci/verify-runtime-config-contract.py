@@ -131,9 +131,16 @@ MANAGED_AI_KEYS = {
 
 def managed_ai_env_violations(source: str) -> list[int]:
     """Resolve constant aliases as well as literal reads through env/helper calls."""
+    # Every tracked env reader requires one of these tokens in the module text
+    # (os.environ / import environ / os.getenv / import getenv / _clean / _clean_env).
+    if "getenv" not in source and "environ" not in source and "_clean" not in source:
+        return []
     tree = ast.parse(source)
     environment_objects = {"os.environ"}
     readers = {"os.getenv", "_clean", "_clean_env"}
+    aliases: dict[str, str] = {}
+    calls: list[ast.Call] = []
+    subscripts: list[ast.Subscript] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -141,16 +148,13 @@ def managed_ai_env_violations(source: str) -> list[int]:
                     name = alias.asname or alias.name
                     environment_objects.add(f"{name}.environ")
                     readers.add(f"{name}.getenv")
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
             for alias in node.names:
                 if alias.name == "getenv":
                     readers.add(alias.asname or alias.name)
                 if alias.name == "environ":
                     environment_objects.add(alias.asname or alias.name)
-    readers.update(f"{name}.get" for name in environment_objects)
-    aliases = {}
-    for node in ast.walk(tree):
-        if (
+        elif (
             isinstance(node, ast.Assign)
             and isinstance(node.value, ast.Constant)
             and isinstance(node.value.value, str)
@@ -158,25 +162,25 @@ def managed_ai_env_violations(source: str) -> list[int]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     aliases[target.id] = node.value.value
+        elif isinstance(node, ast.Call) and node.args:
+            calls.append(node)
+        elif isinstance(node, ast.Subscript):
+            subscripts.append(node)
+    readers.update(f"{name}.get" for name in environment_objects)
 
-    def key(node):
+    def key(node: ast.AST) -> str | None:
         if isinstance(node, ast.Constant):
-            return node.value
+            return node.value if isinstance(node.value, str) else None
         if isinstance(node, ast.Name):
             return aliases.get(node.id)
         return None
 
     violations = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and node.args:
-            name = ast.unparse(node.func)
-            if name in readers and key(node.args[0]) in MANAGED_AI_KEYS:
-                violations.append(node.lineno)
-        if (
-            isinstance(node, ast.Subscript)
-            and ast.unparse(node.value) in environment_objects
-            and key(node.slice) in MANAGED_AI_KEYS
-        ):
+    for node in calls:
+        if key(node.args[0]) in MANAGED_AI_KEYS and ast.unparse(node.func) in readers:
+            violations.append(node.lineno)
+    for node in subscripts:
+        if key(node.slice) in MANAGED_AI_KEYS and ast.unparse(node.value) in environment_objects:
             violations.append(node.lineno)
     return sorted(set(violations))
 
@@ -188,6 +192,8 @@ def main() -> int:
     }
     violations: list[str] = []
     canonical_patterns = {name: _pattern(name) for name in CANONICAL_HIGH_RISK_KEYS}
+    forbidden_any = re.compile("|".join(re.escape(name) for name in patterns))
+    canonical_any = re.compile("|".join(re.escape(name) for name in canonical_patterns))
 
     for path in _tracked_files():
         relative = path.relative_to(REPO_ROOT).as_posix()
@@ -199,32 +205,36 @@ def main() -> int:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        if (
-            relative.endswith(".py")
-            and _is_runtime_source(relative)
+        is_runtime_checked = (
+            _is_runtime_source(relative)
             and relative not in ALLOWED_CANONICAL_RUNTIME_READ_PATHS
-        ):
+        )
+        if relative.endswith(".py") and is_runtime_checked:
             for line_no in managed_ai_env_violations(text):
                 violations.append(
                     f"{relative}:{line_no}: managed AI settings must use runtime_settings"
                 )
         # Every match requires this exact literal; retain the original regexes,
         # boundaries and diagnostic order while avoiding absent keys per line.
-        file_patterns = {name: pattern for name, pattern in patterns.items() if name in text}
-        file_canonical_patterns = {
-            name: pattern for name, pattern in canonical_patterns.items() if name in text
-        }
+        file_patterns = (
+            {name: pattern for name, pattern in patterns.items() if name in text}
+            if forbidden_any.search(text)
+            else {}
+        )
+        file_canonical_patterns = (
+            {name: pattern for name, pattern in canonical_patterns.items() if name in text}
+            if is_runtime_checked and canonical_any.search(text)
+            else {}
+        )
+        if not file_patterns and not file_canonical_patterns:
+            continue
         for line_no, line in enumerate(text.splitlines(), start=1):
             for name, pattern in file_patterns.items():
                 if pattern.search(line):
                     violations.append(
                         f"{relative}:{line_no}: legacy runtime key '{name}'"
                     )
-            if (
-                _is_runtime_source(relative)
-                and relative not in ALLOWED_CANONICAL_RUNTIME_READ_PATHS
-                and _has_direct_env_read(line)
-            ):
+            if file_canonical_patterns and _has_direct_env_read(line):
                 for name, pattern in file_canonical_patterns.items():
                     if pattern.search(line):
                         violations.append(
