@@ -3,11 +3,15 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
+import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { AlertTriangle, ArrowRightLeft, Check, FileText, Loader2, PenLine, X } from "@/components/icons";
 import type { UpdateItem } from "@/lib/mail/mail-brief-client";
 import { cardBadge, cardNotes, firstName } from "@/lib/mail/mail-card-badge";
-import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
-import { localDay, localInstant, updateStamp } from "@/lib/mail/mail-reminder-model";
+import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
+import { localInstant, updateStamp } from "@/lib/mail/mail-reminder-model";
+import { mailStamp } from "@/lib/mail/mail-time";
 import type { DraftRequest } from "./mail-brief";
 import { threadTarget, type WhyTarget } from "./mail-brief-why";
 import { draftIntent } from "./mail-draft-intent";
@@ -16,6 +20,7 @@ import { dismissWithUndo } from "./mail-undo";
 import { LIST_FIRST, MailListFooter, MailListLine, useSpots } from "./mail-list";
 import styles from "./mail-list.module.css";
 import brief from "./mail-brief.module.css";
+import mailStyles from "./mail-workspace.module.css";
 
 const RECENT_DAYS = 7;
 
@@ -40,15 +45,6 @@ function mailEntry(item: UpdateItem): Entry {
 
 const instant = (entry: Entry) => (entry.at ? Date.parse(entry.at) : entry.on ? localInstant(entry.on, "12:00")?.getTime() : null) || 0;
 const daysBefore = (now: Date, days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
-
-/** The time or date on a row. A day with no known hour stays a day. */
-function stampText(entry: Entry, now: Date): string | null {
-  if (entry.at) return formatMailTime(entry.at, now);
-  if (!entry.on) return null;
-  if (entry.on === localDay(now)) return "Today";
-  if (entry.on === localDay(daysBefore(now, 1))) return "Yesterday";
-  return formatMailTime(localInstant(entry.on, "12:00")?.toISOString() ?? null, now);
-}
 
 /** Green only for a real yes from a person. A notice nobody can be thanked for is news, not a success. */
 function lookOf(entry: Entry) {
@@ -79,7 +75,7 @@ function UpdateRow({ entry, now, busy, failure, onWhy, onDraft, onDraftIntent, o
   // A notice the owner can only read has no badge to act on, even when Gmail marked it important.
   const badge = thank ? cardBadge(mail.priority, mail.signals) : null;
   const source = mail.evidence[0];
-  const stamp = stampText(entry, now);
+  const stamp = mailStamp(entry.at, entry.on, now);
   const openThread = source ? () => onWhy(threadTarget(entry.title, source)) : undefined;
   const body = (
     <>
@@ -168,6 +164,8 @@ export function MailUpdates({
 } & Pick<RowProps, "onWhy" | "onDraft" | "onDraftIntent">) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [shown, setShown] = useState(LIST_FIRST);
+  const [asking, setAsking] = useState(false);
+  const cleared = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
   const cutoff = daysBefore(now, RECENT_DAYS).getTime();
@@ -191,7 +189,7 @@ export function MailUpdates({
     });
   const save = (rows: Entry[], change: "remove" | "restore") => actions![change](rows.map((row) => row.mail));
   const clear = (rows: Entry[]) =>
-    dismissWithUndo(rows.length === 1 ? "Update dismissed" : `${rows.length} updates cleared`, {
+    dismissWithUndo(rows.length === 1 ? `Update dismissed: ${rows[0]!.title}` : `${rows.length} updates cleared`, {
       hide: () => hide(rows, true),
       show: () => hide(rows, false),
       remove: () => save(rows, "remove"),
@@ -214,10 +212,7 @@ export function MailUpdates({
             ) : null}
           </span>
           {actions && list.length > 1 ? (
-            <button type="button" className={brief.link} data-testid="updates-clear" onClick={() => {
-              clear(list);
-              heading.current?.focus({ preventScroll: true });
-            }}>
+            <button type="button" className={brief.link} data-testid="updates-clear" aria-haspopup="dialog" onClick={() => { cleared.current = false; setAsking(true); }}>
               Clear all
             </button>
           ) : null}
@@ -254,6 +249,23 @@ export function MailUpdates({
       ) : ended && !entries.length ? (
         <p className={brief.state} role="status">No changes to report.</p>
       ) : null)}
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <TaskAlertDialogContent taskSize="confirm" className={`${mailStyles.typography} ${mailStyles.portal}`} onCloseAutoFocus={(event) => {
+          // The button that asked is gone with the list.
+          if (!cleared.current) return;
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear all {list.length} updates?</AlertDialogTitle>
+            <AlertDialogDescription>This hides every recent update, also those not on screen. Your emails stay where they are.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <Button type="button" size="flow" variant="destructive" onClick={() => { cleared.current = true; setAsking(false); clear(list); }}>Clear all</Button>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
