@@ -388,7 +388,7 @@
 }
 @container invitation (max-width: 41.99rem) {
   .zoneActions { width: 100%; }
-  .card .rsvp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .card .rsvp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
 }
 .card .rsvp button {
   min-height: 40px;
@@ -406,6 +406,10 @@
 .card .rsvp .decline { background: #feecee; color: #c81e3a; }
 .card .rsvp .decline:hover:not(:disabled) { background: #fdd9df; }
 :global(.dark) .card .rsvp .decline { background: rgb(244 63 94 / 0.18); color: #fda4af; }
+.card .rsvp .maybe { background: var(--app-neutral-fill, #f1f5f9); color: var(--iv-ink, #172534); border: 1px solid var(--iv-line, #dce4ea); }
+.card .rsvp .maybe:hover:not(:disabled) { filter: brightness(.96); }
+:global(.dark) .card .rsvp .maybe { background: rgb(255 255 255 / 0.08); color: #e2e8f0; border-color: #3d4854; }
+.organizer { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--iv-muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .rsvp .accept { background: #0864be; color: #fff; }
 .card .rsvp .accept:hover:not(:disabled) { background: #0062c4; }
 .card .rsvp button:disabled { opacity: 0.55; cursor: not-allowed; }
