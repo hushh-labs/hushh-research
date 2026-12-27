@@ -285,6 +285,10 @@ function renderConnectionThread() {
   return render(<ConnectionThread />);
 }
 
+const thread = () => within(screen.getByTestId("direct-message-list"));
+const findInThread = async (text: string | RegExp) =>
+  within(await screen.findByTestId("direct-message-list")).findByText(text);
+
 function connectionThread() { return <ConnectionThread />; }
 
 function DirectMessagesPage() {
@@ -513,7 +517,7 @@ describe("DirectMessagesPage", () => {
     const history = { conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null };
     mocks.getConversationMessages.mockResolvedValue(history);
     renderConnectionThread();
-    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.contextMenu(await findInThread(visibleMessage.content));
     fireEvent.click(await screen.findByRole("menuitem", { name: action === "report" ? "Report message" : "Block user" }));
     expect(submit).not.toHaveBeenCalled();
     const reads = mocks.getConversationMessages.mock.calls.length;
@@ -555,7 +559,7 @@ describe("DirectMessagesPage", () => {
   it.each(["route", "owner"])("retires message info across a %s change", async boundary => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
     const view = renderConnectionThread();
-    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.contextMenu(await findInThread(visibleMessage.content));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     const dialog = screen.getByRole("dialog", { name: "Message info" });
     expect(dialog).not.toHaveTextContent("Read");
@@ -569,7 +573,7 @@ describe("DirectMessagesPage", () => {
     if (boundary === "route") {
       mocks.search = "person=person-1";
       view.rerender(connectionThread());
-      await screen.findByText(visibleMessage.content);
+      await findInThread(visibleMessage.content);
       expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
     }
   });
@@ -577,7 +581,7 @@ describe("DirectMessagesPage", () => {
   it("returns focus to the message options after closing message info", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
     renderConnectionThread();
-    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.contextMenu(await findInThread(visibleMessage.content));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Message info" })).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Message options" })).toHaveFocus());
@@ -588,7 +592,7 @@ describe("DirectMessagesPage", () => {
     const vault = { vaultKey: "ab".repeat(32), vaultOwnerToken: "test-owner-token", isVaultUnlocked: true };
     const content = (value: typeof vault) => <VaultContext.Provider value={value as never}><ConnectionThread /></VaultContext.Provider>;
     const view = render(content(vault));
-    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.contextMenu(await findInThread(visibleMessage.content));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     expect(screen.getByRole("dialog", { name: "Message info" })).toBeVisible();
     const options = screen.getByRole("button", { name: "Message options", hidden: true });
@@ -708,7 +712,7 @@ describe("DirectMessagesPage", () => {
       const received = { ...visibleMessage, id: "recovered-message", senderIsViewer: false, content: "Recovered without waiting for polling" };
       mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [received], canSend: true, disconnectedNotice: null, nextBefore: null });
       await act(async () => { stream.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")); });
-      expect(await screen.findByText(received.content)).toBeVisible();
+      expect(await findInThread(received.content)).toBeVisible();
     } finally {
       view.unmount();
       await waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
@@ -733,7 +737,7 @@ describe("DirectMessagesPage", () => {
       disconnectedNotice: canSend ? null : "Connection ended", nextBefore: null,
     });
     renderConnectionThread();
-    expect(await screen.findByText(visibleMessage.content)).toBeVisible();
+    expect(await findInThread(visibleMessage.content)).toBeVisible();
     const profileLinks = () => screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" });
     expect(profileLinks()).toHaveLength(3);
     for (const link of document.querySelectorAll('a[aria-label="View Ankit Kumar Singh\'s profile"]')) {
@@ -750,7 +754,7 @@ describe("DirectMessagesPage", () => {
       disconnectedNotice: "Messaging unavailable", nextBefore: null,
     });
     renderConnectionThread();
-    expect(await screen.findByText(visibleMessage.content)).toBeVisible();
+    expect(await findInThread(visibleMessage.content)).toBeVisible();
     expect(screen.queryByRole("link", { name: /View .*profile/ })).not.toBeInTheDocument();
   });
 
@@ -784,7 +788,7 @@ describe("DirectMessagesPage", () => {
     });
     renderConnectionThread();
 
-    expect(await screen.findByText(visibleMessage.content)).toBeVisible();
+    expect(await findInThread(visibleMessage.content)).toBeVisible();
     expect(screen.getByRole("heading", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh", exact: true })).toBeEnabled();
     expect(mocks.getConversationWithPerson).toHaveBeenCalledWith({ idToken: "test-token", personRef: "person-1" });
@@ -794,8 +798,8 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage, newest],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     fireEvent.click(screen.getByRole("button", { name: /^Ankit Kumar Singh/ }));
-    expect(await screen.findByText(newest.content)).toBeVisible();
-    expect(screen.getByText(visibleMessage.content)).toBeVisible();
+    expect(await findInThread(newest.content)).toBeVisible();
+    expect(thread().getByText(visibleMessage.content)).toBeVisible();
     expect(mocks.router.push).not.toHaveBeenCalled();
   });
 
@@ -803,15 +807,15 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     const view = renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     mocks.search = "conversation=another-thread";
     mocks.getConversationMessages.mockImplementation(() => new Promise(() => {}));
     view.rerender(<ConnectionThread />);
-    expect(screen.queryByText(visibleMessage.content)).not.toBeInTheDocument();
+    expect(thread().queryByText(visibleMessage.content)).not.toBeInTheDocument();
     mocks.search = "person=person-1";
     mocks.getConversationWithPerson.mockImplementation(() => new Promise(() => {}));
     view.rerender(<ConnectionThread />);
-    expect(screen.getByText(visibleMessage.content)).toBeInTheDocument();
+    expect(thread().getByText(visibleMessage.content)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled();
     expect(screen.queryByText("Loading messages…")).not.toBeInTheDocument();
     expect(screen.queryByText("You are no longer connected.")).not.toBeInTheDocument();
@@ -852,7 +856,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     const view = renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     view.unmount();
     mocks.getConversationWithPerson.mockRejectedValue(new TypeError("Offline"));
     renderConnectionThread();
@@ -866,7 +870,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     const view = renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     view.unmount();
     mocks.getConversationWithPerson.mockRejectedValue(new DirectMessagesServiceRequestError(status, "Unavailable"));
     renderConnectionThread();
@@ -895,7 +899,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     const view = renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     mocks.user.uid = "viewer-2";
     mocks.getConversationWithPerson.mockImplementation(() => new Promise(() => {}));
     view.rerender(<ConnectionThread />);
@@ -915,7 +919,7 @@ describe("DirectMessagesPage", () => {
     let fail!: (error: Error) => void;
     mocks.reactToMessage.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
     renderConnectionThread();
-    fireEvent.click(await screen.findByText(message.content));
+    fireEvent.click(await findInThread(message.content));
     fireEvent.click(screen.getByRole("button", { name: "React to message" }));
     fireEvent.change(await screen.findByPlaceholderText("Search emoji"), { target: { value: "heart" } });
     fireEvent.click(screen.getByRole("button", { name: "Use ❤️" }));
@@ -928,7 +932,7 @@ describe("DirectMessagesPage", () => {
     ] };
     mocks.getConversationMessages.mockResolvedValue({ ...history, items: [refreshed] });
     fireEvent(window, new Event("focus"));
-    await screen.findByText(refreshed.content);
+    await findInThread(refreshed.content);
     expect(screen.getByRole("button", { name: "❤️ reaction, 1" })).toBeVisible();
     expect(screen.getByRole("button", { name: "👍 reaction, 3" })).toBeVisible();
     expect(screen.getByRole("button", { name: "😂 reaction, 2" })).toBeVisible();
@@ -939,7 +943,7 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenCalledTimes(3));
     if (success) expect(screen.getByRole("button", { name: "❤️ reaction, 1" })).toBeVisible();
     else expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
-    expect(screen.getByText(refreshed.content)).toBeVisible();
+    expect(thread().getByText(refreshed.content)).toBeVisible();
     expect(screen.getByRole("button", { name: "👍 reaction, 3" })).toBeVisible();
   });
 
@@ -950,7 +954,7 @@ describe("DirectMessagesPage", () => {
     let reject!: (error: Error) => void;
     mocks.reactToMessage.mockImplementationOnce(() => new Promise((_, failure) => { reject = failure; }));
     renderConnectionThread();
-    fireEvent.click(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await findInThread(visibleMessage.content));
     fireEvent.click(screen.getByRole("button", { name: "React to message" }));
     fireEvent.change(await screen.findByPlaceholderText("Search emoji"), { target: { value: "heart" } });
     fireEvent.click(screen.getByRole("button", { name: "Use ❤️" }));
@@ -960,11 +964,11 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ ...history, items: [{ ...visibleMessage, content,
       deletedForEveryoneAt: change === "delete" ? "2026-11-09T10:00:00Z" : null, reactions: [] }] });
     act(() => window.dispatchEvent(new Event("focus")));
-    await screen.findByText(content);
+    await findInThread(content);
     await act(async () => reject(new Error("Rejected reaction")));
     await screen.findByText(/Couldn’t update that reaction/);
-    expect(screen.getByText(content)).toBeVisible();
-    expect(screen.queryByText(visibleMessage.content)).not.toBeInTheDocument();
+    expect(thread().getByText(content)).toBeVisible();
+    expect(thread().queryByText(visibleMessage.content)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 
@@ -1167,7 +1171,7 @@ describe("DirectMessagesPage", () => {
     let reject!: (error: Error) => void;
     mocks.reactToMessage.mockImplementation(() => new Promise((_, failure) => { reject = failure; }));
     const view = renderConnectionThread();
-    fireEvent.click(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await findInThread(visibleMessage.content));
     fireEvent.click(screen.getByRole("button", { name: "React to message" }));
     fireEvent.change(await screen.findByPlaceholderText("Search emoji"), { target: { value: "heart" } });
     fireEvent.click(screen.getByRole("button", { name: "Use ❤️" }));
@@ -1179,7 +1183,7 @@ describe("DirectMessagesPage", () => {
     mocks.search = "person=person-1";
     mocks.getConversationWithPerson.mockImplementation(() => new Promise(() => {}));
     view.rerender(<ConnectionThread />);
-    expect(screen.getByText(visibleMessage.content)).toBeInTheDocument();
+    expect(thread().getByText(visibleMessage.content)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 
@@ -2325,7 +2329,7 @@ describe("DirectMessagesPage", () => {
       { ...visibleMessage, id: "live-quote", content: "Reply with live quote", replyTo: { id: "live-original", content: "Needle live quote", senderIsViewer: false, deletedForEveryoneAt: null } },
     ], canSend: true, nextBefore: null });
     renderConnectionThread();
-    await screen.findByText("Reply with live quote");
+    await findInThread("Reply with live quote");
     const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "needle" } });
@@ -2345,7 +2349,7 @@ describe("DirectMessagesPage", () => {
       .mockResolvedValueOnce({ conversation: mocks.conversation, items: [latest], canSend: true, nextBefore: "older-page" })
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     renderConnectionThread();
-    await screen.findByText(latest.content);
+    await findInThread(latest.content);
     const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "budget" } });
@@ -2367,7 +2371,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
       items: [{ ...visibleMessage, content: "Previous private search context" }], canSend: true, nextBefore: null });
     const view = renderConnectionThread();
-    await screen.findByText("Previous private search context");
+    await findInThread("Previous private search context");
     screen.getByTestId("direct-message-list").scrollTo = vi.fn();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "private" } });
@@ -2381,8 +2385,8 @@ describe("DirectMessagesPage", () => {
     view.rerender(connectionThread());
     expect(screen.queryByRole("searchbox", { name: "Search messages" })).toBeNull();
     expect(screen.queryByText("1 of 1 · loaded messages")).toBeNull();
-    await screen.findByText("Current context");
-    expect(screen.queryByText("Previous private search context")).toBeNull();
+    await findInThread("Current context");
+    expect((change === "owner" ? screen : thread()).queryByText("Previous private search context")).toBeNull();
     const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
     expect(list.querySelector("mark")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
@@ -2417,7 +2421,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
     expect(await screen.findByRole("heading", { name: "Forward message" })).toBeVisible();
@@ -2429,7 +2433,7 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     renderConnectionThread();
-    await screen.findByText(visibleMessage.content);
+    await findInThread(visibleMessage.content);
     fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
     await screen.findByRole("heading", { name: "Forward message" });
@@ -2728,7 +2732,7 @@ describe("DirectMessagesPage", () => {
       canSend: true, disconnectedNotice: null, nextBefore: null,
     });
     const view = renderConnectionThread();
-    expect(await screen.findByText("Previous owner's private message")).toBeVisible();
+    expect(await findInThread("Previous owner's private message")).toBeVisible();
 
     mocks.user = { ...mocks.user, uid: "viewer-2" };
     mocks.getConversationMessages.mockRejectedValueOnce(new Error("synthetic read failure"));
@@ -2858,10 +2862,10 @@ describe("DirectMessagesPage", () => {
         year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
       });
     };
-    expect(await screen.findByText(dayLabel(messages[0].createdAt))).toBeVisible();
-    expect(screen.getByText(dayLabel(messages[1].createdAt))).toBeVisible();
-    expect(screen.getByLabelText("Read")).toHaveAttribute("title", "Read");
-    expect(screen.getByLabelText("Sent")).toHaveAttribute("title", "Sent");
+    expect(await findInThread(dayLabel(messages[0].createdAt))).toBeVisible();
+    expect(thread().getByText(dayLabel(messages[1].createdAt))).toBeVisible();
+    expect(thread().getByLabelText("Read")).toHaveAttribute("title", "Read");
+    expect(thread().getByLabelText("Sent")).toHaveAttribute("title", "Sent");
     expect(screen.getAllByRole("article")).toHaveLength(3);
   });
 
@@ -2891,7 +2895,7 @@ describe("DirectMessagesPage", () => {
     );
     expect(timestamp).toBeInTheDocument();
     expect(timestamp).toBeVisible();
-    expect(timestamp?.parentElement?.parentElement).toContainElement(screen.getByLabelText("Sent"));
+    expect(timestamp?.parentElement?.parentElement).toContainElement(thread().getByLabelText("Sent"));
   });
 
   it.each(["answer-request", "info-request", "wallet-request", "location-share"])("omits Edit from %s message actions", async tag => {
@@ -3014,7 +3018,7 @@ describe("DirectMessagesPage", () => {
     const message = { ...visibleMessage, content: "  Copy this text\nexactly.  " };
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [message], canSend: true, nextBefore: null });
     const view = renderConnectionThread();
-    const text = await screen.findByText(/Copy this text/);
+    const text = await findInThread(/Copy this text/);
     fireEvent.contextMenu(text);
     const copyAction = await screen.findByRole("menuitem", { name: "Copy text" });
     expect(copyAction.querySelector("svg")).not.toBeNull();
@@ -3036,7 +3040,7 @@ describe("DirectMessagesPage", () => {
     const history = { conversation: mocks.conversation, items: [visibleMessage], canSend: true, disconnectedNotice: null, nextBefore: null };
     mocks.getConversationMessages.mockResolvedValue(history);
     renderConnectionThread();
-    const content = await screen.findByText(visibleMessage.content);
+    const content = await findInThread(visibleMessage.content);
     fireEvent.click(content);
     fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Reply", exact: true }));
@@ -3070,7 +3074,7 @@ describe("DirectMessagesPage", () => {
     mocks.sendMessage.mockRejectedValueOnce(new Error("temporary failure"));
 
     renderConnectionThread();
-    fireEvent.click(await screen.findByText("Can you review this?"));
+    fireEvent.click(await findInThread("Can you review this?"));
     fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
 
@@ -3134,7 +3138,7 @@ describe("DirectMessagesPage", () => {
       canSend: true, disconnectedNotice: null, nextBefore: null,
     });
     view.rerender(<ConnectionThread />);
-    expect(await screen.findByText("Synthetic owner B message")).toBeVisible();
+    expect(await findInThread("Synthetic owner B message")).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await act(async () => {
@@ -3144,7 +3148,7 @@ describe("DirectMessagesPage", () => {
     });
     if (outcome === "authorization") expect(operation).not.toHaveBeenCalled();
     expect(screen.queryByText(/Couldn’t (update this message|add that reaction|delete this message)/)).not.toBeInTheDocument();
-    expect(screen.getByText("Synthetic owner B message")).toBeVisible();
+    expect(thread().getByText("Synthetic owner B message")).toBeVisible();
     expect(screen.queryByText("Synthetic stale A result")).not.toBeInTheDocument();
     expect(toast.getToasts().map((item) => item.title)).not.toContain(
       action === "edit" ? "Message edited" : action === "reaction" ? "Reaction added" : "Message deleted for you",
