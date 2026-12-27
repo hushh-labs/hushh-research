@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   onChat: vi.fn(), onMailConnect: vi.fn(), onDisconnect: vi.fn(),
   mailSession: vi.fn(), nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
 }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner", user: null }) }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: mocks.mailSession, useMailOnScreen: vi.fn() }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: mocks.openBrowser } }));
 vi.mock("@/components/calendar/native-calendar-workspace", async importOriginal => {
