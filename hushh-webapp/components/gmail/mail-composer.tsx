@@ -653,8 +653,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   // Only a question that says whose address it asks for can be answered here. The others stay.
   const askedFor = written?.missingPeople ?? [];
-  const stillAsked = new Set(unanswered(askedFor, { to: people.addresses, cc: extra.cc ?? [], bcc: extra.bcc ?? [] }).map(({ question }) => question));
-  const notes = (written?.notes ?? []).filter((note) => stillAsked.has(note) || !askedFor.some(({ question }) => question === note));
+  const filled = { to: people.addresses, cc: extra.cc ?? [], bcc: extra.bcc ?? [] };
+  const stillAsked = new Map(unanswered(askedFor, filled).map((person) => [person.question, person]));
+  const notes = (written?.notes ?? []).filter((note) => stillAsked.has(note) || !askedFor.some(({ question }) => question === note)).map((note) => {
+    const person = stillAsked.get(note);
+    // The field has an address, so asking for one would read as if it were empty.
+    return person?.name && filled[person.field].length ? `Check ${{ to: "To", cc: "Cc", bcc: "Bcc" }[person.field]}. It may not have ${person.name}’s address.` : note;
+  });
   const readOnly = readOnlyReason(kept);
   // Nothing can be typed over a draft that is not here yet.
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);

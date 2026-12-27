@@ -336,7 +336,7 @@ describe("the 30 seconds before an email goes out", () => {
     await onItsWay();
     expect(leave()).toBe(true);
     await act(async () => hold.over!());
-    expect(leave()).toBe(false);
+    await waitFor(() => expect(leave()).toBe(false));
   });
 
   it("says that an email was not sent when the app was closed first, once and only to its owner", async () => {
@@ -584,9 +584,11 @@ describe("what is asked before an email goes out", () => {
     expect(await screen.findByText(lee)).toBeVisible();
     type("To", "ada@example.test");
     type("Subject", "The hall on Friday");
-    expect(screen.getByText(lee)).toBeVisible();
+    expect(screen.queryByText(lee)).toBeNull();
+    expect(screen.getByText("Check To. It may not have Lee’s address.")).toBeVisible();
     type("To", "ada@example.test, lee@example.test");
     expect(screen.queryByText(lee)).toBeNull();
+    expect(screen.queryByText(/It may not have Lee/)).toBeNull();
     expect(screen.getByText(sam)).toBeVisible();
     fireEvent.click(button("Cc Bcc"));
     type("Add Bcc", "sam@example.test");
