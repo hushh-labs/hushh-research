@@ -221,8 +221,8 @@ def compute_budget(
     open_agents: int | None,
     requested_lanes: int,
     recovery_slot: int,
-    max_new_lanes: int,
-    close_hung: bool,
+    max_new_lanes: int | None = None,
+    close_hung: bool = False,
     host_slots: int | None = None,
     write_paths: tuple[str, ...] = (),
     idle_agents: int | None = None,
@@ -261,17 +261,17 @@ def compute_budget(
         errors.append("requested_lanes must be >= 0")
     if recovery_slot < 1:
         errors.append("recovery_slot must be >= 1")
-    if max_new_lanes < 1:
+    if max_new_lanes is not None and max_new_lanes < 1:
         errors.append("max_new_lanes must be >= 1")
     if max_threads is not None and max_threads != EXPECTED_MAX_THREADS:
         errors.append(
-            f"agents.max_threads must stay {EXPECTED_MAX_THREADS}; found {max_threads}"
+            f"agents.max_threads constrained-host fallback default must stay {EXPECTED_MAX_THREADS}; found {max_threads}"
         )
     if max_depth is not None and max_depth != EXPECTED_MAX_DEPTH:
         errors.append(f"agents.max_depth must stay {EXPECTED_MAX_DEPTH}; found {max_depth}")
     if max_warm is not None and max_warm != EXPECTED_MAX_WARM_SPECIALISTS:
         errors.append(
-            f"agents.max_warm_specialists must stay {EXPECTED_MAX_WARM_SPECIALISTS}; found {max_warm}"
+            f"agents.max_warm_specialists constrained-host fallback default must stay {EXPECTED_MAX_WARM_SPECIALISTS}; found {max_warm}"
         )
     lattice_inputs = (parent_model, parent_thinking, child_model, child_thinking, depth)
     if any(item is not None for item in lattice_inputs) or child_can_delegate:
@@ -292,19 +292,28 @@ def compute_budget(
             )
 
     configured_threads = max_threads if isinstance(max_threads, int) else 0
-    limit = min(configured_threads, host_slots) if host_slots is not None else configured_threads
+    # Hardware-elastic scaling: verified --host-slots controls real capacity (10, 20, 50, 100+
+    # disjoint cloud-backed lanes); config max_threads is strictly the constrained-host fallback
+    # default when host_slots is unverified, never an upper ceiling on capable workstations.
+    limit = host_slots if host_slots is not None else configured_threads
     effective_available = max(0, limit - recovery_slot - (open_agents or 0))
     if close_hung or errors:
         effective_available = 0
-    recommended = min(max(requested_lanes, 0), max(max_new_lanes, 0), effective_available)
     verified = host_slots is not None and open_agents is not None
+    wave_cap = (
+        max_new_lanes
+        if max_new_lanes is not None
+        else (effective_available if verified else DEFAULT_MAX_NEW_LANES)
+    )
+    recommended = min(max(requested_lanes, 0), max(wave_cap, 0), effective_available)
     safe = verified and requested_lanes <= recommended and not errors and not close_hung
     guidance = [
-        "Keep .agents/config.json at max_threads=6 and max_depth=6 under monotonic Carbon -> Neon -> Hydrogen lattice decay.",
+        "Scale elastically with verified --host-slots (10/20/50/100+ disjoint cloud-backed lanes); .agents/config.json max_threads=6 and max_warm_specialists=2 are constrained-host fallback defaults only, while max_depth=6 remains the monotonic Carbon -> Neon -> Hydrogen depth ceiling.",
         "Reserve one thread for recovery, synthesis, or governor-style follow-up.",
-        "Request independent lanes up to the effective budget; two is only the CLI fallback.",
-        "Reuse warm Carbon/Neon domain specialists (cap <= 2 retained idle sessions) via append-only tail messages before spawning.",
+        "Request independent disjoint lanes up to verified host capacity; two is only the unverified CLI fallback.",
+        "Inspect active/warm subagents first and reuse warm Carbon/Neon domain specialists (constrained-host fallback default <= 2; scale intentionally with verified RAM/disk headroom) via append-only tail messages before spawning.",
         "Sequentially dispose one-shot terminal leaves on handoff and drain warm specialists + branched workspaces at wave end to protect RAM and disk.",
+        "Preserve hard hardware-stability locks regardless of parallel agent count: single-browser lock, single-compile lock, and capped heavy test runners.",
         "If close_agent hangs once in a turn, stop close/spawn attempts and continue locally.",
         "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
     ]
@@ -313,10 +322,16 @@ def compute_budget(
         idle_candidates = 0
     elif idle_agents:
         if idle_agents > EXPECTED_MAX_WARM_SPECIALISTS:
-            guidance.insert(
-                0,
-                f"Warm-pool cap exceeded ({idle_agents} idle > {EXPECTED_MAX_WARM_SPECIALISTS}). Sequentially dispose excess idle subagents to reclaim RAM, slots, and disk workspaces.",
-            )
+            if host_slots is None or host_slots <= configured_threads:
+                guidance.insert(
+                    0,
+                    f"Constrained-host warm-pool fallback exceeded ({idle_agents} idle > {EXPECTED_MAX_WARM_SPECIALISTS}). Sequentially dispose excess idle subagents to reclaim RAM, slots, and disk workspaces.",
+                )
+            else:
+                guidance.insert(
+                    0,
+                    f"Retaining {idle_agents} warm specialists above constrained-host default ({EXPECTED_MAX_WARM_SPECIALISTS}); keep retained pools intentional within live RAM/disk headroom and drain on wave completion.",
+                )
         guidance.insert(0, f"Check {idle_agents} idle session(s) for reusable ownership before spawning. Idle sessions still occupy slots.")
     if overdue:
         guidance.insert(0, f"Check live state and request a compact update from {', '.join(overdue)}. Retain slots and ownership.")
@@ -331,7 +346,7 @@ def compute_budget(
         open_agents=open_agents,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
-        default_max_new_lanes=max_new_lanes,
+        default_max_new_lanes=max_new_lanes if max_new_lanes is not None else DEFAULT_MAX_NEW_LANES,
         close_hung=close_hung,
         effective_available_slots=effective_available,
         recommended_new_lanes=recommended,
@@ -345,7 +360,7 @@ def compute_budget(
 def _text(payload: SubagentBudget) -> str:
     lines = [
         "Subagent Budget",
-        f"Configured cap: max_threads={payload.max_threads}, max_depth={payload.max_depth}",
+        f"Constrained-host fallback defaults: max_threads={payload.max_threads}, max_depth={payload.max_depth} (depth ceiling)",
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open agents supplied: {payload.open_agents}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
@@ -381,7 +396,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--write-path", action="append", default=[], help="Repeat per file per owner to detect duplicate claims.")
     parser.add_argument("--requested-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
     parser.add_argument("--recovery-slot", type=int, default=DEFAULT_RECOVERY_SLOT)
-    parser.add_argument("--max-new-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
+    parser.add_argument(
+        "--max-new-lanes",
+        type=int,
+        default=None,
+        help="Optional per-wave dispatch cap. Omit on verified hosts to scale elastically with --host-slots.",
+    )
     parser.add_argument(
         "--close-hung",
         action="store_true",
