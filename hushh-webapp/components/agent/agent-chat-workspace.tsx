@@ -630,7 +630,9 @@ import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-avai
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
 import { CALENDAR_PENDING_TEXT, calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { markOutdatedSchedules } from "@/lib/agent/calendar-outdated";
 import { runCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
+import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
@@ -13150,6 +13152,8 @@ export function AgentChatWorkspace({
             if (rawToolName === "confirm_prepared_calendar_proposal") {
               const confirmed = resolveConfirmedCalendarProposalFromToolEvent(toolEvent);
               if (confirmed) {
+                // One made this change itself, so the app's own Calendar screens hear about it here.
+                notifyCalendarChanged(userId);
                 const {
                   proposalId: confirmedProposalId,
                   action: confirmedAction,
@@ -15210,6 +15214,13 @@ export function AgentChatWorkspace({
       },
     });
   };
+
+  useEffect(() => {
+    if (!applicationOwnerId) return;
+    return CacheService.getInstance().subscribe(event => {
+      if (event.type === "set" && event.key === calendarRefreshKey(applicationOwnerId)) setMessages(markOutdatedSchedules);
+    });
+  }, [applicationOwnerId, setMessages]);
 
   const undoCalendarChange = async (messageId: string, undo: CalendarUndo) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -20555,6 +20566,8 @@ export function AgentChatWorkspace({
                       }}
                     />
                     {message.autoAllowed ? <AutoAllowedNote ownerId={applicationOwnerId} category={message.autoAllowed} /> : null}
+                    {message.calendarOutdated ? <p className="text-xs text-foreground/70" data-testid="calendar-outdated">
+                      Your calendar changed after this.</p> : null}
                     {message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
                       onUndo={undo => undoCalendarChange(message.id, undo)} /> : null}
                     </AskProposalMessageContext.Provider>

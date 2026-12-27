@@ -9,6 +9,8 @@ import * as connections from "@/lib/connections/google-connect-in-place";
 import { reviewRow } from "@/lib/agent/chat-card-ledger";
 import * as watchdog from "@/lib/agent/chat-finalization-watchdog";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
+import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1306,6 +1308,28 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ proposalId: "gcal_back", reviewContract: 1 }));
     expect(screen.queryByText("Cancelled Gym.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Book again: Gym" })).toBeNull();
+  });
+
+  it("says a schedule shown earlier is out of date once the calendar changes", async () => {
+    const schedule = { version: "1.0", createSurface: { surfaceId: "today", catalogId: ONE_A2UI_CATALOG,
+      dataModel: { surfaceKind: "calendar_schedule" }, components: [
+        { id: "root", component: "SurfaceCard", title: "Schedule overview", children: ["table"] },
+        { id: "table", component: "DataTable", label: "Events", columns: ["When", "Event"], rows: [["4 PM", "Gym"]] },
+      ] } };
+    vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () => new Response([
+      { type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" },
+      { type: "ACTIVITY_SNAPSHOT", messageId: "schedule", activityType: "one.a2ui_surface.v1", content: { message: schedule } },
+      { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" },
+    ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } }));
+    workspace();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "what is on today?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Schedule overview");
+    expect(screen.queryByTestId("calendar-outdated")).toBeNull();
+    act(() => notifyCalendarChanged("someone-else"));
+    expect(screen.queryByTestId("calendar-outdated")).toBeNull();
+    act(() => notifyCalendarChanged("owner"));
+    expect(await screen.findByText("Your calendar changed after this.")).toBeVisible();
   });
 
   it("keeps the card for the change with guests while the other one runs", async () => {

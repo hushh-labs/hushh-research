@@ -153,6 +153,8 @@ export type AgentMessage = {
   autoAllowed?: AlwaysAllowCategory;
   /** The Calendar change this line reports can still be put back with one tap. */
   calendarUndo?: CalendarUndo;
+  /** The owner's calendar changed after the schedule in this message was read. */
+  calendarOutdated?: boolean;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   calendarReplyLookup?: unknown;
