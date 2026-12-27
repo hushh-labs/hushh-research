@@ -33,7 +33,13 @@ export function supportsNativeVoiceChatHardwareAec(): boolean {
 export function defaultSpeakerphoneSafePreference(
   options?: SpeakerphonePreferenceOptions,
 ): boolean {
-  if (Capacitor.getPlatform() !== "ios") return false;
+  const platform = Capacitor.getPlatform();
+  // Safari reports "web", including desktop-mode Safari on a touch iPad.
+  if (platform === "web" && typeof navigator !== "undefined") {
+    return /\b(iPhone|iPad|iPod)\b/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+  if (platform !== "ios") return false;
   const nativeAecSupported =
     options?.nativeHardwareAecSupported ?? supportsNativeVoiceChatHardwareAec();
   return !nativeAecSupported;

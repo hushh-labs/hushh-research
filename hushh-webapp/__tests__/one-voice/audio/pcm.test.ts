@@ -4,9 +4,10 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import {
-  CAPTURE_FRAME_SIZE,
   base64FromBytes,
   bytesFromBase64,
+  captureFrameSize,
+  createDownsamplerTo16k,
   downsampleTo16k,
   floatToPcm16,
   levelFromRms,
@@ -39,8 +40,8 @@ describe("downsampleTo16k", () => {
   });
 
   it("produces the expected frame length for a worklet frame at 48 kHz", () => {
-    const output = downsampleTo16k(new Float32Array(CAPTURE_FRAME_SIZE), 48000);
-    expect(output.length).toBe(Math.floor(CAPTURE_FRAME_SIZE / 3));
+    const output = downsampleTo16k(new Float32Array(captureFrameSize(48000)), 48000);
+    expect(output.length).toBe(320);
   });
 
   it("interpolates up when the source is below 16 kHz", () => {
@@ -49,6 +50,61 @@ describe("downsampleTo16k", () => {
     expect(output[0]).toBeCloseTo(0, 6);
     expect(output[1]).toBeCloseTo(0.5, 6);
     expect(output[2]).toBeCloseTo(1, 6);
+  });
+});
+
+describe("createDownsamplerTo16k", () => {
+  /** A second of tone, so a seam would show up as a step in the output. */
+  const tone = (rate: number) =>
+    Float32Array.from({ length: rate }, (_, i) =>
+      Math.sin((2 * Math.PI * 440 * i) / rate),
+    );
+  const stream = (input: Float32Array, rate: number, size: number) => {
+    const convert = createDownsamplerTo16k(rate);
+    const out: number[] = [];
+    for (let i = 0; i < input.length; i += size)
+      out.push(...convert(input.slice(i, i + size)));
+    return out;
+  };
+
+  it.each([44100, 48000, 22050])(
+    "turns 20 ms frames at %i Hz into the same audio as one whole clip",
+    (rate) => {
+      const input = tone(rate);
+      const whole = downsampleTo16k(input, rate);
+      const framed = stream(input, rate, captureFrameSize(rate));
+      // No drift: a second in is a second out, to the sample.
+      expect(framed).toHaveLength(16000);
+      expect(framed).toEqual(Array.from(whole));
+    },
+  );
+
+  it("stays seam-free when the source is below 16 kHz", () => {
+    const input = tone(8000);
+    const framed = stream(input, 8000, 160);
+    const whole = downsampleTo16k(input, 8000);
+    // Only the last sample, whose neighbour has not arrived yet, is held back.
+    expect(framed.length).toBeGreaterThanOrEqual(whole.length - 2);
+    framed.forEach((value, i) => expect(value).toBeCloseTo(whole[i]!, 6));
+  });
+
+  it("does not depend on how the stream was cut", () => {
+    const input = tone(44100);
+    expect(stream(input, 44100, 7)).toEqual(stream(input, 44100, 2048));
+  });
+
+  it("would drift without the carried remainder", () => {
+    // A cut that does not divide evenly loses audio on every single frame.
+    const input = tone(44100);
+    let odd = 0;
+    for (let i = 0; i < input.length; i += 128)
+      odd += downsampleTo16k(input.slice(i, i + 128), 44100).length;
+    expect(odd).toBeLessThan(15950);
+  });
+
+  it("passes 16 kHz through untouched", () => {
+    const input = new Float32Array([0.1, 0.2]);
+    expect(createDownsamplerTo16k(16000)(input)).toBe(input);
   });
 });
 
@@ -130,7 +186,7 @@ describe("levels", () => {
 });
 
 describe("one-live-capture worklet", () => {
-  function worklet() {
+  function worklet(sampleRate = 48000) {
     let Constructor: any;
     const emitted: Array<{ frame: Float32Array; rms: number }> = [];
     const transfers: unknown[][] = [];
@@ -147,7 +203,7 @@ describe("one-live-capture worklet", () => {
       readFileSync("public/audio/one-live-capture.worklet.js", "utf8"),
       {
         AudioWorkletProcessor,
-        sampleRate: 48000,
+        sampleRate,
         registerProcessor: (name: string, value: any) => {
           expect(name).toBe("one-live-capture");
           Constructor = value;
@@ -157,21 +213,32 @@ describe("one-live-capture worklet", () => {
     return { instance: new Constructor(), emitted, transfers };
   }
 
-  it("posts 2048-sample frames with their rms and transfers the buffer", () => {
-    const { instance, emitted, transfers } = worklet();
+  it.each([
+    [16000, 320],
+    [44100, 882],
+    [48000, 960],
+  ])("posts a 20 ms frame at %i Hz (%i samples)", (rate, samples) => {
+    expect(captureFrameSize(rate)).toBe(samples);
+    const { instance, emitted, transfers } = worklet(rate);
     const quantum = new Float32Array(128).fill(0.5);
-    for (let i = 0; i < 15; i += 1)
+    const before = Math.ceil(samples / 128) - 1;
+    for (let i = 0; i < before; i += 1)
       expect(instance.process([[quantum]])).toBe(true);
     expect(emitted).toHaveLength(0);
     instance.process([[quantum]]);
     expect(emitted).toHaveLength(1);
-    expect(emitted[0]!.frame.length).toBe(CAPTURE_FRAME_SIZE);
+    expect(emitted[0]!.frame.length).toBe(samples);
     expect(emitted[0]!.rms).toBeCloseTo(0.5, 6);
     expect(transfers[0]).toEqual([emitted[0]!.frame.buffer]);
-    // The next frame starts from a fresh accumulator.
-    for (let i = 0; i < 16; i += 1) instance.process([[new Float32Array(128)]]);
-    expect(emitted).toHaveLength(2);
-    expect(emitted[1]!.rms).toBe(0);
+    // Nothing is lost at the frame edge: the overflow opens the next frame.
+    for (let i = 0; i < 100; i += 1) instance.process([[quantum]]);
+    expect(emitted).toHaveLength(
+      Math.floor(((before + 1 + 100) * 128) / samples),
+    );
+  });
+
+  it("never asks for less than one render quantum", () => {
+    expect(captureFrameSize(3000)).toBe(128);
   });
 
   it("stays alive on empty input", () => {

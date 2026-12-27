@@ -20,6 +20,7 @@ import {
   INPUT_SAMPLE_RATE,
   base64FromBytes,
   pcm16DurationMs,
+  rmsPcm16,
 } from "@/lib/one-voice/audio/pcm";
 import {
   BACKLOG_DROP_BYTES,
@@ -42,6 +43,7 @@ import {
   type ToolResultPublic,
   type UiDirectiveKind,
 } from "@/lib/one-voice/protocol";
+import { PERF_MAX_DURATION_MS, performanceNow } from "@/lib/one-voice/performance";
 import {
   AgentWakeTimeoutError,
   sendWhileAgentWakes,
@@ -54,12 +56,92 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 18_000;
 /** How long an error waits for the close event that says why, before reporting on its own. */
 const SOCKET_ERROR_CLOSE_GRACE_MS = 500;
 const BACKLOG_RECOVER_BYTES = BACKLOG_DROP_BYTES / 2;
+/**
+ * How far microphone audio may run ahead of real time. A busy main thread
+ * delivers several 20 ms frames at once and every one of them is speech, so a
+ * minimum gap between frames would cut words. Audio past this lead is the
+ * backlog of a long stall, which would reach the model as speech in the past.
+ */
+export const PACING_MAX_LEAD_MS = 500;
+/** Ready to hand over this long after the provider says it is closing. */
+const GO_AWAY_HANDOFF_WINDOW_MS = 90_000;
+/** A prepared ticket must outlive the socket handshake that spends it. */
+const PREPARED_TICKET_MARGIN_MS = 5_000;
+const POD_TURN_ID = /^pod_turn_\d{1,6}$/;
+
+const ONSET_MIN_RMS = 0.02;
+const ONSET_OVER_FLOOR = 3;
+const ONSET_HOLD_MS = 60;
+const ONSET_RELEASE_MS = 500;
+const ONSET_COOLDOWN_MS = 1_000;
+const ONSET_MAX_GAP_MS = 250;
+const NOISE_FLOOR_START = 0.005;
+const NOISE_FLOOR_MAX = 0.05;
+
+/**
+ * Reports the start of speech once per utterance, from loudness alone.
+ *
+ * The threshold rides above the room's own noise, speech must hold for 60 ms,
+ * and half a second of quiet ends the utterance. This is a hint and nothing
+ * more: the pod waits for transcribed words before it treats it as a request.
+ */
+export class SpeechOnsetDetector {
+  private floor = NOISE_FLOOR_START;
+  private loudMs = 0;
+  private quietMs = 0;
+  private speaking = false;
+  private reported = false;
+  private lastFrameAt: number | null = null;
+  private lastReportAt: number | null = null;
+
+  /** True on the one frame where a new utterance should be reported. */
+  observe(level: number, frameMs: number, at: number): boolean {
+    // A mute or a half-duplex gate stops the frames, which ends the utterance.
+    if (this.lastFrameAt !== null && at - this.lastFrameAt > ONSET_MAX_GAP_MS)
+      this.endUtterance();
+    this.lastFrameAt = at;
+
+    if (level >= Math.max(ONSET_MIN_RMS, this.floor * ONSET_OVER_FLOOR)) {
+      this.quietMs = 0;
+      this.loudMs += frameMs;
+      if (this.loudMs >= ONSET_HOLD_MS) this.speaking = true;
+    } else {
+      this.loudMs = 0;
+      this.quietMs += frameMs;
+      if (!this.speaking)
+        this.floor = Math.min(NOISE_FLOOR_MAX, this.floor + (level - this.floor) * 0.05);
+      else if (this.quietMs >= ONSET_RELEASE_MS) this.endUtterance();
+    }
+    if (!this.speaking || this.reported) return false;
+    if (this.lastReportAt !== null && at - this.lastReportAt < ONSET_COOLDOWN_MS)
+      return false;
+    this.reported = true;
+    this.lastReportAt = at;
+    return true;
+  }
+
+  /** A new turn may be spoken without a pause, or over steady noise. */
+  rearm(): void {
+    this.reported = false;
+  }
+
+  private endUtterance(): void {
+    this.loudMs = 0;
+    this.quietMs = 0;
+    this.speaking = false;
+    this.reported = false;
+  }
+}
 
 // Memory-only opaque sealed resumption refs keyed by `<uid>::<podBaseUrl>`.
 const podResumptionHandles = new Map<string, string>();
 
+// A ticket minted ahead of a provider close, for the reconnect that follows.
+const preparedPodSessions = new Map<string, PodLiveSessionMintResponse>();
+
 export function clearPodLiveResumptionHandles(): void {
   podResumptionHandles.clear();
+  preparedPodSessions.clear();
 }
 
 export function getPodLiveResumptionHandle(
@@ -437,6 +519,15 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private onsetMs = 0;
   private pendingDirectives = new Map<string, TrackedPodDirective>();
   private activeUiDirectives = new Map<string, TrackedPodDirective>();
+  private readonly onset = new SpeechOnsetDetector();
+  private onsetHeard = false;
+  /** When the audio already sent would finish, if spoken in real time. */
+  private sentAudioUntil = 0;
+  private goAwayAt: number | null = null;
+  private transcriptSeq = 0;
+  private openTranscripts: Partial<
+    Record<"input" | "output", { id: string; seq: number; turnId: string; ended: boolean }>
+  > = {};
 
   constructor(config: PodAdkLiveClientConfig) {
     this.options = config.options;
@@ -444,7 +535,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     this.localFlociPod = Boolean(config.localFlociPod);
     this.userId = config.userId;
     this.fallbackModel = config.model || "gemini-3.8-live";
-    this.voiceName = config.voiceName || "Kore";
+    this.voiceName = config.voiceName || "Leda";
     this.mintPodSessionOverride = config.mintPodSession;
   }
 
@@ -468,7 +559,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     const auth = this.options.auth();
     this.conversationId = auth?.conversationId || "pod-live";
 
-    const minted = await this.mintPodSession();
+    const minted = this.takePreparedSession() ?? (await this.mintPodSession());
     if (this.closed) {
       throw new VoiceUnavailableError("unknown", {
         message: "Voice session cancelled.",
@@ -528,6 +619,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
           voice_name: this.voiceName,
           ...(resumptionHandle ? { resumption_handle: resumptionHandle } : {}),
         });
+        // Agents that predate this message ignore it and send finished lines only.
+        this.sendRaw({ type: "client_capabilities", interim_transcripts: true });
         this.sendRaw({
           type: "app_context",
           appContext: normalizeAdkAppContext(this.latestAppContext),
@@ -555,6 +648,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
 
       socket.onclose = (event: CloseEvent) => {
         const code = typeof event?.code === "number" ? event.code : 1006;
+        this.requestHandoffIfClosing();
         // The pod refuses a ticket before accept. After open, 1008 can be
         // a provider policy or model refusal and says nothing about the vault.
         const admission = code === 4003 || (code === 1008 && !opened);
@@ -609,8 +703,10 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
 
   sendAudio(pcm16: Uint8Array): boolean {
     if (this.closed || pcm16.byteLength === 0) return false;
+    const duration = pcm16DurationMs(pcm16.byteLength, INPUT_SAMPLE_RATE);
+    // Only audio that passed mute and the half-duplex gate reaches this method.
+    if (this.onset.observe(rmsPcm16(pcm16), duration, this.now())) this.onsetHeard = true;
     if (!this.ready) {
-      const duration = pcm16DurationMs(pcm16.byteLength, INPUT_SAMPLE_RATE);
       if (this.onsetMs + duration > ONSET_BUFFER_MAX_MS) {
         return false;
       }
@@ -627,22 +723,31 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     if (this.degraded && ws.bufferedAmount < BACKLOG_RECOVER_BYTES) {
       this.setDegraded(false);
     }
-    return this.sendRaw({
-      realtimeInput: {
-        audio: {
-          data: base64FromBytes(pcm16),
-          mimeType: INPUT_MIME,
-        },
-      },
-    });
+    this.reportOnset();
+    const sentUntil = Math.max(this.sentAudioUntil, this.now()) + duration;
+    if (sentUntil - this.now() > PACING_MAX_LEAD_MS) return false;
+    this.sentAudioUntil = sentUntil;
+    return this.sendAudioFrame(pcm16);
   }
 
   sendPerf(
-    _metric: PerfFrame["metric"],
-    _durationMs: number,
-    _turnId?: string,
+    metric: PerfFrame["metric"],
+    durationMs: number,
+    turnId?: string,
   ): boolean {
-    return false;
+    if (
+      !this.isReady ||
+      !Number.isInteger(durationMs) ||
+      durationMs < 0 ||
+      durationMs > PERF_MAX_DURATION_MS
+    )
+      return false;
+    return this.sendRaw({
+      type: "perf",
+      metric,
+      duration_ms: durationMs,
+      ...(turnId && POD_TURN_ID.test(turnId) ? { turn_id: turnId } : {}),
+    });
   }
 
   sendText(text: string, requestId?: string): boolean {
@@ -804,6 +909,66 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
 
   // -- internals ---------------------------------------------------------------
 
+  private now(): number {
+    return (this.options.now ?? performanceNow)();
+  }
+
+  private sendAudioFrame(pcm16: Uint8Array): boolean {
+    return this.sendRaw({
+      realtimeInput: {
+        audio: { data: base64FromBytes(pcm16), mimeType: INPUT_MIME },
+      },
+    });
+  }
+
+  /** Tells the pod someone started talking, ahead of the audio itself. */
+  private reportOnset(): void {
+    if (!this.onsetHeard) return;
+    this.onsetHeard = false;
+    this.sendRaw({ type: "voice_activity_start" });
+  }
+
+  private get podKey(): string | null {
+    return this.userId ? `${this.userId}::${this.podBaseUrl}` : null;
+  }
+
+  /**
+   * The provider is about to close. The pod resumes the same conversation
+   * behind this socket, so hanging up here would cut off a call that is about
+   * to recover. Only the next ticket is fetched, in case the socket goes too.
+   */
+  private async prepareHandoff(): Promise<void> {
+    this.goAwayAt = this.now();
+    const key = this.podKey;
+    if (!key) return;
+    try {
+      const prepared = await this.mintPodSession();
+      if (!this.mintAbort.signal.aborted) preparedPodSessions.set(key, prepared);
+    } catch {
+      // The reconnect mints its own ticket, exactly as it did before.
+    }
+  }
+
+  /** Asks for a reconnect only when the announced close reached this socket. */
+  private requestHandoffIfClosing(): void {
+    const at = this.goAwayAt;
+    this.goAwayAt = null;
+    if (at === null || this.now() - at > GO_AWAY_HANDOFF_WINDOW_MS) return;
+    this.emitFrame({ type: "session.reconnect_required", reason: "go_away" });
+  }
+
+  private takePreparedSession(): PodLiveSessionMintResponse | null {
+    const key = this.podKey;
+    if (!key) return null;
+    const prepared = preparedPodSessions.get(key);
+    preparedPodSessions.delete(key);
+    return this.options.resume &&
+      prepared &&
+      prepared.expires_at * 1000 > Date.now() + PREPARED_TICKET_MARGIN_MS
+      ? prepared
+      : null;
+  }
+
   private async mintPodSession(): Promise<PodLiveSessionMintResponse> {
     if (this.mintPodSessionOverride) {
       return this.mintPodSessionOverride();
@@ -920,10 +1085,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     }
 
     if ("goAway" in msg) {
-      this.emitFrame({
-        type: "session.reconnect_required",
-        reason: "go_away",
-      });
+      void this.prepareHandoff();
       return;
     }
 
@@ -933,6 +1095,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     if (ended && typeof ended === "object") {
       const reason = String(ended.reason || "runtime_error");
       const resumable = Boolean(ended.resumable);
+      if (resumable) this.requestHandoffIfClosing();
       this.emitFrame({
         type: "error",
         code: reason,
@@ -950,26 +1113,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       return;
     }
 
-    const inputTx = msg.inputTranscription as { text?: unknown } | undefined;
-    if (inputTx && typeof inputTx.text === "string" && inputTx.text.trim()) {
-      this.emitFrame({
-        type: "transcript.input",
-        text: inputTx.text,
-        final: true,
-        turn_id: this.activeTurnId,
-      });
-    }
-
-    const outputTx = msg.outputTranscription as { text?: unknown } | undefined;
-    if (outputTx && typeof outputTx.text === "string" && outputTx.text.trim()) {
-      this.ensureModelTurnStarted();
-      this.emitFrame({
-        type: "transcript.output",
-        text: outputTx.text,
-        final: true,
-        turn_id: this.activeTurnId,
-      });
-    }
+    this.handleTranscription("input", msg.inputTranscription);
+    this.handleTranscription("output", msg.outputTranscription);
 
     if (isRecord(msg.toolTrace)) {
       this.handleToolTrace(msg.toolTrace);
@@ -1040,6 +1185,39 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       this.emitFrame({ type: "state", state: "listening", turn_id: turnId });
       this.nextTurnId();
     }
+  }
+
+  /**
+   * Interim text is the next few words, a final is the whole line. Both carry
+   * the line's identity, so the screen revises one row instead of adding rows.
+   */
+  private handleTranscription(side: "input" | "output", raw: unknown): void {
+    if (!isRecord(raw) || typeof raw.text !== "string") return;
+    // An agent that sends no `final` only ever sends finished lines.
+    const final = raw.final !== false;
+    let line = this.openTranscripts[side];
+    // Words after a turn ended start a new line. A late final still closes the
+    // line it belongs to, rather than repeating it as a second one.
+    if (line?.ended && !final) line = undefined;
+    if (!line && !raw.text.trim()) return;
+    if (side === "output") this.ensureModelTurnStarted();
+    line ??= {
+      id: `pod_line_${++this.transcriptSeq}`,
+      seq: 0,
+      turnId: this.activeTurnId,
+      ended: false,
+    };
+    line.seq += 1;
+    this.openTranscripts[side] = final ? undefined : line;
+    this.emitFrame({
+      type: `transcript.${side}`,
+      text: raw.text,
+      final,
+      turn_id: line.turnId,
+      segment_id: line.id,
+      seq: line.seq,
+      kind: final ? "final" : "partial",
+    });
   }
 
   private handleToolTrace(trace: Record<string, unknown>): void {
@@ -1311,6 +1489,10 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   }
 
   private nextTurnId(): string {
+    this.onset.rearm();
+    if (this.openTranscripts.input) this.openTranscripts.input.ended = true;
+    // The finished turn's own row is already frozen on screen.
+    this.openTranscripts.output = undefined;
     this.turnSeq += 1;
     this.activeTurnId = `pod_turn_${this.turnSeq}`;
     return this.activeTurnId;
@@ -1320,9 +1502,9 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     const queued = this.onsetQueue;
     this.onsetQueue = [];
     this.onsetMs = 0;
-    for (const chunk of queued) {
-      this.sendAudio(chunk);
-    }
+    this.reportOnset();
+    // Already paced by the microphone; sent whole so the first words survive.
+    for (const chunk of queued) this.sendAudioFrame(chunk);
   }
 
   private sendRaw(payload: Record<string, unknown>): boolean {
