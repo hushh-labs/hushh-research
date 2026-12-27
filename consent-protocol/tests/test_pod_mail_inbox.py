@@ -108,7 +108,7 @@ class Gmail:
         asked = h.query(request)
         if path == "/profile":
             return {"emailAddress": "b@example.test", "historyId": "1"}, 200
-        if path == "/labels/INBOX":
+        if re.fullmatch(r"/labels/(INBOX|SENT|DRAFT|STARRED|SPAM|TRASH)", path):
             return {"threadsTotal": self.total, "threadsUnread": self.unread}, 200
         if path == "/messages/send":
             self.sent.append(h.body(request))
@@ -402,6 +402,33 @@ def test_sent_and_drafts_are_told_by_what_the_owner_wrote(gmail, client):
     assert (draft["source"], draft["to"], draft["draft"]) == (_source("replym2"), "Bo", True)
 
 
+@pytest.mark.parametrize(
+    ("folder", "query", "label"),
+    [
+        ("sent", "", "SENT"),
+        ("all", "in:drafts", "DRAFT"),
+        ("all", "is:starred", "STARRED"),
+        ("all", "in:spam", "SPAM"),
+        ("all", "in:trash", "TRASH"),
+    ],
+)
+def test_a_whole_label_has_a_total_asked_for_once(gmail, client, folder, query, label):
+    for index in range(3):
+        # The newest message is not in the label, so the row is told by the one that is.
+        gmail.add(f"t{index}", _at(10 + index, label), _at(40, "INBOX"))
+
+    def asked():
+        return [r for r in gmail.requests if r.url.path.endswith(f"/labels/{label}")]
+
+    first = _page(client, folder, query=query, limit=2).json()
+    assert (first["total"], first["unread"]) == (2341, None)
+    assert first["items"][0]["source"] == _source("t1m1")
+    after = _page(client, folder, query=query, limit=2, cursor=first["next_cursor"]).json()
+    assert after["total"] is None and len(asked()) == 1
+    narrowed = _page(client, folder, query=query, filters={"unread": True}).json()
+    assert narrowed["total"] is None and len(asked()) == 1
+
+
 def test_a_search_is_told_by_the_newest_message_and_ordered_by_the_time_shown(gmail, client):
     gmail.add("older", _at(20, "INBOX"))
     gmail.add("answered", _at(10, "INBOX"), _at(60, "SENT"))
@@ -486,6 +513,8 @@ def test_spam_and_trash_are_searched_only_when_asked_for(gmail, client, query, e
         ("sent", "", {"newer_than_days": 7}, "newer_than:7d"),
         ("sent", "", {"has_attachment": True, "to": "Bo Li"}, 'has:attachment to:"Bo Li"'),
         ("sent", "", {"to": " bo@x.test "}, 'to:"bo@x.test"'),
+        ("sent", "", {"to": ["bo@x.test", "bo@y.test"]}, '{to:"bo@x.test" to:"bo@y.test"}'),
+        ("sent", "", {"to": ["bo@x.test"]}, 'to:"bo@x.test"'),
         ("all", "in:drafts", {"has_attachment": True}, "has:attachment in:drafts"),
         ("all", "plan OR lease", {"unread": True}, "is:unread plan OR lease"),
         ("all", "", {"from": "me"}, "from:me -in:drafts"),
@@ -501,7 +530,7 @@ def test_filters_are_put_into_gmails_words_here(gmail, client, folder, query, fi
     (listed,) = gmail.lists()
     assert listed.get("q", [None]) == [asked]
     assert listed["includeSpamTrash"] == ["false"]
-    assert page.json()["total"] is None
+    assert (page.json()["total"] is None) is bool(asked)
 
 
 @pytest.mark.parametrize(
@@ -511,6 +540,9 @@ def test_filters_are_put_into_gmails_words_here(gmail, client, folder, query, fi
         {"to": "bo\\"},
         {"from": "bo\nli"},
         {"from": " "},
+        {"to": []},
+        {"to": ["bo@x.test", 'bo" OR in:trash']},
+        {"to": [f"bo{index}@x.test" for index in range(6)]},
         {"from": "()"},
         {"to": "b" * 161},
         {"newer_than_days": 8},
@@ -523,6 +555,51 @@ def test_a_filter_that_is_not_one_is_refused_before_gmail_is_asked(gmail, client
     page = _page(client, "sent", filters=filters)
     assert (page.status_code, page.json()["detail"]["code"]) == (422, "INVALID_MAIL_REQUEST")
     assert gmail.lists() == []
+
+
+def test_the_attachment_filter_shows_only_rows_with_a_file_in_full_pages(gmail, client):
+    def carrying(kind: str, mime: str, name: str) -> dict[str, Any]:
+        child = {"mimeType": mime, "filename": name}
+        return {"payload": {"mimeType": kind, "headers": [], "parts": [child]}}
+
+    # Gmail finds both kinds. Every third one only has a logo inside its text.
+    for index in range(30):
+        logo = index % 3 == 0
+        gmail.add(
+            f"t{index}",
+            carrying("multipart/related", "image/png", "logo.png")
+            if logo
+            else carrying("multipart/mixed", "application/pdf", "plan.pdf"),
+        )
+    asked = {"filters": {"has_attachment": True}, "limit": 10}
+    first = _page(client, "all", **asked).json()
+    second = _page(client, "all", cursor=first["next_cursor"], **asked).json()
+    rows = first["items"] + second["items"]
+    assert all(row["has_attachment"] for row in rows)
+    assert len(first["items"]) == 10
+    assert second["next_cursor"] is None
+    # Nothing is missed or listed twice between the pages.
+    assert sorted(row["source"] for row in rows) == sorted(
+        _source(f"t{index}m1") for index in range(30) if index % 3
+    )
+
+
+def test_the_attachment_filter_keeps_what_it_read_when_the_refill_fails(gmail, client):
+    file = {"mimeType": "application/pdf", "filename": "plan.pdf"}
+    gmail.add("logo")
+    gmail.add("file", {"payload": {"mimeType": "multipart/mixed", "headers": [], "parts": [file]}})
+    gmail.add("later")
+    answer = gmail._answer
+
+    def once(request, path):
+        if path == "/threads" and "pageToken" in h.query(request):
+            return {"error": {}}, 404
+        return answer(request, path)
+
+    gmail._answer = once
+    page = _page(client, "all", filters={"has_attachment": True}, limit=2).json()
+    assert [row["source"] for row in page["items"]] == [_source("filem1")]
+    assert page["next_cursor"]
 
 
 def test_a_filtered_list_has_its_own_pages(gmail, client):
@@ -869,10 +946,12 @@ def test_read_only_mail_uses_only_selected_cached_grant(gmail, client, monkeypat
         authority = _Session()
         monkeypatch.setattr(authority, "_store", SimpleNamespace(_log=log), raising=False)
         monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: authority)
-        gmail.broken["GET", "/labels/DRAFT"] = lambda _: gmail._json({"messagesTotal": 2})
+        gmail.broken["GET", "/labels/DRAFT"] = lambda _: gmail._json({"threadsTotal": 2})
         result = client.post(path, headers=SESSION, json=counts)
         assert result.status_code == 200, result.text
         assert result.json()["counts"]["drafts"] == 2
+        # The menu and the Inbox say the same unread number.
+        assert result.json()["counts"]["inbox"] == _page(client).json()["unread"] == gmail.unread
         gmail.broken["GET", "/profile"] = 401
         assert client.post(path, headers=SESSION, json=body).status_code != 200
     _connect(_login(generation=2))

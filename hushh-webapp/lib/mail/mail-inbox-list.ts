@@ -307,7 +307,8 @@ export class MailInboxList {
     const used = new Set(page);
     for (const stream of reading.streams) stream.rows = stream.rows.filter((item) => !used.has(item));
     if (!page.length && reading.pages.length) return false;
-    if (under) reading.pages.push([...reading.pages.pop()!, ...page]);
+    // Gmail orders by the message that matched, which is not always the one shown, so the two parts are put in one order.
+    if (under) reading.pages.push([...reading.pages.pop()!, ...page].sort(newestFirst));
     else reading.pages.push(page);
     if (reading === this.reading) this.onRead?.(page, reading.startedAt);
     return true;

@@ -22,6 +22,7 @@ export function toLine(to: string, own: string): string {
 const NOTHING: Record<MailSection, string> = {
   inbox: "Your inbox is empty.", receipts: "No receipts in your mail.",
   sent: "No sent emails.", drafts: "No drafts.",
+  starred: "No starred emails.", spam: "No spam.", trash: "Trash is empty.",
 };
 
 /** What a section says while it has no rows to show. */
@@ -42,6 +43,7 @@ export function changeCopy(action: MailInboxAction, count: number): string | nul
   switch (action) {
     case "archive": return many ? `${many}archived` : "Archived";
     case "trash": return many ? `${many}moved to Trash` : "Moved to Trash";
+    case "untrash": return many ? `${many}restored` : "Restored";
     case "mark_read": return many ? `${many}marked read` : null;
     case "mark_unread": return many ? `${many}marked unread` : null;
     default: return null;
@@ -56,6 +58,7 @@ export function changeFailureCopy(action: MailInboxAction, why: Exclude<ChangeFa
   switch (action) {
     case "archive": return `Couldn’t archive ${what}. Back in the list.`;
     case "trash": return `Couldn’t delete ${what}. Back in the list.`;
+    case "untrash": return `Couldn’t restore ${what}. Check Gmail.`;
     case "star": return `Couldn’t star ${what}. Try again.`;
     case "unstar": return `Couldn’t remove the star. Try again.`;
     case "mark_read": return `Couldn’t mark ${what} read. Try again.`;

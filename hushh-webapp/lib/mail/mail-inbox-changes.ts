@@ -54,11 +54,11 @@ export class MailInboxChanges {
   };
   readonly snapshot = () => this.revision;
 
-  /** The conversation as it stands now, or null once it left the list. Archived mail stays in Sent and Drafts. */
-  readonly view = (item: InboxItem, keepsArchived = false): InboxItem | null => {
+  /** The conversation as it stands now, or null once it left the list. Some lists keep archived mail, and Trash loses what was restored instead of what was deleted. */
+  readonly view = (item: InboxItem, keepsArchived = false, inTrash = false): InboxItem | null => {
     const change = this.changes.get(item.thread_ref);
     if (!change || !this.applies(change, item)) return item;
-    if (change.gone || (change.archived && !keepsArchived)) return null;
+    if ((inTrash ? change.gone === false : change.gone) || (change.archived && !keepsArchived)) return null;
     return { ...item, unread: change.unread ?? item.unread, starred: change.starred ?? item.starred };
   };
 

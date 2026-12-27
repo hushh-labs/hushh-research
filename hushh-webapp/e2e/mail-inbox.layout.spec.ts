@@ -272,13 +272,13 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await mailMenu(page).click();
       // The lists, then a switch for each mailbox, then how the lists look.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
-      await expect(items).toHaveCount(4);
+      await expect(items).toHaveCount(7);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
       await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" }).getByRole("menuitemcheckbox")).toHaveCount(2);
       expect(await page.getByRole("menu").evaluate((menu) => menu.scrollWidth <= menu.clientWidth), "nothing slides sideways").toBe(true);
       for (const item of [...await items.all(), ...await page.getByRole("menuitemcheckbox").all()]) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       // Every name starts at the same place, beside its icon.
-      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
+      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Starred|Receipts|Sent|Drafts|Spam|Trash)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
       await shot("menu");
       await page.keyboard.press("Escape");
       await expect(mailMenu(page)).toBeFocused();
@@ -736,8 +736,8 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
     await page.getByRole("button", { name: /^Bring back/ }).click();
     await expect(row(page, /Sam Iyer/)).toBeVisible();
     await mailMenu(page).click();
-    await expect(page.getByRole("menuitemradio")).toHaveCount(4);
-    await expect(page.getByRole("menuitem", { name: /^Snoozed/ })).toHaveCount(0);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(7);
+    await expect(page.getByRole("menuitem", { name: "Snoozed", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
