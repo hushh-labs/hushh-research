@@ -20,6 +20,7 @@ import {
   type ChatMemoryRewriteInput,
 } from "../chat-memory-runtime";
 import { forgetRequest } from "@/lib/pkm/forget-request";
+import { addsInvalidMemoryDate } from "@/lib/pkm/memory-date";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -466,6 +467,29 @@ it("retains a pending wiki batch until a verified retry without using classic me
 describe("paged memory (Confidential Sandbox)", () => {
   const paged = (rewrite: Rewrite, options = {}) => create(rewrite, { memoryFormat: async () => "v2" as const, ...options });
   const doc = (career: string) => spliceMemoryV2Page(emptyMemoryV2(), "career", `# Career\n\n${career}`);
+
+  it("handles leap days and month lengths without rejecting unrelated edits", () => {
+    for (const date of ["30 Feb", "31 April", "29th February 2025", "2026-13-12", "31/04/2026"]) {
+      expect(addsInvalidMemoryDate("", "- Birthday: " + date)).toBe(true);
+    }
+    for (const date of ["Feb 29", "February 29, 2024", "2026-02-28", "12/31/2025", "May 2027"]) {
+      expect(addsInvalidMemoryDate("", "- Birthday: " + date)).toBe(false);
+    }
+    expect(addsInvalidMemoryDate("- Feb 30", "- Feb 30\n- Coffee")).toBe(false);
+  });
+
+  it("rejects an impossible date before review, without surfacing a save", async () => {
+    memory.markdown = emptyMemoryV2();
+    const onV2Saved = vi.fn(), onV2Dropped = vi.fn(), onV2Held = vi.fn();
+    const { runtime } = paged(vi.fn(async () => ({ markdown: doc("- Birthday: February 30") })),
+      { onV2Saved, onV2Dropped, onV2Held, askBeforeSaving: () => true });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a", "My birthday is February 30")] });
+    await runtime.trigger("remember");
+    expect(onV2Dropped).toHaveBeenCalledWith("invalid_date");
+    expect(onV2Held).not.toHaveBeenCalled();
+    expect(onV2Saved).not.toHaveBeenCalled();
+    expect(memory.markdown).toBe(emptyMemoryV2());
+  });
 
   it("counts only new messages towards the token trigger, never the whole prompt", async () => {
     memory.markdown = emptyMemoryV2();

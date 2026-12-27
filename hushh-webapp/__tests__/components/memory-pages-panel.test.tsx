@@ -91,12 +91,17 @@ describe("older notes", () => {
 });
 
 describe("memory page helpers", () => {
-  it("finds whole words, with their line and page", () => {
+  it("finds partial words, with their line and page", () => {
     const pages = memoryPages(sample());
     const hits = searchMemoryPages(pages, "pune");
     expect(hits.map((hit) => [hit.page.slug, hit.matches, hit.lines[0]!.text])).toEqual([
       ["career-goals", 1, "- Interviewing in Pune"], ["health", 1, "- Runs daily in Pune"]]);
-    expect(searchMemoryPages(pages, "pun")).toEqual([]);
+    expect(searchMemoryPages(pages, "pUN").map(hit => hit.page.slug).sort()).toEqual(["career-goals", "health", "style"]);
+    const tagged = [{ ...pages[0]!, title: "Notes", body: "☕ #Cafe\u0301 in Pune" }];
+    expect(searchMemoryPages(tagged, "ote AFÉ pun une")[0]?.lines).toEqual([
+      { number: 1, text: "☕ #Café in Pune", ranges: [[4, 7], [11, 15]] },
+    ]);
+    expect(searchMemoryPages(tagged, "afé coffee")).toEqual([]);
     expect(searchMemoryPages(pages, "pune tools").map((hit) => hit.page.slug)).toEqual(["career-goals"]);
     expect(searchMemoryPages(pages, "health").map((hit) => hit.page.slug)).toEqual(["health"]);
     expect(searchMemoryPages(pages, "*(")).toEqual([]);

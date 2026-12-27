@@ -19,6 +19,7 @@ const actions = [
 ] as const;
 export type MainLocationAction = typeof actions[number];
 export type MainLocationProposal = {
+  showShortcuts?: true;
   id: string;
   conversation?: true;
   autoExecute?: true;
@@ -224,6 +225,11 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   const circles = names(input.circles, 5);
   if (people === null || circles === null) return null;
   const action = input.action as MainLocationAction;
+  // A capability answer is navigation only. Never carry targets or execution flags into a choice.
+  if (input.showShortcuts === true) {
+    if (action !== "share_options" || people?.length || circles?.length || input.autoExecute === true) return null;
+    return { id: input.id, action, showShortcuts: true, ...(input.conversation === true ? { conversation: true } : {}) };
+  }
   if (action === "stop" && input.direction != null &&
       (input.direction !== "all" || people?.length || circles?.length)) return null;
   if (action === "enable_auto_approve" && (people?.length ||

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { AuthService } from './auth-service';
@@ -9,6 +10,8 @@ import {
 import { mailReviewHash } from "@/lib/mail/mail-attachments";
 import { deliverableEmailHtml, emailHtmlToText } from "@/lib/mail/email-html";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
+import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 /**
  * The server owns normalization, confirmation hashes, and the send action.
@@ -51,6 +54,8 @@ export type DriveAttachmentPreview = {
 
 export type EmailDraftResult = EmailDraft & {
   missingDetails: string[];
+  /** Which of those ask for someone's address. An older agent does not say. */
+  missingPeople?: MissingPerson[];
 };
 
 export type PreparedEmailSend = {
@@ -470,6 +475,7 @@ function sourceBinding(draft: EmailDraft): Record<string, string> {
   return {};
 }
 
+const missingPeopleSchema = z.array(z.object({ field: z.enum(["to", "cc", "bcc"]), name: z.string(), question: z.string() }));
 function draftFromPayload(payload: unknown): EmailDraftResult {
   const record = asRecord(payload);
   return {
@@ -479,6 +485,7 @@ function draftFromPayload(payload: unknown): EmailDraftResult {
     subject: stringValue(record, "subject"),
     body: stringValue(record, "body"),
     missingDetails: stringList(record, "missing_details", "missingDetails"),
+    missingPeople: missingPeopleSchema.safeParse(record?.missing_recipients).data,
   };
 }
 
@@ -536,7 +543,10 @@ async function schedulePrepared(input: {
   if (!(due > Date.now() / 1000)) throw new EmailDeliveryError("Choose a time in the future.", 400, "SCHEDULE_TIME_REFUSED");
   if (!areScheduledTasksAvailable()) throw scheduleUnavailable();
   const client = privateScheduler();
-  const status = await client.status();
+  // Only a read so far. The scheduler names its reason by a code, which is never shown as it is.
+  const status = await client.status().catch((cause: unknown) => {
+    throw new EmailDeliveryError(sendFailure(cause), 409, cause instanceof Error ? cause.message : null);
+  });
   if (!status.available || !status.mail_send_later) throw scheduleUnavailable(scheduledRunBlockMessage(status.code));
   const prepared = await input.prepare();
   const terms = {

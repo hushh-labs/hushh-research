@@ -72,7 +72,7 @@ describe("agent chat action confirmation", () => {
     // The early return is the whole defect: the person confirmed, and nothing
     // happened. If a future step needs to run before execute(), it must still
     // end in execute() on that same tap.
-    expect(workspace).toContain("await pending.execute();");
+    expect(workspace).toMatch(/await pending\.execute\([^)]*\);/);
     expect(workspace).not.toMatch(/Authorized\.\s*Tap/);
   });
 });

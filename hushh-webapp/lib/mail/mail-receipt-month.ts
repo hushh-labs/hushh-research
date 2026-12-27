@@ -128,8 +128,15 @@ export function addMailboxes(read: readonly { box: FollowupMailbox; month: Recei
 }
 
 export const signedMoney = ({ currency, minor }: Money) => `${minor < 0 ? "−" : ""}${formatMinor(Math.abs(minor), currency)}`;
-/** The sum above the list. See the math says which receipts are in it, and which are unclear. */
-export const monthTotalCopy = ({ net }: ReceiptMonthTotal) => net.map(signedMoney).join(", ") || "Nothing yet";
+/**
+ * The sum above the list. Without one, the receipts that are there but not counted are still said. That there were
+ * no payments is said only when every email was read, and the costs the owner added.
+ */
+export const monthTotalCopy = ({ net, not_counted, partial, pending }: Pick<ReceiptMonthTotal, "net" | "not_counted" | "partial" | "pending">, addedRead = true) => net.map(signedMoney).join(", ")
+  || (not_counted === 1 ? "1 receipt, not counted" : not_counted ? `${not_counted.toLocaleString()} receipts, none counted` : partial || pending || !addedRead ? "None counted yet" : "No payments");
+/** The button that opens the receipts behind the sum. The ones not counted are first in there. */
+export const countedCopy = ({ not_counted }: Pick<ReceiptMonthTotal, "not_counted">) =>
+  not_counted ? `See why ${not_counted.toLocaleString()} ${not_counted === 1 ? "isn’t" : "aren’t"} counted` : "See what’s counted";
 
 /** Purchases, less refunds, is the total. One set of lines per currency. */
 export function receiptMath({ net, rows }: ReceiptMonthTotal): { label: string; amount: string; total?: true }[] {

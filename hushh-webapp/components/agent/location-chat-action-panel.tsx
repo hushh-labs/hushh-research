@@ -305,7 +305,34 @@ type PanelProps = {
   persistedSettlement?: { title?: string; status: string } | null;
 };
 
+const locationShortcuts = [
+  ["Share", "share_options"], ["Request", "ask"], ["Circles", "manage_circles"], ["Places", "manage_places"],
+] as const satisfies readonly (readonly [string, MainLocationAction])[];
+
 export function LocationChatActionPanel(props: PanelProps) {
+  if (!props.proposal.showShortcuts) return <LocationReviewPanel {...props} />;
+  if (!props.allowReview || props.paused || props.persistedSettlement || !props.ownerId) return null;
+  return <LocationCapabilityMenu key={JSON.stringify([props.ownerId, props.proposal.id])} {...props} />;
+}
+
+function LocationCapabilityMenu(props: PanelProps) {
+  const [choice, setChoice] = useState<MainLocationProposal | null>(null);
+  if (choice) return <LocationReviewPanel {...props} proposal={choice} isFreshProposal companionProposals={undefined} />;
+  return (
+    <section aria-label="Location shortcuts" className="space-y-2 text-sm">
+      <p>Share your location, request someone’s location, manage Circles or save places.</p>
+      <div className="flex flex-wrap gap-2">
+        {locationShortcuts.map(([label, action]) => (
+          <Button key={action} type="button" variant="outline" onClick={() => {
+            setChoice({ id: props.proposal.id, action, conversation: props.proposal.conversation });
+          }}>{label}</Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function LocationReviewPanel(props: PanelProps) {
   const { onConversationText, onConversationReply, onReviewFinished, ownerId, token, proposal } = props;
   const publish = useCallback((text: string) => onConversationText?.(proposal.id, text), [onConversationText, proposal.id]);
   const register = useCallback((handler: LocationConversationReply | null) => onConversationReply?.(proposal.id, handler), [onConversationReply, proposal.id]);

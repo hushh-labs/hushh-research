@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "../private-mail-session";
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -366,6 +367,52 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   }
   render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
   await screen.findByText("count:1 items:3");
+});
+
+it("gives no count until the owner's own decisions are read", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  mocks.brief.mockResolvedValue({account: "A", updates: [], reminders: [], attention: ["a", "b"].map(id => (
+    {id, kind: "reply", obligations: [], person: "Alex Example", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}}))});
+  let answer = (_: unknown) => {};
+  mocks.tasks.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+  const seen: unknown[] = [];
+  function Count() {
+    const session = usePrivateMailSession()!;
+    seen.push(session.attentionCounts.A);
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + (session.brief ? " read" : "")}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:none read");
+  await act(async () => answer({tasks: [{id: "t", status: "deleted", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item: "b", state: "dismissed", stamp: "ms1.b", source: null}}]}));
+  await screen.findByText("count:1 read");
+  // It never showed the 2 that included the dismissed one.
+  expect(new Set(seen)).toEqual(new Set([undefined, 1]));
+});
+
+it("gives no count when the owner's own decisions cannot be read again, and counts once they can", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  mocks.brief.mockResolvedValue({account: "A", updates: [], reminders: [], attention: ["a", "b"].map(id => (
+    {id, kind: "reply", obligations: [], person: "Alex Example", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}}))});
+  const dismissed = {tasks: [{id: "t", status: "deleted", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item: "b", state: "dismissed", stamp: "ms1.b", source: null}}]};
+  mocks.tasks.mockReset().mockResolvedValue(dismissed);
+  function Count() {
+    const session = usePrivateMailSession()!;
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + " ready:" + session.decisionsReady + " failed:" + session.decisionsFailed}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:1 ready:true failed:false");
+  const changed = () => act(async () => dispatchLocalPkmDomainChanged({userId: "owner", domain: "one_todos", dataVersion: null, updatedAt: null, operation: "stored"}));
+  mocks.tasks.mockRejectedValueOnce(new Error("offline"));
+  await changed();
+  await screen.findByText("count:none ready:false failed:true");
+  await changed();
+  await screen.findByText("count:1 ready:true failed:false");
 });
 
 it("derives All Mail and single mailbox Follow-ups from one read, excluding replaced and unreadable grants", async () => {

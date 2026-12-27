@@ -174,7 +174,9 @@ describe("typed yes on a waiting card", () => {
     expect(handler).toContain("confirmAppActionCard(appCard)");
     expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
     const tap = source.slice(source.indexOf("const renderAppCard = ("));
-    expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
+    const confirmStart = tap.indexOf("onConfirm={");
+    expect(confirmStart).toBeGreaterThan(-1);
+    expect(tap.slice(confirmStart, tap.indexOf("onCancel=", confirmStart))).toContain("await confirmAppActionCard(pending)");
   });
 
   it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {

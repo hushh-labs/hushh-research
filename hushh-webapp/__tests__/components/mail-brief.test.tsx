@@ -293,7 +293,7 @@ describe("Needs your attention", () => {
     expect(onWhy).toHaveBeenCalledWith({
       title: "Task a",
       reason: expect.stringContaining("They promised it and it has not arrived."),
-      lines: [{ label: "Owed", text: "Task a" }, expect.objectContaining({ label: "Due" })],
+      lines: [{ label: "What to do", text: "Task a" }, expect.objectContaining({ label: "Due" })],
       evidence: item.evidence,
     });
   });
@@ -321,7 +321,7 @@ describe("one card for a conversation with several requests", () => {
     const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows[2]).toHaveTextContent("Withdrawn");
     expect(rows[2]).not.toHaveTextContent("Done");
-    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why am I seeing this?" })).toBeVisible();
   });
 
   it("opens the proof of one request, including what settled it, without opening the others", () => {
@@ -728,7 +728,7 @@ describe("what matters most", () => {
       const target = onWhy.mock.calls[0]![0];
       expect(target.reason).toContain("Maya Rao asked you directly.");
       expect(target.lines).toEqual([
-        { label: "Owed", text: "Confirm Atlas demo time" },
+        { label: "What to do", text: "Confirm Atlas demo time" },
         { label: "Due", text: "Needed by Dec 9. That was yesterday." },
       ]);
     });

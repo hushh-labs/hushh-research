@@ -43,6 +43,11 @@ export function ConnectCircleRow({
     }
     setRevealed(next);
   };
+  const open = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (revealed) settle(false);
+    else onOpen();
+  };
   return (
     <div
       className={styles.swipeRow}
@@ -108,7 +113,7 @@ export function ConnectCircleRow({
           aria-label={`${label} ${title}`}
           aria-hidden={!revealed}
           tabIndex={revealed ? 0 : -1}
-          onClick={onDestructive}
+          onClick={event => { event.stopPropagation(); onDestructive(); }}
         >
           {action === "delete" ? (
             <Trash2 inheritColor aria-hidden="true" className="size-4" />
@@ -124,7 +129,7 @@ export function ConnectCircleRow({
           className={styles.circleOpen}
           data-testid={testId}
           aria-label={`Open ${title} circle, ${description}`}
-          onClick={() => (revealed ? settle(false) : onOpen())}
+          onClick={open}
         >
           <span>
             <strong>{title}</strong>
@@ -136,7 +141,7 @@ export function ConnectCircleRow({
           variant="plain"
           size="icon-touch"
           aria-label={`Open ${title}`}
-          onClick={onOpen}
+          onClick={open}
         >
           <ChevronRight aria-hidden="true" className="size-4" />
         </Button>

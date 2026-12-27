@@ -430,6 +430,9 @@ export function addAccountResult(outcome: ConnectOutcome, connectorName: string)
   };
 }
 
+/** Closing or cancelling Google's window is the person's own choice, so nothing is reported as failed. */
+export const signInWasCancelled = (code: string) => code === "SIGN_IN_CANCELLED";
+
 /** Plain words for every outcome the person can see. */
 export function connectRefusalMessage(code: string, connectorName: string): string {
   switch (code) {

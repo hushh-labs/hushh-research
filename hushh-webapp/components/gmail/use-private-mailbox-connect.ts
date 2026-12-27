@@ -8,10 +8,11 @@ import {
   addAccountResult,
   connectGoogleConnector,
   connectRefusalMessage,
+  signInWasCancelled,
   type GoogleConnectorConnectOptions,
 } from "@/lib/one/google-native-connect";
 
-type MailboxSession = { choose: (accountId: string) => void; refresh: () => void };
+type MailboxSession = { include: (accountId: string) => void; refresh: () => void };
 
 export type PrivateMailboxConnectIntent = MailAccountIntent | { mode: "upgrade" };
 
@@ -52,23 +53,23 @@ export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
         confirmLegacyTransition: confirmTransition,
         isCurrent: () => isOwnerCurrent(owner),
       });
-      if (!isOwnerCurrent(owner)) return;
+      if (!isOwnerCurrent(owner) || ("code" in outcome && signInWasCancelled(outcome.code))) return;
       if (intent.mode === "add") {
         const added = addAccountResult(outcome, "Mail");
         if (added.status === "added") {
-          if (added.accountId) session?.choose(added.accountId);
+          if (added.accountId) session?.include(added.accountId);
           session?.refresh();
         } else if (added.status === "handoff") {
           requestGoogleConnectorPhoneHandoff("gmail", undefined, false, true);
         } else {
           // Show the mailbox Google signed in again, and say that nothing was added.
-          if (added.existingAccountId) session?.choose(added.existingAccountId);
+          if (added.existingAccountId) session?.include(added.existingAccountId);
           setRefusal({ intent, message: added.message });
         }
         return;
       }
       if (outcome.ok) {
-        if (outcome.accountId) session?.choose(outcome.accountId);
+        if (outcome.accountId) session?.include(outcome.accountId);
         session?.refresh();
       } else if ("handoff" in outcome) {
         requestGoogleConnectorPhoneHandoff("gmail");

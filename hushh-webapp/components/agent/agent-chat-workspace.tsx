@@ -1,4 +1,6 @@
 "use client";
+import { MemoryShareReview } from "@/components/agent/memory-share-review";
+import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import dynamic from "next/dynamic";
@@ -9303,7 +9305,10 @@ export function AgentChatWorkspace({
     updateAppCards((cards) => cards.filter((card) => card !== pending));
 
   // The tap and a typed yes confirm an app action card through this one path.
-  const confirmAppActionCard = async (pending: PendingAppCard): Promise<string> => {
+  const confirmAppActionCard = async (pending: PendingAppCard, selection?: ShareSelection): Promise<string> => {
+    if (pending.event.actionId === "messages.send_direct" && isMemoryShare(pending.event.slots ?? {}) && !selection) {
+      return "Choose memories and tap Send on the preview.";
+    }
     if (runningAppCardsRef.current.has(pending)) return "Still finishing that action.";
     // One action at a time: a second card starts when the one ahead of it is done.
     const ahead = runningAppCardsRef.current.size ? lastAppCardRunRef.current : null;
@@ -9316,7 +9321,7 @@ export function AgentChatWorkspace({
         // It left the screen while it waited, so the tap no longer stands.
         if (!isAppCardOpen(pending)) return "I didn’t run that action.";
       }
-      const result = await pending.execute();
+      const result = await pending.execute(selection);
       const ran = result.status === "succeeded" || result.status === "started";
       // Only a finished action is answered. Anything else can still be asked for again.
       if (ran) settleAppCard(pending.event);
@@ -9341,11 +9346,20 @@ export function AgentChatWorkspace({
 
   /** Sends the exact message on a card. Its id came with the card, so a repeat is the same message. */
   const sendPreparedMessage = async (
-    event: AgentChatToolEvent, isCurrent: () => boolean,
+    event: AgentChatToolEvent, isCurrent: () => boolean, selection?: ShareSelection,
   ): Promise<AgentActionRuntimeResult> => {
     const outcome = (status: "succeeded" | "failed", resultSummary: string): AgentActionRuntimeResult =>
       ({ status, actionId: event.actionId ?? "", label: event.label, routeBefore: pathname, resultSummary });
-    const message = directMessageProposal(event.slots ?? {});
+    const proposal = memoryShareProposal(event.slots ?? {});
+    const message = proposal ? reviewedShare(proposal, selection) : selection ? null : directMessageProposal(event.slots ?? {});
+    if (proposal) {
+      const key = vaultKeyRef.current;
+      const token = getVaultOwnerToken();
+      if (!message || !selection || !key || !token || !applicationOwnerId || !isCurrent() ||
+          !(await stillSaved(selection, { userId: applicationOwnerId, vaultKey: key, vaultOwnerToken: token }).catch(() => false))) {
+        return outcome("failed", "I couldn't verify the selected memories. Review them again before sharing.");
+      }
+    }
     const idToken = await ApiService.getFirebaseIdToken();
     if (!message || !idToken || !isCurrent()) {
       return outcome("failed", "Choose one connected recipient and message text before sending.");
@@ -10510,7 +10524,7 @@ export function AgentChatWorkspace({
     };
 
     const executeFrontendTool = async (
-      toolEvent: AgentChatToolEvent,
+      toolEvent: AgentChatToolEvent, selection?: ShareSelection,
     ): Promise<AgentActionRuntimeResult> => {
       if (!toolEvent.actionId) {
         throw new Error("The proposed action has no action ID.");
@@ -11028,7 +11042,7 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "messages.send_direct") {
-        return sendPreparedMessage(toolEvent, reviewIsCurrent);
+        return sendPreparedMessage(toolEvent, reviewIsCurrent, selection);
       }
 
       if (toolEvent.actionId === "circle_chat.send") {
@@ -11742,7 +11756,7 @@ export function AgentChatWorkspace({
           details: review?.details,
           origin: { conversationId: turnConversationId, chatEpoch, unlockSession: unlockSessionRef.current.id, ownerId: userId },
           cancel: aguiResume ? () => aguiResume("cancelled", { reason: "user_cancelled" }) : undefined,
-          execute: async () => {
+          execute: async (selection) => {
             if (review && !reviewIsCurrent()) throw new Error("This review has expired.");
             if (executedToolCalls.has(callKey)) {
               throw new Error("This action was already completed.");
@@ -11750,7 +11764,7 @@ export function AgentChatWorkspace({
             executedToolCalls.add(callKey);
             // Each card reports its own result, or the last one would take the others' place.
             if (oneOfSeveral) toolStatusMessageId = `turn-status-${turnId}-${callKey}`;
-            const result = await executeFrontendTool(toolEvent);
+            const result = await executeFrontendTool(toolEvent, selection);
             await aguiResume?.("resolved", {
               status: result.status,
               summary: result.resultSummary,
@@ -18826,6 +18840,14 @@ export function AgentChatWorkspace({
       <CardBody render={() => renderAppCardBody(pending)} />
     </StructuredExperienceErrorBoundary>;
   const renderAppCardBody = (pending: PendingAppCard) => {
+    const proposal = pending.event.actionId === "messages.send_direct" && memoryShareProposal(pending.event.slots ?? {});
+    if (proposal) return <MemoryShareReview
+      key={proposal.clientMessageId}
+      proposal={proposal}
+      busy={runningAppCards.has(pending)}
+      onSend={selection => { void confirmAppActionCard(pending, selection); }}
+      onCancel={() => { cancelAppActionCard(pending); noteCancelled(pending); }}
+    />;
     const connect = connectPersonCard(pending.event.actionId, pending.event.slots);
     const allowKind = !connect && !pending.event.trustedActivationRequired &&
       nativeActionReview(pending.event.actionId!, pending.event.slots ?? {})
@@ -18936,10 +18958,10 @@ export function AgentChatWorkspace({
         event: { ...event, message: review.summary, alwaysAllowed: undefined, autoRun: undefined, requiresConfirmation: true },
         details: review.details,
         origin,
-        execute: () => {
+        execute: (selection) => {
           // A connection request is sent from its own row. Nothing on that card runs any other way.
           if (event.actionId !== "messages.send_direct" || !isCurrent()) throw new Error("This review has expired.");
-          return sendPreparedMessage(event, isCurrent);
+          return sendPreparedMessage(event, isCurrent, selection);
         },
       });
     }
