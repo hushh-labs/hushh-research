@@ -9,7 +9,7 @@ import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { senderOf } from "@/lib/mail/mail-inbox-copy";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
-import { isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
+import { addressesOf, isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
 import { mailSearchQuery, searchLabel, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { cn } from "@/lib/utils";
@@ -101,9 +101,9 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const now = useMemo(() => (found ? new Date() : null), [found]);
   const options: Option[] = !opened || !asking ? [] : [
     ...matched.map((person: MailPerson): Option => ({
-      id: person.address, group: "people", label: `${person.name}, ${person.address}`,
+      id: person.address, group: "people", label: `${person.name}, ${addressesOf(person).join(", ")}`,
       run: () => finish(() => onSearch({ text: "", person, filters })),
-      content: <><User aria-hidden="true" /><span className={styles.main}><b>{person.name}</b><small>{person.address}</small></span></>,
+      content: <><User aria-hidden="true" /><span className={styles.main}><b>{person.name}</b><small>{addressesOf(person).join(", ")}</small></span></>,
     })),
     ...(found?.items ?? []).map((item): Option => {
       const time = formatMailTime(item.received_at, now ?? undefined);

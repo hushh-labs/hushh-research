@@ -1,5 +1,5 @@
 /** Someone a list is narrowed to: picked from mail already read, or typed as a name or an address. */
-export type MailFilterPerson = { name: string; address: string };
+export type MailFilterPerson = { name: string; address: string; /** Their other addresses. */ also?: readonly string[] };
 /** What narrows a list of email. The private agent checks each value and puts it in Gmail's words. */
 export type MailFilters = { days?: 7 | 30 | 365; attachment?: boolean; unread?: boolean; to?: MailFilterPerson; from?: MailFilterPerson };
 export type MailFilterKey = keyof MailFilters;
@@ -13,7 +13,7 @@ export const mailTimes = [
 export const mailListFilters = {
   sent: ["days", "attachment", "to"],
   drafts: ["days", "attachment"],
-  results: ["days", "attachment", "from", "unread"],
+  results: ["days", "attachment", "from", "to", "unread"],
 } as const satisfies Record<string, readonly MailFilterKey[]>;
 /** Gmail's own word for the owner, in every mailbox. */
 export const ME: MailFilterPerson = { name: "me", address: "me" };
@@ -34,10 +34,13 @@ export function typedPerson(text: string): MailFilterPerson | null {
   return /[\p{L}\p{N}]/u.test(name) ? { name, address: name } : null;
 }
 
+export const addressesOf = ({ address, also = [] }: MailFilterPerson): string[] => [address, ...also];
+const forAgent = (person: MailFilterPerson) => (person.also?.length ? addressesOf(person) : person.address);
+
 /** As the private agent takes them. */
 export const filtersForAgent = ({ days, attachment, unread, to, from }: MailFilters) => ({
   ...(days && { newer_than_days: days }), ...(attachment && { has_attachment: true }), ...(unread && { unread: true }),
-  ...(to && { to: to.address }), ...(from && { from: from.address }),
+  ...(to && { to: forAgent(to) }), ...(from && { from: forAgent(from) }),
 });
 
 /** Time and attachments ride in the page's address. A person never does: who someone writes to is private. */
