@@ -7,9 +7,8 @@ unless the email itself says it.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,7 +67,7 @@ def answer_text(text: str) -> str:
     return re.sub(r"<(?!\s)", "< ", _URL.sub(r"\1", text))
 
 
-def _day(row: dict[str, Any], zone: ZoneInfo) -> str:
+def _day(row: dict[str, Any], zone: tzinfo | None) -> str:
     try:
         day = datetime.fromisoformat(str(row.get("received_at"))).astimezone(zone)
     except ValueError:
@@ -78,7 +77,7 @@ def _day(row: dict[str, Any], zone: ZoneInfo) -> str:
 
 
 def email_line(
-    row: dict[str, Any], number: int, zone: ZoneInfo, *, read: bool = False, here: bool = False
+    row: dict[str, Any], number: int, zone: tzinfo | None, *, read: bool = False, here: bool = False
 ) -> str:
     """One email with its links. ``read`` when its text is already on screen, ``here`` when the
     app opens the email itself, so nobody is sent to Gmail for it."""
