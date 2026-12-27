@@ -54,9 +54,9 @@ Every text agent manifest names the alias `gemini-default`; the alias resolves t
 `constants.GEMINI_MODEL`, which reads `HUSSH_GEMINI_TEXT_MODEL` (deploy substitution
 `_HUSSH_GEMINI_TEXT_MODEL`) and falls back to `FLEET_TEXT_MODEL_DEFAULT`. One value moves
 the whole fleet; a lane may flip it only after its project's Vertex
-`constraints/vertexai.allowedModels` policy admits the id. UAT and production currently
-pin `gemini-3.6-flash`. The runtime registry supports `gemini-3.6-flash` and
-`gemini-3.7-flash`; One offers only 3.6 because 3.7 timed out in measured chat turns.
+`constraints/vertexai.allowedModels` policy admits the id. The managed profile sets each
+environment's default. The runtime registry supports two text models, `gemini-helium`
+and `gemini-4-hydrogen`, and One offers both.
 Every text agent, including the memory chain, names the alias. The Live head is pinned by
 `VERTEX_LIVE_MODEL_ID` (an exact id read once at request time, no manifest alias)
 and runs only in `VERTEX_LIVE_LOCATION` while `ONE_VOICE_LIVE_ENABLED` is on.
@@ -91,12 +91,13 @@ at call time through `hushh_mcp/services/model_preference_service.py`, highest t
    the served catalog on write;
 2. **the lane default** — `HUSSH_GEMINI_TEXT_MODEL`, read by module attribute rather than
    copied into any consumer;
-3. **`FLEET_TEXT_MODEL_DEFAULT`** — 3.6 Flash, the current fallback.
+3. **`FLEET_TEXT_MODEL_DEFAULT`**: `gemini-helium`, the current fallback.
 
 The catalog of choices lives in `hushh_mcp/runtime_providers/model_catalog.py` and is
-derived from the provider registry. It currently exposes only 3.6, so the model picker
-is hidden. A future model change needs project-specific access and latency proof before
-its registry and catalog entries are updated; no client release or browser environment
+derived from the provider registry. It currently offers `gemini-helium` and
+`gemini-4-hydrogen`, so a person can choose between them. A future model change needs
+project-specific access and latency proof before its registry and catalog entries are
+updated; no client release or browser environment
 variable is involved. `GET /api/one/models/preference` serves the list, what the person
 chose, and what is actually running.
 
