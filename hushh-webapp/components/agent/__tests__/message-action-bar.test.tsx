@@ -87,6 +87,7 @@ describe("MessageActionBar", () => {
       expect.stringContaining("entire exchange"),
     );
     expect(deleteBtn).toHaveAttribute(
+      "title",
       expect.stringContaining("conversation context"),
     );
     expect(deleteBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
