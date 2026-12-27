@@ -5,6 +5,8 @@ import dynamic from "next/dynamic";
 import { Search } from "@/components/icons";
 import { FinanceSharingHistoryAction } from "@/components/finance/sharing/finance-sharing-history-action";
 import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { inferPortfolioBehaviorPersona } from "@/lib/finance/investing-persona";
+import type { AdvisorPersonaKind, AdvisorPortfolioSignals } from "@/lib/advisor-review/persona-ranking";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
@@ -50,6 +52,8 @@ function ShareEntry({
   const [advisorMatch, setAdvisorMatch] = useState<{
     context: FinanceShareContext;
     source: FinanceSource;
+    persona: AdvisorPersonaKind | null;
+    portfolioSignals?: AdvisorPortfolioSignals;
   } | null>(null);
   const [activeRequestId, setActiveRequestId] = useState<{
     id: string;
@@ -109,7 +113,24 @@ function ShareEntry({
         kind,
         snapshotId: kind === "statement" ? resource.activeStatementSnapshotId : null,
       };
-      setAdvisorMatch({ context, source });
+      const model = mapPortfolioToDashboardViewModel(resource.activePortfolio);
+      const inferred = inferPortfolioBehaviorPersona(model);
+      const nonCash = model.canonicalModel.positions.filter(
+        (pos) => !pos.isCashEquivalent && pos.marketValue > 0,
+      );
+      const losingCount = nonCash.filter((pos) => (pos.gainLoss ?? 0) < 0).length;
+      setAdvisorMatch({
+        context,
+        source,
+        persona: inferred?.kind ?? "balanced",
+        portfolioSignals: inferred
+          ? {
+              equityPct: inferred.equityPct,
+              largestWeightPct: inferred.largestPositionPct,
+              losingCount,
+            }
+          : undefined,
+      });
     } catch {
       if (current()) setError("Couldn’t open advisor discovery right now. Try again.");
     } finally {
@@ -168,6 +189,8 @@ function ShareEntry({
         <AdvisorRequestFlow
           context={advisorMatch.context}
           source={advisorMatch.source}
+          persona={advisorMatch.persona}
+          portfolioSignals={advisorMatch.portfolioSignals}
           onClose={() => setAdvisorMatch(null)}
           onSent={(requestId) => {
             const ctx = advisorMatch.context;

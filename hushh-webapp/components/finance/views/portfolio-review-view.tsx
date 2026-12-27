@@ -80,6 +80,7 @@ import { ImportProgressStatus } from "./import-progress-view";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
 import { formatReviewMoney, statementCurrencyCode } from "@/lib/finance/import/review-currency";
+import { isSampleOrDemoPortfolio } from "@/lib/finance/market-region";
 import { useMarketCurrency } from "@/lib/finance/use-market-currency";
 // =============================================================================
 // TYPES
@@ -363,16 +364,6 @@ function holdingsForStorage(holdings: Holding[]): Holding[] {
   }).holdings as Holding[];
 }
 
-function isHoldingAnalyzeEligible(holding: Holding): boolean {
-  if (holding.pending_delete) return false;
-  if (holding.is_cash_equivalent === true || isCashEquivalentHolding(holding)) return false;
-  if (typeof holding.analyze_eligible === "boolean") return holding.analyze_eligible;
-  if (typeof holding.is_investable === "boolean") return holding.is_investable;
-  const kind = String(holding.instrument_kind || "").toLowerCase();
-  if (kind.includes("equity")) return true;
-  return false;
-}
-
 function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") {
@@ -581,6 +572,65 @@ function deriveCashFromHoldings(holdings: Holding[]): number | undefined {
   return cash.length ? cash.reduce((sum, holding) => sum + (toFiniteNumber(holding.market_value) ?? 0), 0) : undefined;
 }
 
+function classifyReviewHoldingBucket(
+  holding: Holding,
+): "cash" | "bonds" | "real_assets" | "equities" | "other" {
+  if (isCashLikeHolding(holding) || holding.is_cash_equivalent) return "cash";
+  const hint =
+    `${holding.instrument_kind || ""} ${holding.asset_type || ""} ${holding.name || ""}`.toLowerCase();
+  if (hint.includes("bond") || hint.includes("fixed income") || hint.includes("treasury")) {
+    return "bonds";
+  }
+  if (
+    hint.includes("real estate") ||
+    hint.includes("real asset") ||
+    hint.includes("reit") ||
+    hint.includes("commod")
+  ) {
+    return "real_assets";
+  }
+  if (
+    hint.includes("equit") ||
+    hint.includes("stock") ||
+    hint.includes("etf") ||
+    hint.includes("fund") ||
+    hint.includes("adr") ||
+    hint.includes("ads") ||
+    hint.includes("common")
+  ) {
+    return "equities";
+  }
+  return "other";
+}
+
+function roundAllocationPercentagesTo100(
+  entries: Array<{ key: "cash" | "equities" | "bonds" | "real_assets" | "other"; value: number }>,
+  total: number,
+): Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number>> {
+  const positive = entries.filter((entry) => entry.value > 0);
+  if (total <= 0 || positive.length === 0) return {};
+  const scaled = positive.map((entry) => {
+    const exactTenths = (entry.value / total) * 1000;
+    const floored = Math.floor(exactTenths);
+    return {
+      key: entry.key,
+      floored,
+      remainder: exactTenths - floored,
+    };
+  });
+  let remainingTenths = 1000 - scaled.reduce((sum, item) => sum + item.floored, 0);
+  const byRemainder = [...scaled].sort((a, b) => b.remainder - a.remainder);
+  for (let i = 0; i < byRemainder.length && remainingTenths > 0; i += 1) {
+    byRemainder[i]!.floored += 1;
+    remainingTenths -= 1;
+  }
+  const result: Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number>> = {};
+  for (const item of scaled) {
+    result[item.key] = Number((item.floored / 10).toFixed(1));
+  }
+  return result;
+}
+
 function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation {
   const bucketTotals: Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number> = {
     cash: 0,
@@ -596,49 +646,32 @@ function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation
     const marketValue = toFiniteNumber(holding.market_value) ?? 0;
     if (marketValue <= 0) continue;
 
-    const hint =
-      `${holding.instrument_kind || ""} ${holding.asset_type || ""} ${holding.name || ""}`.toLowerCase();
-
-    let bucket: keyof typeof bucketTotals = "other";
-    if (isCashLikeHolding(holding) || holding.is_cash_equivalent) bucket = "cash";
-    else if (hint.includes("bond") || hint.includes("fixed income") || hint.includes("treasury")) {
-      bucket = "bonds";
-    } else if (
-      hint.includes("real estate") ||
-      hint.includes("real asset") ||
-      hint.includes("reit") ||
-      hint.includes("commod")
-    ) {
-      bucket = "real_assets";
-    } else if (
-      hint.includes("equity") ||
-      hint.includes("stock") ||
-      hint.includes("etf") ||
-      hint.includes("fund") ||
-      hint.includes("adr")
-    ) {
-      bucket = "equities";
-    }
-
+    const bucket = classifyReviewHoldingBucket(holding);
     bucketTotals[bucket] += marketValue;
     totalMarketValue += marketValue;
   }
 
-  const fromValue = (bucket: keyof typeof bucketTotals): number | undefined => {
-    if (totalMarketValue <= 0 || bucketTotals[bucket] <= 0) return undefined;
-    return Number(((bucketTotals[bucket] / totalMarketValue) * 100).toFixed(2));
-  };
+  const pcts = roundAllocationPercentagesTo100(
+    [
+      { key: "cash", value: bucketTotals.cash },
+      { key: "equities", value: bucketTotals.equities },
+      { key: "bonds", value: bucketTotals.bonds },
+      { key: "real_assets", value: bucketTotals.real_assets },
+      { key: "other", value: bucketTotals.other },
+    ],
+    totalMarketValue,
+  );
 
   return compactRecord({
-    cash_pct: fromValue("cash"),
+    cash_pct: pcts.cash,
     cash_value: bucketTotals.cash || undefined,
-    equities_pct: fromValue("equities"),
+    equities_pct: pcts.equities,
     equities_value: bucketTotals.equities || undefined,
-    bonds_pct: fromValue("bonds"),
+    bonds_pct: pcts.bonds,
     bonds_value: bucketTotals.bonds || undefined,
-    real_assets_pct: fromValue("real_assets"),
+    real_assets_pct: pcts.real_assets,
     real_assets_value: bucketTotals.real_assets || undefined,
-    other_pct: fromValue("other"),
+    other_pct: pcts.other,
     other_value: bucketTotals.other || undefined,
   } satisfies AssetAllocation) as AssetAllocation;
 }
@@ -936,25 +969,29 @@ export function PortfolioReviewView({
   }, [activeHoldings, assetAllocation, multipleUnits]);
 
   // Handlers
-  const handleDeleteHolding = useCallback((index: number) => {
-    let action: "mark" | "restore" | null = null;
-    setHoldings((prev) =>
-      prev.map((holding, i) => {
-        if (i !== index) return holding;
-        const currentlyPendingDelete = Boolean(holding.pending_delete);
-        action = currentlyPendingDelete ? "restore" : "mark";
-        return {
-          ...holding,
-          pending_delete: !currentlyPendingDelete,
-        };
-      })
-    );
-    if (action === "restore") {
-      toast.info("Holding restored");
-      return;
-    }
-    toast.info("Holding marked for removal");
-  }, []);
+  const handleDeleteHolding = useCallback(
+    (index: number) => {
+      const targetHolding = holdings[index];
+      if (!targetHolding) return;
+      const currentlyPendingDelete = Boolean(targetHolding.pending_delete);
+      setHoldings((prev) =>
+        prev.map((holding, i) =>
+          i === index
+            ? {
+                ...holding,
+                pending_delete: !currentlyPendingDelete,
+              }
+            : holding,
+        ),
+      );
+      if (currentlyPendingDelete) {
+        toast.info("Holding restored");
+        return;
+      }
+      toast.info("Holding marked for removal");
+    },
+    [holdings],
+  );
 
   const handleEditHolding = useCallback(
     (index: number) => {
@@ -1060,10 +1097,13 @@ export function PortfolioReviewView({
           : [];
     return {
       all: tableHoldingRows,
-      analyzeEligible: tableHoldingRows.filter((holding) => isHoldingAnalyzeEligible(holding)),
-      nonAnalyzable: tableHoldingRows.filter(
-        (holding) => !isHoldingAnalyzeEligible(holding) && !isCashEquivalentHolding(holding)
+      analyzeEligible: tableHoldingRows.filter(
+        (holding) => classifyReviewHoldingBucket(holding) === "equities",
       ),
+      nonAnalyzable: tableHoldingRows.filter((holding) => {
+        const bucket = classifyReviewHoldingBucket(holding);
+        return bucket !== "equities" && bucket !== "cash";
+      }),
       cashSweep,
     };
   }, [declaredCurrency, liveCashBalance, reportCurrency, tableHoldingRows]);
@@ -1463,19 +1503,25 @@ export function PortfolioReviewView({
           ? Number((lastQualityValidatedCount / lastQualityRawCount).toFixed(4))
           : undefined;
 
+      const isDemoSave = isSampleOrDemoPortfolio(initialData) || isSampleOrDemoPortfolio(portfolioToSave);
       const canonicalPortfolio = {
         ...portfolioToSave,
+        account_info: {
+          ...(portfolioToSave.account_info || {}),
+          ...(isDemoSave ? { is_demo: true, source: "demo_mode_template_snapshot" } : {}),
+        },
         source_metadata: {
           source_type: "statement",
-          source_label: "Statement",
+          source_label: isDemoSave ? "Sample" : "Statement",
           source_id: snapshotId,
           active_snapshot_id: snapshotId,
           is_editable: true,
+          ...(isDemoSave ? { is_demo: true } : {}),
         },
         domain_intent: {
           primary: "financial",
           secondary: "portfolio",
-          source: "kai_import_llm",
+          source: isDemoSave ? "demo_mode_template_snapshot" : "kai_import_llm",
           captured_sections: capturedSections,
           updated_at: nowIso,
         },
@@ -1864,6 +1910,8 @@ export function PortfolioReviewView({
         gainLossCoveredCount={gainLossCoveredHoldings.length}
         gainLossEligibleCount={nonCashActiveHoldings.length}
         holdingCount={tableHoldingRows.filter((position) => !position.pending_delete).length}
+        nonCashHoldingCount={tableHoldingRows.filter((position) => !position.pending_delete && !isCashEquivalentHolding(position)).length}
+        hasCashPosition={tableHoldingRows.some((position) => !position.pending_delete && isCashEquivalentHolding(position)) || (liveCashBalance ?? 0) > 0}
         riskBucket={multipleUnits ? "Unavailable" : riskBucket}
         cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />

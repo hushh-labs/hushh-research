@@ -1052,16 +1052,19 @@ def _build_preliminary_decision(
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
-                f"buying more makes more sense if it falls back toward ${staged_pullback_level:,.2f}."
+                f"Hold {symbol}. Do not chase the latest {change_pct:+.2f}% move; "
+                f"a better entry is closer to ${staged_pullback_level:,.2f} (or hold if you already own it)."
             )
         elif staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol}. Keep what you have, and consider buying more near "
-                f"${staged_pullback_level:,.2f} if the business stays strong."
+                f"Hold {symbol}. Wait for a pullback near ${staged_pullback_level:,.2f} before buying "
+                f"(or hold if you already own it) while watching business strength."
             )
         else:
-            headline = f"Hold {symbol}. Keep what you have and watch its next earnings and news."
+            headline = (
+                f"Hold {symbol}. Wait before buying new shares (or hold if you already own it) "
+                f"and watch its next earnings and news."
+            )
 
     return {
         "stance": stance,
@@ -1076,6 +1079,8 @@ def _build_preliminary_decision(
         "plain_wording_rule": (
             "Lead directly with the exact stance matching preliminary_decision.stance (Buy, Hold, "
             "or Sell). When stance is BUY, lead with Buy (never hedge with 'Hold (or Buy...)'). "
+            "If the user does NOT own the stock in their portfolio, NEVER say 'keep what you have' "
+            "or 'buy more' — frame Hold as waiting for a better entry before buying. "
             "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
             "price to watch. Whenever you mention pullback_entry_price as a watch price, offer to "
             "set a price-watch alert at that level (the owner can click Alert on the card or ask "
@@ -1084,7 +1089,7 @@ def _build_preliminary_decision(
             "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."
         ),
         "disclaimer": (
-            "Preliminary research view based on your portfolio and public market data "
+            "Preliminary public market research view "
             "(not a full stock analysis or personal financial advice)."
         ),
     }

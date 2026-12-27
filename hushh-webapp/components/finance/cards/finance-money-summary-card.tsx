@@ -191,24 +191,22 @@ export function FinanceMoneySummaryCard({
     return null;
   }
 
-  if (needsLiveQuoteWait && !quoteWaitExpired) {
-    return (
-      <SurfaceCard className="mb-4" data-testid="finance-home-money-summary-loading">
-        <SurfaceCardContent className="space-y-2 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Your money
-          </p>
-          <p className="text-sm text-muted-foreground">Updating live prices…</p>
-        </SurfaceCardContent>
-      </SurfaceCard>
-    );
-  }
+  const isUpdatingLivePrices = needsLiveQuoteWait && !quoteWaitExpired;
 
   if (summary) {
     const positive = (summary.gainValue ?? summary.gainPct ?? 0) >= 0;
     const GainIcon = positive ? TrendingUp : TrendingDown;
+    const displayBasisLabel = isUpdatingLivePrices
+      ? summary.basisLabel === "Updating live prices…"
+        ? "Updating live prices…"
+        : `${summary.basisLabel} · Updating live prices…`
+      : summary.basisLabel;
     return (
-      <SurfaceCard className="mb-4" data-testid="finance-home-money-summary">
+      <SurfaceCard
+        className="mb-4"
+        data-testid="finance-home-money-summary"
+        data-updating-live-prices={isUpdatingLivePrices ? "true" : undefined}
+      >
         <SurfaceCardContent className="space-y-3 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
@@ -219,13 +217,20 @@ export function FinanceMoneySummaryCard({
                 <span
                   data-testid="finance-home-money-basis"
                   className={cn(
-                    "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                    "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
                     summary.hasLivePricing
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                       : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {summary.basisLabel}
+                  {isUpdatingLivePrices ? (
+                    <span
+                      data-testid="finance-home-money-updating"
+                      className="inline-block size-1.5 animate-pulse rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  {displayBasisLabel}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

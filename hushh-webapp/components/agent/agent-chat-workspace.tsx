@@ -4532,7 +4532,10 @@ export function AgentChatWorkspace({
         topInsetPx,
         undefined,
         {
-          hasActiveInteractiveCard: Boolean(pendingSpecialistDirectiveRef.current),
+          hasActiveInteractiveCard: Boolean(
+            pendingSpecialistDirectiveRef.current ||
+              transcript.querySelector('[data-chat-latest-controls="true"]'),
+          ),
         },
       );
     };
@@ -12632,7 +12635,11 @@ export function AgentChatWorkspace({
             const hasVisibleAnswer = Boolean(outputText.trim() || nativeHasSurfaces || output.locationChatProposal);
             if (hasVisibleAnswer) turnHasRenderedAnswer = true;
             responseOutputRef.current = Boolean(outputText || nativeHasSurfaces || output.locationChatProposal);
-            if (output.status === "complete" || output.status === "error" || output.status === "awaiting_review") {
+            const isTerminalOutput =
+              output.status === "complete" ||
+              output.status === "error" ||
+              output.status === "awaiting_review";
+            if (isTerminalOutput) {
               finalizationWatchdog.dispose();
             } else if (output.partialText) {
               finalizationWatchdog.markTextStreaming();
@@ -12644,7 +12651,7 @@ export function AgentChatWorkspace({
               finalizationWatchdog.noteProgress();
             }
             patchTurnSessionState({
-              ...(output.settling ? { stoppableTurn: false, stop: null } : {}),
+              ...(output.settling || isTerminalOutput ? { stoppableTurn: false, stop: null } : {}),
               nativeVisual: {
                 assistantMessageId, surfaces: output.surfaces, complete: output.status === "complete",
               },
@@ -17512,7 +17519,11 @@ export function AgentChatWorkspace({
               onNativeOutput: (output) => {
                 if (!isStillMirroring()) return;
                 ensureBubble();
-                if (output.settling) {
+                const isMirrorTerminal =
+                  output.status === "complete" ||
+                  output.status === "error" ||
+                  output.status === "awaiting_review";
+                if (output.settling || isMirrorTerminal) {
                   setStoppableTurn(false);
                   stopActiveTurnRef.current = null;
                 }
@@ -17521,7 +17532,7 @@ export function AgentChatWorkspace({
                   outputText.trim() || output.surfaces.size > 0 || output.locationChatProposal,
                 );
                 if (hasVisibleAnswer) mirrorHasRenderedAnswer = true;
-                if (output.status === "complete" || output.status === "error" || output.status === "awaiting_review") {
+                if (isMirrorTerminal) {
                   mirrorFinalizationWatchdog.dispose();
                 } else if (output.partialText) {
                   mirrorFinalizationWatchdog.markTextStreaming();
@@ -19993,8 +20004,26 @@ export function AgentChatWorkspace({
                           ? liveNativeVisual.surfaces
                           : message.nativeSurfaces
                       }
-                      allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
-                        liveNativeVisual.complete && message.id === latestTranscriptMessageId}
+                      allowNativeFinanceActions={
+                        (liveNativeVisual?.assistantMessageId === message.id &&
+                          liveNativeVisual.complete &&
+                          message.id === latestTranscriptMessageId) ||
+                        Boolean(
+                          !initialMessageIds.has(message.id) &&
+                            isVaultUnlocked &&
+                            message.role === "assistant" &&
+                            message.status !== "streaming" &&
+                            message.status !== "error" &&
+                            message.nativeSurfaces &&
+                            [...message.nativeSurfaces.values()].some((surface) =>
+                              [...surface.components.values()].some(
+                                (comp) =>
+                                  comp.component === "FinancePortfolioUpload" ||
+                                  comp.component === "FinancePlaidConnection",
+                              ),
+                            ),
+                        )
+                      }
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
                       onConfirmFinanceAnalysis={async (confirmation) => {
                         if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken) return;

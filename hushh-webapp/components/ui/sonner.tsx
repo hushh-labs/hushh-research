@@ -40,7 +40,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      position="top-center"
+      position="bottom-center"
       offset={offsets}
       mobileOffset={offsets}
       duration={3600}

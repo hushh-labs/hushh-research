@@ -1278,7 +1278,8 @@ async def test_live_uat_fixes_thinking_coercion_ha1_owner_and_real_sparkline(mon
     resolved_bad, bad_err = fdt._resolve_owner_authority(bad_ctx)
     assert resolved_bad is None and bad_err == "pod_owner_mismatch"
 
-    # 3. Single-ticker quote A2UI card emits real Prior close -> Latest points (never hardcoded $100).
+    # 3. Single-ticker quote A2UI card omits synthetic 2-point straight-line charts
+    # (never hardcoded $100 or fake 2-point Prior close -> Latest line charts).
     surfaces = _finance_tool_a2ui_surfaces(
         "get_market_quotes",
         {
@@ -1297,10 +1298,9 @@ async def test_live_uat_fixes_thinking_coercion_ha1_owner_and_real_sparkline(mon
     )
     assert len(surfaces) == 1
     dm_points = surfaces[0]["createSurface"]["dataModel"]["stock"]["points"]
-    assert dm_points == [
-        {"label": "Prior close", "value": 125.56},
-        {"label": "Latest", "value": 127.95},
-    ]
+    assert dm_points == []
+    quote_comp_ids = {c["id"] for c in surfaces[0]["createSurface"]["components"]}
+    assert "stock_chart" not in quote_comp_ids
 
     # Without real price points, stock_chart is omitted instead of rendering fake $100 points.
     no_price_surface = build_stock_preview_surface(ticker="NVDA")

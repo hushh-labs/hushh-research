@@ -29,7 +29,7 @@ export function FinancePortfolioSharing({
   presentation?: FinancePortfolioPresentation;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
-  const [needsPortfolio, setNeedsPortfolio] = useState(false);
+  const hasPortfolio = Boolean(model && source);
   const open = presentation
     ? presentation.view === "share" || presentation.view === "advisor"
     : localOpen;
@@ -45,9 +45,6 @@ export function FinancePortfolioSharing({
   useEffect(() => {
     if (!active && open) setOpen(false);
   }, [active, open, setOpen]);
-  useEffect(() => {
-    if (model && source) setNeedsPortfolio(false);
-  }, [model, source]);
   if (!active) return null;
   return (
     <SurfaceCard data-testid="portfolio-sharing-card" className={`${styles.portfolioSharingCard} app-type-compact`}>
@@ -59,15 +56,18 @@ export function FinancePortfolioSharing({
         <div className={styles.portfolioSharingActions}>
           <ShellActionSurface
             variant="pill"
+            disabled={!hasPortfolio}
             className={`${styles.portfolioSharingPrimary} ui-text-compact-button-label`}
-            onClick={() => (model && source ? setOpen(true) : setNeedsPortfolio(true))}
+            onClick={() => {
+              if (hasPortfolio) setOpen(true);
+            }}
           >
             Share portfolio
           </ShellActionSurface>
           <FinanceSharingHistoryAction
             label="Manage sharing"
             className="ui-text-compact-button-label"
-            hasPortfolio={Boolean(model && source)}
+            hasPortfolio={hasPortfolio}
             preferredSource={source}
             open={presentation ? presentation.view === "history" : undefined}
             onOpenChange={
@@ -77,7 +77,7 @@ export function FinancePortfolioSharing({
             }
           />
         </div>
-        {needsPortfolio && (!model || !source) ? (
+        {!hasPortfolio ? (
           <p role="status" className={styles.portfolioSharingStatus}>
             Add a portfolio to share.
           </p>

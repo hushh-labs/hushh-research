@@ -141,6 +141,11 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
       const stmtPrice = knownNumber(position.statement_price);
       const stmtGain = knownNumber(position.statement_unrealized_gain_loss);
       const stmtGainPct = knownNumber(position.statement_unrealized_gain_loss_pct);
+      const dailyChangePct = knownNumber(position.live_change_pct);
+      const priceAsOf =
+        typeof position.price_as_of === "string" && position.price_as_of.trim()
+          ? position.price_as_of.trim()
+          : undefined;
       return { position, facts: {
         ticker, name: name || "Holding",
         currency: currencies.size === 1 ? currencies.values().next().value ?? null : null,
@@ -154,6 +159,8 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
         ...(assetType ? { asset_type: assetType } : {}),
         ...(sector ? { sector } : {}),
         ...(priceBasis ? { price_basis: priceBasis } : {}),
+        ...(dailyChangePct !== null ? { change_percent_today: dailyChangePct } : {}),
+        ...(priceAsOf ? { price_as_of: priceAsOf } : {}),
         ...(stmtPrice !== null ? { statement_price: stmtPrice } : {}),
         ...(stmtGain !== null ? { statement_unrealized_gain: stmtGain } : {}),
         ...(stmtGainPct !== null ? { statement_unrealized_gain_pct: stmtGainPct } : {}),
@@ -378,13 +385,22 @@ export async function readPortfolioContext(
   // prose and inline cards share the exact same live totals and buckets (N1, N8, R22).
   let effectivePortfolio = portfolio;
   if (Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0) {
+    const QUOTE_FRESH_TTL_MS = 60_000;
+    const nowMs = Date.now();
     const cachedQuotes = getCachedPublicStockQuotesSnapshot();
+    const isQuoteFreshEnough = (sym: string): boolean => {
+      const q = cachedQuotes[sym];
+      if (!q || !Number.isFinite(q.price) || q.price <= 0) return false;
+      if (q.stale) return false;
+      const quotedTs = q.quotedAt ? Date.parse(q.quotedAt) : NaN;
+      return Number.isFinite(quotedTs) && nowMs - quotedTs <= QUOTE_FRESH_TTL_MS;
+    };
     const missingSymbols = Array.from(
       new Set(
         portfolio.holdings
           .filter((row) => isLiveQuotableHolding(row))
           .map((row) => String(row.symbol || "").trim().toUpperCase())
-          .filter((sym) => sym.length > 0 && !cachedQuotes[sym]),
+          .filter((sym) => sym.length > 0 && !isQuoteFreshEnough(sym)),
       ),
     ).slice(0, 50);
     let mergedQuotes = cachedQuotes;

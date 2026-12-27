@@ -433,7 +433,11 @@ export function OneMarketIndexStrip({
         );
       })}
     </div>
-    {sharedStatus ? <p className="border-t border-border/50 pt-3 text-xs leading-5 text-muted-foreground">{sharedStatus}</p> : null}
+    {sharedStatus ? (
+      <p className="border-t border-border/50 pt-3 text-xs leading-5 text-muted-foreground">
+        {sharedStatus === "Saved quote" ? "Saved prices (last market close)" : sharedStatus}
+      </p>
+    ) : null}
     </div>
   );
 }
@@ -582,7 +586,9 @@ function buildIndexDetailPanel(
       {
         title: "About this quote",
         lines: [
-          "Index levels and daily changes reflect the provider quote time above.",
+          row?.degraded
+            ? "Showing saved prices from the last completed market close until live quotes resume."
+            : "Index levels and daily changes reflect the provider quote time above.",
         ],
       },
       {
@@ -1298,7 +1304,9 @@ export function KaiMarketPreviewView() {
                   <OneMarketMovers historyLoader={historyLoader} flashBySymbol={flashBySymbol} groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
                     controls={{ mode: moverMode, expanded: moversExpanded, setMode: setMoverMode, toggleExpanded: toggleMoversExpanded }}
                     note={[
-                      effectivePayload?.movers?.stale ? "Saved prices" : null,
+                      effectivePayload?.movers?.stale
+                        ? "Saved prices (last market close)"
+                        : null,
                       inIndia && effectivePayload?.movers?.universe_size
                         ? `Among ${effectivePayload.movers.universe_size} large NSE stocks`
                         : null,
@@ -1434,7 +1442,7 @@ export function KaiMarketPreviewView() {
     const canExpandMovers = showingActive ? moverGroups.active.length > 5 : directionCount > 3;
     if (canExpandMovers || moverAsOf || effectivePayload?.movers?.stale) sections.push({ key: "mover-freshness", rows: [
       ...(canExpandMovers ? [{ key: "mover-expand", label: moversExpanded ? "Show top " + (showingActive ? 5 : 3) : "Show more movers", run: toggleMoversExpanded }] : []),
-      ...(effectivePayload?.movers?.stale ? [{ key: "mover-saved", label: "Saved prices" }] : []),
+      ...(effectivePayload?.movers?.stale ? [{ key: "mover-saved", label: "Saved prices (last market close)" }] : []),
       ...(moverAsOf ? [{ key: "mover-time", label: formatOverviewAsOf(moverAsOf) }] : []),
     ] });
     if (showConnectPortfolio) sections.push({ key: "connect-portfolio", rows: vaultOwnerToken ? [

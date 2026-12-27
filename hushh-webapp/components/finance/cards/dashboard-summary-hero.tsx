@@ -13,12 +13,14 @@ function formatChange(value: number): string {
 }
 
 function normalizeRiskLabel(value?: string): string {
-  if (!value) return "Moderate";
+  if (!value) return "Balanced";
   const normalized = value.trim().toLowerCase();
-  if (normalized === "conservative") return "Conservative";
-  if (normalized === "moderate") return "Moderate";
-  if (normalized === "aggressive") return "Aggressive";
-  return "Moderate";
+  if (normalized === "conservative" || normalized === "careful") return "Careful";
+  if (normalized === "moderate" || normalized === "balanced") return "Balanced";
+  if (normalized === "aggressive" || normalized === "growth" || normalized === "growth-oriented") {
+    return "Growth-oriented";
+  }
+  return "Balanced";
 }
 
 interface DashboardSummaryHeroProps {

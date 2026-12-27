@@ -258,7 +258,7 @@ export function QuickPersonaForm({
           variant="pill"
           className={`${styles.assessmentAction} ${styles.primary} ui-text-compact-button-label`}
           rippleEffect="fill"
-          disabled={busy}
+          disabled={busy || answeredCount === 0}
         >
           {busy ? "Saving…" : "Save profile"}
         </ShellActionSurface>
