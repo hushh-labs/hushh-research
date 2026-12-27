@@ -61,7 +61,7 @@ function time(row: RecentReceiptRow): number {
 }
 
 function shortDate(at: number): string {
-  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at);
+  return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(at);
 }
 
 function sameOrder(a: RecentReceiptRow, b: RecentReceiptRow): boolean {
