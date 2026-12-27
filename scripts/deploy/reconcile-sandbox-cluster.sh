@@ -18,7 +18,8 @@ DARK_EDGE_TAG="${DARK_EDGE_TAG:-}"
 if [[ -n "$SANDBOX_HUB_TAG$DARK_EDGE_TAG" ]]; then
   [[ "$PROJECT_ID:$REGION:$SANDBOX_HUB_TAG" == hushh-pda:us-central1:stage &&
      "$EDGE_SERVICE:$BACKEND_SERVICE" == sandbox-edge-gateway:consent-protocol &&
-     "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 && -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
+     ( "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 || "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 1 ) &&
+     -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
      "${HUSSH_EXPECTED_POD_TAG:-}" =~ ^prod-([a-f0-9]{40})-([1-9][0-9]*)-([1-9][0-9]*)$ &&
      "$DARK_EDGE_TAG" == "dark-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}" &&
      -n "${PUBLIC_EDGE_REVISION:-}" ]] || {
@@ -755,6 +756,19 @@ case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
   dev:|dev:1) PUPPY_RELAY=1 ;;
   uat:1|production:1) PUPPY_RELAY="${DEPLOY_ENV}" ;;
 esac
+# The image carries a source name only. Each release tells its agents the exact
+# release name here, so one digest can run in any environment.
+POD_IMAGE_TAG_ENV=""
+if [[ -n "${EXPECTED_TAG:-}" ]]; then
+  if [[ ! "${EXPECTED_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+    echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid pod image tag." >&2
+    exit 1
+  fi
+  POD_IMAGE_TAG_ENV="
+            - name: HUSSH_POD_IMAGE_TAG
+              value: \"${EXPECTED_TAG}\""
+fi
+
 SANDBOX_NOTICES_ENV=""
 if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
   SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
@@ -843,7 +857,7 @@ spec:
             - name: ONE_MAIN_CHAT_LOCATION_ENABLED
               value: "${SANDBOX_LOCATION_ENABLED}"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}${POD_IMAGE_TAG_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
@@ -1054,6 +1068,22 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --update-env-vars="HUSSH_SANDBOX_EDGE_PUBLIC_URL=${DEPLOYED_EDGE_URL}" \
     --quiet
 fi
+
+# After a --no-traffic staged deploy, Cloud Run pins traffic to prior revisions until routed explicitly.
+PROMOTED_EDGE_REVISION="$(gcloud run services describe "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --format='value(status.latestReadyRevisionName)')"
+if [[ -z "${PROMOTED_EDGE_REVISION}" ]]; then
+  echo "Sandbox cluster reconcile (${DEPLOY_ENV}): failed to resolve promoted ${EDGE_SERVICE} revision." >&2
+  exit 1
+fi
+echo "Routing 100% traffic on ${EDGE_SERVICE} to promoted revision ${PROMOTED_EDGE_REVISION}..."
+gcloud run services update-traffic "${EDGE_SERVICE}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --to-revisions="${PROMOTED_EDGE_REVISION}=100" \
+  --quiet
 
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   echo "Verifying live production ${EDGE_SERVICE} routing invariant..."

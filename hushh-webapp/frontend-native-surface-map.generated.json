@@ -3573,6 +3573,8 @@
       },
       "voice_action_contract_file": "app/one/files/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "files.collapse_wiki_matches",
+        "files.expand_wiki_matches",
         "files.upload",
         "route.one_files"
       ],
@@ -12711,5 +12713,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "4f3d2de4fca33bbd39c36188c442aeb94da612064f8628c52a51a6a82c5df6b4"
+  "content_sha256": "7d5dec719b6f96ace9d9d5f894b5c404c1e7f18f64bf55f081bf9cf471fbb9b9"
 }

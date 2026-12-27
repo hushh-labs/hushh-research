@@ -5,7 +5,7 @@ import styles from "./mail-inbox.module.css";
 import own from "./mail-receipt-total.module.css";
 
 /** One line above the Receipts list: what they add up to in a month, and the months before it. */
-export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, addedRead = !withoutAdded, onShowMath, onShowRecurring }: {
+export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, addedRead = !withoutAdded, hint, onShowMath, onShowRecurring }: {
   state: ReceiptMonthState | null;
   /** Missing where there is no month to go to. */
   onEarlier?: () => void;
@@ -15,6 +15,8 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAd
   withoutAdded?: boolean;
   /** The owner's own costs are in the sum. Not so while they are still being read. */
   addedRead?: boolean;
+  /** What is due soon, and how much there is to check. Said only beside this month. */
+  hint?: string | null;
   onShowMath: () => void;
   onShowRecurring: () => void;
 }) {
@@ -43,7 +45,10 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAd
         {ready?.partial ? <small>Some receipts weren’t read.</small> : null}
         {ready && withoutAdded ? <small>Costs you added aren’t included. They couldn’t be read.</small> : null}
       </div>
-      <button type="button" className={styles.link} onClick={onShowRecurring}>View recurring costs</button>
+      <div className={own.recurring}>
+        <button type="button" className={styles.link} onClick={onShowRecurring}>View recurring costs</button>
+        {hint ? <small>{hint}</small> : null}
+      </div>
       <div className={own.actions}>
         {ready?.rows.length ? <button type="button" className={styles.link} onClick={onShowMath}>{countedCopy(ready)}</button> : null}
         {ready?.pending ? <button type="button" className={styles.link} onClick={onRetry}>Read the rest</button> : null}

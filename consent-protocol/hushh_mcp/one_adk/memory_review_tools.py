@@ -26,6 +26,7 @@ touches PKM at all: it becomes a ``prompt`` directive the owner confirms.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -40,6 +41,15 @@ from hushh_mcp.services.pod_memory_service import (
 NOTHING_TO_SAVE = "NOTHING_TO_SAVE"
 PKM_MEMORY_PROPOSAL_TYPE = "pkm_memory_proposal"
 _DOMAIN_MAX_CHARS = 64
+
+
+def _retry_key(text: str) -> str:
+    """Fold only case, accent encoding and closing punctuation of an already spaced fact.
+
+    The document writer's claim id also drops symbols. Here that would lose a different
+    fact without a refusal: C++ and C#, A+ and A-, -5 and 5, $900 and €900.
+    """
+    return unicodedata.normalize("NFC", text).lower().rstrip(" .!")
 
 
 @dataclass
@@ -121,6 +131,9 @@ class MemoryReviewSink:
         text = self._clean_fact(fact)
         if refusal := self._validate_fact(text):
             return refusal
+        # A retry keeps the first wording and consumes no additional operation.
+        if any(_retry_key(queued) == _retry_key(text) for queued in self.remembers):
+            return {"status": "queued", "op": "remember"}
         if self._cap_reached():
             return self._refuse("op_cap_reached")
         self.remembers.append(text)

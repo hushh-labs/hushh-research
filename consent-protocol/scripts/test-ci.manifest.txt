@@ -1993,6 +1993,8 @@ tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
 tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
+tests/test_pod_mail_draft.py
+tests/test_mail_roles.py
 tests/test_history_replay_yields.py
 tests/test_finance_200x_logos_filters_parity.py
 
@@ -2067,6 +2069,16 @@ tests/test_mixed_writer_erasure_postgres.py
 
 # Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
 tests/services/test_chat_agent_telemetry.py
+tests/services/vault_delegation/test_actor.py
+tests/services/vault_delegation/test_adversarial.py
+tests/services/vault_delegation/test_audit.py
+tests/services/vault_delegation/test_authority_postgres.py
+tests/services/vault_delegation/test_contracts.py
+tests/services/vault_delegation/test_engine.py
+tests/services/vault_delegation/test_push_notifications.py
+tests/services/vault_delegation/test_recovery_postgres.py
+tests/services/vault_delegation/test_repository.py
+tests/services/vault_delegation/test_router.py
 tests/services/test_plaid_runtime_config.py
 tests/test_approval_policy.py
 tests/test_confidential_sandbox_domain_tools.py
