@@ -1009,6 +1009,46 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
                         owner, base.REPOSITORY, ancestor, descendant
                     )
 
+    def test_ancestry_accepts_github_compare_total_commits_cap_and_fails_closed(self):
+        case = self._case()
+        owner = case[0]
+        ancestor, descendant = profile_evidence.APPROVED_SOURCE_SHA, "f" * 40
+        capped = {
+            "status": "ahead",
+            "ahead_by": 10532,
+            "behind_by": 0,
+            "total_commits": profile_evidence.GITHUB_COMPARE_TOTAL_COMMITS_CAP,
+            "base_sha": ancestor,
+            "merge_base_sha": ancestor,
+        }
+        profile_evidence._is_ancestor.cache_clear()
+        owner.compare_results[(ancestor, descendant)] = capped
+        self.assertTrue(
+            profile_evidence._is_ancestor(owner, base.REPOSITORY, ancestor, descendant)
+        )
+        profile_evidence._is_ancestor.cache_clear()
+        owner.compare_results[(ancestor, descendant)] = {
+            **capped,
+            "total_commits": 10532,
+        }
+        self.assertTrue(
+            profile_evidence._is_ancestor(owner, base.REPOSITORY, ancestor, descendant)
+        )
+        for changed in (
+            {"total_commits": 9999},
+            {"total_commits": 10001},
+            {"total_commits": 10531},
+            {"behind_by": 1},
+            {"merge_base_sha": "0" * 40},
+        ):
+            with self.subTest(changed=changed):
+                profile_evidence._is_ancestor.cache_clear()
+                owner.compare_results[(ancestor, descendant)] = {**capped, **changed}
+                with self.assertRaises(_UnsafeProfileState):
+                    profile_evidence._is_ancestor(
+                        owner, base.REPOSITORY, ancestor, descendant
+                    )
+
     def _static_refusal(self, source=profile_evidence.STATIC_GUARD_SOURCE):
         case = list(self._case(source_profile="publication-pass-diagnostics-v4"))
         run, job = case[2:4]
