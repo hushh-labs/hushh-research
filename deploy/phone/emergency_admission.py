@@ -140,6 +140,15 @@ def published_emergency_branch_shas(root: Path) -> frozenset[str]:
     return frozenset(found)
 
 
+def _local_git_env() -> dict[str, str]:
+    """Never trigger promisor lazy fetches or credential prompts on local probes."""
+    return {
+        **os.environ,
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
 def is_published_production_or_emergency_source(root: Path, sha: str) -> bool:
     """Return True when sha matches a published production tag, emergency tip,
     or is an ancestor of a published refs/remotes/origin/{hotfix,fix}/* tip.
@@ -153,6 +162,19 @@ def is_published_production_or_emergency_source(root: Path, sha: str) -> bool:
         return True
     if not tips:
         return False
+    git_env = _local_git_env()
+    # Short-circuit missing commits locally so partial (--filter=blob:none) clones
+    # never stall trying to lazily fetch an unknown OID from a promisor remote.
+    exists = subprocess.run(  # noqa: S603
+        ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+        cwd=root,
+        env=git_env,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if exists.returncode != 0:
+        return False
     probe = subprocess.run(  # noqa: S603
         [
             "git",
@@ -164,6 +186,7 @@ def is_published_production_or_emergency_source(root: Path, sha: str) -> bool:
             "refs/remotes/origin/fix/",
         ],
         cwd=root,
+        env=git_env,
         capture_output=True,
         text=True,
         timeout=30,
@@ -220,6 +243,7 @@ def validate_emergency_receipt(receipt_path: Path | None, *, root: Path) -> str 
         ancestry = subprocess.run(  # noqa: S603
             ["git", "merge-base", "--is-ancestor", base_sha, application_sha],
             cwd=root,
+            env=_local_git_env(),
             capture_output=True,
             timeout=30,
             check=False,
