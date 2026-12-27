@@ -82,4 +82,28 @@ describe("Sent on a phone", () => {
     back();
     await narrowed();
   });
+
+  it("closes the person chooser with Back before the filters, and gives the focus back", async () => {
+    await narrowed();
+    fireEvent.click(filter("To"));
+    expect(screen.getByRole("textbox", { name: "Name or email address" })).toHaveFocus();
+    back();
+    expect(screen.queryByRole("textbox", { name: "Name or email address" })).toBeNull();
+    expect(filter("To")).toHaveFocus();
+    expect(filter("Has attachment")).toHaveAttribute("aria-pressed", "true");
+    back();
+    expect(filter("Has attachment")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("region", { name: "Sent" })).toBeInTheDocument();
+  });
+
+  it("closes an email opened over the person chooser first", async () => {
+    fireEvent.click(filter("To"));
+    fireEvent.click(screen.getByRole("button", { name: /sent subject,/ }));
+    expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+    back();
+    expect(screen.getByRole("region", { name: "Sent" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Name or email address" })).toBeInTheDocument();
+    back();
+    expect(screen.queryByRole("textbox", { name: "Name or email address" })).toBeNull();
+  });
 });

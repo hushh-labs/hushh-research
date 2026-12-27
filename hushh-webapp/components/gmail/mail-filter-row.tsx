@@ -6,6 +6,8 @@ import { Check, ChevronDown } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { addressesOf, isFiltered, mailTimes, ME, typedPerson, type MailFilterKey, type MailFilterPerson, type MailFilters } from "@/lib/mail/mail-filters";
 import type { MailPeople } from "@/lib/mail/mail-search-model";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
 import workspace from "./mail-workspace.module.css";
 import styles from "./mail-search.module.css";
 
@@ -41,10 +43,12 @@ function PersonChoice({ id, word, value, people, onChange, onClose }: {
 const focusOnce = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
 
 /** What narrows the list on screen. One press clears it all. */
-export function MailFilterRow({ offered, filters, people, onChange }: {
+export function MailFilterRow({ offered, filters, people, backDepth, onChange }: {
   offered: readonly MailFilterKey[];
   filters: MailFilters;
   people: MailPeople;
+  /** Where Back closes an open choice: above everything under it. 0 while an email covers this row. */
+  backDepth: number;
   onChange: (filters: MailFilters) => void;
 }) {
   const id = useId();
@@ -54,6 +58,7 @@ export function MailFilterRow({ offered, filters, people, onChange }: {
     setChoosing(null);
     if (person) document.getElementById(`${id}${person}`)?.focus({ preventScroll: true });
   };
+  useBackLayer(ROUTES.GMAIL, person ? backDepth : 0, () => { close(); return true; });
   const time = mailTimes.find(({ days }) => days === filters.days);
   const toggle = (key: "attachment" | "unread", label: string) => (
     <button key={key} type="button" aria-pressed={Boolean(filters[key])} onClick={() => onChange({ ...filters, [key]: !filters[key] })}>{label}</button>

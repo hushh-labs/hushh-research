@@ -535,7 +535,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         </MailControls>
         {search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
         {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
