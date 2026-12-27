@@ -72,6 +72,7 @@
     "verify:docs": "node ./scripts/architecture/verify-docs.mjs",
     "verify:surface-map": "node ./scripts/architecture/generate-surface-map.mjs --check",
     "sync:native-firebase-configs": "node ./scripts/native/sync-native-firebase-configs.mjs",
+    "native:firebase:hydrate": "node ./scripts/native/hydrate-local-firebase-configs.mjs",
     "verify:capacitor:static": "node ./scripts/native/verify-native-static-parity.mjs && npm run verify:siri-action-contract",
     "verify:capacitor:plugins": "node ./scripts/native/verify-native-plugin-contracts.mjs",
     "verify:capacitor:product-assets": "node ./scripts/native/verify-ios-product-build-assets.mjs",

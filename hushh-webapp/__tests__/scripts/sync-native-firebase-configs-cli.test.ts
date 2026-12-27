@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 import { syncNativeFirebaseConfigs } from "../../scripts/native/sync-native-firebase-configs.mjs";
+import { LOCAL_FIREBASE_PROJECTS, writeValidatedNativeFirebaseConfig } from "../../scripts/native/hydrate-local-firebase-configs.mjs";
 import { validateNativeFirebaseIdentity } from "../../scripts/native/native-firebase-identity.mjs";
 import { verifyPrebuiltNativeEnvironment } from "../../scripts/native/native-build-environment.mjs";
 
@@ -354,6 +355,66 @@ describe("native Firebase selected project guard", () => {
       expect(existsSync(path.join(appRoot, "ios/App/App/GoogleService-Info.plist"))).toBe(false);
       expect(existsSync(path.join(appRoot, "android"))).toBe(false);
       expect(() => syncNativeFirebaseConfigs({ appRoot, monorepoRoot: root, platform, expectedProjectId: "foreign-project" })).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prefers project-scoped .env.local.d/firebase/<projectId> configs over a foreign root file", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "native-project-cache-")));
+    const appRoot = path.join(root, "hushh-webapp");
+    const info = path.join(appRoot, "ios/App/App/Info.plist");
+    const makePlist = (project: string, sender: string, appId: string, client: string) =>
+      `<plist version="1.0"><dict><key>BUNDLE_ID</key><string>com.hushh.app</string>` +
+      `<key>PROJECT_ID</key><string>${project}</string><key>GCM_SENDER_ID</key><string>${sender}</string>` +
+      `<key>GOOGLE_APP_ID</key><string>${appId}</string><key>API_KEY</key><string>synthetic</string>` +
+      `<key>CLIENT_ID</key><string>${client}.apps.googleusercontent.com</string>` +
+      `<key>REVERSED_CLIENT_ID</key><string>com.googleusercontent.apps.${client}</string></dict></plist>`;
+    const makeAndroid = (project: string, sender: string, appId: string) =>
+      JSON.stringify({
+        project_info: { project_id: project, project_number: sender },
+        client: [{ client_info: { android_client_info: { package_name: "com.hussh.app" }, mobilesdk_app_id: appId } }],
+      });
+    try {
+      mkdirSync(path.dirname(info), { recursive: true });
+      copyFileSync(path.join(process.cwd(), "ios/App/App/Info.plist"), info);
+      // Put Production configs at repo root to prove project cache wins cleanly.
+      const prodSpec = LOCAL_FIREBASE_PROJECTS["hushh-pda"];
+      const devSpec = LOCAL_FIREBASE_PROJECTS["hushh-pda-dev"];
+      const uatSpec = LOCAL_FIREBASE_PROJECTS["hushh-pda-uat"];
+      writeFileSync(path.join(root, "GoogleService-Info.plist"), makePlist(prodSpec.projectId, prodSpec.senderId, prodSpec.iosAppId, "1006304528804-prodios"));
+      writeFileSync(path.join(root, "google-services.json"), makeAndroid(prodSpec.projectId, prodSpec.senderId, prodSpec.androidAppId));
+
+      writeValidatedNativeFirebaseConfig({
+        appRoot,
+        spec: devSpec,
+        iosPlistContents: makePlist(devSpec.projectId, devSpec.senderId, devSpec.iosAppId, "621416509462-devios"),
+        androidJsonContents: makeAndroid(devSpec.projectId, devSpec.senderId, devSpec.androidAppId),
+      });
+      writeValidatedNativeFirebaseConfig({
+        appRoot,
+        spec: uatSpec,
+        iosPlistContents: makePlist(uatSpec.projectId, uatSpec.senderId, uatSpec.iosAppId, "745506018753-uatios"),
+        androidJsonContents: makeAndroid(uatSpec.projectId, uatSpec.senderId, uatSpec.androidAppId),
+      });
+      expect(existsSync(path.join(appRoot, ".env.local.d/ios/uat-analytics/GoogleService-Info.plist"))).toBe(true);
+
+      // Rejects cross-project contamination on hydration
+      expect(() => writeValidatedNativeFirebaseConfig({
+        appRoot,
+        spec: devSpec,
+        iosPlistContents: makePlist(prodSpec.projectId, prodSpec.senderId, prodSpec.iosAppId, "1006304528804-prodios"),
+      })).toThrow(/project mismatch/);
+
+      vi.stubEnv("APP_RUNTIME_PROFILE", "dev");
+      vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", devSpec.projectId);
+      vi.stubEnv("NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID", devSpec.senderId);
+      syncNativeFirebaseConfigs({ appRoot, monorepoRoot: root, platform: "all" });
+
+      expect(readFileSync(path.join(appRoot, "ios/App/App/GoogleService-Info.plist"), "utf8")).toContain("hushh-pda-dev");
+      expect(readFileSync(info, "utf8")).toContain("621416509462-devios.apps.googleusercontent.com");
+      expect(JSON.parse(readFileSync(path.join(appRoot, "android/app/google-services.json"), "utf8")).project_info.project_id).toBe("hushh-pda-dev");
     } finally {
       vi.unstubAllEnvs();
       rmSync(root, { recursive: true, force: true });
