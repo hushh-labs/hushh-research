@@ -1113,3 +1113,22 @@ it("binds the five reviewer POSTs to one current owner, request and proof withou
     window.__HUSHH_NATIVE_TEST__ = previous;
   }
 });
+
+it("keeps address review and grant changes on exact owner routes", async () => {
+  const fetch = vi.fn(async () => Response.json({}));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const session = { session: "synthetic", role: "app", scopes: ["pkm.read"] };
+  pod.currentPodConnection.mockResolvedValue({
+    endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" }, session,
+  });
+  const change = { method: "PUT", body: "{}" };
+  const review = "agent-chat/conversations/chat/review-address";
+  await expect(ownerPodRequest("agent-chat/approvals", change, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  await expect(ownerPodRequest(review, { method: "GET" }, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  await expect(ownerPodRequest(review + "/extra", { method: "POST" }, ports)).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+  session.scopes.push("pod.config");
+  await ownerPodRequest("agent-chat/approvals", change, ports);
+  await ownerPodRequest(review, { method: "POST", body: "{}" }, ports);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

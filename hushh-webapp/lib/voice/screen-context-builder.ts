@@ -1535,6 +1535,7 @@ export function buildOneVoiceContextSnapshot(args: {
 }
 
 export function buildOneVoiceStructuredScreenContext(args: {
+  voiceSettings?: Parameters<typeof buildOneVoiceContextSnapshot>[0]["voiceSettings"];
   appRuntimeState?: AppRuntimeState;
   voiceContext?: Record<string, unknown>;
   state?: OneVoiceUiState;
@@ -1547,6 +1548,7 @@ export function buildOneVoiceStructuredScreenContext(args: {
   return {
     ...structuredContext,
     one_voice_context: buildOneVoiceContextSnapshot({
+      voiceSettings: args.voiceSettings,
       appRuntimeState: args.appRuntimeState,
       voiceContext: args.voiceContext,
       structuredContext,

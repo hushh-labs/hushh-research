@@ -297,7 +297,8 @@ def saved_brief(
     numbers: dict[str, int] = {}
     slots: list[str] = []
     for title, rows, most in sections:
-        lines: dict[int, list[str]] = {}
+        lines: dict[int, str] = {}
+        people: dict[int, str | None] = {}
         drawn = 0
         for row in rows[:most]:
             try:
@@ -312,11 +313,17 @@ def saved_brief(
             if new:
                 slots.append(row.box.slot)
             # One number for each email, so "do the first one" can only mean one email.
-            mark = f"{number}." if new else "   -" if number in lines else "-"
-            lines.setdefault(number, []).append(f"{mark} {_line(row, number, today)}")
+            # Its other requests go on lines of their own inside that item, by a Markdown break.
+            if number in lines:
+                named = row.person != people[number]
+                lines[number] += f"  \n   {_line(row, number, today, named)}"
+            else:
+                lines[number] = f"{number}. " if new else "- "
+                lines[number] += _line(row, number, today)
+            people[number] = row.person
         if drawn:
             more = len(rows) - drawn
-            listed = [line for group in lines.values() for line in group]
+            listed = list(lines.values())
             if more:
                 listed.append(f"\n{more} more in [Mail](/one/gmail).")
             parts.append("\n".join([f"**{title}**", *listed]))
@@ -357,10 +364,10 @@ def day_mail(
     return items, len(needs)
 
 
-def _line(row: _Row, number: int, today: date) -> str:
+def _line(row: _Row, number: int, today: date, named: bool = True) -> str:
     title = _mail_text(row.title, 160) or "Open email"
     text = f"[{title}](#one-mail-read-{number})"
-    if name := _display_name(row.person):
+    if named and (name := _display_name(row.person)):
         text = f"**{name}** · {text}"
     detail = _mail_text(row.detail, 220) or ""
     if detail:

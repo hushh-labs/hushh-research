@@ -13,6 +13,7 @@ import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { ACCOUNT_CONTEXT_TOOL, parseAccountContextRequest, readAccountContext } from "./account-chat-context";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
+import { addressReview } from "@/lib/agent/address-review";
 import { parseCardAnswer } from "@/lib/agent/waiting-card";
 import { AGENT_CHAT_STREAM_IDLE_MS, createAgentStreamLiveness } from "./agent-chat-liveness";
 import { inboxReceiptChatRunner } from "./inbox-receipt-chat";
@@ -57,7 +58,7 @@ export async function admitsNativeCloudChat(
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
   onCapabilities?: (capabilities: {
-    singleMemory: boolean; pendingEmailDraft: boolean; mailChoices: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
+    singleMemory: boolean; pendingEmailDraft: boolean; severalEmailDrafts: boolean; mailChoices: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
   }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
@@ -79,13 +80,14 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; mailChoicesVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
+    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; severalEmailDraftsVersion?: unknown; mailChoicesVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
     chatMessageMaxChars?: unknown;
   } | null;
   const maxChars = payload?.chatMessageMaxChars;
   onCapabilities?.({
     singleMemory: payload?.singleMemoryVersion === 1,
     pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
+    severalEmailDrafts: payload?.severalEmailDraftsVersion === 1,
     mailChoices: payload?.mailChoicesVersion === 1,
     receiptReads: payload?.nativeReceiptReadVersion === 1,
     accountReads: payload?.nativeAccountReadVersion === 1,
@@ -577,6 +579,11 @@ export async function streamNativeCloudChat(input: {
       }
       if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
         handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
+        return;
+      }
+      const review = addressReview(directive.payload);
+      if (review) {
+        if (sessionId === conversationId) handlers.onAddressReview?.(review);
         return;
       }
       const cardAnswer = sessionId === conversationId ? parseCardAnswer(directive.payload) : null;

@@ -43,6 +43,7 @@ export async function readInvitations(
     accountEmail?: string | null;
     selectedCalendarId?: string;
     selectedEventId?: string;
+    review?:Pick<import("./invitation-review").Review, "chat"|"card">;
   },
 ): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
   if (!(await sessionUsesPrivateConnectorCustody())) {
@@ -53,6 +54,7 @@ export async function readInvitations(
   const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", {
     time_zone: params.timeZone,
     ...(hasWindow ? { start_at: params.startAt, end_at: params.endAt } : {}),
+    ...(params.review ? {review_card:params.review.card,review_chat:params.review.chat} : {}),
     ...invitationAccountField(params.accountId),
   }, params).catch((error: unknown) => {
     if (params.accountId && params.accountId !== "default" &&
@@ -73,10 +75,10 @@ export async function readInvitations(
   }
   const events: CalendarInvitation[] = result.events.map(event => ({
     ...event, calendar_id: PRIVATE_CALENDAR_ID,
-    organizer: event.organizer?.email ? { email: event.organizer.email, ...(event.organizer.display_name ? { displayName: event.organizer.display_name } : {}) } : undefined,
+    organizer: event.organizer?.email || event.organizer?.display_name ? { email: event.organizer.email, ...(event.organizer.display_name ? { displayName: event.organizer.display_name } : {}) } : undefined,
     conflicts: event.conflicts,
   }));
-  return { ...result, events, complete: result.unreadable_calendars.length === 0, custody: "private" };
+  return { ...result, events, complete: (!("complete" in result) || result.complete !== false) && result.unreadable_calendars.length === 0, custody: "private" };
 }
 
 type DecisionConflict = { title?: string; start?: CalendarEventTime; end?: CalendarEventTime; account_email?: string | null };

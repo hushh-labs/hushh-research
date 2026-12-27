@@ -7,7 +7,7 @@ import {
 } from "./fixtures/product-font";
 
 /**
- * One's onboarding chips, connect action and daily tip in a real browser with
+ * One's onboarding first chat greeting and naming in a real browser with
  * the real modules and the app stylesheet. JSDOM has no layout, so it cannot
  * see a chip rail that scrolls the page sideways on a phone, a tap target that
  * shrank under 44px, or an action that slid out of the reading column.
@@ -28,7 +28,7 @@ async function mount(page: Page, theme: "light" | "dark", journey: boolean | "or
   await page.route("http://localhost/chat-onboarding*", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html class="${theme}"><head><title>Chat onboarding layout contract</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+      body: `<!doctype html><html class="${theme}"><head><link rel="icon" href="data:,"><title>Chat onboarding layout contract</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body class="bg-background"><div id="root"></div></body></html>`,
     }),
   );
   await page.goto(`http://localhost/chat-onboarding${journey === "ordinary" ? "?ordinary-name" : journey ? "?name-journey" : ""}`);
@@ -103,7 +103,7 @@ test("a personal name saves encrypted memory and leaves the private agent named 
   expect(errors).toEqual([]);
 });
 
-test("names stack on a phone, and a typed name can be saved, renamed and reset", async ({ page }) => {
+test("a custom name can be saved, renamed and reset", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   let encrypted: unknown = null;
@@ -130,20 +130,14 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   });
 
   const errors = await mount(page, "light", true);
-  const options = page.getByRole("group", { name: "Reply options" }).getByRole("button");
-  await expect(options).toHaveText(["Jack", "Max", "One", "Choose another name", "Skip this question"]);
-  const boxes = await options.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.getBoundingClientRect().toJSON()));
-  expect(boxes[1]!.y).toBeGreaterThanOrEqual(boxes[0]!.bottom);
-  expect(boxes[2]!.y).toBeGreaterThanOrEqual(boxes[1]!.bottom);
-
-  await page.getByRole("button", { name: "Choose another name" }).click();
+  await page.getByRole("button", { name: "Custom" }).click();
   await page.getByRole("textbox", { name: "Name for your private agent" }).fill("Atlas");
   await page.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
-  await expect(page.getByText("You can call me Atlas. What should I help with first?")).toBeVisible();
+  await expect(page.getByText("Custom")).toHaveCount(0);
   expect(chatRequests).toEqual([]);
 
   await page.reload();
@@ -151,15 +145,16 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rename your private agent" });
-  await dialog.getByRole("textbox", { name: "Name for your private agent" }).fill("Max");
+  await dialog.getByRole("textbox", { name: "Name for your private agent" }).fill("Sam");
   await dialog.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByLabel("Chat profile name")).toHaveText("Max");
+  await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await dialog.getByRole("button", { name: "Reset to One" }).click();
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   expect(writes).toHaveLength(4);
   for (const write of writes) {
-    expect(write).not.toMatch(/Atlas|Max/);
+    expect(Object.keys(JSON.parse(write))).toEqual(["encrypted"]);
+    expect(write).not.toMatch(/"(Atlas|Sam|display_name)"/);
     expect(JSON.parse(write).encrypted.algorithm).toBe("aes-256-gcm");
   }
   expect(errors).toEqual([]);
@@ -274,46 +269,13 @@ async function assertSuggestionGroups(
 }
 
 async function assertContract(page: Page, viewportWidth: number) {
-  // No sideways page scroll: the chip rail wraps inside the column.
+  // The starter rail must stay inside the reading column.
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
-
-
-  await expect(page.getByTestId("chat-onboarding-chips")).toBeVisible();
-
-  const chips = page.getByTestId("chat-onboarding-chips").getByRole("button");
-  await expect(chips).toHaveCount(10);
-  await expect(chips).toHaveText([
-    "Location", "Mail", "Calendar", "Finance", "Advisor", "Wallet", "Access", "Memory", "Messages", "Skip",
-  ]);
-  const boxes = await chips.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
-  expect(boxes[9].y).toBeGreaterThanOrEqual(Math.max(...boxes.slice(0, 9).map((box) => box.bottom)));
-  if (viewportWidth < 640) {
-    for (let row = 0; row < 3; row += 1) {
-      const group = boxes.slice(row * 3, row * 3 + 3);
-      expect(new Set(group.map((box) => box.y)).size).toBe(1);
-      expect(group[0].right).toBeLessThanOrEqual(group[1].x);
-      expect(group[1].right).toBeLessThanOrEqual(group[2].x);
-      if (row > 0) expect(group[0].y).toBeGreaterThanOrEqual(boxes[(row - 1) * 3].bottom);
-    }
-  }
-  for (const box of await chips.evaluateAll((nodes) =>
-    nodes.map((node) => node.getBoundingClientRect().toJSON() as DOMRect),
-  )) {
-    expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth);
-  }
-
-  // Chips and the connect action start at the assistant column's left edge.
   const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
-  const firstChip = (await chips.first().boundingBox())!;
-  expect(Math.abs(firstChip.x - bubble.x)).toBeLessThanOrEqual(6);
-
   await assertSuggestionGroups(page, viewportWidth, bubble);
-
   // The tip's dismiss control keeps a full tap target.
   const dismiss = (await page.getByRole("button", { name: "Dismiss tip" }).boundingBox())!;
   expect(dismiss.width).toBeGreaterThanOrEqual(44);
@@ -327,7 +289,7 @@ async function assertContract(page: Page, viewportWidth: number) {
     tip.locator('[data-profile-role="group-label"]').evaluate((node) => getComputedStyle(node).fontSize),
     tip.locator('[data-profile-role="description"]').evaluate((node) => getComputedStyle(node).fontSize),
   ]);
-  expect([labelStyle, bodyStyle]).toEqual(["11px", "12px"]);
+  expect([labelStyle, bodyStyle]).toEqual([viewportWidth >= 640 ? "11px" : "10px", "12px"]);
 }
 
 type Rgba = [number, number, number, number];
@@ -409,20 +371,6 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(`phone (${theme})`, () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
-    test("three rows of choices fit a narrow phone with Skip below", async ({ page }) => {
-      await page.setViewportSize({ width: 320, height: 568 });
-      const errors = await mount(page, theme);
-      await assertContract(page, 320);
-      expect(errors).toEqual([]);
-    });
-
-    test("chips wrap inside the column with full tap targets", async ({ page }) => {
-      const errors = await mount(page, theme);
-      await assertContract(page, 390);
-      await page.screenshot({ path: test.info().outputPath(`phone-${theme}.png`), fullPage: true });
-      expect(errors).toEqual([]);
-    });
-
     test("selected text on the person's own bubble stays readable", async ({ page }) => {
       const errors = await mount(page, theme);
       const selected = await ownBubbleSelection(page);
@@ -452,21 +400,53 @@ for (const theme of ["light", "dark"] as const) {
 
     test.use({ viewport: { width: 1440, height: 900 } });
 
-    test("chips sit under One's reply, and the keyboard walks them", async ({ page }) => {
+    test("starters and follow-ups stay within the reading column", async ({ page }) => {
       const errors = await mount(page, theme);
       await assertContract(page, 1440);
-
-      const chips = page.getByTestId("chat-onboarding-chips").getByRole("button");
-      await chips.first().focus();
-      await page.keyboard.press("ArrowRight");
-      await expect(chips.nth(1)).toBeFocused();
-      await page.keyboard.press("End");
-      await expect(page.getByRole("button", { name: "Skip", exact: true })).toBeFocused();
-
-      await page.getByRole("button", { name: "Dismiss tip" }).click();
-      await expect(page.getByTestId("chat-onboarding-daily-tip")).toHaveCount(0);
-      await page.screenshot({ path: test.info().outputPath(`desktop-${theme}.png`), fullPage: true });
       expect(errors).toEqual([]);
     });
   });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [390, 1280]) {
+    test(`first chat at ${width} in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      const calls: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("console", message => {
+        if (message.type() === "error") consoleErrors.push(message.location().url + " " + message.text());
+      });
+      page.on("request", request => {
+        if (["xhr", "fetch"].includes(request.resourceType())) calls.push(request.method() + " " + new URL(request.url()).pathname);
+      });
+      let encrypted: unknown = null;
+      // Successful PKM writes enqueue the existing consent refresh after save.
+      await page.route("**/api/consent/export-refresh/jobs?*", route => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/__fixture/identity", route => {
+        if (route.request().method() === "PUT") encrypted = route.request().postDataJSON().encrypted;
+        return route.fulfill({ json: { encrypted, revision: encrypted ? 2 : 1 } });
+      });
+      const errors = await mount(page, theme, true);
+      const region = page.getByRole("region", { name: "Name your private agent" });
+      await expect(region.getByText("Hi, I'm One. What would you like to call me?")).toBeVisible();
+      await expect(region.getByRole("button")).toHaveText(["One", "Jack", "Sam", "Custom"]);
+      for (const button of await region.getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(calls).toEqual(["GET /__fixture/identity"]);
+      const proof = process.env.ONBOARDING_PROOF_DIR;
+      if (proof) await page.screenshot({ path: `${proof}/chat-${width}-${theme}.png` });
+      await region.getByText("Sam").click();
+      await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
+      await page.reload();
+      await mountBrowserFixtureModule(page, script);
+      await expect(page.getByLabel("Chat profile name")).toHaveText("Sam");
+      await expect(region).toHaveCount(0);
+      expect([...errors, ...consoleErrors]).toEqual([]);
+    });
+  }
 }

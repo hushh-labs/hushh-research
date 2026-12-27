@@ -2308,3 +2308,21 @@ def test_ordinary_mail_text_keeps_its_words_and_its_links() -> None:
     assert _mail_text("R&D: 5 < 6, it's due", 280) == "R&D: 5 6, it's due"
     pay = "Pay at https://pay.example/now?a=1&b=2 by Friday"
     assert _mail_text(pay, 280) == pay
+
+
+@pytest.mark.parametrize(
+    ("operation", "said"),
+    [
+        ("read_thread", "The oldest messages in this conversation were left out."),
+        ("search_inbox", "More mail may match; some was left out."),
+    ],
+)
+async def test_what_was_left_out_is_named_for_a_thread_and_for_a_search(operation, said):
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": operation, "query": "subject:Plan"}
+        return {"answer": "The plan is settled.", "source_refs": ["mail:1"]}
+
+    reader = _Reader()
+    reader.metadata["coverage"] |= {"operation": operation, "items_omitted": True}
+    assert said in (await _run(reader, gene))["response"]

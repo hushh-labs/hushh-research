@@ -1,6 +1,5 @@
 import type { SourceBoundEmailReplyAdapter } from "@/components/agent/email-draft-card";
 import { richEmailPlainText } from "@/components/agent/email-rich-text";
-import type { GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import type { MailComposeHandoff } from "@/lib/agent/one-conversation-session";
 import type { SpecialistDirectiveEvent } from "@/lib/services/agent-chat-client";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
@@ -14,21 +13,15 @@ import {
 import { parseGmailReviewDirective } from "./email-agent-contract";
 
 type EmailReviewPorts = {
-  /** The draft card on screen, when one is open. */
-  openDraft?: EmailDraft | null;
+  /** The draft on screen that this review rewrites, when there is one. */
+  openDraft: (draft: EmailDraft) => EmailDraft | null;
   hasChatAccess: boolean;
   requireAccess: () => void;
-  resetKyc: () => void;
-  setInstruction: (value: string) => void;
-  setDraft: (value: EmailDraft) => void;
-  setAutoDraft: (value: boolean) => void;
-  setGmailSend: (value: GmailSendReadiness | null) => void;
-  setAnchor: (value: string) => void;
-  setOpen: (value: boolean) => void;
+  open: (instruction: string, draft: EmailDraft) => void;
 };
 
 /** Only the existing review card can turn these prepared fields into a Send. */
-export function openPreparedEmailReview(directive: SpecialistDirectiveEvent, messageId: string, ports: EmailReviewPorts): boolean {
+export function openPreparedEmailReview(directive: SpecialistDirectiveEvent, ports: EmailReviewPorts): boolean {
   if (directive.delegateAgentId !== "agent_email") return false;
   const review = parseGmailReviewDirective(directive.directive.payload);
   if (!review) return false;
@@ -36,19 +29,14 @@ export function openPreparedEmailReview(directive: SpecialistDirectiveEvent, mes
     ports.requireAccess();
     return true;
   }
-  ports.resetKyc();
-  ports.setInstruction(review.operation === "reply_to_thread" ? "Review your reply." : "Review your Mail draft.");
   // A prepared reply never carries a Cc. A revision of the open reply-all keeps the Cc that
   // the original email set, or the card would hide people the reply still goes to.
-  const open = ports.openDraft;
+  const open = ports.openDraft(review.draft);
   const revisesOpenReply = Boolean(review.draft.sourceMailRef && open?.sourceMailRef) &&
     open?.to.trim().toLowerCase() === review.draft.to.trim().toLowerCase() &&
     open.subject === review.draft.subject;
-  ports.setDraft(revisesOpenReply ? { ...review.draft, cc: open!.cc } : review.draft);
-  ports.setAutoDraft(false);
-  ports.setGmailSend(null);
-  ports.setAnchor(messageId);
-  ports.setOpen(true);
+  ports.open(review.operation === "reply_to_thread" ? "Review your reply." : "Review your Mail draft.",
+    revisesOpenReply ? { ...review.draft, cc: open!.cc } : review.draft);
   return true;
 }
 

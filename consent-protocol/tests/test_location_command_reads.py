@@ -39,6 +39,7 @@ def fixture():
         connections=SimpleNamespace(
             list_connections_page=Mock(return_value=people),
             search_directory=Mock(return_value=people),
+            admit_request=Mock(),
         ),
         circles=SimpleNamespace(
             list_circles=Mock(return_value=circles),
@@ -160,9 +161,21 @@ async def test_names_and_relationship_are_observed_without_identifiers_or_keys()
         and "secret@" not in serialized
         and "never" not in serialized
     )
+    service._connections.admit_request.assert_called_once_with("owner", chat="")
     service._connections.search_directory.assert_called_once_with(
         "owner", query="Abdul", page=1, limit=20, name_only=True
     )
+
+
+@pytest.mark.asyncio
+async def test_directory_never_searches_when_the_shared_budget_is_unavailable():
+    service = fixture()
+    service._connections.admit_request.side_effect = RuntimeError("unavailable")
+    chat = "a" * 64
+    response = await service.read("directory", query="Menasri", reference="cards1:" + chat)
+    assert response["status"] == "unavailable"
+    service._connections.admit_request.assert_called_once_with("owner", chat=chat)
+    service._connections.search_directory.assert_not_called()
 
 
 @pytest.mark.asyncio

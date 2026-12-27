@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Unit tests for dev-only conversational goal proposals, stage validation, and pod grounding."""
+"""Unit tests for typed Chat conversational goal proposals, stage validation, and pod grounding."""
 
 from __future__ import annotations
 
@@ -40,34 +40,24 @@ def test_goal_zone_ids_has_ten_canonical_zones():
     )
 
 
-def test_goal_conversation_follows_scheduled_delivery_and_its_off_switch(monkeypatch):
-    switch = "HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED"
-    monkeypatch.delenv(switch, raising=False)
-    typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
-    voice = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
-
-    for env in ("dev", "uat"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
-        assert goal_conversation_enabled(typed.state.get) is True
-        assert goal_conversation_enabled(voice.state.get) is False
-        assert "planning-in-chat.md" in goal_conversation_instruction(typed.state.get)
-        monkeypatch.setenv(switch, "0")
-        assert goal_conversation_enabled(typed.state.get) is False
-        monkeypatch.delenv(switch)
-
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    monkeypatch.setenv(switch, "1")
-    assert goal_conversation_enabled(typed.state.get) is True
-    assert goal_conversation_enabled(voice.state.get) is False
-    monkeypatch.delenv(switch)
-
-    for env in ("stage_dark", "production", "prod", ""):
-        if env:
-            monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+@pytest.mark.parametrize("environment", ["dev", "uat", "stage_dark", "production", "prod", None])
+@pytest.mark.parametrize("delivery", [None, "0", "1"])
+def test_chat_planning_is_independent_of_background_delivery(monkeypatch, environment, delivery):
+    for key, value in (
+        ("HUSHH_DEPLOY_ENV", environment),
+        ("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", delivery),
+    ):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
         else:
-            monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
-        assert goal_conversation_enabled(typed.state.get) is False
-        assert goal_conversation_instruction(typed.state.get) == ""
+            monkeypatch.setenv(key, value)
+    typed = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    assert goal_conversation_enabled(typed.get)
+    assert "planning-in-chat.md" in goal_conversation_instruction(typed.get)
+    for surface in ("voice", "scheduled_task", None):
+        other = {STATE_EXECUTION_SURFACE: surface}
+        assert not goal_conversation_enabled(other.get)
+        assert goal_conversation_instruction(other.get) == ""
 
 
 def test_propose_goal_plan_supports_stages_and_rejects_invalid_inputs(monkeypatch):

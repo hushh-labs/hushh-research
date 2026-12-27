@@ -63,7 +63,7 @@ describe("agent chat action confirmation", () => {
     // A label chosen by `authorize && !receipt` always read "Authorize" first,
     // because authorize was always set and receipt always started undefined.
     expect(workspace).toContain(
-      'confirmLabel={pendingAppAction.event.label || "Run"}',
+      'confirmLabel={pending.event.label || "Run"}',
     );
     expect(workspace).not.toContain('? "Authorize"');
   });

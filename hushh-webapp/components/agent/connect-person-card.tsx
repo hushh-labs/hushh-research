@@ -7,6 +7,7 @@ import {
   awaitsConnectAnswer,
   type ConnectCardPerson,
   type ConnectCardStatus,
+  type PendingRequestAction,
 } from "@/lib/agent/connect-person-card";
 
 export type ConnectPersonCardProps = {
@@ -17,16 +18,27 @@ export type ConnectPersonCardProps = {
   onSend: (people: ConnectCardPerson[]) => void;
   onDecline: (people: ConnectCardPerson[]) => void;
   onOpenConnect: () => void;
+  onPending?: (person: ConnectCardPerson, action: PendingRequestAction) => void;
   reviewPulse?: boolean;
   reviewNudge?: string | null;
   footer?: ReactNode;
 };
 
 function statusText(person: ConnectCardPerson, status: ConnectCardStatus): string {
+  switch (status.kind) {
+    case "accepting": return "Accepting…";
+    case "rejecting": return "Declining…";
+    case "cancelling": return "Cancelling…";
+    case "chooseSharing": return "Connect without sharing information?";
+    case "expired": return status.message;
+    case "accepted": return "Connected";
+    case "rejected": return "Request declined";
+    case "cancelled": return "Request cancelled";
+  }
   if (status.kind === "sent") return "Request sent";
   if (status.kind === "declined") return "No request sent";
-  if (person.relationship === "pending_outgoing") return "On Hussh · Request pending";
-  if (person.relationship === "pending_incoming") return "On Hussh · Asked to connect with you";
+  if (person.relationship === "pending_outgoing") return "Request pending";
+  if (person.relationship === "pending_incoming") return "Wants to connect";
   return "On Hussh · Not connected yet";
 }
 
@@ -47,6 +59,7 @@ export function ConnectPersonCard({
   onSend,
   onDecline,
   onOpenConnect,
+  onPending,
   reviewPulse = false,
   reviewNudge = null,
   footer,
@@ -96,12 +109,33 @@ export function ConnectPersonCard({
               {failed ? (
                 <p role="alert" className="mt-2.5 text-xs font-medium text-foreground/80">{failed.message}</p>
               ) : null}
-              {person.relationship === "pending_incoming" ? (
+              {onPending && status.kind === "chooseSharing" ? (
+                <div className="mt-3 flex gap-2">
+                  <Button type="button" variant="subdued" className="min-h-11 flex-1"
+                    onClick={() => onPending(person, "dismiss")}>Close</Button>
+                  <Button type="button" className="min-h-11 flex-1"
+                    onClick={() => onPending(person, "connectOnly")}>Connect only</Button>
+                </div>
+              ) : onPending && person.relationship !== "none" && status.kind === "idle" ? (
+                <div className="mt-3 flex gap-2">
+                  {person.relationship === "pending_outgoing" ? (
+                    <Button type="button" variant="subdued" className="min-h-11 flex-1"
+                      onClick={() => onPending(person, "cancel")}>Cancel request</Button>
+                  ) : (
+                    <>
+                      <Button type="button" variant="subdued" className="min-h-11 flex-1"
+                        onClick={() => onPending(person, "reject")}>Decline</Button>
+                      <Button type="button" className="min-h-11 flex-1"
+                        onClick={() => onPending(person, "accept")}>Accept</Button>
+                    </>
+                  )}
+                </div>
+              ) : person.relationship === "pending_incoming" && status.kind === "idle" ? (
                 <Button
                   type="button"
                   size="sm"
                   variant="subdued"
-                  className="mt-3 h-9 min-h-9 w-full justify-center px-3.5"
+                  className="mt-3 min-h-11 w-full justify-center px-3.5"
                   onClick={onOpenConnect}
                   data-testid="connect-person-open-connect"
                 >
@@ -118,7 +152,7 @@ export function ConnectPersonCard({
             type="button"
             size="sm"
             variant="subdued"
-            className="h-9 min-h-9 w-full justify-center px-3.5"
+            className="min-h-11 w-full justify-center px-3.5"
             aria-label={`No thanks, do not connect with ${names(asked)}`}
             onClick={() => onDecline(waiting)}
             disabled={!waiting.length}
@@ -129,7 +163,7 @@ export function ConnectPersonCard({
           <Button
             type="button"
             size="sm"
-            className="h-9 min-h-9 w-full justify-center px-3.5"
+            className="min-h-11 w-full justify-center px-3.5"
             aria-label={`Send request to ${names(asked)}`}
             onClick={() => onSend(waiting)}
             disabled={!waiting.length}

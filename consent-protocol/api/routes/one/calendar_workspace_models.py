@@ -144,6 +144,8 @@ class CalendarPeopleLookup(BaseModel):
 
 
 class CalendarInvitationsWindow(BaseModel):
+    review_card: str | None = Field(default=None, pattern=r"^[0-9]{10}\.[a-f0-9]{24}$")
+    review_chat: str | None = Field(default=None, min_length=1, max_length=256)
     account_id: str = Field(default="default", min_length=1, max_length=128)
     selected_calendar_id: str | None = Field(default=None, max_length=1024)
     selected_event_id: str | None = Field(default=None, max_length=2048)

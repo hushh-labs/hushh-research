@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/accordion";
 
 /**
- * Everyday answers about chat. Plain words only: no feature or system names.
+ * Everyday answers about chat and Mail. Plain words only: no feature or system names.
  * The iPhone app draws the same words natively (NativeProfileSupportScene.swift).
  */
 export const CHAT_HELP_TOPICS = [
@@ -57,6 +57,41 @@ export const CHAT_HELP_TOPICS = [
       "One also offers a file under a large table. Other replies stay in the chat.",
     ],
   },
+  {
+    id: "mail",
+    title: "Finding your way in Mail",
+    body: [
+      "Overview shows what needs you, what is coming up and what changed.",
+      "Inbox holds your email. The button beside the search box switches between Main, Receipts, Sent and Drafts.",
+      "Follow-ups shows who you are waiting on.",
+      "If your Inbox shows links to Gmail instead of a list, your email opens there.",
+    ],
+  },
+  {
+    id: "inbox",
+    title: "Clearing your inbox",
+    body: [
+      "Open an email to reply, archive, snooze, delete it or mark it unread. On a computer, point at a row for the same buttons.",
+      "Tap Select to change several emails at once.",
+      "A deleted email goes to Trash in Gmail. Tap “Undo” right away to bring it back.",
+    ],
+  },
+  {
+    id: "sending",
+    title: "Writing and sending email",
+    body: [
+      "Tap Compose or Reply in your Inbox, or ask One in chat to write a draft.",
+      "Read the draft and change what you like. An email goes out only after you confirm it.",
+    ],
+  },
+  {
+    id: "mailboxes",
+    title: "Switching email accounts",
+    body: [
+      "If you see an address at the top right of Mail, tap it to switch accounts or add one. You can connect up to three.",
+      "To disconnect an account, tap “Manage mailboxes” at the end of the page.",
+    ],
+  },
 ] as const;
 
 export function ChatHelpGuide() {
@@ -64,7 +99,7 @@ export function ChatHelpGuide() {
     <section aria-labelledby="chat-help-heading" className="pb-2 pt-8">
       {/* The section carries this name. A heading tag would force a page title's size. */}
       <p id="chat-help-heading" className="text-one-label font-semibold text-foreground">
-        Using chat
+        Using chat and Mail
       </p>
       <Accordion
         type="single"

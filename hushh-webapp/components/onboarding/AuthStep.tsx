@@ -38,7 +38,10 @@ import {
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
 import {
+  buildInitialContactsWelcomeRoute,
+  buildOneChatEntry,
   buildWelcomeRoute,
+  initialContactsWelcomeDestination,
   isFirebaseSessionOnlyRoute,
   normalizeInternalRouteHref,
   ROUTES,
@@ -145,7 +148,7 @@ export function AuthStep({
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
-  const [findInitialContacts, setFindInitialContacts] = useState(true);
+  const [findInitialContacts, setFindInitialContacts] = useState(false);
   const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
@@ -356,7 +359,6 @@ export function AuthStep({
           redirectPath: explicitTargetPath ?? undefined,
           idToken: resolvedIdToken,
           phoneNumber,
-          enableFirstRunSetupGate: true,
         });
         if (!stillCurrent()) return undefined;
 
@@ -366,7 +368,7 @@ export function AuthStep({
         const nextPath = resumeImportFlow ? ROUTES.KAI_IMPORT : resolvedPath;
 
         const firebaseSessionOnly = isFirebaseSessionOnlyRoute(nextPath);
-        if (!firebaseSessionOnly) {
+        if (!firebaseSessionOnly && nextPath !== ROUTES.HOME && !nextPath.startsWith("/?")) {
           await PreVaultUserStateService.syncOnboardingJourney({
             userId,
             phase:
@@ -396,7 +398,7 @@ export function AuthStep({
         if (!stillCurrent()) return undefined;
         console.warn("[AuthStep] Failed to resolve post-auth route:", error);
         const safeFallbackPath =
-          targetPath === ROUTES.ONE_SETUP ||
+          targetPath === ROUTES.ONE_SETUP ? ROUTES.HOME :
           targetPath === ROUTES.ONE_SETUP_FINANCE ||
           targetPath === ROUTES.KAI_IMPORT
             ? ROUTES.KAI_HOME
@@ -659,9 +661,16 @@ export function AuthStep({
         });
       void ApiService.notifyFirstWelcome({ idToken });
       void LegalAcceptanceService.recordSignInAcceptance(result.user, true);
-      if (method === "google" || method === "apple") {
-        void InitialContactsOnboardingService.begin(result, method, attemptId,
-          initialContactsEnabled && findInitialContacts).catch(() => undefined);
+      let destination = resumeRoute;
+      if (method === "google" && initialContactsEnabled && findInitialContacts) {
+        const enrolled = await InitialContactsOnboardingService.begin(result, method, attemptId, true).catch(() => false);
+        // Carry explicit consent through phone and vault entry. Never replace
+        // a provider callback or setup child with a fallback to home.
+        if (enrolled && initialContactsWelcomeDestination(resumeRoute) === resumeRoute) {
+          destination = buildOneChatEntry(buildInitialContactsWelcomeRoute(resumeRoute));
+        }
+      } else {
+        delete result.contactsGrant;
       }
       if (growthJourney) {
         trackGrowthFunnelStepCompleted({ journey: growthJourney, step: "auth_completed",
@@ -669,7 +678,7 @@ export function AuthStep({
           dedupeKey: `growth:${growthJourney}:auth_completed:${method}`, dedupeWindowMs: 5_000 });
       }
       if (signal?.aborted) return undefined;
-      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, resumeRoute,
+      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, destination,
         () => !signal?.aborted && canContinue());
     } finally { completePostAuthSettlement(settlementId); }
   }, [beginPostAuthSettlement, admitPostAuthSettlement, completePostAuthSettlement, initialContactsEnabled, findInitialContacts, growthEntrySurface, growthJourney, resolveAndNavigate]);

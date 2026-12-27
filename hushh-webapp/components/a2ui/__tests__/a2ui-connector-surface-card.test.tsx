@@ -700,7 +700,7 @@ describe("first connection (UAT-11, UAT-14)", () => {
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([provider === "gmail" ? "Connect Gmail" : "Connect Google Calendar"]);
     expect(screen.queryByText(/Accounts checked/)).toBeNull();
-    expect(screen.getByText(/to continue\.$/)).toBeVisible();
+    expect(screen.getByText(provider === "gmail" ? "Lets One read, organize and send mail from the account you pick." : /to continue\.$/)).toBeVisible();
   });
 
   it("renders Stripe Paying metadata and zero-charge copy instead of Seller Payouts", () => {

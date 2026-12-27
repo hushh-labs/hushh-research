@@ -126,9 +126,9 @@ export function InvitationDetailDialog({
   const [briefOpen, setBriefOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
-  const when = span ? fullDateTimeLine(span.start, span.end, zone) : "All day";
+  const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
   const orgName = organizerName(event.organizer);
-  const conferenceUrl = event.conference_url || null;
+  const conferenceUrl = event.response_status === "accepted" ? event.conference_url || null : null;
   const htmlLink = safeMeetingUrl(event.html_link);
 
   const guests = useMemo(() => {
@@ -251,7 +251,7 @@ export function InvitationDetailDialog({
               </section>
             ) : null}
 
-            {clashes.length ? (
+            {event.conflict_summary ? <p>{event.conflict_summary}</p> : clashes.length ? (
               <p className={styles.clashNote}>
                 Overlaps {clashes.map(clash => clash.title).join(", ")}.{offerRange && onOfferTime ? ` ${offerRange} could work instead.` : ""}
               </p>

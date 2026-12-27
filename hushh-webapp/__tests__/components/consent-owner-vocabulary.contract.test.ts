@@ -103,8 +103,8 @@ const SURFACES: Surface[] = [
       },
       {
         label: "confirmation card render",
-        from: '{pendingReview === "app" && pendingAppAction ? (',
-        to: '{(pendingReview === "specialist" ||',
+        from: "const renderAppCard = (",
+        to: "const portalIfAnchored = (",
       },
     ],
   },

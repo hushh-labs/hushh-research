@@ -9,12 +9,13 @@ import { GoogleCalendarService, type CalendarAttendanceResult } from "@/lib/serv
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
+import { readReview } from "@/lib/calendar/invitation-review";
 import { CalendarInvitations } from "./calendar-invitations";
 import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people";
 import type { InvitationDecision, InvitationTerms } from "./calendar-invitation-actions";
 
 /** The shared Calendar controls stay in this chat; OAuth opens in place. */
-export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, payload, expectedAccountEmail, expectedAccountId, onResult, onClose, onBusyChange, vaultOwnerCapability, confirmLegacyTransition }: { vaultOwnerCapability?: string | null; confirmLegacyTransition?: ConnectControls["confirmLegacyTransition"]; owner: InPlaceConnectOwner; ownerId: string; payload: Record<string, unknown>; expectedAccountEmail?: string; expectedAccountId?: string; onResult: (result: CalendarAttendanceResult) => void; onClose: () => void; onBusyChange?: (busy: boolean) => void }) {
+export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, payload, conversationId, expectedAccountEmail, expectedAccountId, onResult, onClose, onBusyChange, vaultOwnerCapability, confirmLegacyTransition }: { vaultOwnerCapability?: string | null; confirmLegacyTransition?: ConnectControls["confirmLegacyTransition"]; owner: InPlaceConnectOwner; ownerId: string; payload: Record<string, unknown>; conversationId?:string; expectedAccountEmail?: string; expectedAccountId?: string; onResult: (result: CalendarAttendanceResult) => void; onClose: () => void; onBusyChange?: (busy: boolean) => void }) {
   const selectedAccountId = calendarDirectiveAccountId(payload);
   const accountId = selectedAccountId ?? "";
   const [revision, setRevision] = useState(0);
@@ -92,8 +93,9 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     message: typeof rawTerms.message === "string" ? rawTerms.message : undefined,
   };
   const decision: InvitationDecision = payload.decision === "accepted" || payload.decision === "declined" || payload.decision === "tentative" || payload.decision === "offer_times" ? payload.decision : "view";
+  const review = readReview(payload.review, conversationId);
   return <div {...scope}>
-    <CalendarInvitations key={`${applicationOwnerId}:${accountId}`} userId={applicationOwnerId} accountId={accountId} accountEmail={boundAccount} calendarPeople={calendarPeople} zone={typeof payload.timeZone === "string" ? payload.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"} getIdToken={() => owner.getIdToken()} initialFilter={String(payload.filter || "pending")} initialEventId={typeof payload.eventId === "string" ? payload.eventId : undefined} initialCalendarId={typeof payload.calendarId === "string" ? payload.calendarId : undefined} initialDecision={decision} initialTerms={terms} startAt={typeof payload.startAt === "string" ? payload.startAt : undefined} endAt={typeof payload.endAt === "string" ? payload.endAt : undefined} connectionRevision={revision} busy={busy} onConnect={(access, includeCalendarList) => connect("calendar", access, includeCalendarList)} onMailConnect={accountId === "default" ? () => connect("mail") : undefined} onBusyChange={value => { setActionBusy(value); onBusyChange?.(value); }} onResult={onResult} />
+    <CalendarInvitations review={review} key={`${applicationOwnerId}:${accountId}:${review?.card || "list"}`} userId={applicationOwnerId} accountId={accountId} accountEmail={boundAccount} calendarPeople={calendarPeople} zone={typeof payload.timeZone === "string" ? payload.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"} getIdToken={() => owner.getIdToken()} initialFilter={String(payload.filter || "pending")} initialEventId={typeof payload.eventId === "string" ? payload.eventId : undefined} initialCalendarId={typeof payload.calendarId === "string" ? payload.calendarId : undefined} initialDecision={decision} initialTerms={terms} startAt={typeof payload.startAt === "string" ? payload.startAt : undefined} endAt={typeof payload.endAt === "string" ? payload.endAt : undefined} connectionRevision={revision} busy={busy} onConnect={(access, includeCalendarList) => connect("calendar", access, includeCalendarList)} onMailConnect={accountId === "default" ? () => connect("mail") : undefined} onBusyChange={value => { setActionBusy(value); onBusyChange?.(value); }} onResult={onResult} />
     <Button variant="ghost" size="compact" className={calendarPresentation.utility} disabled={actionBusy} onClick={onClose}>Close invitations</Button>
   </div>;
 }

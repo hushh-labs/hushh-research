@@ -14,6 +14,7 @@ import {
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
+const ENTRY_PREVIEW_LIMIT = 10;
 const ENTRY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 function formatEntryDate(iso: string): string {
@@ -52,15 +53,16 @@ export function GoalDetailExtensions({
 
   async function submitEntry(event: React.FormEvent) {
     event.preventDefault();
-    if (!entryNote.trim() || saving) return;
-    const numeric = entryValue.trim() ? Number(entryValue) : undefined;
+    if (!entryNote.trim() || saving || goal.status !== "active") return;
+    const numeric = entryKind === "progress" && entryValue.trim() ? Number(entryValue) : undefined;
     const ok = await onLogEntry({
       kind: entryKind,
       note: entryNote.trim(),
       ...(numeric !== undefined && Number.isFinite(numeric) ? { value: numeric } : {}),
-      ...(entryUnit.trim() ? { unit: entryUnit.trim() } : {}),
+      ...(entryKind === "progress" && entryUnit.trim() ? { unit: entryUnit.trim() } : {}),
     });
     if (ok) {
+      setEntryKind("progress");
       setEntryNote("");
       setEntryValue("");
       setAddingEntry(false);
@@ -68,6 +70,8 @@ export function GoalDetailExtensions({
   }
 
   const entries = goal.entries ?? [];
+  const canLog = goal.status === "active";
+  const visibleEntries = entries.slice(showAllEntries ? 0 : -ENTRY_PREVIEW_LIMIT).reverse();
 
   return (
     <div data-one-type-scale="16-14-12" className="space-y-4">
@@ -118,91 +122,97 @@ export function GoalDetailExtensions({
         </section>
       ) : null}
 
-      <section aria-label="Progress log" className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <SectionLabel as="h3" compact>
-            {entries.length ? `Entries · ${entries.length}` : "Entries"}
-          </SectionLabel>
-          {goal.status === "active" && !addingEntry ? (
-            <Button
-              type="button"
-              size="compact"
-              variant="plain"
-              disabled={saving}
-              onClick={() => setAddingEntry(true)}
-            >
-              + Log entry
-            </Button>
-          ) : null}
-        </div>
-        <SurfaceCard className="space-y-3 p-4">
-          {addingEntry ? (
-            <form onSubmit={submitEntry} className="space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {(["progress", "note", "boundary"] as const).map((kind) => (
-                  <Button
-                    key={kind}
+      {canLog || entries.length > 0 ? (
+        <section aria-label="Progress log" className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            {entries.length > 0 ? (
+              <SectionLabel as="h3" compact>
+                Entries · {entries.length}
+              </SectionLabel>
+            ) : null}
+            {canLog && !addingEntry ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="plain"
+                disabled={saving}
+                onClick={() => setAddingEntry(true)}
+              >
+                Log progress
+              </Button>
+            ) : null}
+          </div>
+          {canLog && addingEntry ? (
+            <SurfaceCard className="p-4">
+              <form onSubmit={submitEntry} className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(["progress", "note", "boundary"] as const).map((kind) => (
+                    <Button
+                      key={kind}
+                      type="button"
+                      size="compact"
+                      variant={entryKind === kind ? undefined : "plain"}
+                      aria-pressed={entryKind === kind}
+                      disabled={saving}
+                      onClick={() => setEntryKind(kind)}
+                    >
+                      {kind === "progress" ? "Progress" : kind === "boundary" ? "Boundary" : "Note"}
+                    </Button>
+                  ))}
+                </div>
+                {entryKind === "progress" ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      aria-label="Progress value"
+                      type="number"
+                      step="any"
+                      placeholder="Value (optional)"
+                      value={entryValue}
+                      onChange={(event) => setEntryValue(event.target.value)}
+                    />
+                    <Input
+                      aria-label="Unit"
+                      placeholder="Unit (kg, $, hrs)"
+                      maxLength={32}
+                      value={entryUnit}
+                      onChange={(event) => setEntryUnit(event.target.value)}
+                    />
+                  </div>
+                ) : null}
+                <Input
+                  aria-label="Entry note"
+                  required
+                  maxLength={500}
+                  placeholder={
+                    entryKind === "boundary"
+                      ? "e.g. Home workouts only, max 30 min on weekdays"
+                      : "Write a quick update..."
+                  }
+                  value={entryNote}
+                  onChange={(event) => setEntryNote(event.target.value)}
+                />
+                <div className="flex justify-end gap-2">
+                  <ActionButton
                     type="button"
                     size="compact"
-                    variant={entryKind === kind ? undefined : "plain"}
-                    onClick={() => setEntryKind(kind)}
+                    variant="secondary"
+                    disabled={saving}
+                    onClick={() => setAddingEntry(false)}
                   >
-                    {kind === "progress" ? "Progress" : kind === "boundary" ? "Boundary" : "Note"}
-                  </Button>
-                ))}
-              </div>
-              {entryKind === "progress" ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    aria-label="Progress value"
-                    type="number"
-                    step="any"
-                    placeholder="Value (optional)"
-                    value={entryValue}
-                    onChange={(event) => setEntryValue(event.target.value)}
-                  />
-                  <Input
-                    aria-label="Unit"
-                    placeholder="Unit (kg, $, hrs)"
-                    maxLength={32}
-                    value={entryUnit}
-                    onChange={(event) => setEntryUnit(event.target.value)}
-                  />
+                    Cancel
+                  </ActionButton>
+                  <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
+                    Save entry
+                  </ActionButton>
                 </div>
-              ) : null}
-              <Input
-                aria-label="Entry note"
-                required
-                maxLength={500}
-                placeholder={
-                  entryKind === "boundary"
-                    ? "e.g. Home workouts only, max 30 min on weekdays"
-                    : "Write a quick update..."
-                }
-                value={entryNote}
-                onChange={(event) => setEntryNote(event.target.value)}
-              />
-              <div className="flex justify-end gap-2">
-                <ActionButton
-                  type="button"
-                  size="compact"
-                  variant="secondary"
-                  disabled={saving}
-                  onClick={() => setAddingEntry(false)}
-                >
-                  Cancel
-                </ActionButton>
-                <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
-                  Save entry
-                </ActionButton>
-              </div>
-            </form>
+              </form>
+            </SurfaceCard>
           ) : null}
 
           {entries.length > 0 ? (
             <>
               <ul className="divide-y divide-border/60">
-                {(showAllEntries ? [...entries].reverse() : [...entries].reverse().slice(0, 10)).map((entry) => (
+                {visibleEntries.map((entry) => (
                   <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
                     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span className="capitalize">{entry.kind}</span>
@@ -220,7 +230,7 @@ export function GoalDetailExtensions({
                   </li>
                 ))}
               </ul>
-              {entries.length > 10 ? (
+              {entries.length > ENTRY_PREVIEW_LIMIT ? (
                 <div className="pt-1">
                   <Button
                     type="button"
@@ -233,13 +243,9 @@ export function GoalDetailExtensions({
                 </div>
               ) : null}
             </>
-          ) : !addingEntry ? (
-            <HelperText>
-              Log progress numbers, milestones, or personal boundaries to keep this goal grounded.
-            </HelperText>
           ) : null}
-        </SurfaceCard>
-      </section>
+        </section>
+      ) : null}
     </div>
   );
 }

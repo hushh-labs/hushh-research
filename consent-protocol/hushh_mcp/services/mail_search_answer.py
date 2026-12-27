@@ -72,7 +72,8 @@ def _day(row: dict[str, Any], zone: ZoneInfo) -> str:
         day = datetime.fromisoformat(str(row.get("received_at"))).astimezone(zone)
     except ValueError:
         return ""
-    return f", {day.strftime('%b')} {day.day}, {day.year}"
+    clock = f"{day.hour % 12 or 12}:{day:%M %p}"
+    return f", {day.strftime('%b')} {day.day}, {day.year}, {clock}"
 
 
 def email_line(row: dict[str, Any], number: int, zone: ZoneInfo, *, read: bool = False) -> str:

@@ -154,9 +154,16 @@ class ConnectionsDouble:
             "audience": audience,
         }
 
-    def list_requests(self, user_id: str, *, direction: str, include_resolved: bool = False):
+    def list_requests(
+        self,
+        user_id: str,
+        *,
+        direction: str,
+        include_resolved: bool = False,
+        limit: int | None = None,
+    ):
         self.calls.append(("list_requests", (user_id, direction)))
-        return list(self.incoming if direction == "incoming" else self.outgoing)
+        return list(self.incoming if direction == "incoming" else self.outgoing)[:limit]
 
     def search_directory(
         self,

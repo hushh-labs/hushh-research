@@ -258,8 +258,10 @@ def test_goal_planning_costs_an_ordinary_turn_one_line_and_arrives_whole(monkeyp
         result = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=changed))
         assert "planning_guide" not in result
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    off = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
-    assert "planning_guide" not in off and goal_conversation_instruction(state.get) == ""
+    monkeypatch.setenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", "0")
+    production = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
+    assert production["planning_guide"] == guide
+    assert goal_conversation_instruction(state.get) == line
 
 
 def test_finance_playbook_declares_approved_finance_and_wallet_families() -> None:

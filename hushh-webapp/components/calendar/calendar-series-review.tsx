@@ -1,0 +1,496 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
+import {
+  labels,
+  submitInvitations,
+  type Choice,
+  type Decision,
+  type ReviewSession,
+  type Result,
+  type Selection,
+} from "@/lib/calendar/invitation-review";
+import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
+import {
+  draftEmail,
+  sendEmailReply,
+  type EmailPlan,
+  type ReplyContext,
+} from "@/lib/calendar/calendar-invitation-replies";
+import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { CalendarInvitationDetail, invitationPersonName } from "./calendar-invitation-detail";
+import { calendarDate } from "./calendar-schedule-presentation";
+import styles from "./calendar-series-review.module.css";
+
+const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
+const scopes = { series: "Whole series", instance: "This one" };
+type Props = {
+  session: ReviewSession;
+  events: CalendarInvitation[];
+  complete: boolean;
+  accountEmail?: string | null;
+  getIdToken: () => Promise<string>;
+  onBusyChange: (value: boolean) => void;
+  receipts?: Result[];
+};
+function guestLine(event: CalendarInvitation) {
+  const guests = event.attendees || [];
+  const states = (["accepted", "declined", "needsAction", "tentative"] as const).flatMap((state) => {
+    const group = guests.filter((g) => !g.self && g.response_status === state);
+    if (!group.length) return [];
+    const guest = group[0]!;
+    return [
+      invitationPersonName(undefined, guest.display_name, guest.email) +
+        (group.length > 1 ? " +" + (group.length - 1) : "") +
+        " " +
+        (state === "needsAction" ? "no reply" : state),
+    ];
+  });
+  return [event.attendee_count ? event.attendee_count + " invited" : "", ...states]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function CalendarSeriesReview({
+  session,
+  events,
+  complete,
+  accountEmail,
+  getIdToken,
+  onBusyChange,
+  receipts = [],
+}: Props) {
+  const { review, zone } = session;
+  const [localResults, setResults] = useState<Record<string, Result>>({});
+  const results: Record<string, Result> = {
+    ...Object.fromEntries(receipts.map((r) => [r.ref, r])),
+    ...localResults,
+  };
+  for (const receipt of receipts) {
+    if (Object.hasOwn(past, receipt.status)) results[receipt.ref] = receipt;
+  }
+  const [edits, setEdits] = useState<Record<string, Choice>>({});
+  const [focus, setFocus] = useState(review.focus);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const locked = useRef(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const current = () => live.current && session.current();
+  const close = useCallback(() => {
+    if (!locked.current) setFocus(undefined);
+    return true;
+  }, []);
+  useBackLayer(normalizeStaticExportPathname(usePathname() ?? "/"), focus ? 1 : 0, close);
+  const [initial] = useState(() => new Map(events.map((event) => [event.review_ref, event])));
+  const rows = review.rows.flatMap((row) => {
+    const resolved = results[row.ref];
+    const event =
+      resolved && Object.hasOwn(past, resolved.status)
+        ? initial.get(row.ref)
+        : events.find((e) => e.review_ref === row.ref);
+    if (!event) return [];
+    const result = resolved;
+    const choice: Choice = edits[row.ref] ?? {
+      response: row.decision ?? "tentative",
+      scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
+      note: "",
+    };
+    const settled = result && Object.hasOwn(past, result.status);
+    const valid =
+      event.can_respond && event.review_revision === row.revision && event.response_status === "needsAction";
+    if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
+    const canAct = valid && (!result || result.status === "failed");
+    const shown: CalendarInvitation = settled
+      ? {
+          ...event,
+          response_status: result.response,
+          attendees: event.attendees?.map((g) => (g.self ? { ...g, response_status: result.response } : g)),
+        }
+      : event;
+    return [
+      { ...row, event, choice, result, shown, settled, canAct, attempt: result ? result.attempt + 1 : 0 },
+    ];
+  });
+  const selected = rows.find((row) => row.ref === focus);
+  const pending = rows.filter((row) => !row.settled);
+  const batch =
+    complete &&
+    pending.length > 1 &&
+    rows.length === review.total &&
+    pending.every((r) => r.canAct && !r.result && (r.decision || edits[r.ref]));
+  const revise = (ref: string, choice: Choice) => setEdits((prev) => ({ ...prev, [ref]: choice }));
+  function remember(updates: Result[]) {
+    setResults((prev) => ({ ...prev, ...Object.fromEntries(updates.map((r) => [r.ref, r])) }));
+    setFocus(undefined);
+  }
+  async function act(items: Selection[]) {
+    if (locked.current || !current()) return;
+    locked.current = true;
+    setBusy(true);
+    onBusyChange(true);
+    setError("");
+    try {
+      const updates = await submitInvitations({ ...session, current }, items);
+      if (current()) remember(updates);
+    } catch (reason) {
+      if (current()) {
+        if (reason instanceof Error && reason.message === "Limited")
+          setError("Too many replies. Try again in a minute.");
+        else
+          remember(
+            items.map((i) => ({
+              ref: i.event.review_ref!,
+              scope: i.choice.scope,
+              response: i.choice.response,
+              status: "unknown",
+              attempt: i.attempt,
+            })),
+          );
+      }
+    } finally {
+      locked.current = false;
+      if (live.current) {
+        setBusy(false);
+        onBusyChange(false);
+      }
+    }
+  }
+  const apply = (r: (typeof rows)[number], response: Decision) =>
+    void act([{ ...r, choice: { ...r.choice, response } }]);
+  const buttons = (r: (typeof rows)[number]) => (
+    <div className={styles.pair}>
+      {(["accepted", "declined"] as const).map((d) => (
+        <Button
+          key={d}
+          variant="outline"
+          disabled={busy || (!complete && d === "accepted")}
+          onClick={() => apply(r, d)}
+        >
+          {labels[d]}
+        </Button>
+      ))}
+    </div>
+  );
+  const settled = rows.filter((r) => r.settled);
+  return (
+    <section className={styles.review} aria-label="Review invitations">
+      {error && <p role="alert">{error}</p>}
+      {rows.length !== review.rows.length && (
+        <p role="status">Calendar changed. Refresh this review before replying to missing invitations.</p>
+      )}
+      {!complete && <p role="status">Some calendars could not be checked. Acceptance is paused.</p>}
+      {settled.length > 0 && (
+        <div role="status" className={styles.receipt}>
+          <strong>
+            {settled.length} {settled.length === 1 ? "reply" : "replies"} confirmed
+          </strong>
+          {settled.map((r) => (
+            <p key={r.ref}>
+              {past[r.result!.response]} · {r.event.title} · {scopes[r.result!.scope]}
+            </p>
+          ))}
+        </div>
+      )}
+      {pending.some((r) => r.canAct) && (
+        <p className={styles.info}>
+          {!busy && !rows.some((r) => r.result) && <strong>Nothing RSVPed yet. </strong>}
+          Tap a title to adjust your reply. Calendar notifies the organiser and may email other guests.
+          Any note goes with your reply.
+        </p>
+      )}
+      {rows.map((r) => (
+        <article key={r.ref} className={styles.card} aria-label={r.event.title}>
+          <button
+            type="button"
+            className={styles.open}
+            disabled={busy}
+            aria-label={"Open invitation: " + r.event.title}
+            onClick={() => setFocus(r.ref)}
+          >
+            <span className={styles.line}>
+              <strong>{r.event.title}</strong>
+              <span aria-hidden>›</span>
+            </span>
+            <span>{[r.event.recurrence_summary, r.event.next_time].filter(Boolean).join(" · ")}</span>
+            <span>
+              Organised by{" "}
+              {invitationPersonName(undefined, r.event.organizer?.displayName, r.event.organizer?.email) ||
+                "Calendar host"}
+            </span>
+            <span>{guestLine(r.shown)}</span>
+            <span className={r.event.daily_block || r.event.conflicts.length ? styles.clash : styles.info}>
+              {r.event.conflict_summary}
+            </span>
+            {r.settled ? (
+              <strong>
+                {past[r.result!.response]} · {scopes[r.result!.scope]}
+              </strong>
+            ) : (
+              r.canAct && (
+                <>
+                  <span className={styles.advice}>
+                    {r.decision || edits[r.ref] ? labels[r.choice.response] + " · " : ""}
+                    {scopes[r.choice.scope]}
+                  </span>
+                  {r.reason && r.choice.response === r.decision && <span>{r.reason}</span>}
+                  {r.choice.note && <span>Note included</span>}
+                </>
+              )
+            )}
+          </button>
+          {r.canAct && r.result?.status !== "failed" && buttons(r)}
+          {r.result?.status === "failed" && (
+            <Button
+              disabled={busy || !r.canAct}
+              variant="outline"
+              onClick={() =>
+                void act([
+                  { ...r, choice: { ...r.choice, scope: r.result!.scope, response: r.result!.response } },
+                ])
+              }
+            >
+              Retry {labels[r.result.response].toLowerCase()} · {scopes[r.result.scope]}
+            </Button>
+          )}
+          {r.result?.status === "unknown" && (
+            <p role="alert">Reply unconfirmed. Check Calendar before trying again.</p>
+          )}
+          {!r.canAct && !r.settled && r.result?.status !== "unknown" && (
+            <p>Invitation changed or unavailable. Review it again.</p>
+          )}
+        </article>
+      ))}
+      {batch && (
+        <div data-latest-response-controls="true" className={styles.batch}>
+          <p>
+            {pending
+              .map(
+                (r) =>
+                  labels[r.choice.response] +
+                  " " +
+                  r.event.title +
+                  " (" +
+                  scopes[r.choice.scope].toLowerCase() +
+                  ")",
+              )
+              .join(" · ")}
+          </p>
+          <Button disabled={busy} onClick={() => void act(pending)}>
+            Apply {pending.length} replies
+          </Button>
+        </div>
+      )}
+      <Dialog
+        modal
+        open={!!selected}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogContent
+          className={styles.dialog}
+          srDescription="Check the guests and time, then choose your reply."
+        >
+          <DialogTitle>Invitation details</DialogTitle>
+          {selected && (
+            <>
+              <CalendarInvitationDetail
+                event={selected.shown}
+                zone={zone}
+                accountEmail={accountEmail || undefined}
+              />
+              {selected.canAct && (
+                <>
+                  {selected.event.recurring_event_id && (
+                    <fieldset className={styles.pair}>
+                      <legend>Reply to</legend>
+                      {(["series", "instance"] as const).map((scope) => (
+                        <Button
+                          disabled={busy || (scope === "series" && !selected.event.series_available)}
+                          key={scope}
+                          variant="outline"
+                          aria-pressed={selected.choice.scope === scope}
+                          onClick={() => revise(selected.ref, { ...selected.choice, scope })}
+                        >
+                          {scopes[scope]}
+                        </Button>
+                      ))}
+                    </fieldset>
+                  )}
+                  <label>
+                    Note to organiser (optional)
+                    <input
+                      className={styles.input}
+                      disabled={busy}
+                      maxLength={500}
+                      value={selected.choice.note}
+                      onChange={(e) => revise(selected.ref, { ...selected.choice, note: e.target.value })}
+                    />
+                  </label>
+                  {pending.length > 1 && (
+                    <fieldset className={styles.pair}>
+                      <legend>Change batch choice</legend>
+                      {(["accepted", "declined", "tentative"] as const).map((response) => (
+                        <Button
+                          disabled={busy}
+                          key={response}
+                          variant="outline"
+                          aria-pressed={selected.choice.response === response}
+                          onClick={() => revise(selected.ref, { ...selected.choice, response })}
+                        >
+                          {labels[response]}
+                        </Button>
+                      ))}
+                    </fieldset>
+                  )}
+                  <p className={styles.info}>
+                    Reply now · {scopes[selected.choice.scope]} · The organiser receives your reply and any note.
+                  </p>
+                  {buttons(selected)}
+                  <Button variant="ghost" disabled={busy} onClick={() => apply(selected, "tentative")}>
+                    Tentative
+                  </Button>
+                  <Offer
+                    key={selected.ref}
+                    context={{
+                      event: selected.event,
+                      accountId: session.account,
+                      custody: session.custody ?? "private",
+                      startAt: session.start,
+                      endAt: session.end,
+                      zone,
+                      getIdToken,
+                      expectedAccountEmail: accountEmail,
+                      isEffectCurrent: current,
+                    }}
+                    disabled={busy}
+                    note={selected.choice.note}
+                    onBusy={(v) => {
+                      locked.current = v;
+                      setBusy(v);
+                      onBusyChange(v);
+                    }}
+                    onDone={() =>
+                      remember([
+                        {
+                          ref: selected.ref,
+                          status: "declined",
+                          scope: "instance",
+                          response: "declined",
+                          attempt: 0,
+                        },
+                      ])
+                    }
+                  />
+                </>
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+function Offer({
+  context,
+  note,
+  disabled,
+  onBusy,
+  onDone,
+}: {
+  context: ReplyContext;
+  note: string;
+  disabled: boolean;
+  onBusy: (value: boolean) => void;
+  onDone: () => void;
+}) {
+  const [plan, setPlan] = useState<EmailPlan>();
+  const [message, setMessage] = useState("");
+  const [body, setBody] = useState("");
+  const sending = useRef(false);
+  const date = calendarDate(Date.parse(context.event.start?.dateTime || context.startAt), context.zone);
+  const [day, setDay] = useState(date);
+  async function run(send: boolean) {
+    if (disabled || sending.current || !context.isEffectCurrent?.()) return;
+    sending.current = true;
+    onBusy(true);
+    setMessage("");
+    try {
+      if (send && plan) {
+        const result = await sendEmailReply(context, plan, body);
+        if (result.calendar === "declined" && result.email === "sent") {
+          onDone();
+          return;
+        }
+        setPlan(undefined);
+        setMessage("Check Calendar and Mail before retrying. Both outcomes could not be confirmed.");
+      } else {
+        const read = await readInvitationOpenings({
+          ...context,
+          timeZone: context.zone,
+          date: day,
+          firebaseIdToken: await context.getIdToken(),
+        });
+        const opening = read.openings[0];
+        if (!opening || !read.complete) {
+          setMessage("No verified opening. Choose another day.");
+          return;
+        }
+        const draft = await draftEmail(context, { opening, reason: note });
+        setPlan(draft);
+        setBody(draft.draft.body);
+      }
+    } catch {
+      setMessage("Check Calendar and Mail before continuing.");
+    } finally {
+      sending.current = false;
+      onBusy(false);
+    }
+  }
+  return (
+    <details className={styles.offer}>
+      <summary>Offer another time</summary>
+      <p>For this occurrence only. Add a note above to draft a new time.</p>
+      <input
+        className={styles.input}
+        aria-label="Alternative date"
+        type="date"
+        disabled={disabled}
+        value={day}
+        onChange={(e) => {
+          setDay(e.target.value);
+          setPlan(undefined);
+        }}
+      />
+      <Button variant="outline" disabled={disabled || !note.trim()} onClick={() => void run(false)}>
+        Preview offer
+      </Button>
+      {plan && (
+        <>
+          <p>{plan.draft.subject}</p>
+          <textarea
+            className={styles.input}
+            value={body}
+            aria-label="Email to organiser"
+            onChange={(e) => setBody(e.target.value)}
+          />
+          <Button disabled={disabled || !body.trim()} onClick={() => void run(true)}>
+            Decline this one, hold time and send email
+          </Button>
+        </>
+      )}
+      {message && <p role="status">{message}</p>}
+    </details>
+  );
+}

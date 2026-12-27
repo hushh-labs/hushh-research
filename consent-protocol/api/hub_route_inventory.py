@@ -248,6 +248,7 @@ GET,PATCH /api/one/connections/network/visibility
 GET,PUT /api/one/connections/directory-presence
 POST /api/one/connections/link-circle-invite
 GET,POST /api/one/connections/requests
+GET /api/one/connections/requests/pending-card
 POST /api/one/connections/requests/{request_id}/accept
 POST /api/one/connections/requests/{request_id}/cancel
 POST /api/one/connections/requests/{request_id}/reject

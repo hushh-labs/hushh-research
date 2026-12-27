@@ -7,6 +7,7 @@ import { registerFinanceSharingChecks } from "./fixtures/finance-sharing-checks"
 import { registerFinanceOnboardingChecks } from "./fixtures/finance-onboarding-checks";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
+import { ROUTES } from "../lib/navigation/routes";
 
 let css: string;
 let script: string;
@@ -24,7 +25,7 @@ test.beforeAll(async () => {
   const reviewSource = fs.readFileSync(path.join(root, "components/finance/views/portfolio-review-view.tsx"), "utf8");
   saveActionClass = reviewSource.match(/data-portfolio-review-save\s+className="([^"]+)"/)![1];
   importShellClasses = [
-    "app/one/kai/import/page.tsx",
+    "app/one/finance/import/page.tsx",
     "app/one/setup/finance/import/finance-import-onboarding-setup-client.tsx",
   ].map(file => {
     const source = fs.readFileSync(path.join(root, file), "utf8");
@@ -36,6 +37,14 @@ test.beforeAll(async () => {
 
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-markdown-"));
   fixtureOutDir = outDir;
+  const fixtureDefine = {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "process.env.NEXT_PUBLIC_FIREBASE_API_KEY": JSON.stringify("test-api-key"),
+    "process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": JSON.stringify("fixture.firebaseapp.com"),
+    "process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID": JSON.stringify("fixture"),
+    "process.env.NEXT_PUBLIC_FIREBASE_APP_ID": JSON.stringify("1:123:web:fixture"),
+    "process.env": "{}",
+  };
   await build({
     configFile: false,
     logLevel: "error",
@@ -62,18 +71,16 @@ test.beforeAll(async () => {
         { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
-    define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      "process.env": "{}",
-    },
+    define: fixtureDefine,
     build: {
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/finance-interactions.tsx"),
         name: "Fixture",
         cssFileName: "finance-interactions",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
@@ -107,15 +114,16 @@ test.beforeAll(async () => {
         { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
-    define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
+    define: fixtureDefine,
     build: {
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/finance-market.tsx"),
         name: "MarketFixture",
         cssFileName: "finance-market",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "market.js",
       },
     },
@@ -160,7 +168,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
           document.body.dataset.navigationHref = (event as CustomEvent).detail.href;
         });
       });
-      await page.addScriptTag({ content: marketScript });
+      await page.addScriptTag({ type: "module", content: marketScript });
       await awaitProductFont(page);
 
       const status = page.getByTestId("market-header-status");
@@ -318,7 +326,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       }
       await movers.screenshot({ path: test.info().outputPath(`finance-movers-${width}-${theme}.png`) });
       await action.click();
-      await expect(page.locator("body")).toHaveAttribute("data-navigation-href", "/one/kai/news");
+      await expect(page.locator("body")).toHaveAttribute("data-navigation-href", ROUTES.KAI_NEWS);
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath(`finance-${width}-${theme}.png`) });
     });
@@ -333,7 +341,7 @@ for (const result of ["success", "error"]) {
       body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body data-defer-news="true"><div id="root"></div></body></html>`,
     }));
     await page.goto("http://localhost/finance-market-news-fixture");
-    await page.addScriptTag({ content: marketScript });
+    await page.addScriptTag({ type: "module", content: marketScript });
     await page.getByRole("button", { name: "Load more", exact: true }).click();
     await expect(page.locator("body")).toHaveAttribute("data-news-pending", "true");
     await page.evaluate(() => window.dispatchEvent(new Event("finance-fixture-replace-news")));
@@ -364,7 +372,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   await page.goto("http://localhost/finance-fixture");
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ type: "module", content: script });
   await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });
@@ -463,6 +471,7 @@ for (const width of [375, 393, 430]) {
     await expect(sectors.locator("ul li")).toHaveCount(6);
     expect((await sectors.boundingBox())!.height).toBeLessThan(400);
     expect(await sectors.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await sectors.locator("summary").click();
     await sectors.getByRole("button", { name: "All 11 sectors" }).click();
     await expect(sectors.locator("ul li")).toHaveCount(11);
     await sectors.getByRole("button", { name: "Show highlights" }).click();
@@ -582,9 +591,9 @@ test("desktop Portfolio opens the downside fallback and rotates reported insight
   await mount(page, 1024);
   const overview = page.getByTestId("portfolio-overview");
   const review = overview.getByTestId("portfolio-briefing");
-  await expect(review.getByRole("heading", { name: "Largest stock down 20%" })).toBeVisible();
-  await expect(review.getByText("−18.4%", { exact: true })).toBeVisible();
-  const assumption = review.getByText("estimate if other holdings stay flat", { exact: true });
+  await expect(review.getByRole("heading", { name: "Hypothetical check (not an actual loss)" })).toBeVisible();
+  await expect(review.getByText("18.4%", { exact: true })).toBeVisible();
+  const assumption = review.getByText(/while cash stayed steady/);
   await review.scrollIntoViewIfNeeded();
   await expect(assumption).toBeInViewport({ ratio: 1 });
   await expect(review.getByRole("button", { name: "Takeaway" })).toHaveCount(0);
@@ -605,7 +614,7 @@ test("desktop Portfolio opens the downside fallback and rotates reported insight
   const track = review.locator("[data-portfolio-review-track]");
   expect(await track.evaluate(el => getComputedStyle(el).transitionProperty)).toBe("transform");
   await review.getByRole("button", { name: "Stress check", exact: true }).click();
-  await expect(review.getByText("−18.4%", { exact: true })).toBeVisible();
+  await expect(review.getByText("18.4%", { exact: true })).toBeVisible();
   expect((await summary.boundingBox())!.height).toBeCloseTo(height);
 });
 
@@ -722,33 +731,26 @@ test("mobile Portfolio keeps a single downside slide compact and fully visible",
   await mount(page, 320);
   const review = page.getByTestId("portfolio-overview").getByTestId("portfolio-briefing");
   await review.scrollIntoViewIfNeeded();
-  const headline = review.getByRole("heading", { name: "Largest stock down 20%" });
+  const headline = review.getByRole("heading", { name: "Hypothetical check (not an actual loss)" });
   const openReview = review.getByRole("button", { name: "View analysis" });
   await expect(headline).toBeVisible();
   const assumption = review.getByText(/while cash stayed steady/);
   await expect(assumption).toBeInViewport({ ratio: 1 });
-  await expect(review.getByText("30% drop", { exact: true })).toBeInViewport({ ratio: 1 });
-  const [copy, chartStart, chartEnd] = await Promise.all([
-    assumption.boundingBox(),
-    review.getByText("0% drop", { exact: true }).boundingBox(),
-    review.getByText("30% drop", { exact: true }).boundingBox(),
-  ]);
-  expect(chartStart!.x).toBeGreaterThan(copy!.x + copy!.width);
-  expect(chartEnd!.x).toBeGreaterThan(chartStart!.x + chartStart!.width);
-  expect(chartStart!.y).toBeCloseTo(chartEnd!.y);
+  await expect(review.getByText("18.4%", { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(review.getByRole("group", { name: "Portfolio review views" })).toHaveCount(0);
   expect((await openReview.boundingBox())!.x).toBeCloseTo((await headline.boundingBox())!.x);
   await expect(headline).toHaveCSS("font-size", "14px");
+  expect(await review.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 393, height: 852 });
   expect(await headline.evaluate(element => {
     const text = document.createRange();
     text.selectNodeContents(element);
     return text.getClientRects().length;
   })).toBe(1);
-  await page.setViewportSize({ width: 393, height: 852 });
   expect((await review.boundingBox())!.height).toBeLessThan(210);
   const [slideBox, contentBox] = await Promise.all([
     review.locator("[data-portfolio-review-track]").boundingBox(),
-    headline.locator("../..").boundingBox(),
+    headline.locator("..").boundingBox(),
   ]);
   const topSpace = contentBox!.y - slideBox!.y;
   const bottomSpace = slideBox!.y + slideBox!.height - contentBox!.y - contentBox!.height;

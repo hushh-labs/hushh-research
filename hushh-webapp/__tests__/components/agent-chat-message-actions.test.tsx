@@ -40,7 +40,10 @@ import {
   buildReplyExcerpt,
   deleteAgentChatMessage,
   exchangeIds,
+  isNamedIn,
   pairedExchange,
+  possibleReply,
+  replyIds,
   restoreMessages,
   formatReplyDraftText,
   saveChatCardAnswered,
@@ -69,15 +72,36 @@ describe("agent-chat-message-actions", () => {
     resetConnectorCustodyForTests();
   });
 
+  it("finds a reply by any of its names, and nothing by an empty one", () => {
+    const named = new Set(["turn-1", "saved-a", ""]);
+    expect(isNamedIn(named, [null, "other", "saved-a"])).toBe(true);
+    // A row without a saved id is called after its turn.
+    expect(isNamedIn(named, ["turn-1:2"])).toBe(true);
+    expect(isNamedIn(named, ["turn-10:2", "saved-ab", "", ":2", undefined])).toBe(false);
+    expect(replyIds({ id: "a", role: "assistant", serverMessageId: "saved-a", turnRunIds: ["first", "second"] }))
+      .toEqual(["a", "saved-a", "second"]);
+  });
+
+  it("names the reply a lone question may own, and nothing for a pair or a reply", () => {
+    const question = { id: "u", role: "user" as const };
+    const notice = { id: "n", role: "assistant" as const, ephemeral: true };
+    const answer = { id: "a", role: "assistant" as const };
+    expect(possibleReply([question, notice, answer], [question])).toEqual([answer]);
+    expect(possibleReply([question, { ...question, id: "u2" }, answer], [question])).toEqual([]);
+    expect(possibleReply([question, answer], [question, answer])).toEqual([]);
+    expect(possibleReply([answer, { ...answer, id: "a2" }], [answer])).toEqual([]);
+  });
+
   it("calls the Private Pod per-message DELETE endpoint and validates receipt", async () => {
     ownerPodRequestMock.mockResolvedValueOnce(
       Response.json({
         conversation_id: "conv_42", message_id: "msg_7", deleted: true, deleted_message_ids: ["msg_6", "msg_7"],
+        deleted_invocation_ids: ["turn_3", 4, ""],
       }, { status: 200 }),
     );
 
     const result = await deleteAgentChatMessage("conv_42", "msg_7");
-    expect(result).toEqual({ deleted: true, messageIds: ["msg_6", "msg_7"] });
+    expect(result).toEqual({ deleted: true, messageIds: ["msg_6", "msg_7"], invocationIds: ["turn_3", ""] });
     expect(ownerPodRequestMock).toHaveBeenCalledWith(
       "agent-chat/conversations/conv_42/messages/msg_7",
       { method: "DELETE" },
@@ -87,14 +111,15 @@ describe("agent-chat-message-actions", () => {
   it("sends the chat key, and reads an older agent's shorter receipt", async () => {
     ownerPodRequestMock.mockResolvedValueOnce(Response.json({ deleted: true }));
     expect(await deleteAgentChatMessage("conv_42", "msg_7", { vaultKey: "ab".repeat(32) }))
-      .toEqual({ deleted: true, messageIds: [] });
+      .toEqual({ deleted: true, messageIds: [], invocationIds: [] });
     const sent = ownerPodRequestMock.mock.calls[0]![1] as { headers?: Record<string, string> };
     expect(Object.keys(sent.headers ?? {})).toHaveLength(1);
   });
 
   it("treats a failed reply the agent never saved as already deleted", async () => {
     ownerPodRequestMock.mockImplementation(async () => Response.json({ detail: "Conversation not found." }, { status: 404 }));
-    expect(await deleteAgentChatMessage("conv_1", "run_1", { mayBeUnsaved: true })).toEqual({ deleted: true, messageIds: [] });
+    expect(await deleteAgentChatMessage("conv_1", "run_1", { mayBeUnsaved: true }))
+      .toEqual({ deleted: true, messageIds: [], invocationIds: [] });
     await expect(deleteAgentChatMessage("conv_1", "run_1")).rejects.toThrow("Conversation not found.");
   });
 

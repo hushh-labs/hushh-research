@@ -28,9 +28,12 @@ export function useFinanceShareContext() { return { capture, session: "synthetic
 export function requireFinanceSession(value: { isCurrent: () => boolean }) {
   if (!value.isCurrent()) throw new Error("Synthetic vault session retired");
 }
+export function readFixtureAnalysisModel() {
+  return document.body.dataset.portfolioReviewFundAndCash === "true" ? fundAndCashModel : analysisModel;
+}
 export async function readSavedFinance() {
   const updated = document.body.dataset.portfolioReviewChanged === "true";
-  const model = document.body.dataset.portfolioReviewFundAndCash === "true" ? fundAndCashModel : analysisModel;
+  const model = readFixtureAnalysisModel();
   const lossCapacity = document.body.dataset.portfolioPersonaIncomplete === "true" ? null : "flexible";
   return { model: updated ? { ...model, hero: { ...model.hero, totalValue: 12000 } } : model,
     profile: { preferences: { investment_horizon: "long_term", drawdown_response: "buy_more", volatility_preference: "large", loss_capacity: lossCapacity } }, source: { kind: "statement" as const, snapshotId: null }, sourceFence: "a".repeat(64) }; }

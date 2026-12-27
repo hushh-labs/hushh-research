@@ -52,6 +52,7 @@ CORS_ALLOWED_HEADERS: tuple[str, ...] = (
     "X-Client-Id",
     "X-Client-Version",
     "X-Cloud-Trace-Context",
+    "X-Connection-Person-Ref",
     "X-Consent-Token",
     "X-Correlation-Id",
     "X-Export-Revision",

@@ -93,8 +93,6 @@ const SETUP_COPY_BY_ID: Record<
     setupBlurb: "One learns what you care about.",
     actionLabel: "Connect Mail",
     resumeActionLabel: "Finish Mail",
-    introPremise: "Your mail, made useful.",
-    introPromise: "Connected only with your yes.",
     setupBullets: [
       "Connect Mail once, with your yes.",
       "One learns the brands you care about.",

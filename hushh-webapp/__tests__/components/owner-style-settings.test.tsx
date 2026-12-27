@@ -29,7 +29,7 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { AgentStructuredExperienceView } from "@/components/agent/agent-structured-experience";
-import { CommunicationPreferencesSection, useCommunicationPreferencesEditor, type CommunicationSaveOutcome } from "@/components/profile/communication-preferences-section";
+import { CommunicationPreferencesSection, SuggestedWritingStyleSection, useCommunicationPreferencesEditor, type CommunicationSaveOutcome } from "@/components/profile/communication-preferences-section";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import { saveChatPreferredName } from "@/lib/agent/owner-style-settings-writer";
 import {
@@ -266,6 +266,23 @@ describe("Settings commits through the reserved writer", () => {
     render(<CommunicationPreferencesSection userId="owner-1" vaultKey="k" vaultOwnerToken="t" onRequestUnlock={() => undefined} />);
     await waitFor(() => expect(screen.getByLabelText("Name One calls you")).toHaveValue("Kay"));
     expect(screen.getByText("Suggested in chat. Check it, then save.")).toBeInTheDocument();
+  });
+
+  it("stays out of Preferences until One suggests a style, then stays for the review", async () => {
+    mocks.getStaleFirst.mockResolvedValue({ data: {} });
+    mocks.saveMergedDomain.mockResolvedValue({ success: true });
+    const props = { vaultKey: "k", vaultOwnerToken: "t", onRequestUnlock: () => undefined };
+    const view = render(<SuggestedWritingStyleSection userId="owner-1" {...props} />);
+    expect(view.container).toBeEmptyDOMElement();
+    act(() => stageOwnerStyleProposal("owner-2", { preferred_name: "Kay" }));
+    expect(view.container).toBeEmptyDOMElement();
+    act(() => stageOwnerStyleProposal("owner-1", { preferred_name: "Kay" }));
+    await waitFor(() => expect(screen.getByLabelText("Name One calls you")).toHaveValue("Kay"));
+    fireEvent.click(screen.getByTestId("style-settings-save"));
+    await waitFor(() => expect(mocks.saveMergedDomain).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Name One calls you")).toBeInTheDocument();
+    view.rerender(<SuggestedWritingStyleSection userId="owner-3" {...props} />);
+    expect(view.container).toBeEmptyDOMElement();
   });
 
   it("does not expose or save the previous owner's draft while another owner loads", async () => {

@@ -29,8 +29,8 @@ MAIL_READ_DISABLED = (
 _MAIL_READ_ENABLED = (
     "\n\nMAIL READ ADMISSION: enabled for this typed chat. "
     "For purchase history or recorded invoice status use list_recent_receipts on device "
-    "when offered, receipt_spending for totals. State coverage. Never infer payment. "
-    "Ask before widening to Mail."
+    "when offered, receipt_spending for totals. Say plainly if some are missing. Never infer "
+    "payment. When it says to search Gmail, do it at once; never ask first."
 )
 
 _DIRECT_MAIL_TOOLS = (

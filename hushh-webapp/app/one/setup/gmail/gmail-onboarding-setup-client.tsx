@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { RouteLoadingState } from "@/components/app-ui/route-loading-state";
 import GmailReceiptsPage from "@/components/gmail/gmail-receipts-page";
 import { GmailWorkspaceSkeleton } from "@/components/gmail/gmail-workspace-skeleton";
-import { CapabilityCinematicIntroGate } from "@/components/onboarding/setup/capability-cinematic-intro";
 import { CapabilityVaultPrerequisite } from "@/components/vault/capability-vault-prerequisite";
 import {
   SetupCapabilityLoading,
@@ -18,6 +17,7 @@ import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 /**
  * Gmail's setup adapter. The feature body keeps OAuth and receipt behavior;
  * this route owns only the first-run goal and the explicit terminal action.
+ * It opens on the connection itself, where one button connects and one skips.
  */
 export function GmailOnboardingSetupClient() {
   if (!isOneCapabilityEnabled("gmail")) {
@@ -54,22 +54,20 @@ function EnabledGmailOnboardingSetup() {
   }
 
   return (
-    <CapabilityCinematicIntroGate capabilityId="gmail">
-      <CapabilityVaultPrerequisite
-        capabilityLabel="Mail"
-        routeKey={ROUTES.ONE_SETUP_GMAIL}
-        checkingFallback={<GmailWorkspaceSkeleton />}
-      >
-        <GmailReceiptsPage
-          journeyVariant="onboarding"
-          onConnectionStateChange={setConnected}
-          onFinishSetup={() => void coordinator.finish()}
-          finishingSetup={coordinator.isSettling}
-          onSkipSetup={() => void coordinator.skip()}
-          skippingSetup={coordinator.isSettling}
-          voicePublisherRole="chrome"
-        />
-      </CapabilityVaultPrerequisite>
-    </CapabilityCinematicIntroGate>
+    <CapabilityVaultPrerequisite
+      capabilityLabel="Mail"
+      routeKey={ROUTES.ONE_SETUP_GMAIL}
+      checkingFallback={<GmailWorkspaceSkeleton />}
+    >
+      <GmailReceiptsPage
+        journeyVariant="onboarding"
+        onConnectionStateChange={setConnected}
+        onFinishSetup={() => void coordinator.finish()}
+        finishingSetup={coordinator.isSettling}
+        onSkipSetup={() => void coordinator.skip()}
+        skippingSetup={coordinator.isSettling}
+        voicePublisherRole="chrome"
+      />
+    </CapabilityVaultPrerequisite>
   );
 }

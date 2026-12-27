@@ -139,8 +139,8 @@ async def test_a_blank_extra_search_does_not_lose_the_answer():
 
 def test_an_email_is_dated_by_the_owners_day():
     row = {"subject": "Hi", "sender": "Ana", "received_at": "2026-12-22T02:30:00+00:00"}
-    assert ", Dec 21, 2026" in email_line(row, 1, ZoneInfo("America/New_York"))
-    assert ", Dec 22, 2026" in email_line(row, 1, ZoneInfo("UTC"))
+    assert ", Dec 21, 2026, 9:30 PM" in email_line(row, 1, ZoneInfo("America/New_York"))
+    assert ", Dec 22, 2026, 2:30 AM" in email_line(row, 1, ZoneInfo("UTC"))
 
 
 async def test_voice_gets_neither_links_nor_cards():

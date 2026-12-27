@@ -35,6 +35,18 @@ def _extract_img_srcs(html_body: str) -> list[str]:
     return re.findall(r'<img\b[^>]*\bsrc="([^"]+)"', html_body, flags=re.IGNORECASE)
 
 
+def _assert_unique_email_images(rendered: Any, *, label: str) -> None:
+    imgs = _extract_img_srcs(rendered.html_body)
+    brand_mark_cid = "cid:one-hushh-mark@hussh.ai"
+    assert imgs.count(brand_mark_cid) <= 2, f"Unexpected brand mark repeats for {label}: {imgs}"
+    non_brand = [src for src in imgs if src != brand_mark_cid]
+    assert len(non_brand) == len(set(non_brand)), f"Duplicate icon/image found for {label}: {imgs}"
+    asset_cids = [asset.cid for asset in rendered.inline_assets]
+    assert len(asset_cids) == len(set(asset_cids)), (
+        f"Duplicate inline MIME CIDs for {label}: {asset_cids}"
+    )
+
+
 def test_messages_and_feed_hard_excluded():
     for blocked in BLOCKED_LIFECYCLE_SUBAGENTS:
         with pytest.raises(ValueError, match="permanently excluded"):
@@ -152,8 +164,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
         unsubscribe_url=unsub_url,
     )
     assert rendered_loc1.cta_url == "https://one.hussh.ai/one/location?action=ratings"
-    imgs = _extract_img_srcs(rendered_loc1.html_body)
-    assert len(imgs) == len(set(imgs)), f"Duplicate icon/image found: {imgs}"
+    _assert_unique_email_images(rendered_loc1, label="location.checkin_expired")
     assert not re.search(r"\b(kai|nav)\b", rendered_loc1.html_body, flags=re.IGNORECASE)
     assert "[TEST]" not in rendered_loc1.subject
 
@@ -239,8 +250,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
             unsubscribe_url=unsub_url,
         )
         assert rendered.cta_url == f"{origin}{cta_path}"
-        c_imgs = _extract_img_srcs(rendered.html_body)
-        assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images for {trigger_key}: {c_imgs}"
+        _assert_unique_email_images(rendered, label=trigger_key)
         assert not re.search(r"\b(kai|nav)\b", rendered.html_body, flags=re.IGNORECASE)
 
     # All 10 allowed subagents render cleanly with unique images and zero legacy brand leakage
@@ -265,8 +275,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
             manage_url=manage_url,
             unsubscribe_url=unsub_url,
         )
-        sub_imgs = _extract_img_srcs(rendered.html_body)
-        assert len(sub_imgs) == len(set(sub_imgs)), f"Duplicate images for {subagent}: {sub_imgs}"
+        _assert_unique_email_images(rendered, label=subagent)
         assert not re.search(r"\b(kai|nav)\b", rendered.text_body, flags=re.IGNORECASE)
 
     # Coalesced multi-item digest
@@ -295,8 +304,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
         in coalesced.html_body
     )
     assert "https://one.hussh.ai/one/career" in coalesced.html_body
-    c_imgs = _extract_img_srcs(coalesced.html_body)
-    assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images in coalesced email: {c_imgs}"
+    _assert_unique_email_images(coalesced, label="coalesced")
     # Verify outbound lifecycle copy has zero em/en dashes or curly apostrophes
     for text_blob in (coalesced.subject, coalesced.preheader, coalesced.text_body):
         for forbidden in ("\u2014", "\u2013", "\u2019", "\u2018"):
@@ -1408,3 +1416,64 @@ async def test_update_lifecycle_preferences_preserves_chosen_at_on_quiet_hours_e
     # Only the attempt-preferences sync may touch attempt chosen_at; lifecycle opt-outs must not.
     before_attempt_sync = unsub_src.split("if has_attempt_prefs:", 1)[0]
     assert "chosen_at = NOW()" not in before_attempt_sync
+
+
+def test_build_email_message_uses_lowercase_hussh_sender_and_rfc2387_inline_cids():
+    rendered = render_lifecycle_reminder_email(
+        subagent_key="location",
+        trigger_key="location.checkin_expired",
+        subject="How was your visit at Blue Bottle Coffee?",
+        preheader="Rate your visit in One.",
+        headline="How was Blue Bottle Coffee?",
+        body="Your check-in wrapped up automatically.",
+        context_label="VISIT WRAPPED UP",
+        context_detail="Auto-checked out after 60m",
+        cta_label="Rate Your Visit",
+        cta_path="/one/location?action=ratings",
+        one_origin="https://uat.one.hussh.ai",
+        manage_url="https://uat.one.hussh.ai/one/profile/account#email-updates",
+        unsubscribe_url="https://uat.one.hussh.ai/email/unsubscribe/lifecycle.demo",
+    )
+    with (
+        patch.object(svc, "welcome_unsubscribe_authority", return_value=("uat", "s" * 48)),
+        patch.object(
+            svc.SupportEmailConfig,
+            "from_env",
+            return_value=SimpleNamespace(delivery_mode="live", test_to_email=None),
+        ),
+    ):
+        msg = svc._build_email_message(
+            rendered=rendered,
+            to_email="owner@example.com",
+            unsubscribe_url="https://uat.one.hussh.ai/email/unsubscribe/lifecycle.demo",
+        )
+
+    assert msg["From"] == "hussh One <one@hushh.ai>"
+    assert msg.get_content_type() == "multipart/alternative"
+    top_parts = msg.get_payload()
+    assert len(top_parts) == 2
+    assert top_parts[0].get_content_type() == "text/plain"
+    assert top_parts[1].get_content_type() == "multipart/related"
+    assert top_parts[1].get_param("type") == "text/html"
+
+    related_parts = top_parts[1].get_payload()
+    assert related_parts[0].get_content_type() == "text/html"
+    image_parts = related_parts[1:]
+    assert len(image_parts) == len(rendered.inline_assets)
+
+    attached_cids = set()
+    for part in image_parts:
+        assert part.get_content_type() == "image/png"
+        assert part.get_content_disposition() == "inline"
+        cid = (part["Content-ID"] or "").strip("<>")
+        assert cid
+        assert part["X-Attachment-Id"] == cid
+        attached_cids.add(cid)
+
+    referenced_cids = {
+        src.removeprefix("cid:")
+        for src in _extract_img_srcs(rendered.html_body)
+        if src.startswith("cid:")
+    }
+    assert attached_cids == referenced_cids
+    assert len(msg.as_bytes()) < 60_000

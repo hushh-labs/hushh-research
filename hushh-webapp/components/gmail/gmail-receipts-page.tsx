@@ -1321,8 +1321,6 @@ function MailPageContent({
     counts: mailSession.attentionCounts,
   } : null;
   const privateMailState = privateMail && mailSession ? (
-    <>
-    <MailboxSwitch />
     <PrivateMailState
       cause={mailSession.custodyUpgradeRequired ? "upgrade"
         : mailSession.inventoryFailed ? "failed"
@@ -1339,7 +1337,6 @@ function MailPageContent({
       onAdd={addPrivateMailbox}
       onRetry={mailSession.refresh}
     />
-    </>
   ) : null;
   const nativeRoot: MailNativeSection[] = [];
   if (!isConnected || journeyVariant === "onboarding") {
@@ -1549,6 +1546,7 @@ function MailPageContent({
 
           {standaloneKyc ? kycPanel : journeyVariant === "workspace" ? (
             <MailboxProvider value={mailboxChoice}>
+            <MailboxSwitch />
             <MailPlaces
               value={workspace}
               mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
