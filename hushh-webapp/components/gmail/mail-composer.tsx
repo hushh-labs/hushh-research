@@ -9,9 +9,9 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
 import { draftAge } from "@/lib/mail/mail-card-record";
 import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-model";
-import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, reopened, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -198,6 +198,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const checked = useRef(false);
   /** Finds the draft again after an edit in Gmail replaced the message it was opened by. */
   const handle = useRef<string>(held?.kept.draft);
+  /** The draft a try to send made, when it could not be read back. The next try is about that same one. */
+  const made = useRef<DraftNames | null>(null);
   const refresh = useRef(onDrafts);
   useEffect(() => { refresh.current = onDrafts; }, [onDrafts]);
 
@@ -331,6 +333,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     else discard();
   }
 
+  /** What a failed save leaves for the next try, so that one finds the same draft. */
+  function rememberSave(cause: unknown) {
+    if (cause instanceof SaveUnconfirmed) {
+      setTried((before) => [...before, cause.content].slice(-5));
+      made.current = cause.names ?? made.current;
+    } else if (cause instanceof DraftRefused) made.current = null;
+  }
   /** One attempt at a time. A failure keeps the window and every word in it. */
   async function attempt(kind: Doing, run: (signal: AbortSignal) => Promise<string>, explain: (cause: unknown) => string) {
     if (lock.current || !userId) return;
@@ -346,7 +355,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     } catch (cause) {
       const message = explain(cause);
       if (codeOf(cause) === "GMAIL_DRAFT_GONE") refresh.current?.();
-      if (alive.current && codeOf(cause) === "GMAIL_DRAFT_CHANGED") setQuestion({ about: "changed", doing: kind });
+      if (alive.current && kept && codeOf(cause) === "GMAIL_DRAFT_CHANGED") setQuestion({ about: "changed", doing: kind });
       if (alive.current) setError(message);
       else if (!controller.signal.aborted || (kind === "send" && !sendAt)) toast.error(message);
     } finally {
@@ -416,9 +425,16 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       // Goes on when the owner moves to another screen: they pressed Send.
       const going = new AbortController().signal;
       const ready = await keepForSending({
-        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, answering: answered, tried,
+        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: made.current, answering: answered, tried,
         allowed: () => isVaultUnlockGenerationCurrent(unlocked),
       }, going);
+      if (!ready) {
+        if (held) reopened.close(held);
+        letFilesGo();
+        refresh.current?.();
+        stayedInDrafts("Nothing was sent. Your private agent needs an update to send this from here. It is in your Gmail Drafts. Open it there to send it.", "mail-older-agent");
+        return "";
+      }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
       const { handOver, delegate, replyAll } = draft;
       holdSend({
@@ -436,8 +452,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       refresh.current?.();
       return "";
     }, (cause) => {
-      // Kept, so the next try finds that same draft.
-      if (cause instanceof SaveUnconfirmed) setTried((before) => [...before, cause.content].slice(-5));
+      rememberSave(cause);
       const message = messageOf(cause, sendAt ? "This email could not be scheduled. Try again." : "This email could not be sent. Try again.");
       return sendAt ? message : unsent(message);
     });
@@ -449,15 +464,14 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       return "Saved in Follow-ups.";
     }
     await saveMailDraft(box, {
-      owner: userId!, draft, saved: over ? await overGmail(signal) : kept, answering: bound ? reply?.source : undefined, tried,
+      owner: userId!, draft, saved: over ? await overGmail(signal) : kept ?? made.current, answering: bound ? reply?.source : undefined, tried,
       allowed: () => isVaultUnlockGenerationCurrent(unlocked),
     }, signal);
     letFilesGo();
     onDrafts?.();
     return "Saved in Gmail Drafts.";
   }, (cause) => {
-    // Kept, so the next save finds that same draft.
-    if (cause instanceof SaveUnconfirmed) setTried((before) => [...before, cause.content].slice(-5));
+    rememberSave(cause);
     return messageOf(cause, "This draft could not be saved. Try again.");
   });
 
