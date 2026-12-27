@@ -1,6 +1,9 @@
 "use client";
 
 import { FeedAttentionView } from "./feed-attention-view";
+import { FeedForYou } from "./feed-for-you";
+import { FeedSections } from "./feed-sections";
+import { defaultFeedTab, type FeedTab } from "@/lib/feed/for-you";
 import { useFeedAttention } from "@/lib/feed/use-feed-attention";
 import { foldFeedConnectorPrerequisites } from "@/lib/feed/connector-prerequisites";
 import {
@@ -266,6 +269,10 @@ function FeedPageSession({
   const router = useRouter();
   const persona = usePersonaState().activePersona === "ria" ? "ria" : "investor";
   const [restoredSearch] = useState(() => userId ? consumeFeedSearchReturn(userId) : null);
+  // A tab the owner picks wins; until then Feed opens where they are needed.
+  const [pickedTab, setPickedTab] = useState<FeedTab | null>(null);
+  // Activity on the hidden Notifications tab has not been seen.
+  const notificationsShownRef = useRef(false);
   const [searchScope, setSearchScope] = useState<{ owner: string | null | undefined; generation: number | null; active: boolean } | null>(() => userId ? { owner: userId, generation: sessionGeneration, active: Boolean(restoredSearch?.open || restoredSearch?.submitted) } : null);
   const searchingActivity = Boolean(searchScope && searchScope.owner === userId && searchScope.generation === sessionGeneration && searchScope.active);
   const searchingActivityRef = useRef(searchingActivity);
@@ -628,6 +635,7 @@ function FeedPageSession({
     // An opted-in capped view must never acknowledge its hidden legacy page.
     // Checking the switch first also prevents an initial mount race.
     if (attention.modeRef.current !== "legacy") return;
+    if (!notificationsShownRef.current) return;
     const latestId = latestIdRef.current;
     // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
     if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
@@ -1027,6 +1035,26 @@ function FeedPageSession({
     return groups;
   }, [historyItems,regularActionables]);
   const hasLiveActionables = liveActionables.length > 0 || serverLive.length > 0;
+  const waiting = regularActionables.length;
+  const tab: FeedTab = pickedTab ?? defaultFeedTab({
+    waiting, live: hasLiveActionables, linkedCase: Boolean(attentionCaseId),
+    searching: searchingActivity || Boolean(restoredSearch),
+  });
+  // Settle the opening tab once requests have answered, so it does not flip while the owner reads.
+  useEffect(() => {
+    // Functional: a tab the owner picked in this same commit must win.
+    if (pickedTab === null && !actionablesLoading) setPickedTab(current => current ?? tab);
+  }, [pickedTab, actionablesLoading, tab]);
+  // A linked case and an activity search always land on Notifications.
+  useEffect(() => {
+    if (attentionCaseId || searchingActivity) setPickedTab("notifications");
+  }, [attentionCaseId, searchingActivity]);
+  useLayoutEffect(() => {
+    notificationsShownRef.current = tab === "notifications";
+  }, [tab]);
+  useEffect(() => {
+    if (tab === "notifications") markSeen();
+  }, [tab, markSeen]);
   const hasRegularActionables = regularActionables.length > 0;
   const hasActionables = hasLiveActionables || hasRegularActionables;
   // Once cleared this session, the loaded history rows are hidden even though
@@ -1095,8 +1123,14 @@ function FeedPageSession({
         {/* No in-body header: the shared top bar owns the single Feed title. */}
         <SettingsPresentationProvider density="compact">
           <AppPageContentRegion>
-            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             <FeedPaymentReturnNotice />
+            <FeedSections
+              tab={tab}
+              onTabChange={setPickedTab}
+              waiting={waiting}
+              forYou={<FeedForYou active={surfaceActive} />}
+              notifications={<>
+            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             {hasLiveActionables ? (
               <section aria-label="Live">
                 <SectionLabel>Live</SectionLabel>
@@ -1114,7 +1148,7 @@ function FeedPageSession({
               </section>
             ) : null}
 
-            {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
+            {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive && tab === "notifications"} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
             {!searchingActivity && attention.mode === "checking" ? <>
               {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>Some activity could not load. Other updates are still loading.</span>
@@ -1285,6 +1319,8 @@ function FeedPageSession({
               </div>
             ) : null}
             </> : null}
+              </>}
+            />
           </AppPageContentRegion>
         </SettingsPresentationProvider>
       </div>

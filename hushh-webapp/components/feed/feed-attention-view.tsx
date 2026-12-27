@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SettingsDetailPanel, SettingsGroup } from "@/components/app-ui/settings-ui";
+import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Loader2 } from "@/components/icons";
+import { CaretRightIcon as ChevronRight, ChevronDown, Loader2 } from "@/components/icons";
 import { OneRosterAgentIcon } from "@/components/icons/agents/one-roster-agent-icon";
 import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionMutedEntry, type AttentionPage, type AttentionPreferences, type AttentionView } from "@/lib/services/feed-attention-service";
 import type { FeedActionButton, FeedActionable } from "@/lib/feed/use-feed-actionables";
@@ -107,6 +108,7 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   const proof = detail.proof;
   const area = feedScopeLabel(proof?.scope || detail.agent);
   const expiresAt = proof?.term_expires_at || detail.expires_at;
+  const validExpiresAt = expiresAt && Number.isFinite(Date.parse(expiresAt)) ? expiresAt : null;
   const peopleCount = proof?.people_count ?? 0;
   return <div className="space-y-3" data-testid="feed-attention-proof">
     <p className="text-sm text-muted-foreground">{detail.why}</p>
@@ -127,9 +129,9 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
         <dt className="text-muted-foreground">Updated</dt>
         <dd className="font-medium text-foreground"><time dateTime={detail.at}>{new Date(detail.at).toLocaleString()}</time></dd>
       </div>
-      {expiresAt ? <div className="col-span-2">
+      {validExpiresAt ? <div className="col-span-2">
         <dt className="text-muted-foreground">Valid until</dt>
-        <dd className="font-medium text-foreground"><time dateTime={expiresAt}>{new Date(expiresAt).toLocaleString()}</time></dd>
+        <dd className="font-medium text-foreground"><time dateTime={validExpiresAt}>{new Date(validExpiresAt).toLocaleString()}</time></dd>
       </div> : null}
     </dl>
     {proof?.money ? <AttentionMoneySummary money={proof.money} payoutState={proof.payout_state} /> : null}
@@ -340,24 +342,58 @@ function AttentionInlineActions({
   );
 }
 
-function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, busy }: {
+function attentionCategoryKey(agent?: string | null): string {
+  const raw = (agent || "general").trim().toLowerCase();
+  if (raw === "email" || raw === "mail") return "mail";
+  return raw || "general";
+}
+
+function attentionCategoryLabel(agent?: string | null): string {
+  const key = attentionCategoryKey(agent);
+  if (key === "mail") return "Mail";
+  if (key === "wallet") return "Wallet";
+  if (key === "general") return "Updates";
+  return feedScopeLabel(key);
+}
+
+function attentionAgentIconId(agent?: string | null): string {
+  const key = attentionCategoryKey(agent);
+  return ({
+    connections: "marketplace",
+    email: "gmail",
+    mail: "gmail",
+    drive: "files",
+    kyc: "identity-verification",
+    advisor: "ria",
+    memory: "pkm",
+    connected_systems: "connected-systems",
+  } as Record<string, string>)[key] || key;
+}
+
+function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, busy, inCategory = false }: {
   item: AttentionCase; actions: FeedActionable[]; open: () => void;
   onOpenItem: (item: FeedItem) => void; onResolved: () => void;
   feedback: (item: AttentionCase, operation: AttentionFeedback) => void; busy: boolean;
+  inCategory?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const closeMenu = useCallback(() => { setMenu(false); return true; }, []);
   useBackLayer("/one/feed", menu ? 3 : 0, closeMenu);
-  const label = item.agent === "wallet" ? "Wallet" : feedScopeLabel(item.agent);
-  const icon = ({ connections: "marketplace", email: "gmail", mail: "gmail", drive: "files",
-    kyc: "identity-verification", advisor: "ria", memory: "pkm", connected_systems: "connected-systems" } as Record<string, string>)[item.agent] || item.agent;
+  const label = attentionCategoryLabel(item.agent);
+  const icon = attentionAgentIconId(item.agent);
   const priceCents = item.proof?.money?.price_cents ?? null;
+  const expiresAt = item.proof?.term_expires_at || item.expires_at;
+  const formattedExpiresAt = expiresAt && Number.isFinite(Date.parse(expiresAt))
+    ? new Date(expiresAt).toLocaleString()
+    : null;
+  const peopleCount = item.proof?.people_count ?? 0;
   const chip = stateLabel(item);
   const chipTone = item.protected
     ? "bg-[color:var(--app-destructive)]/12 text-[color:var(--app-destructive)]"
     : item.needs_you
       ? "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
-      : "bg-[color:var(--app-segmented-track-surface)] text-muted-foreground";
+      : "bg-[color:var(--app-segmented-track-surface)] text-[color:var(--app-secondary-label)]";
   const matchedActions = useMemo(
     () => actions.filter(action => matches(item, action)),
     [actions, item],
@@ -388,22 +424,54 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
     }
     return [];
   }, [matchedActions, item, onOpenItem, open]);
-  return <div className="px-3 py-2" data-testid="feed-attention-row">
-    <div className="flex items-center gap-2">
-      <button type="button" onClick={open} className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-xl py-2 text-left active:opacity-60">
-        <OneRosterAgentIcon agentId={icon} className="mt-0.5 size-[22px] shrink-0" />
-        <span className="min-w-0 flex-1 break-words">
-          <span className="block text-xs text-muted-foreground">{label}</span>
-          <span className="block text-[15px] leading-snug">{attentionTitle(item, actions)}</span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">{item.why}</span>
-          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {item.is_urgent && !item.protected ? <span className="inline-flex items-center rounded-full bg-[color:var(--app-destructive)]/12 px-2 py-0.5 text-[11px] font-medium text-[color:var(--app-destructive)]">Urgent</span> : null}
-            <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${chipTone}`}>{chip}</span>
-            {priceCents ? <span className="inline-flex items-center rounded-full bg-[color:var(--app-segmented-track-surface)] px-2 py-0.5 text-[11px] font-medium text-foreground">{formatUsd(priceCents)}</span> : null}
+  const showFullCopy = expanded || inlineButtons.length > 0;
+  return <div className={inCategory ? "py-2.5" : "px-3 py-2"} data-testid="feed-attention-row" data-expanded={expanded ? "true" : "false"}>
+    <div className="flex items-center gap-1.5">
+      <button type="button" onClick={open} className="flex min-h-[56px] min-w-0 flex-1 items-start gap-2.5 rounded-xl py-1 text-left text-[color:var(--app-label)] active:opacity-75">
+        {!inCategory ? (
+          <span className="mt-0.5 grid w-[30px] shrink-0 place-items-center">
+            <OneRosterAgentIcon agentId={icon} className="size-[22px]" />
           </span>
+        ) : null}
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5 text-one-caption text-[color:var(--app-secondary-label)]">
+            {!inCategory ? <span className="truncate font-medium">{label}</span> : null}
+            {item.is_urgent && !item.protected ? <span className="inline-flex shrink-0 items-center rounded-full bg-[color:var(--app-destructive)]/12 px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--app-destructive)]">Urgent</span> : null}
+            <span className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[11px] font-medium ${chipTone}`}>{chip}</span>
+            {priceCents ? <span className="inline-flex shrink-0 items-center rounded-full bg-[color:var(--app-segmented-track-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--app-label)]">{formatUsd(priceCents)}</span> : null}
+          </span>
+          <RowLabel
+            as="span"
+            data-slot="settings-row-title"
+            data-profile-role="name"
+            className={showFullCopy ? "mt-0.5 block leading-snug break-words" : "mt-0.5 block truncate leading-snug"}
+          >
+            {attentionTitle(item, actions)}
+          </RowLabel>
+          <RowDescription
+            as="span"
+            className={showFullCopy ? "mt-0.5 block leading-snug break-words text-[color:var(--app-secondary-label)]" : "mt-0.5 block truncate leading-snug text-[color:var(--app-secondary-label)]"}
+          >
+            {item.why}
+          </RowDescription>
         </span>
         <FeedRowTimestamp timestamp={item.at} />
       </button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        aria-expanded={expanded}
+        aria-label={expanded ? "Collapse details" : "Expand details"}
+        data-testid="feed-attention-expand-toggle"
+        className="size-11 shrink-0 rounded-full p-0 text-[color:var(--app-tertiary-label)] hover:text-[color:var(--app-label)]"
+        onClick={(event) => {
+          event.stopPropagation();
+          setExpanded(prev => !prev);
+        }}
+      >
+        <ChevronDown className={`size-4 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
+      </Button>
       {!item.protected ? <DropdownMenu open={menu} onOpenChange={setMenu}>
         <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" aria-label="Feed options" data-voice-control-id="feed.attention.options">More</Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="rounded-[14px] p-1.5">
@@ -418,6 +486,22 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
         </DropdownMenuContent>
       </DropdownMenu> : null}
     </div>
+    {expanded ? (
+      <div className={inCategory ? "mt-2 space-y-2 rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-segmented-track-surface)]/45 px-3 py-2.5 text-one-caption" : "mt-2 ml-[38px] space-y-2 rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-segmented-track-surface)]/45 px-3 py-2.5 text-one-caption"} data-testid="feed-attention-expanded-panel">
+        <p className="line-clamp-2 text-[color:var(--app-secondary-label)]">{item.why}</p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[color:var(--app-secondary-label)]">
+          <span>Area: <strong className="font-medium text-[color:var(--app-label)]">{label}</strong></span>
+          <span>Status: <strong className="font-medium text-[color:var(--app-label)]">{chip}</strong></span>
+          {peopleCount > 0 ? <span>People: <strong className="font-medium text-[color:var(--app-label)]">{peopleCount === 1 ? "1 person" : `${peopleCount} people`}</strong></span> : null}
+          {formattedExpiresAt ? <span>Valid until: <strong className="font-medium text-[color:var(--app-label)]">{formattedExpiresAt}</strong></span> : null}
+        </div>
+        <div>
+          <Button type="button" variant="ghost" size="compact" className="min-h-11 px-2 text-one-caption text-[color:var(--app-accent)]" onClick={open}>
+            See full proof
+          </Button>
+        </div>
+      </div>
+    ) : null}
     {inlineButtons.length > 0 ? (
       <AttentionInlineActions
         key={`${item.material_version}:${item.children.map(child => child.operation_key).sort().join(",")}`}
@@ -443,6 +527,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   caseId?: string | null; onCaseClose?: () => void;
 }) {
   const [view, setView] = useState<AttentionView>("for_you");
+  const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
+  const [categoryShowAll, setCategoryShowAll] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState<AttentionPage | null>(null);
   const [detail, setDetail] = useState<AttentionCase | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
@@ -583,8 +669,14 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged);
     return () => { retired = true; retirePage(); clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged); };
   }, [active, refresh, retirePage]);
+  useEffect(() => {
+    setOpenCategories({});
+    setCategoryShowAll({});
+  }, [owner, view]);
   const open = useCallback(async (id: string, item?: AttentionCase) => {
     const generation = ++detailGeneration.current;
+    const originView = viewRef.current;
+    const originPageGeneration = pageGeneration.current;
     const current = () => generation === detailGeneration.current && isCurrent();
     setDetail(item ?? null); setDetailFailed(false); setSeenFailed(false);
     try {
@@ -595,6 +687,18 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       // A stale acknowledgement cannot invalidate an authorized proof read.
       try {
         await FeedAttentionService.feedback(scope, owner, value, "seen");
+        // Informational notifications automatically disappear from the originating view once seen.
+        if (
+          current() &&
+          originPageGeneration === pageGeneration.current &&
+          viewRef.current === originView &&
+          !value.needs_you &&
+          !value.protected
+        ) {
+          setPage(previous => previous && previous.view === originView
+            ? { ...previous, items: previous.items.filter(entry => entry.id !== value.id) }
+            : previous);
+        }
       } catch (error) {
         if (!current()) return;
         if ((error as { code?: string })?.code === "FEED_ATTENTION_DISABLED") selectLegacy();
@@ -641,6 +745,24 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     const allowance = Math.max(0, budget - usedSlots);
     return pending.slice(0, allowance);
   }, [view, baseCap, totalBudget, page?.live?.length, visibleItems.length, pending]);
+  const urgentVisibleItems = useMemo(
+    () => visibleItems.filter(item => item.is_urgent || item.protected),
+    [visibleItems],
+  );
+  const standardVisibleItems = useMemo(
+    () => visibleItems.filter(item => !item.is_urgent && !item.protected),
+    [visibleItems],
+  );
+  const groupedStandardItems = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; iconId: string; items: AttentionCase[] }>();
+    for (const item of standardVisibleItems) {
+      const key = attentionCategoryKey(item.agent);
+      const existing = groups.get(key);
+      if (existing) existing.items.push(item);
+      else groups.set(key, { key, label: attentionCategoryLabel(item.agent), iconId: attentionAgentIconId(item.agent), items: [item] });
+    }
+    return Array.from(groups.values());
+  }, [standardVisibleItems]);
   const pendingRemaining = Math.max(0, pending.length - pendingVisible.length);
   const serverRemaining = page?.remaining_count ?? (page?.next_cursor ? 1 : 0);
   const totalRemaining = serverRemaining + (view === "for_you" ? pendingRemaining : 0);
@@ -771,7 +893,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
       <div className="inline-flex min-h-11 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
-        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">For you</Button>
+        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Priority</Button>
         <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Following</Button>
         <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground sm:px-3">All activity</Button>
       </div>
@@ -779,24 +901,125 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     </div>
     <div className="flex items-center justify-between px-1">
       <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
-      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
+      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]">Back to Priority</button> : null}
     </div>
+    {page && !loading && (view === "for_you" || view === "needs_you") ? (
+      <p className="px-1 text-sm text-[color:var(--app-secondary-label)]" data-testid="feed-attention-summary">
+        {totalNeedsYou === 0 && !(page.live?.length) ? (
+          "All caught up. Nothing needs you."
+        ) : (
+          <>
+            {totalNeedsYou > 0 ? (
+              <strong className="font-semibold text-[color:var(--app-label)]">{totalNeedsYou} need you</strong>
+            ) : null}
+            {totalNeedsYou > 0 && page.live?.length ? " · " : null}
+            {page.live?.length ? (
+              <span className="font-semibold text-[color:var(--app-destructive)]">
+                {page.live.length === 1 ? "1 emergency" : `${page.live.length} emergencies`}
+              </span>
+            ) : null}
+          </>
+        )}
+      </p>
+    ) : null}
     {loading && !page ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading…</p> : null}
     {failed ? <Button variant="ghost" onClick={() => void refresh(null, expandedLimit())}>Refresh Feed</Button> : null}
     {page?.live?.length ? <div className="space-y-1.5" data-testid="feed-attention-live">
-      <p className="px-1 text-xs font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
-      <SettingsGroup separatorInset>{page.live.map(item =>
+      <p className="px-1 text-one-caption font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
+      <SettingsGroup
+        separatorInset
+        shellClassName="shadow-[inset_3px_0_0_var(--app-destructive),var(--app-card-shadow-standard)]"
+      >{page.live.map(item =>
         <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
-    {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
-      <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
+    {urgentVisibleItems.length ? <div className="space-y-1.5" data-testid="feed-attention-urgent-section">
+      <SettingsGroup
+        separatorInset
+        shellClassName="shadow-[inset_3px_0_0_var(--app-destructive),var(--app-card-shadow-standard)]"
+      >{urgentVisibleItems.map(item =>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
+    </div> : null}
+    {groupedStandardItems.length > 1 ? (
+      <SettingsGroup title="Today" headingClassName="mt-3 mb-2" separatorInset={false}>
+        {groupedStandardItems.map(group => {
+          const isOpen = Boolean(openCategories[group.key]);
+          const firstItem = group.items[0]!;
+          const topSummary = attentionTitle(firstItem, actions) + (group.items.length > 1 ? ` · +${group.items.length - 1} more` : "");
+          const showAll = Boolean(categoryShowAll[group.key]);
+          const visibleGroupItems = showAll ? group.items : group.items.slice(0, 5);
+          const hiddenCount = Math.max(0, group.items.length - visibleGroupItems.length);
+          return (
+            <div key={group.key} data-testid={`feed-attention-category-group-${group.key}`} data-open={isOpen ? "true" : "false"}>
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setOpenCategories(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2.5 bg-transparent px-3 py-2.5 text-left text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-accent-tint)] active:opacity-75"
+              >
+                <span className="grid w-[30px] place-items-center">
+                  <OneRosterAgentIcon agentId={group.iconId} className="size-[22px]" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <RowLabel as="span" data-slot="settings-row-title" data-profile-role="name" className="block truncate leading-snug">
+                    {topSummary}
+                  </RowLabel>
+                  <RowDescription as="span" className="mt-0.5 block truncate text-one-caption leading-snug text-[color:var(--app-secondary-label)]">
+                    {group.label}
+                  </RowDescription>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-[color:var(--app-accent)]" />
+                  <span>{group.items.length}</span>
+                </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className={`size-[14px] text-[color:var(--app-tertiary-label)] transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`}
+                />
+              </button>
+              {isOpen ? (
+                <div className="border-t border-[color:var(--app-separator)] px-3 pb-2 sm:pl-[46px]" data-testid={`feed-attention-category-body-${group.key}`}>
+                  <div className="divide-y divide-[color:var(--app-separator)]">
+                    {visibleGroupItems.map(item => (
+                      <AttentionRow
+                        key={item.id}
+                        item={item}
+                        actions={actions}
+                        open={() => void open(item.id, item)}
+                        onOpenItem={onOpen}
+                        onResolved={() => handleResolved(view)}
+                        feedback={(value, operation) => void feedback(value, operation)}
+                        busy={busy}
+                        inCategory
+                      />
+                    ))}
+                  </div>
+                  {group.items.length > 5 ? (
+                    <button
+                      type="button"
+                      data-testid={`feed-attention-category-show-more-${group.key}`}
+                      onClick={() => setCategoryShowAll(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                      className="flex min-h-11 w-full items-center gap-1 border-t border-[color:var(--app-separator)] py-2.5 text-left text-one-caption font-medium text-[color:var(--app-accent)] hover:opacity-80"
+                    >
+                      {showAll ? "Show less" : `Show more · ${hiddenCount} more`}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </SettingsGroup>
+    ) : standardVisibleItems.length ? (
+      <SettingsGroup title="Today" headingClassName="mt-3 mb-2" separatorInset>{standardVisibleItems.map(item =>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
+    ) : null}
     {view === "for_you" && pendingVisible.length ? <SettingsGroup separatorInset>{pendingVisible.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {view === "digest" && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
       {page.seller_digest.subscriber_count === 1 ? "1 person" : `${page.seller_digest.subscriber_count} people`} accessed {page.seller_digest.scopes.map(feedScopeLabel).join(", ") || "your shared info"} this week · <span className="font-medium text-foreground">{formatUsd(page.seller_digest.earned_cents)} earned</span>
     </div> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
-    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
+    {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to Priority</Button> : null}
     {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={() => void handleShowMore()}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
