@@ -14,6 +14,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
+  approveAgainBlockMessage,
   areScheduledTasksAvailable,
   FILE_ORGANIZATION_TEMPLATE,
   MAIL_FOLLOWUP_TEMPLATE,
@@ -75,6 +76,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
   reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
   skip_occurrence: { pending: "Skipping the selected run…", success: "Run skipped" },
   reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
+  approve_again: { pending: "Approving…", success: "Approved" },
 };
 
 export function runSummary(run: ScheduledRun): string {
@@ -210,6 +212,8 @@ export function useScheduledTasksModel(
           ? "Choose a time that keeps the next regular run on its schedule."
           : "Choose a time between the neighboring runs and within your approved access.";
       }
+      if (error instanceof PodScheduleError && operation === "approve_again")
+        refusal = approveAgainBlockMessage(error.code) ?? refusal;
       throw error;
     });
     const notification = morphyToast.promise(request, {
@@ -239,7 +243,10 @@ export function useScheduledTasksModel(
             status: {
               ...previous.status,
               tasks: previous.status.tasks.map((item) =>
-                item.id === updated.id ? { ...item, ...updated } : item,
+                // Flags the answer no longer carries are settled, not unknown.
+                item.id === updated.id
+                  ? { ...item, approval_needed: undefined, review_available: undefined, ...updated }
+                  : item,
               ),
             },
           } : previous,
@@ -269,7 +276,8 @@ function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <ScheduledTasksPanelBody model={useScheduledTasksModel(ownerId)} />;
 }
 
-export function scheduledStateLabel(task: ScheduledTask) {
+export function scheduledStateLabel(task: Pick<ScheduledTask, "state" | "run_now_pending" | "approval_needed">) {
+  if (task.approval_needed) return "Needs your approval again";
   return task.run_now_pending ? "Run requested" : scheduledTaskLabels[task.state];
 }
 
@@ -286,7 +294,18 @@ export function ScheduledRunInformation({ task, renderResult }: {
       {task.state === "scheduled" && (
         <p>Next run: {formatLocalScheduleDateTime(task.next_run_at, task.timezone)}</p>
       )}
+      {task.approval_needed && (
+        <p>
+          Your agent was updated, so this is on hold.{" "}
+          {task.repeat === "once" && task.next_run_at < Date.now() / 1000
+            ? "It runs about a minute after you approve."
+            : "Approve it to keep the same work and times."}
+        </p>
+      )}
       <p>{repeat}</p>
+      {task.approval_needed && (
+        <p>Ends {formatLocalScheduleDateTime(task.authorization_expires_at, task.timezone)}</p>
+      )}
       {task.missed_run_policy && (
         <p>Missed runs · {task.missed_run_policy === "skip" ? "Skip" : "Run latest once"}</p>
       )}
@@ -328,6 +347,9 @@ export function ScheduledRunActions({ task, model }: {
     newRunAt !== task.next_run_at && localScheduleInput(newRunAt * 1000) === newRunTime;
   return (
     <div className="flex max-w-full flex-wrap items-center gap-1 empty:hidden">
+      {task.approval_needed && (
+        <Button size="compact" disabled={disabled || !status?.available} onClick={() => void control(task, "approve_again")}>Approve again</Button>
+      )}
       {["scheduled", "pending_delivery"].includes(task.state) && (
         <Button variant="ghost" size="compact" disabled={disabled} onClick={() => void control(task, "pause")}>Pause</Button>
       )}

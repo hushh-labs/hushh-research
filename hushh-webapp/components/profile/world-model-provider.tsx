@@ -8,12 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname } from "next/navigation";
+import { ApiService } from "@/lib/services/api-service";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
 import { createAgentPkmCaptureGuard } from "@/lib/agent/agent-pkm-capture-runtime";
 import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import {
   WorldModelResearchService,
+  worldModelPlacementRefusal,
   type PwmPreferences,
   type PwmProgress,
   type PwmResult,
@@ -28,33 +30,6 @@ import {
   type WorldModelResearchState,
   type WorldModelResearchWriter,
 } from "@/lib/world-model/research-store";
-
-function nestedPlacementCode(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const record = payload as Record<string, unknown>;
-  if (typeof record.code === "string" && record.code.trim()) return record.code.trim();
-  return nestedPlacementCode(record.detail) ?? nestedPlacementCode(record.error);
-}
-
-function isPrivateRuntimePlacementError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const status = typeof (error as { status?: unknown }).status === "number"
-    ? (error as { status: number }).status
-    : null;
-  if (status !== 409) return false;
-  const code = nestedPlacementCode((error as { payload?: unknown }).payload);
-  if (
-    code === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
-    code?.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
-  ) {
-    return true;
-  }
-  const message = error instanceof Error ? error.message.trim() : "";
-  return (
-    message === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
-    message.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
-  );
-}
 
 /**
  * One app-level reader. The server enrolls the legacy Google research choice
@@ -279,6 +254,15 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         .catch(() => undefined);
     };
     void (async () => {
+      // Saved memory may warm routing during unlock. Check both sides of that
+      // read without requesting status or assuming an unsettled placement.
+      const skipHubResearch = () => {
+        if (!guard.isCurrent()) return true;
+        if (ApiService.peekRoutingHostingMode(owner) !== "byoc") return false;
+        settlePlacementUnavailable();
+        return true;
+      };
+      if (skipHubResearch()) return;
       // Explicit Update must use a fresh saved-context snapshot, never silently omit it.
       let ownerDecisions: PwmOwnerDecisions | undefined;
       try {
@@ -287,8 +271,9 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
         );
       } catch {
         if (controller.signal.aborted) return;
-        if (explicitRefresh) throw new Error("Saved research context is unavailable");
       }
+      if (skipHubResearch()) return;
+      if (explicitRefresh && !ownerDecisions) throw new Error("Saved research context is unavailable");
       await WorldModelResearchService.observe({
         ...authority,
         // One tab per owner drives research; the others only read status.
@@ -374,7 +359,7 @@ export function WorldModelProvider({ children }: { children: ReactNode }) {
       publish();
     })().catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      if (isPrivateRuntimePlacementError(error)) {
+      if (worldModelPlacementRefusal(error) === "byoc") {
         settlePlacementUnavailable();
         return;
       }

@@ -56,7 +56,7 @@ async def pod_tick(
         if email.strip()
     )
     try:
-        identity = verify_scheduler_request(
+        verify_scheduler_request(
             authorization_header=authorization,
             audience=audience,
             allowed_emails=allowed,
@@ -84,8 +84,7 @@ async def pod_tick(
             wake_payload = None
     background = await background_prep_job(wake_payload=wake_payload)
     logger.info(
-        "pod_maintenance.tick email=%s memory_bank_rebuild=%s background_prep=%s",
-        getattr(identity, "email", "<none>"),
+        "pod_maintenance.tick memory_bank_rebuild=%s background_prep=%s",
         report.get("outcome"),
         background.get("status"),
     )

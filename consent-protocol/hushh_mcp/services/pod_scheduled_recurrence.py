@@ -16,6 +16,28 @@ EDITABLE_RECURRING_CAPABILITIES = frozenset(
 )
 
 
+def update_ended_approval(row: dict, incarnation: str, now: float) -> bool:
+    """An agent update ended this approval, and nothing else about the schedule is open.
+
+    An unfinished review or a run whose outcome is unknown must be settled first, and an
+    approval past its end date is never extended.
+    """
+    return (
+        row["incarnation"] != incarnation
+        and row["authorization_expires_at"] > now
+        and row["state"] not in {"cancelled", "completed", "cancelling", "running"}
+        and row.get("checkpoint") is None
+        and (row.get("last_run") or {}).get("state") not in {"running", "outcome_uncertain"}
+    )
+
+
+def needs_approval_again(row: dict, incarnation: str, now: float) -> bool:
+    """The owner can approve the same work again. An email is reviewed again before it is sent."""
+    return row["capability"] in EDITABLE_RECURRING_CAPABILITIES and update_ended_approval(
+        row, incarnation, now
+    )
+
+
 @dataclass(frozen=True)
 class RecurrenceSlot:
     original_at: int
