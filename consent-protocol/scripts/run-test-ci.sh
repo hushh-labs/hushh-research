@@ -136,11 +136,6 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
     exit 2
   fi
   SHARDED_PARALLEL_TESTS=()
-  # xdist starts the files with the most tests first, not the slowest. These took
-  # 29 to 116 s each on hosted runners (27 December 2026); starting them late
-  # left the other workers idle. Start them first. Only the order changes.
-  SLOW_PARALLEL_TESTS=()
-  PYTEST_PARALLEL_ARGS+=(--no-loadscope-reorder)
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
@@ -154,24 +149,16 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
         if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
           PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
         elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
-          SLOW_PARALLEL_TESTS+=("$moved_case")
+          SHARDED_PARALLEL_TESTS+=("$moved_case")
         fi
         ;;
       tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
     esac
     if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
-      case "$test_file" in
-        tests/test_migrations_are_replay_safe.py|tests/services/test_drive_search_performance_proof.py|tests/test_azure_vm_lifecycle.py|tests/test_pod_history_checkpoint.py|tests/test_personal_agent_notification_checkpoint.py|tests/test_data_model_audit_script.py|tests/test_personal_agent_notification_account_limit.py|tests/test_personal_agent_renewal_authority.py)
-          SLOW_PARALLEL_TESTS+=("$test_file") ;;
-        *) SHARDED_PARALLEL_TESTS+=("$test_file") ;;
-      esac
+      SHARDED_PARALLEL_TESTS+=("$test_file")
     fi
     position=$((position + 1))
   done
-  SHARDED_PARALLEL_TESTS=(
-    ${SLOW_PARALLEL_TESTS[@]+"${SLOW_PARALLEL_TESTS[@]}"}
-    ${SHARDED_PARALLEL_TESTS[@]+"${SHARDED_PARALLEL_TESTS[@]}"}
-  )
   if [ "${#SHARDED_PARALLEL_TESTS[@]}" -eq 0 ]; then
     echo "Parallel shard contains no tests" >&2
     exit 2
@@ -179,7 +166,6 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
   PARALLEL_TESTS=("${SHARDED_PARALLEL_TESTS[@]}")
 fi
 
-PRIVATE_SERVER_TESTS=()
 if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHARD_INDEX:-}" ]; then
   case "${PROTOCOL_TEST_PARTITION}:${PROTOCOL_DATABASE_SHARD_COUNT:-}" in
     database:2|database:4|database:8) ;;
@@ -195,98 +181,25 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
   fi
   SHARDED_POSTGRES_TESTS=()
   position=0
-  # The slowest files (27 December 2026) have a fixed shard. Test counts do not
-  # predict time. All other files, new ones included, rotate. The modulo also
-  # keeps these valid for two shards.
-  #
-  # Files listed here only use their own disposable server, never the shared
-  # database, so each shard runs them in a second serial line beside it.
-  # tests/helpers/postgres_budget.py still admits one such server at a time.
-  # An unlisted file runs on the shared line: always correct, only slower.
-  PRIVATE_SERVER_FILES="
-    tests/test_account_deletion_with_setup_intent_postgres.py
-    tests/test_account_erasure_lock_timeout_postgres.py
-    tests/test_azure_model_maintenance_postgres.py
-    tests/test_azure_partial_setup_erasure_postgres.py
-    tests/test_azure_resource_teardown_postgres.py
-    tests/test_azure_setup_authority_postgres.py
-    tests/test_azure_vm_upgrade_postgres.py
-    tests/test_byoc_setup_job_azure_admission_postgres.py
-    tests/test_circle_origin_replay_postgres.py
-    tests/test_consumer_consent_replay_postgres.py
-    tests/test_data_model_audit_postgres.py
-    tests/test_fleet_sweep_lock_postgres.py
-    tests/test_floci_umbrella_cell_and_hosted_azure.py
-    tests/test_gcp_notification_upgrade_recovery_postgres.py
-    tests/test_gcp_runtime_quota_grant_postgres.py
-    tests/test_google_recorded_setup_is_ready_postgres.py
-    tests/test_hosted_bootstrap_reconciliation_postgres.py
-    tests/test_hosted_files_admission_postgres.py
-    tests/test_hosted_files_erasure_postgres.py
-    tests/test_hosted_pilot_admission_postgres.py
-    tests/test_hosted_pod_bootstrap_postgres.py
-    tests/test_hosted_pod_direct_postgres.py
-    tests/test_hosted_pod_preparation_postgres.py
-    tests/test_hosting_choice_backfill_postgres.py
-    tests/test_legacy_cloud_removal_postgres.py
-    tests/test_migration_ledger_atomicity_postgres.py
-    tests/test_owner_direct_widen_postgres.py
-    tests/test_personal_agent_cloud_removal_postgres.py
-    tests/test_personal_agent_never_hosted_erasure_postgres.py
-    tests/test_personal_agent_placement_detach_postgres.py
-    tests/test_personal_agent_provision_after_detach_postgres.py
-    tests/test_personal_agent_standby_store_postgres.py
-    tests/test_personal_agent_standby_swap_postgres.py
-    tests/test_phone_linked_deletion_postgres.py
-    tests/test_phone_transfer_postgres.py
-    tests/test_pkm_engine_conformance_postgres.py
-    tests/test_pod_external_ingress_admission_postgres.py
-    tests/test_pod_files_selection_postgres.py
-    tests/test_pod_key_pull_during_attach_postgres.py
-    tests/test_pod_request_signing_postgres.py
-    tests/test_pod_scheduled_continuation_postgres.py
-    tests/test_pod_signing_key_rotation_postgres.py
-    tests/test_pod_standby_sync_postgres.py
-    tests/test_pod_upgrade_lease_against_postgres.py
-    tests/test_private_agent_adoption_postgres.py
-    tests/test_source_pod_retirement_postgres.py
-  "
-  private_position=0
+  # Nine files take over half of the measured time (25 December 2026), so each has
+  # a fixed shard. Test counts do not predict time. All other files, new ones
+  # included, rotate. The modulo also keeps these valid for two and four shards.
   for test_file in "${POSTGRES_TESTS[@]}"; do
-    private=0
-    case "$PRIVATE_SERVER_FILES" in *" $test_file"$'\n'*) private=1 ;; esac
     case "$test_file" in
-      tests/test_private_agent_adoption_postgres.py|tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=0 ;;
-      tests/test_account_erasure_lock_timeout_postgres.py|tests/services/test_drive_autoshare_pay_then_stream_postgres.py) slot=1 ;;
-      tests/test_hosted_pilot_admission_postgres.py|tests/services/test_drive_request_bulk_postgres.py) slot=2 ;;
-      # Needs both servers; pair with short private files on 8 shards.
-      tests/test_hosted_pod_preparation_postgres.py|tests/services/test_drive_packet_public_preferences_postgres.py) slot=3 ;;
-      tests/test_legacy_cloud_removal_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=4 ;;
-      tests/test_azure_resource_teardown_postgres.py|tests/services/test_drive_owner_search_postgres.py) slot=5 ;;
-      tests/test_pod_files_selection_postgres.py|tests/test_azure_vm_upgrade_postgres.py|tests/test_azure_setup_authority_postgres.py|tests/services/test_product_activity_postgres.py) slot=6 ;;
-      tests/test_byoc_setup_job_azure_admission_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py) slot=7 ;;
-      *)
-        if [ "$private" = 1 ]; then
-          # The first shard's private line is already full with its slowest file.
-          slot=$((private_position % (PROTOCOL_DATABASE_SHARD_COUNT - 1) + 1)); private_position=$((private_position + 1))
-        else
-          slot=$position; position=$((position + 1))
-        fi
-        ;;
+      tests/test_private_agent_adoption_postgres.py) slot=0 ;;
+      tests/test_account_erasure_lock_timeout_postgres.py) slot=1 ;;
+      tests/services/test_drive_autoshare_pay_then_stream_postgres.py) slot=2 ;;
+      tests/test_hosted_pod_preparation_postgres.py) slot=3 ;;
+      tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=4 ;;
+      tests/test_hosted_pilot_admission_postgres.py) slot=5 ;;
+      tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=6 ;;
+      tests/test_legacy_cloud_removal_postgres.py) slot=7 ;;
+      *) slot=$position; position=$((position + 1)) ;;
     esac
     if [ "$((slot % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
-      if [ "$private" = 1 ]; then
-        PRIVATE_SERVER_TESTS+=("$test_file")
-      else
-        SHARDED_POSTGRES_TESTS+=("$test_file")
-      fi
+      SHARDED_POSTGRES_TESTS+=("$test_file")
     fi
   done
-  if [ "${#SHARDED_POSTGRES_TESTS[@]}" -eq 0 ]; then
-    # Nothing to run beside: the private files are this shard's only line.
-    SHARDED_POSTGRES_TESTS=(${PRIVATE_SERVER_TESTS[@]+"${PRIVATE_SERVER_TESTS[@]}"})
-    PRIVATE_SERVER_TESTS=()
-  fi
   if [ "${#SHARDED_POSTGRES_TESTS[@]}" -eq 0 ]; then
     echo "Database shard contains no tests" >&2
     exit 2
@@ -295,7 +208,6 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
 fi
 
 CI_OFFLINE_DB_DIR=""
-PRIVATE_SERVER_PID=""
 CI_PYTEST_ARGS_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-pytest-args.XXXXXX")"
 if [ -z "${OFFLINE_DB_PATH:-}" ]; then
   CI_OFFLINE_DB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hushh-protocol-ci.XXXXXX")"
@@ -303,11 +215,7 @@ if [ -z "${OFFLINE_DB_PATH:-}" ]; then
 fi
 
 cleanup_offline_db() {
-  if [ -n "$PRIVATE_SERVER_PID" ]; then
-    pkill -P "$PRIVATE_SERVER_PID" 2>/dev/null || true
-    wait "$PRIVATE_SERVER_PID" 2>/dev/null || true
-  fi
-  rm -f "$CI_PYTEST_ARGS_FILE" "$CI_PYTEST_ARGS_FILE.private" "$OFFLINE_DB_PATH.private"
+  rm -f "$CI_PYTEST_ARGS_FILE"
   if [ -n "$CI_OFFLINE_DB_DIR" ] && [ -d "$CI_OFFLINE_DB_DIR" ]; then
     rm -rf "$CI_OFFLINE_DB_DIR"
   fi
@@ -315,30 +223,24 @@ cleanup_offline_db() {
 trap cleanup_offline_db EXIT
 source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci/validation-results.sh"
 
-# pytest_exit ARGS_FILE OFFLINE_DB TEST...: run pytest and return its own status.
-# Callers test that status, which turns errexit off in here, so check each step.
-pytest_exit() {
-  local args_file="$1" offline_db="$2"
-  shift 2
+run_pytest() {
   # One argument per line preserves the complete manifest without exceeding
   # Windows' native command-line limit. pytest supports @files since 8.2.
-  printf '%s\n' "$@" > "$args_file" || return 126
+  printf '%s\n' "$@" > "$CI_PYTEST_ARGS_FILE"
+  local args_file="$CI_PYTEST_ARGS_FILE"
   if command -v cygpath >/dev/null 2>&1; then
-    args_file="$(cygpath -m "$args_file")" || return 126
+    args_file="$(cygpath -m "$args_file")"
   fi
+  local result=0
   TESTING="${TESTING:-true}" \
   GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-hushh-ci-test}" \
   DB_OFFLINE="${DB_OFFLINE:-1}" \
-  OFFLINE_DB_PATH="$offline_db" \
+  OFFLINE_DB_PATH="$OFFLINE_DB_PATH" \
   APP_SIGNING_KEY="${APP_SIGNING_KEY:-test_secret_key_for_ci_only_32chars_min}" \
   VAULT_DATA_KEY="${VAULT_DATA_KEY:-0000000000000000000000000000000000000000000000000000000000000000}" \
   HUSHH_DEVELOPER_TOKEN="${HUSHH_DEVELOPER_TOKEN:-test_hushh_developer_token_for_ci}" \
   PYTHONPATH=. \
-  "$PYTHON_BIN" -m pytest -q "@$args_file"
-}
-
-record_pytest() {
-  local result="$1"
+  "$PYTHON_BIN" -m pytest -q "@$args_file" || result=$?
   # pytest 1 is failed assertions; 2 is interruption/collection, 3-5 are
   # internal/usage/no-collection errors. Only ordinary failures can continue.
   if [ "$result" -eq 2 ]; then exit 130; fi
@@ -349,38 +251,12 @@ record_pytest() {
   validation_record "Backend test partition" "$result"
 }
 
-run_pytest() {
-  local result=0
-  pytest_exit "$CI_PYTEST_ARGS_FILE" "$OFFLINE_DB_PATH" "$@" || result=$?
-  record_pytest "$result"
-}
-
 if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${#PARALLEL_TESTS[@]}" -gt 0 ]; then
   run_pytest "${PYTEST_PARALLEL_ARGS[@]}" "${PARALLEL_TESTS[@]}"
 fi
 if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt 0 ]; then
-  if [ "${#PRIVATE_SERVER_TESTS[@]}" -eq 0 ]; then
-    echo "== Shared-database tests (serial) =="
-    run_pytest "${POSTGRES_TESTS[@]}"
-  else
-    # Two independent serial lines. Both finish before either result counts, so
-    # one failure never hides the other. The private line is not given the shared
-    # database's address: a file listed by mistake fails there and cannot race.
-    echo "== Shared-database tests (serial), private-server tests beside them (serial) =="
-    (
-      unset ONE_COMMAND_TEST_DATABASE_URL
-      pytest_exit "$CI_PYTEST_ARGS_FILE.private" "$OFFLINE_DB_PATH.private" "${PRIVATE_SERVER_TESTS[@]}"
-    ) > >(sed -u 's/^/[private server] /') 2>&1 &
-    PRIVATE_SERVER_PID=$!
-    shared_result=0
-    private_result=0
-    pytest_exit "$CI_PYTEST_ARGS_FILE" "$OFFLINE_DB_PATH" "${POSTGRES_TESTS[@]}" || shared_result=$?
-    wait "$PRIVATE_SERVER_PID" || private_result=$?
-    PRIVATE_SERVER_PID=""
-    echo "Shared-database tests exited $shared_result; private-server tests exited $private_result."
-    record_pytest "$shared_result"
-    record_pytest "$private_result"
-  fi
+  echo "== Shared-database tests (serial) =="
+  run_pytest "${POSTGRES_TESTS[@]}"
 fi
 
 # Every test file must at least IMPORT, listed in the manifest or not.
@@ -394,10 +270,7 @@ fi
 # Collection is cheap -- no test bodies run -- and it is the one check that cannot
 # be passed by a file nobody remembered to list. Same defect class as the DCO hook
 # that was correct, tracked, and had never run.
-#
-# It runs once: in the last parallel shard, or in the only job when unsharded.
-if [ "$PROTOCOL_TEST_PARTITION" != "database" ] \
-  && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "${PROTOCOL_PARALLEL_SHARD_COUNT:-1}" ]; then
+if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   echo "== Verifying every test file still imports =="
   PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
 fi
