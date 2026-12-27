@@ -85,6 +85,8 @@ import {
   formatLocationPrecisionLabel,
   formatShareEndsAt,
   parseTimestamp,
+  resolveEffectiveGrantPrecision,
+  summarizeActiveSharesPrecision,
 } from "@/lib/one-location/share-countdown";
 import {
   resolveShareDurationHours,
@@ -702,7 +704,7 @@ export type LocationHubViewModel = {
   onSharePublicInvite: () => void;
   onRevokePublicInvite: (invite: OneLocationPublicInvite) => void;
   onCreateCircleInvite: () => void;
-  onCopyCircleInvite: () => void;
+  onCopyCircleInvite: () => boolean | Promise<boolean> | void;
   onShareCircleInvite: () => void;
   onRevokeCircleInvite: (invite: OneLocationCircleInvite) => void;
 
@@ -2262,6 +2264,39 @@ function LocationHubPanel({ children }: { children: ReactNode }) {
   );
 }
 
+function describeStopAllSharesScope(params: {
+  grants: readonly OneLocationGrant[];
+  fallbackPeopleCount?: number;
+  fallbackHasSms?: boolean;
+}): string {
+  const groups = groupGrantsByCounterpart([...params.grants], "owner");
+  const peopleCount = groups.length || params.fallbackPeopleCount || 0;
+  const smsGrantCount = params.grants.filter(isSmsTriggeredGrant).length;
+  const pinGrantCount = params.grants.filter(
+    (grant) => grant.shareKind === "pin" || grant.shareMode === "static_pin",
+  ).length;
+  const hasSms = smsGrantCount > 0 || Boolean(params.fallbackHasSms);
+  const shareCountLabel =
+    peopleCount === 1 ? "1 active share" : `${peopleCount} active shares`;
+  const scopeDetails: string[] = [];
+  if (pinGrantCount > 0) {
+    scopeDetails.push(
+      pinGrantCount === 1 ? "1 shared pin" : `${pinGrantCount} shared pins`,
+    );
+  }
+  if (hasSms) {
+    scopeDetails.push("your active SMS alert");
+  }
+  const detailClause =
+    scopeDetails.length > 0
+      ? `, including ${scopeDetails.join(" and ")}`
+      : " (all location, pin, and SMS shares)";
+  const emergencySuffix = hasSms
+    ? " Emergency contacts will stop receiving live updates."
+    : "";
+  return `Stop ${shareCountLabel}${detailClause}.${emergencySuffix} Public location links and nearby check-ins will stay active.`;
+}
+
 /* =================================================================== */
 /* NOW HUB                                                              */
 /* =================================================================== */
@@ -2361,6 +2396,21 @@ function NowHub({
       setStoppingAll(false);
     }
   };
+  const managedOwnerGrants = useMemo(
+    () => vm.manageSharingGrants ?? vm.activeOwnerGrants,
+    [vm.activeOwnerGrants, vm.manageSharingGrants],
+  );
+  const nowStopAllDescription = describeStopAllSharesScope({
+    grants: managedOwnerGrants,
+    fallbackPeopleCount: vm.liveShare?.count,
+    fallbackHasSms: Boolean(
+      vm.liveShare?.singleGrantIsSms ||
+        (vm.liveShare?.audience?.smsCount ?? 0) > 0,
+    ),
+  });
+  const canStopAllFromNow =
+    Boolean(vm.onStopAllShares) &&
+    (managedOwnerGrants.length > 1 || (vm.liveShare?.grantCount ?? 0) > 1);
   const precisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
   const isLocationPaused = Boolean(vm.locationPaused || vm.locationPausedUntil);
   const resumeLocationUpdatesAction = vm.locationPausedUntil
@@ -2436,7 +2486,7 @@ function NowHub({
               vm.revokingGrantId === vm.liveShare.stoppableGrantId
             }
             onStopAll={
-              vm.liveShare.grantCount > 1 && vm.onStopAllShares
+              canStopAllFromNow
                 ? () => setStopAllConfirmOpen(true)
                 : undefined
             }
@@ -2463,9 +2513,7 @@ function NowHub({
               <AlertDialogHeader>
                 <AlertDialogTitle>Stop all shares?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {vm.liveShare.count === 1
-                    ? "Stop all active shares with this person. Public location links and nearby check-ins will stay active."
-                    : `Stop sharing with all ${vm.liveShare.count} people immediately. Public location links and nearby check-ins will stay active.`}
+                  {nowStopAllDescription}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -3167,31 +3215,25 @@ function LocationDetailFlow({
       cancelled = true;
     };
   }, [kind, focusGrantId]);
-  const activeSmsGrantCount = ownerGrantGroups.reduce(
-    (count, group) => count + group.grants.filter(isSmsTriggeredGrant).length,
-    0,
+  const allOwnerGrants = useMemo(
+    () => ownerGrantGroups.flatMap((group) => group.grants),
+    [ownerGrantGroups],
   );
-  const activeLocationGrantCount = ownerGrantGroups.reduce(
-    (count, group) =>
-      count + group.grants.filter((grant) => !isSmsTriggeredGrant(grant)).length,
-    0,
+  const activePrecisionLabel = summarizeActiveSharesPrecision(
+    allOwnerGrants,
+    vm.locationPrecision,
+    { serverLoaded: true },
   );
-  const basePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
-  const activePrecisionLabel =
-    activeSmsGrantCount > 0 && activeLocationGrantCount === 0
-      ? "Exact spot"
-      : activeSmsGrantCount > 0 &&
-          activeLocationGrantCount > 0 &&
-          vm.locationPrecision === "approximate"
-        ? `${basePrecisionLabel} (SMS: exact spot)`
-        : basePrecisionLabel;
+  const activeSharesPeopleLine =
+    ownerGrantGroups.length === 1
+      ? "1 person can see your location"
+      : `${ownerGrantGroups.length} people can see your location`;
   const copy = {
     "active-shares": {
       title: "Manage sharing",
-      description:
-        ownerGrantGroups.length === 1
-          ? `1 person can see your location · ${activePrecisionLabel}.`
-          : `${ownerGrantGroups.length} people can see your location · ${activePrecisionLabel}.`,
+      description: activePrecisionLabel
+        ? `${activeSharesPeopleLine} · ${activePrecisionLabel}.`
+        : `${activeSharesPeopleLine}.`,
     },
     "shared-with-me": {
       title: "Shared with me",
@@ -3212,7 +3254,12 @@ function LocationDetailFlow({
     const rows: NativeWorkspaceSurfaceSection["rows"] = ownerGrantGroups.flatMap(group => group.grants.filter(grant => isSmsTriggeredGrant(grant) === sms).map(grant => {
       const end = grant.durationMode === "until_stopped" ? null : parseTimestamp(grant.expiresAt);
       const start = parseTimestamp(grant.createdAt);
-      return { key: grant.id, label: vm.grantRecipientLabel(grant), detail: grant.shareKind === "pin" ? "Current location pin" : undefined, locationShare: { count: 1, singleGrant: true,
+      const effectivePrecision = resolveEffectiveGrantPrecision(grant, vm.locationPrecision);
+      const nativeRowDetail = [
+        grant.shareKind === "pin" ? "Current location pin" : null,
+        effectivePrecision !== "unknown" ? formatLocationPrecisionLabel(effectivePrecision) : null,
+      ].filter(Boolean).join(" · ") || undefined;
+      return { key: grant.id, label: vm.grantRecipientLabel(grant), detail: nativeRowDetail, locationShare: { count: 1, singleGrant: true,
         ...(start === null ? {} : { startedAt: start }), ...(end === null ? {} : { endsAt: end }),
         footer: end === null ? "Until you stop" : `Ends ${formatShareEndsAt(end)}`,
         people: [{ name: vm.grantRecipientLabel(grant), photoUrl: grant.recipientPhotoUrl }],
@@ -3247,13 +3294,9 @@ function LocationDetailFlow({
         ...approveShorterDurationOptions(request).map(option => ({ key: `shorter:${option.hours}`, label: `${request.isExtension || request.extendsGrantId ? "Add" : "Allow"} ${option.label}`, tone: "ghost" as const, placement: "menu" as const, run: () => decide(request.id, "approved", () => vm.onApprove(request, { durationHoursOverride: option.hours, durationModeOverride: "timed" })) }))] },
   ] }));
   const canStopAll = kind === "active-shares" && ownerGrantGroups.length > 0 && Boolean(vm.onStopAllShares);
-  const activeShareCountLabel =
-    ownerGrantGroups.length === 1
-      ? "1 active share"
-      : `${ownerGrantGroups.length} active shares`;
-  const stopAllDescription = activeSmsGrantCount > 0
-    ? `Stop ${activeShareCountLabel}, including your active SMS alert. Public location links and nearby check-ins will stay active.`
-    : `Stop ${activeShareCountLabel} (all location and SMS shares). Public location links and nearby check-ins will stay active.`;
+  const stopAllDescription = describeStopAllSharesScope({
+    grants: allOwnerGrants,
+  });
   const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "summary", rows: [{ key: "summary", label: copy.title, detail: copy.description },
     ...(canStopAll ? [{ key: "stop-all", label: "Stop all", destructive: true, enabled: !vm.busy && !vm.revokingGrantId && !stoppingAll, run: () => setStopAllConfirmOpen(true) }] : []),
   ] },
@@ -3347,6 +3390,7 @@ function LocationDetailFlow({
               renderAvatar={(group, name) => (
                 <ActiveShareAvatar userId={group.counterpartUserId} name={name} photoUrl={group.primaryGrant.recipientPhotoUrl} />
               )}
+              accountPrecision={vm.locationPrecision}
               onStopGrant={vm.onStopGrant}
               revokingGrantId={vm.revokingGrantId}
               onChangeEndTime={onEditLiveShareDurationStart}
@@ -5762,10 +5806,12 @@ function InlineLinkCopyBar({
     setCopyBusy(true);
     try {
       const result = await onCopy();
-      if (result === false) return;
+      if (result !== true) return;
       setCopied(true);
       if (resetRef.current) clearTimeout(resetRef.current);
       resetRef.current = setTimeout(() => setCopied(false), 1600);
+    } catch {
+      return;
     } finally {
       setCopyBusy(false);
     }
@@ -5825,7 +5871,7 @@ function ActiveInviteLinkCard({
   inviteUrl?: string;
   revokeBusy: boolean;
   onShare: () => void;
-  onCopy: () => void;
+  onCopy: () => boolean | Promise<boolean> | void;
   onRevoke: () => void;
 }) {
   const hasVisibleUrl = Boolean(inviteUrl?.trim());
@@ -5844,34 +5890,32 @@ function ActiveInviteLinkCard({
           onCopy={onCopy}
           testId="one-location-links-invite-url"
         />
-      ) : null}
+      ) : (
+        <p
+          data-testid="one-location-links-invite-unavailable"
+          className="px-4 pb-3 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+        >
+          Link created on another device. Revoke it to create a new invite on this device.
+        </p>
+      )}
       <div className="w-full border-t border-[color:var(--app-separator)]">
         <div
           className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-1"
           data-testid="invite-link-card-actions"
         >
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <button
-              type="button"
-              onClick={onShare}
-              data-location-type-role="compact-action"
-              className={LOCATION_TEXT_CTA_CLASSNAME}
-            >
-              <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Share</span>
-            </button>
-            {!hasVisibleUrl ? (
+          {hasVisibleUrl ? (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <button
                 type="button"
-                onClick={onCopy}
+                onClick={onShare}
                 data-location-type-role="compact-action"
                 className={LOCATION_TEXT_CTA_CLASSNAME}
               >
-                <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Copy link</span>
+                <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Share</span>
               </button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={onRevoke}
@@ -5953,9 +5997,19 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
     { key: "duration", label: "Duration", detail: preCreateEndSummary, choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
     { key: "create", label: vm.busy === "publicInvite" ? "Creating link…" : "Create link", prominent: true, pending: vm.busy === "publicInvite", enabled: vm.busy !== "publicInvite", run: vm.onCreatePublicInvite },
   ];
+  const hasShareableCircleInvite = Boolean(vm.circleInviteUrl?.trim());
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "temporary-link", title: "Public location link", rows: [...nativeLinkRows, { key: "invite", label: "Invite", run: onInvite }] },
-    ...(invite ? [{ key: "circle-invite", title: "Connection invite", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${formatExpiresAtLabel(invite.expiresAt, linksNowMs)} · Single use`, run: vm.onCopyCircleInvite }] }] : []),
+    ...(invite ? [{
+      key: "circle-invite",
+      title: "Connection invite",
+      rows: [
+        ...(hasShareableCircleInvite
+          ? [{ key: "copy-circle", label: "Copy invite link", detail: `${formatExpiresAtLabel(invite.expiresAt, linksNowMs)} · Single use`, run: () => void vm.onCopyCircleInvite() }]
+          : [{ key: "circle-status", label: "One-time invite active", detail: `${formatExpiresAtLabel(invite.expiresAt, linksNowMs)} · Created on another device. Revoke it to create a new invite here.` }]),
+        { key: "revoke-circle", label: "Revoke link", destructive: true, enabled: vm.busy !== "circleRevoke", pending: vm.busy === "circleRevoke", run: () => vm.onRevokeCircleInvite(invite) },
+      ],
+    }] : []),
   ];
   return (
     <NativeLocationLayer tab="links" title="Location" sections={nativeSections}>
@@ -8159,10 +8213,11 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
     : "This link creates a connection first (no location shared). The link doesn't add them to a Circle. After they accept, you can add them to a Circle from Add people.";
   const inviteExpiryPreview = shareEndsAtLabel(inviteDuration, inviteNowMs).replace(/^Ends\s+/i, "Expires ");
 
+  const hasVisibleInviteUrl = Boolean(vm.circleInviteUrl?.trim());
   const renderNative = (children: ReactNode) => <NativeLocationLayer flow="invite" title="Connection invite" viewKey={created ? "invite:created" : "invite:draft"} sections={[{ key: "invite", rows: created ? [
     { key: "summary", label: "Link created", detail: vm.latestActiveCircleInvite ? formatExpiresAtLabel(vm.latestActiveCircleInvite.expiresAt, vm.nowMs) : undefined },
-    { key: "connection", label: "Connect first", detail: inviteDisclosure },
-    { key: "share", label: "Share", run: vm.onShareCircleInvite, web: true }, { key: "copy", label: "Copy link", run: vm.onCopyCircleInvite },
+    { key: "connection", label: "Connect first", detail: hasVisibleInviteUrl ? inviteDisclosure : "Link created on another device. Revoke it to create a new invite on this device." },
+    ...(hasVisibleInviteUrl ? [{ key: "share", label: "Share", run: vm.onShareCircleInvite, web: true }, { key: "copy", label: "Copy link", run: () => void vm.onCopyCircleInvite() }] : []),
     ...(vm.latestActiveCircleInvite ? [{ key: "revoke", label: "Revoke link", destructive: true, enabled: vm.busy !== "circleRevoke", pending: vm.busy === "circleRevoke", run: () => vm.onRevokeCircleInvite(vm.latestActiveCircleInvite!) }] : []),
   ] : [{ key: "summary", label: "Connect first", detail: inviteDisclosure },
     { key: "expiry", label: "Expires after", choices: [{ key: "1", label: "1 hour", selected: inviteDuration === "1", run: () => setInviteDuration("1") }, { key: "24", label: "24 hours", selected: inviteDuration === "24", run: () => setInviteDuration("24") }] },
@@ -8170,7 +8225,7 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
   ] }]}>{children}</NativeLocationLayer>;
   if (created) {
     const invite = vm.latestActiveCircleInvite;
-    const hasVisibleUrl = Boolean(vm.circleInviteUrl?.trim());
+    const hasVisibleUrl = hasVisibleInviteUrl;
     return renderNative(
       <div className="min-w-0 w-full space-y-5 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]">
         <TaskFlowHeader title="Link created" />
@@ -8198,34 +8253,32 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
               onCopy={vm.onCopyCircleInvite}
               testId="one-location-invite-created-url"
             />
-          ) : null}
+          ) : (
+            <p
+              data-testid="one-location-invite-created-unavailable"
+              className="px-4 pb-3 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+            >
+              Link created on another device. Revoke it to create a new invite on this device.
+            </p>
+          )}
           <div className="w-full border-t border-[color:var(--app-separator)]">
             <div
               className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-1"
               data-testid="circle-invite-actions"
             >
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                <button
-                  type="button"
-                  onClick={vm.onShareCircleInvite}
-                  data-location-type-role="compact-action"
-                  className={LOCATION_TEXT_CTA_CLASSNAME}
-                >
-                  <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Share</span>
-                </button>
-                {!hasVisibleUrl ? (
+              {hasVisibleUrl ? (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                   <button
                     type="button"
-                    onClick={vm.onCopyCircleInvite}
+                    onClick={vm.onShareCircleInvite}
                     data-location-type-role="compact-action"
                     className={LOCATION_TEXT_CTA_CLASSNAME}
                   >
-                    <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Copy link</span>
+                    <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Share</span>
                   </button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
               {invite ? (
                 <button
                   type="button"

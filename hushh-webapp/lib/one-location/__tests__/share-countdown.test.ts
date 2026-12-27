@@ -8,7 +8,9 @@ import {
   formatShareDuration,
   formatShareEndsAt,
   parseTimestamp,
+  resolveEffectiveGrantPrecision,
   shareProgressRatio,
+  summarizeActiveSharesPrecision,
 } from "@/lib/one-location/share-countdown";
 
 const SECOND = 1000;
@@ -132,5 +134,72 @@ describe("formatLocationPrecisionLabel", () => {
     );
     expect(formatLocationPrecisionLabel("precise")).toBe("Exact spot");
     expect(formatLocationPrecisionLabel(undefined)).toBe("Exact spot");
+  });
+});
+
+describe("resolveEffectiveGrantPrecision and summarizeActiveSharesPrecision", () => {
+  it("resolves per-grant, SMS, fixed pin, and unknown older-Pod precisions honestly", () => {
+    expect(
+      resolveEffectiveGrantPrecision({ shareKind: "sos" }, "approximate"),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision(
+        { shareKind: "share", precision: "precise" },
+        "approximate",
+      ),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision({ shareKind: "pin" }, "approximate"),
+    ).toBe("precise");
+    expect(
+      resolveEffectiveGrantPrecision(
+        { shareKind: "share", precision: "legacy_zone" },
+        "approximate",
+      ),
+    ).toBe("unknown");
+    expect(resolveEffectiveGrantPrecision({ shareKind: "share" }, null)).toBe(
+      "unknown",
+    );
+  });
+
+  it("never understates exact or SMS disclosure on cold start, mixed audiences, or pins", () => {
+    expect(
+      summarizeActiveSharesPrecision([], "approximate", { serverLoaded: false }),
+    ).toBeNull();
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "sos" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Exact spot");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Nearby area (~1 km) (SMS: exact spot)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share" }, { shareKind: "pin" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Mixed precision (exact spot active)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share", precision: "legacy_zone" }, { shareKind: "sos" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBe("Mixed precision (SMS: exact spot)");
+    expect(
+      summarizeActiveSharesPrecision(
+        [{ shareKind: "share", precision: "legacy_zone" }],
+        "approximate",
+        { serverLoaded: true },
+      ),
+    ).toBeNull();
   });
 });

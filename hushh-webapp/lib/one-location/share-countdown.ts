@@ -145,6 +145,117 @@ export function formatLocationPrecisionLabel(
   return "Exact spot";
 }
 
+export type EffectiveGrantPrecision =
+  | "precise"
+  | "approximate"
+  | "city"
+  | "unknown";
+
+function isSmsGrantKind(shareKind: string | null | undefined): boolean {
+  return String(shareKind || "").trim().toLowerCase() === "sos";
+}
+
+function isFixedPinGrant(grant: {
+  shareKind?: string | null;
+  shareMode?: string | null;
+}): boolean {
+  const kind = String(grant.shareKind || "").trim().toLowerCase();
+  const mode = String(grant.shareMode || "").trim().toLowerCase();
+  return kind === "pin" || mode === "static_pin";
+}
+
+function parseKnownPrecision(
+  value: string | null | undefined,
+): "precise" | "approximate" | "city" | null {
+  if (value === "precise" || value === "approximate" || value === "city") {
+    return value;
+  }
+  return null;
+}
+
+/**
+ * Resolve the actual precision disclosed by a single grant.
+ *
+ * Emergency SMS shares always disclose the exact spot, fixed pins disclose
+ * their reviewed pin spot unless explicitly tagged otherwise, and any
+ * unrecognized non-empty precision tag from an older or newer Pod is reported
+ * as `"unknown"` so the UI never understates disclosure as Nearby area.
+ */
+export function resolveEffectiveGrantPrecision(
+  grant: {
+    shareKind?: string | null;
+    shareMode?: string | null;
+    precision?: string | null;
+  },
+  accountPrecision?: string | null,
+): EffectiveGrantPrecision {
+  if (isSmsGrantKind(grant.shareKind)) return "precise";
+  const explicit = parseKnownPrecision(grant.precision);
+  if (explicit) return explicit;
+  if (grant.precision && String(grant.precision).trim()) return "unknown";
+  if (isFixedPinGrant(grant)) return "precise";
+  return parseKnownPrecision(accountPrecision) ?? "unknown";
+}
+
+/**
+ * Summarize disclosure precision across a set of active owner grants without
+ * ever understating exact or emergency sharing.
+ *
+ * Returns `null` when server grants have not loaded yet (`serverLoaded: false`)
+ * or when precision is unknown on non-SMS grants, so the UI withholds a
+ * misleading card-level label instead of guessing Nearby area.
+ */
+export function summarizeActiveSharesPrecision(
+  grants: ReadonlyArray<{
+    shareKind?: string | null;
+    shareMode?: string | null;
+    precision?: string | null;
+  }>,
+  accountPrecision: string | null | undefined,
+  options?: { serverLoaded?: boolean },
+): string | null {
+  if (options?.serverLoaded === false) return null;
+  if (grants.length === 0) {
+    const fallback = parseKnownPrecision(accountPrecision);
+    return fallback ? formatLocationPrecisionLabel(fallback) : null;
+  }
+
+  let smsCount = 0;
+  const nonSmsPrecisions = new Set<EffectiveGrantPrecision>();
+  for (const grant of grants) {
+    if (isSmsGrantKind(grant.shareKind)) {
+      smsCount += 1;
+    } else {
+      nonSmsPrecisions.add(
+        resolveEffectiveGrantPrecision(grant, accountPrecision),
+      );
+    }
+  }
+
+  if (smsCount > 0 && nonSmsPrecisions.size === 0) {
+    return "Exact spot";
+  }
+
+  if (nonSmsPrecisions.has("unknown")) {
+    return smsCount > 0 ? "Mixed precision (SMS: exact spot)" : null;
+  }
+
+  if (nonSmsPrecisions.size === 1) {
+    const [only] = [...nonSmsPrecisions];
+    if (only === "precise") return "Exact spot";
+    const baseLabel = formatLocationPrecisionLabel(only);
+    return smsCount > 0 ? `${baseLabel} (SMS: exact spot)` : baseLabel;
+  }
+
+  if (smsCount > 0) {
+    return "Mixed precision (exact spot & SMS active)";
+  }
+  if (nonSmsPrecisions.has("precise")) {
+    return "Mixed precision (exact spot active)";
+  }
+  return "Mixed precision (Nearby & City)";
+}
+
 const OFFSET_LESS_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
 
 export function parseTimestamp(value: string | null | undefined): number | null {

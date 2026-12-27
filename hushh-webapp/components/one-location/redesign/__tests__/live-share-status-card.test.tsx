@@ -604,4 +604,26 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
       screen.getByTestId("one-location-live-share-precision"),
     ).toHaveTextContent("Exact spot");
   });
+
+  it("withholds precision badge on cold start when server grants have not loaded yet", () => {
+    render(
+      <LiveShareStatusCard
+        status={status({
+          count: 2,
+          grantCount: 2,
+          names: [],
+          stoppableGrantId: null,
+          audience: null,
+          precisionSummary: null,
+        })}
+        precisionLabel="Nearby area (~1 km)"
+        onManage={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("one-location-live-share-precision"),
+    ).toBeNull();
+    expect(screen.queryByText(/Nearby area \(~1 km\)/)).toBeNull();
+  });
 });

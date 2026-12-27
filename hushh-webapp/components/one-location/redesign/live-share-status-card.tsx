@@ -69,6 +69,12 @@ export type LiveShareStatus = {
   singleGrantIsSms?: boolean;
   /** Absent until server state identifies each live sharing channel. */
   audience?: OneLocationShareAudienceSummary | null;
+  /**
+   * Authoritative per-grant precision summary computed from live grants.
+   * `null` means precision cannot be verified yet (e.g. cold start before
+   * server grants load) and the card must withhold a precision badge.
+   */
+  precisionSummary?: string | null;
   /** Set only when exactly one share is live, so one tap can end it. */
   stoppableGrantId: string | null;
 };
@@ -350,15 +356,20 @@ export function LiveShareStatusCard({
         ? "Until you stop"
         : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
-  const visiblePrecision = allGrantsAreSms
-    ? "Exact spot"
-    : hasMixedSmsAndLocation
-      ? precisionLabel
-        ? precisionLabel === "Exact spot"
+  const visiblePrecision =
+    status.precisionSummary !== undefined
+      ? (status.precisionSummary ?? undefined)
+      : status.audience === null && !status.singleGrantIsSms
+        ? undefined
+        : allGrantsAreSms
           ? "Exact spot"
-          : `${precisionLabel} (SMS: exact spot)`
-        : undefined
-      : precisionLabel;
+          : hasMixedSmsAndLocation
+            ? precisionLabel
+              ? precisionLabel === "Exact spot"
+                ? "Exact spot"
+                : `${precisionLabel} (SMS: exact spot)`
+              : undefined
+            : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {

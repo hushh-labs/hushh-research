@@ -242,7 +242,11 @@ import {
   resolveShareDurationHours,
   shareReplacementsLosingTime,
 } from "@/lib/one-location/share-replacement";
-import { formatExpiresAtLabel, parseTimestamp } from "@/lib/one-location/share-countdown";
+import {
+  formatExpiresAtLabel,
+  parseTimestamp,
+  summarizeActiveSharesPrecision,
+} from "@/lib/one-location/share-countdown";
 import { summarizeShareAudience, summarizeShareEndTimes } from "@/lib/one-location/grant-lanes";
 import { driveEtaText } from "@/app/one/location/drive-eta";
 import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
@@ -2846,7 +2850,11 @@ export function OneLocationAgentPageContent({
     generation: ReturnType<typeof getAuthSessionGeneration>;
     epoch: ReturnType<typeof snapshotVaultSessionEpoch>;
   } | null>(null);
-  const [circleInviteUrl, setCircleInviteUrl] = useState("");
+  const [createdCircleInvite, setCreatedCircleInvite] = useState<{
+    ownerUserId: string;
+    inviteId: string | null;
+    url: string;
+  } | null>(null);
   const [incomingCircleMemberInvites, setIncomingCircleMemberInvites] =
     useState<OneLocationCircleMemberInvite[]>([]);
   const [
@@ -2888,6 +2896,7 @@ export function OneLocationAgentPageContent({
     setSelectedRecipientIds([]);
     setSelectedShareCircleSelections([]);
     setNamedCircleShareContext(null);
+    setCreatedCircleInvite(null);
     setShareReviewOpen(false);
   }, [
     auth.userId,
@@ -3792,10 +3801,19 @@ export function OneLocationAgentPageContent({
     ).filter((person) => Boolean(person.displayName));
     const singleGrant =
       activeLiveGrants.length === 1 ? activeLiveGrants[0] : null;
+    void accountSettingsRevision;
+    const accountPrecision =
+      LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+      null;
     return {
       count: shareWindow.count,
       grantCount: effectiveEntries.length,
       audience: state ? summarizeShareAudience(activeLiveGrants) : null,
+      precisionSummary: summarizeActiveSharesPrecision(
+        activeLiveGrants,
+        accountPrecision,
+        { serverLoaded: Boolean(state) },
+      ),
       // Names come from the server state only. The device record stays
       // coordinate- and identity-free, so a cold start shows "2 people" rather
       // than inventing who they are.
@@ -3813,7 +3831,13 @@ export function OneLocationAgentPageContent({
       singleGrantIsSms: singleGrant ? isSmsTriggeredGrant(singleGrant) : false,
       stoppableGrantId: resolveStoppableGrantId(effectiveEntries),
     };
-  }, [liveOwnerGrantsForDisplay, liveShareDisplayEntries, state]);
+  }, [
+    accountSettingsRevision,
+    auth.userId,
+    liveOwnerGrantsForDisplay,
+    liveShareDisplayEntries,
+    state,
+  ]);
 
   const locationEnabled = deriveLocationEnabled(
     locationControl,
@@ -4189,6 +4213,17 @@ export function OneLocationAgentPageContent({
       )[0] ?? null
     );
   }, [activeCircleInvites]);
+  const circleInviteUrl = useMemo(() => {
+    if (!createdCircleInvite || !auth.userId) return "";
+    if (createdCircleInvite.ownerUserId !== auth.userId) return "";
+    if (!latestActiveCircleInvite) return createdCircleInvite.url;
+    if (latestActiveCircleInvite.id) {
+      return createdCircleInvite.inviteId === latestActiveCircleInvite.id
+        ? createdCircleInvite.url
+        : "";
+    }
+    return createdCircleInvite.inviteId ? "" : createdCircleInvite.url;
+  }, [auth.userId, createdCircleInvite, latestActiveCircleInvite]);
   const publicSubmissions = useMemo(
     () => state?.publicInviteSubmissions ?? [],
     [state?.publicInviteSubmissions],
@@ -9122,6 +9157,7 @@ export function OneLocationAgentPageContent({
 
   const handleCreateCircleInvite = useCallback(async () => {
     if (!vaultOwnerToken) return;
+    const owner = auth.userId;
     setBusy("circleInvite");
     try {
       const response = await OneLocationService.createCircleInvite({
@@ -9133,7 +9169,17 @@ export function OneLocationAgentPageContent({
         message: "Join me on One.",
       });
       const url = publicInviteUrlLabel(response.inviteUrl);
-      setCircleInviteUrl(url);
+      if (shareAudienceOwnerUserIdRef.current === owner) {
+        setCreatedCircleInvite(
+          url && owner
+            ? {
+                ownerUserId: owner,
+                inviteId: response.invite?.id ?? null,
+                url,
+              }
+            : null,
+        );
+      }
       const copiedToClipboard = url ? await copyToClipboard(url) : false;
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
@@ -9163,10 +9209,16 @@ export function OneLocationAgentPageContent({
     } finally {
       setBusy(null);
     }
-  }, [activeCircleInvites.length, circleInviteDurationHours, refresh, vaultOwnerToken]);
+  }, [
+    activeCircleInvites.length,
+    auth.userId,
+    circleInviteDurationHours,
+    refresh,
+    vaultOwnerToken,
+  ]);
 
-  const handleCopyCircleInvite = useCallback(async () => {
-    if (!circleInviteUrl) return;
+  const handleCopyCircleInvite = useCallback(async (): Promise<boolean> => {
+    if (!circleInviteUrl) return false;
     try {
       const copiedToClipboard = await copyToClipboard(circleInviteUrl);
       if (copiedToClipboard) {
@@ -9177,11 +9229,14 @@ export function OneLocationAgentPageContent({
           countBucket: "1",
         });
         toast.success("Invite to One link copied.");
+        return true;
       } else {
         toast.error("Could not copy the Invite to One link.");
+        return false;
       }
     } catch {
       toast.error("Could not copy the Invite to One link.");
+      return false;
     }
   }, [circleInviteUrl]);
 
@@ -9219,7 +9274,12 @@ export function OneLocationAgentPageContent({
           vaultOwnerToken,
           inviteId: invite.id,
         });
-        setCircleInviteUrl("");
+        setCreatedCircleInvite((current) =>
+          current &&
+          (!current.inviteId || current.inviteId === invite.id)
+            ? null
+            : current,
+        );
         toast.success("Invite to One link revoked.");
         void refresh().catch(() => null);
       } catch (error) {
@@ -15306,7 +15366,7 @@ export function OneLocationAgentPageContent({
     onSharePublicInvite: () => void handleSharePublicInvite(),
     onRevokePublicInvite: (invite) => void handleRevokePublicInvite(invite),
     onCreateCircleInvite: () => void handleCreateCircleInvite(),
-    onCopyCircleInvite: () => void handleCopyCircleInvite(),
+    onCopyCircleInvite: handleCopyCircleInvite,
     onShareCircleInvite: () => void handleShareCircleInvite(),
     onRevokeCircleInvite: (invite) => void handleRevokeCircleInvite(invite),
     onLoadNamedCircle: handleLoadNamedCircle,
