@@ -16,6 +16,7 @@ import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM } from "@/lib/na
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import { formatConversationTime } from "@/lib/direct-messages/message-timestamps";
 import { CircleChat } from "./circle-chat";
 import { MessagesCircleManagement } from "@/components/direct-messages/messages-circle-management";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
@@ -65,6 +66,7 @@ function writeCircleRowPrefs(ownerId: string | null | undefined, prefs: CircleRo
 const CircleInboxRow = memo(function CircleInboxRow({
   circle,
   preview,
+  previewsAvailable,
   selected,
   pinned,
   archived,
@@ -78,6 +80,7 @@ const CircleInboxRow = memo(function CircleInboxRow({
 }: {
   circle: OneLocationCircleSummary;
   preview?: CirclePreview;
+  previewsAvailable: boolean;
   selected: boolean;
   pinned: boolean;
   archived: boolean;
@@ -93,9 +96,8 @@ const CircleInboxRow = memo(function CircleInboxRow({
   const held = useRef(false);
   const hold = useLongPress(disabled || menuOpen, true);
   const isOwner = circle.role === "owner";
-  const rowTime = preview?.createdAt ?? circle.createdAt;
-  const rowDate = rowTime ? new Date(rowTime) : null;
-  const validRowTime = rowDate !== null && Number.isFinite(rowDate.getTime());
+  const rowTime = preview?.createdAt ?? (previewsAvailable ? circle.createdAt : null);
+  const formattedRowTime = formatConversationTime(rowTime);
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -142,8 +144,8 @@ const CircleInboxRow = memo(function CircleInboxRow({
             </strong>
             <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>
-          {validRowTime || (preview?.unreadCount ?? 0) > 0 ? <span className={styles.rowMeta}>
-            {validRowTime ? <time dateTime={rowTime!}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(rowDate!)}</time> : null}
+          {formattedRowTime || (preview?.unreadCount ?? 0) > 0 ? <span className={styles.rowMeta}>
+            {formattedRowTime ? <time dateTime={rowTime!}>{formattedRowTime}</time> : null}
             {preview && preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
           </span> : null}
         </button>
@@ -644,6 +646,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           key={circle.id}
           circle={circle}
           preview={loaded?.scope === directoryScope ? loaded.previews?.[circle.id] : undefined}
+          previewsAvailable={loaded?.scope === directoryScope && loaded.previewsAvailable}
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}
