@@ -1085,6 +1085,15 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
 
     with patch.object(queue, "git", return_value="\0".join(large_paths)):
         assert queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(full_jobs))
+        last = next(job for job in full_jobs if job["name"] == "Protocol Database (8/8)")
+        for invalid in (
+            [job for job in full_jobs if job is not last],
+            [*full_jobs, last],
+            [*full_jobs, {**last, "name": "Protocol Database (1/4)"}],
+        ):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated, state, validation, read=fake_read(invalid)
+            )
         # Negative control 1: any skipped or failed matrix lane refuses reuse.
         skipped_ios = [
             {**job, "conclusion": "skipped"} if job["name"] == "iOS Native (Xcode)" else job

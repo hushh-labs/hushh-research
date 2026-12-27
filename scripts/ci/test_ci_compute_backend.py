@@ -186,6 +186,10 @@ class LaneSelectionParity(unittest.TestCase):
             "protocol-database-check-two",
             "protocol-database-check-three",
             "protocol-database-check-four",
+            "protocol-database-check-five",
+            "protocol-database-check-six",
+            "protocol-database-check-seven",
+            "protocol-database-check-eight",
             "mcp-package-check",
             "integration-check",
         ]

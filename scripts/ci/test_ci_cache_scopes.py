@@ -32,12 +32,15 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = ".github/workflows/ci.yml"
 SMOKE = ".github/workflows/main-post-merge-smoke.yml"
 SPM_SAVER = ".github/workflows/ios-swift-package-cache.yml"
+SETUP_UV = "consent-protocol/.github/actions/setup-python-uv/action.yml"
+SECRET_SCAN = "scripts/ci/secret-scan.sh"
 TESTFLIGHT = ".github/workflows/ship-ios-testflight.yml"
 APPSTORE = ".github/workflows/release-ios-appstore.yml"
 
 # (cache path, the PR Validation job that restores it, the workflow that saves it)
 CACHES = (
     ("hushh-webapp/.next/cache", "web-core-check", SMOKE),
+    ("consent-protocol/.mypy_cache", "protocol-check", SMOKE),
     ("${{ runner.temp }}/spm-cache/artifacts", "ios-native-check", SPM_SAVER),
 )
 MAIN_ONLY = "github.ref == 'refs/heads/main'"
@@ -121,7 +124,11 @@ def cache_scope_errors(read: Callable[[str], str] = _read) -> list[str]:
                 errors.append(f"{cache_path}: {field} differs between {CI} {job} and {saver_path}")
         if save.get("key") != f"${{{{ steps.{lookup.get('id')}.outputs.cache-primary-key }}}}":
             errors.append(f"{saver_path}: save {cache_path} under the key its lookup step resolved")
-        saver_job_name = {"hushh-webapp/.next/cache": "smoke-gate", "${{ runner.temp }}/spm-cache/artifacts": "save"}[cache_path]
+        saver_job_name = {
+            "hushh-webapp/.next/cache": "smoke-gate",
+            "consent-protocol/.mypy_cache": "smoke-gate",
+            "${{ runner.temp }}/spm-cache/artifacts": "save",
+        }[cache_path]
         saver_job = _job(saver, saver_job_name)
         job_if = re.search(r"^    if: (.*)$", saver_job, re.M)
         if MAIN_ONLY not in save.get("if", "") and not (job_if and MAIN_ONLY in job_if.group(1)):
@@ -191,8 +198,68 @@ def test_guard_rejects_a_pr_save_and_a_drifted_key() -> None:
     errors = errors_after(SMOKE, "date -u +%Y%m%d", "date -u +%Y%W")
     assert any("step nextjs-cache-day, part of the key" in error for error in errors), errors
 
-    errors = errors_after(SMOKE, f"if: {MAIN_ONLY} && ", "if: ")
+    mypy_restore = "uses: actions/cache/restore@v5\n        with:\n          path: consent-protocol/.mypy_cache"
+    errors = errors_after(CI, mypy_restore, mypy_restore.replace("cache/restore@", "cache@"))
+    assert any("must use actions/cache/restore" in error for error in errors), errors
+
+    next_save = (
+        "- name: Save Next.js build cache\n"
+        f"        if: {MAIN_ONLY} && !inputs.production_restoration && steps.nextjs-cache.outputs.cache-hit != 'true'"
+    )
+    errors = errors_after(SMOKE, next_save, next_save.replace(f"{MAIN_ONLY} && ", ""))
     assert any("only from main" in error for error in errors), errors
+
+    mypy_save = (
+        "- name: Save mypy incremental cache\n"
+        f"        if: {MAIN_ONLY} && !inputs.production_restoration && steps.mypy-cache.outputs.cache-hit != 'true'"
+    )
+    errors = errors_after(SMOKE, mypy_save, mypy_save.replace(f"{MAIN_ONLY} && ", ""))
+    assert any("only from main" in error for error in errors), errors
+
+
+def test_uv_cache_retains_wheels_and_saves_only_on_main() -> None:
+    setup_uv = _read(SETUP_UV)
+    assert "enable-cache: true" in setup_uv
+    assert "prune-cache: false" in setup_uv, (
+        "setup-uv must retain PyPI wheels instead of running `uv cache prune --ci`"
+    )
+    assert (
+        "save-cache: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}"
+        in setup_uv
+    ), "setup-uv must save wheel caches only on trusted main pushes"
+    assert 'cache-suffix: "full-wheels"' in setup_uv
+
+
+def test_ci_checkouts_eliminate_unfiltered_full_clones() -> None:
+    ci = _read(CI)
+    for job_name in ("secret-scan", "dco-check", "repo-governance"):
+        job = _job(ci, job_name)
+        assert "--unshallow" in job and "--filter=blob:none" in job, (
+            f"{job_name} must use bounded shallow checkout + targeted unshallow blob:none fetch"
+        )
+    secret_job = _job(ci, "secret-scan")
+    assert "/.gitleaks.toml" in secret_job and "sparse-checkout-cone-mode: false" in secret_job
+
+    db_job = _job(ci, "protocol-database-check")
+    assert "fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}" in db_job
+
+    for job_name in (
+        "pr-base-policy",
+        "web-core-check",
+        "web-targeted-check",
+        "web-full-suite-check",
+        "protocol-check",
+        "integration-check",
+        "merge-fidelity-gate",
+    ):
+        job = _job(ci, job_name)
+        assert "blob:none" in job, (
+            f"{job_name} must enable blob:none partial-clone filtering on full-history checkouts"
+        )
+
+    secret_scan_sh = _read(SECRET_SCAN)
+    assert "remote.origin.promisor" in secret_scan_sh
+    assert "fetch --no-tags --quiet origin --stdin" in secret_scan_sh
 
 
 
@@ -213,6 +280,8 @@ def main() -> int:
     tests = (
         test_build_caches_are_saved_on_main_and_only_restored_by_prs,
         test_guard_rejects_a_pr_save_and_a_drifted_key,
+        test_uv_cache_retains_wheels_and_saves_only_on_main,
+        test_ci_checkouts_eliminate_unfiltered_full_clones,
         test_draft_fidelity_is_advisory_only,
     )
     for test in tests:

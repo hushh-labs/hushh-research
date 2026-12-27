@@ -670,10 +670,14 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Protocol (Python)",
     "Protocol (Python) (2/3)",
     "Protocol (Python) (3/3)",
-    "Protocol Database (1/4)",
-    "Protocol Database (2/4)",
-    "Protocol Database (3/4)",
-    "Protocol Database (4/4)",
+    "Protocol Database (1/8)",
+    "Protocol Database (2/8)",
+    "Protocol Database (3/8)",
+    "Protocol Database (4/8)",
+    "Protocol Database (5/8)",
+    "Protocol Database (6/8)",
+    "Protocol Database (7/8)",
+    "Protocol Database (8/8)",
     "MCP Package",
     "Integration",
     "CI Status Gate",
@@ -759,6 +763,9 @@ def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
     if "Preflight Checks" in present:
         # Any split job that still ran must also have passed.
         required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+    database = [job["name"] for job in jobs if str(job.get("name", "")).startswith("Protocol Database (")]
+    if sorted(database) != sorted(name for name in required if name.startswith("Protocol Database (")):
+        return False
     if not required.issubset(succeeded):
         return False
     unit_jobs = [job for job in jobs if str(job.get("name", "")).startswith("Web Unit Contracts")]

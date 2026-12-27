@@ -166,26 +166,19 @@ esac
                  "tests/b_postgres.py", "tests/services/test_document_delivery_custody.py", "tests/c_postgres.py"]
         unsharded, expected = self._run_manifest(files, "database")
         self.assertEqual(unsharded.returncode, 0, unsharded.stderr)
-        observed = []
-        for index in ("1", "2"):
-            result, calls = self._run_manifest(files, "database", shard={
-                "PROTOCOL_DATABASE_SHARD_COUNT": "2", "PROTOCOL_DATABASE_SHARD_INDEX": index,
-            })
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(calls, [["-q", *expected[0][int(index)::2]]])
-            observed.extend(calls[0][1:])
-        self.assertCountEqual(observed, expected[0][1:])
-        self.assertEqual(len(set(observed)), len(observed))
-
-        observed_four = []
-        for index in ("1", "2", "3", "4"):
-            result, calls = self._run_manifest(files, "database", shard={
-                "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": index,
-            })
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            observed_four.extend(calls[0][1:])
-        self.assertCountEqual(observed_four, expected[0][1:])
-        self.assertEqual(len(set(observed_four)), len(observed_four))
+        for count in (2, 4, 8):
+            for index in range(1, count + 1):
+                result, calls = self._run_manifest(files, "database", shard={
+                    "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
+                })
+                selected = expected[0][index::count]
+                if selected:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(calls, [["-q", *selected]])
+                else:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("Database shard contains no tests", result.stderr)
+                    self.assertEqual(calls, [])
 
         parallel_files = ["tests/p1.py", "tests/p2.py", "tests/p3.py", "tests/p4.py", "tests/a_postgres.py"]
         observed_parallel = []
@@ -212,30 +205,38 @@ esac
         expected = calls[0][1:]
         slow = [
             {"tests/test_private_agent_adoption_postgres.py"},
-            {"tests/test_account_erasure_lock_timeout_postgres.py",
-             "tests/services/test_drive_pay_stream_acceptance_postgres.py"},
-            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py",
-             "tests/services/test_drive_request_bulk_postgres.py",
+            {"tests/test_account_erasure_lock_timeout_postgres.py"},
+            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py"},
+            {"tests/test_hosted_pod_preparation_postgres.py"},
+            {"tests/services/test_drive_pay_stream_acceptance_postgres.py"},
+            {"tests/test_hosted_pilot_admission_postgres.py"},
+            {"tests/services/test_drive_request_bulk_postgres.py",
              "tests/services/test_drive_reusable_packets_postgres.py"},
-            {"tests/test_hosted_pod_preparation_postgres.py",
-             "tests/test_hosted_pilot_admission_postgres.py",
-             "tests/test_legacy_cloud_removal_postgres.py"},
+            {"tests/test_legacy_cloud_removal_postgres.py"},
         ]
         every_slow = set().union(*slow)
         # A renamed slow file would quietly rejoin the rotation.
         self.assertLessEqual(every_slow, set(expected))
-        for count in (2, 4):
+        for count in (2, 4, 8):
             shards = []
             for index in range(1, count + 1):
                 result, calls = self._run_manifest(manifest, "database", shard={
                     "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
                 })
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][0], "-q")
+                selected = set(calls[0][1:])
+                self.assertEqual(calls[0][1:], [name for name in expected if name in selected])
                 shards.append(calls[0][1:])
             self.assertCountEqual([name for shard in shards for name in shard], expected)
+            slots = range(8) if count == 8 else (0, 1, 2, 3, 1, 3, 2, 3)
+            pinned = [set() for _ in range(count)]
+            for slot, group in zip(slots, slow):
+                pinned[slot % count].update(group)
+            self.assertEqual([set(shard) & every_slow for shard in shards], pinned)
             ordinary = [len(set(shard) - every_slow) for shard in shards]
             self.assertLessEqual(max(ordinary) - min(ordinary), 1)
-        self.assertEqual([set(shard) & every_slow for shard in shards], slow)
 
     def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
         replay = "tests/test_migrations_are_replay_safe.py"
