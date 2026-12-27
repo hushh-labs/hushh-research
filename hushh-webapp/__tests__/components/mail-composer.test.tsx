@@ -570,7 +570,10 @@ describe("a new email", () => {
     show(fresh, [work, home]);
     await waitFor(() => expect(field("To")).toHaveFocus());
     expect(button("Confirm and send")).toBeDisabled();
-    fireEvent.change(field("From"), { target: { value: home.connection } });
+    const from = screen.getByRole("button", { name: `From ${work.address}` });
+    fireEvent.keyDown(from, { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitemradio", { name: home.address }));
+    expect(await screen.findByRole("button", { name: `From ${home.address}` })).toBeVisible();
     type("To", "ada@example.test, Max@example.test");
     type("Subject", "Venue");
     type("Message", "Shall we meet?");

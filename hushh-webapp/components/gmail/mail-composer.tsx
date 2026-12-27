@@ -3,10 +3,13 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { Sparkle, Trash2 } from "@/components/icons";
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { ChevronDown, Sparkle, Trash2 } from "@/components/icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/use-auth";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
+import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { draftAge } from "@/lib/mail/mail-card-record";
 import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
@@ -630,12 +633,21 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     <>
       {boxes.length > 1 || showSender ? (
         <div className={styles.line}>
-          <label htmlFor={`${id}-from`}>From</label>
-          {reply || saved || boxes.length < 2 ? <output id={`${id}-from`}>{box.address}</output> : (
-            <select id={`${id}-from`} value={box.connection} disabled={still}
-              onChange={(event) => setBox(boxes.find((row) => row.connection === event.target.value) ?? box)}>
-              {boxes.map((row) => <option key={row.connection} value={row.connection}>{row.address}</option>)}
-            </select>
+          <span id={`${id}-from`} className={styles.name}>From</span>
+          {reply || saved || boxes.length < 2 ? <output className={styles.sender} aria-labelledby={`${id}-from`}><Mailbox address={box.address} /></output> : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={styles.sender} aria-labelledby={`${id}-from ${id}-sender`} disabled={still}>
+                  <span id={`${id}-sender`}><Mailbox address={box.address} /></span>
+                  <ChevronDown size={16} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.senders}`}>
+                <DropdownMenuRadioGroup value={box.connection} onValueChange={(chosen) => setBox(boxes.find((row) => row.connection === chosen) ?? box)}>
+                  {boxes.map((row) => <DropdownMenuRadioItem key={row.connection} value={row.connection}><Mailbox address={row.address} /></DropdownMenuRadioItem>)}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       ) : null}
@@ -851,6 +863,16 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
+  );
+}
+
+function Mailbox({ address }: { address: string }) {
+  const { label, seed, initials } = mailAvatarIdentity(null, address);
+  return (
+    <span className={styles.mailbox}>
+      <PersonAvatar className={styles.face} name={label} seed={seed} initials={initials} decorative />
+      <span>{address}</span>
+    </span>
   );
 }
 
