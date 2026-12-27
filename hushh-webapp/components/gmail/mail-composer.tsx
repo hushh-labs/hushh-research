@@ -116,6 +116,12 @@ const ABOUT_PEOPLE = /\b(?:recipients?|cc|bcc|to whom|e-?mail address(?:es)?|add
 /** One person is missing. Another recipient does not answer that by itself. */
 const ABOUT_ONE = /\baddress(?:es)? (?:for|of)\b/i;
 
+/** Cc with the people found for it. Someone in Bcc stays hidden, and no one in `leaveOut` is added. */
+function withFound({ cc = [], bcc = [] }: Pick<Draft, "cc" | "bcc">, found: readonly string[], leaveOut: readonly string[]): string[] {
+  const skip = [...bcc, ...leaveOut];
+  return [...new Set([...cc, ...found.map((address) => address.toLowerCase()).filter((address) => !skip.includes(address))])];
+}
+
 /** Rendered inside the window, so it runs when the window is really there and has taken focus itself. */
 function FocusField({ field }: { field: RefObject<HTMLElement | null> }) {
   useEffect(() => {
@@ -177,6 +183,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   /** The owner turned this reply into an email of its own, so nothing ties it to the conversation. */
   const [own, setOwn] = useState(false);
   const [replyAllCc, setReplyAllCc] = useState<string[]>([]);
+  /** Whom the owner took out of Cc or Bcc. Nothing that is found later puts them back. */
+  const removed = useRef<string[]>([]);
   const [unfinished, setUnfinished] = useState(false);
   const [attaching, setAttaching] = useState(false);
 
@@ -242,8 +250,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         if (controller.signal.aborted) return;
         setTo(found.to);
         setWords((now) => ({ ...now, subject: found.subject }));
-        setReplyAllCc(found.replyAllCc);
-        if (reply.replyAll && found.replyAllCc.length) setExtra((now) => ({ ...now, replyAll: true, cc: [...new Set([...(now.cc ?? []), ...found.replyAllCc])] }));
+        const others = found.replyAllCc.map((address) => address.toLowerCase());
+        const leaveOut = [found.to.toLowerCase(), ...removed.current];
+        setReplyAllCc(others);
+        // Off is what the toggle leaves behind, so the owner's answer stands when the email is read again.
+        if (reply.replyAll && others.length) setExtra((now) => (now.replyAll === false ? now : { ...now, replyAll: true, cc: withFound(now, others, leaveOut) }));
       }, (cause) => {
         if (controller.signal.aborted || !(cause instanceof ReplyRefused)) return;
         setTo("");
@@ -561,7 +572,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           setReplyAllCc(others);
           const copied = [...(answer.handOver ? answer.cc ?? [] : extra.cc ?? []), ...(extra.bcc ?? [])];
           sentTo = [...(!goes.delegate || !to.trim() ? parseAddresses(answer.to).addresses : people.addresses), ...copied].join();
-          if (answer.handOver) setExtra((now) => ({ ...now, cc: answer.cc }));
+          const leaveOut = [...parseAddresses(answer.to).addresses, ...removed.current];
+          if (answer.handOver) setExtra((now) => ({ ...now, cc: withFound(now, answer.cc ?? [], leaveOut) }));
           after = { subject: answer.subject, body: answer.body };
         } else {
           // An agent that is not updated yet can still write to someone else. This reply stays with its person.
@@ -823,7 +835,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           replyAllCc={replyAllCc}
           people={known}
           onUnfinished={setUnfinished}
-          onChange={({ cc, bcc, replyAll }) => setExtra((now) => ({ ...now, cc, bcc, replyAll }))}
+          onChange={({ cc, bcc, replyAll }) => {
+            const left = [...(cc ?? []), ...(bcc ?? [])];
+            removed.current = [...removed.current, ...(extra.cc ?? []), ...(extra.bcc ?? [])].filter((address) => !left.includes(address));
+            setExtra((now) => ({ ...now, cc, bcc, replyAll }));
+          }}
         >
           {who}
         </MailDraftRecipients>
