@@ -26,7 +26,7 @@ import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSear
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { whenLabel } from "./mail-brief-menu";
 import { MailFilterRow } from "./mail-filter-row";
 import type { MailboxUnread } from "./mail-header";
@@ -78,8 +78,8 @@ export type MailInboxProps = {
   onAllowChanges: (box: FollowupMailbox) => void;
   /** The owner's saved Tasks, which hold the snoozes. */
   tasks?: readonly TodoItem[];
-  /** Saves a snooze, or ends it with null. Without it there is no Snooze. */
-  onSnooze?: (item: InboxItem, until: Date | null) => Promise<void>;
+  /** Saves a snooze, or ends it with null, only while the session it was asked in lasts. Without it there is no Snooze. */
+  onSnooze?: (item: InboxItem, until: Date | null, isCurrent: () => boolean) => Promise<void>;
   /** Where the owner's answers about unclear receipts are kept. Without it they are not asked. */
   answers?: ReceiptAnswerStore;
   /** Where the owner's categories, filed receipts and "not recurring" are kept. */
@@ -98,6 +98,11 @@ export function MailInbox(props: MailInboxProps) {
   return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
 }
 
+/** Whether the vault session of this moment still lasts: not locked, renewed or handed to another account. */
+function sessionGuard() {
+  const epoch = snapshotVaultSessionEpoch();
+  return () => isVaultSessionEpochCurrent(epoch);
+}
 const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
 type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 
@@ -322,6 +327,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
     const turn = startTurn(JSON.stringify(["snooze", item.box.account, item.box.connection, key]));
+    // Undo keeps the credentials of the session that offered it, so it ends with that session.
+    const isCurrent = sessionGuard();
     let id: string | undefined;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
       const next = new Map(old);
@@ -333,11 +340,12 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       setNow(new Date());
       put(to && { item, until: to });
       try {
-        await onSnooze(item, to);
+        await onSnooze(item, to, isCurrent);
         return true;
       } catch {
         // A newer snooze of this email, or bringing it back, already says what happens to it.
-        if (!turn.current()) return false;
+        // After a lock or an account change there is no list here to put it back in.
+        if (!turn.current() || !isCurrent()) return false;
         put(undefined);
         failedNotice(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", id);
         return false;
@@ -346,7 +354,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const saving = save(until);
     // Undo waits for the save it takes back, and by then the email may have been snoozed again.
     if (until) {
-      id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => { void saving.then((saved) => saved && turn.current() && save(null)); });
+      id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => void saving.then((saved) => {
+        if (!saved || !turn.current()) return;
+        if (isCurrent()) void save(null);
+        else failedNotice("Couldn’t bring this email back. Try again.", id);
+      }));
       turn.offers(id);
     } else toast("Back in your inbox", MAIL_NOTICE);
   }, [onSnooze]);
@@ -359,7 +371,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
       woken.current.add(held.item.source);
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
-      void onSnooze(held.item, null).catch(() => undefined);
+      void onSnooze(held.item, null, sessionGuard()).catch(() => undefined);
     }
   }, [inside, onSnooze, pages, page, saved, now]);
 

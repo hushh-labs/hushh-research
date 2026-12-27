@@ -7,6 +7,7 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { mailReminderSchema } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { openMailMenu } from "../utils/mail-places";
 
 const mail = vi.hoisted(() => ({ page: vi.fn(), conversation: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
@@ -29,7 +30,7 @@ const taskOf = (row: MailInboxRow, dueAt: string): TodoItem => ({
   mailReminder: mailReminderSchema.parse(snoozeMeta({ ...row, box }, "snoozed")), personalReminder: { id: "r", dueAt, state: "pending" },
 } as TodoItem);
 const later = () => new Date(Date.now() + 86_400_000).toISOString();
-const save = vi.fn<(item: InboxItem, until: Date | null) => Promise<void>>();
+const save = vi.fn<(item: InboxItem, until: Date | null, isCurrent: () => boolean) => Promise<void>>();
 const show = (tasks: TodoItem[] = []) => render(<MailInbox boxes={[box]} tasks={tasks} onSnooze={save} onReply={vi.fn()} onCompose={vi.fn()} onAllowChanges={vi.fn()} />);
 const listed = () => within(screen.getByRole("list", { name: "Conversations" })).getAllByRole("listitem").map((item) => /[a-z]+ subject/.exec(item.textContent!)![0]);
 const snooze = async (name: string) => {
@@ -48,11 +49,11 @@ it("hides a snoozed email at once, says when it is back, and Undo returns it", a
   show();
   await snooze("lunch");
   await waitFor(() => expect(listed()).toEqual(["lease subject"]));
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date), expect.any(Function));
   expect(mail.toast.mock.lastCall![0]).toMatch(/^Snoozed until .+, 9:00/);
   await act(async () => { mail.toast.mock.lastCall![1].action.onClick(); });
   expect(listed()).toEqual(["lunch subject", "lease subject"]);
-  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null, expect.any(Function));
 });
 
 const bringBack = async (name: string) => {
@@ -127,11 +128,43 @@ it("holds an older Undo back after Mail was left and opened again", async () => 
   expect(listed()).toEqual(["lease subject"]);
 });
 
+it.each(["while the snooze is still saving", "after it saved"])("starts no second write when the session ends %s", async (when) => {
+  let saved!: () => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { saved = resolve; }));
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  const isCurrent = save.mock.calls[0]![2];
+  expect(isCurrent()).toBe(true);
+  const saving = when.startsWith("while");
+  if (!saving) await act(async () => saved());
+  if (saving) undos()[0]!();
+  // A lock and an account change both start a new session.
+  await act(async () => advanceVaultSessionEpoch());
+  expect(isCurrent()).toBe(false);
+  if (saving) await act(async () => saved());
+  else await act(async () => { undos()[0]!(); });
+  expect(save).toHaveBeenCalledOnce();
+  expect(mail.toast.error).toHaveBeenCalledExactlyOnceWith("Couldn’t bring this email back. Try again.", expect.anything());
+});
+
+it("stays quiet about a snooze that the end of its session stopped", async () => {
+  let refuse!: (error: Error) => void;
+  save.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  await act(async () => advanceVaultSessionEpoch());
+  await act(async () => refuse(new DOMException("Session changed", "AbortError")));
+  expect(save).toHaveBeenCalledOnce();
+  expect(mail.toast.error).not.toHaveBeenCalled();
+});
+
 it("ties a snooze to the message the Inbox shows, wherever it was made", async () => {
   mail.page.mockResolvedValue({ items: [{ ...mailOf("lunch", 2), inbox_source: mailOf("lunch").source }], next_cursor: null, total: 1 });
   show();
   await snooze("lunch");
-  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date)));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), expect.any(Date), expect.any(Function)));
 });
 
 it("says once that Gmail still shows it", async () => {
@@ -159,7 +192,7 @@ it("keeps a saved snooze hidden until its time, lists it, and brings it back", a
   fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed, 1" }));
   await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Bring back lunch subject" })); });
   expect(listed()).toEqual(["lunch subject", "lease subject"]);
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null, expect.any(Function));
 });
 
 it("stays snoozed in a part of the Inbox that shows an older message of it", async () => {
@@ -174,7 +207,7 @@ it("brings the email back early when a new message arrives, and cancels its remi
   mail.page.mockResolvedValue({ items: [mailOf("lunch", 2)], next_cursor: null, total: 1 });
   show([taskOf(mailOf("lunch"), later())]);
   expect(await screen.findByText("lunch subject")).toBeVisible();
-  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: mailOf("lunch").source }), null));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: mailOf("lunch").source }), null, expect.any(Function)));
   openMailMenu();
   // Always there, and it says so when nothing is snoozed.
   fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed" }));
