@@ -14,7 +14,7 @@ import {
   type PrivateGoogleConnectorStatusValue,
 } from '@/lib/cache/connector-status-cache';
 import { GOOGLE_CONNECTORS, type GoogleConnector } from '@/lib/one/connector-credential-seal';
-import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled, type PhoneHandoff } from '@/lib/one/google-native-connect';
+import { connectGoogleConnector, connectRefusalMessage, signInWasCancelled, type GoogleConnectorConnectOptions, type PhoneHandoff } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
@@ -248,6 +248,40 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (current()) setBackgroundBusy(null);
     }
   };
+  /** One Google sign-in: connecting, adding an account, or reconnecting the one named in `how`. */
+  const signIn = async (connector: GoogleConnector, how: Pick<GoogleConnectorConnectOptions, 'mailAccount' | 'upgradeCustody'> = {}) => {
+    const { mailAccount } = how;
+    const reconnecting = mailAccount?.mode === 'reconnect' ? mailAccount.accountId : null;
+    const operation = {}; pending.current = operation;
+    const current = isCurrent;
+    if (reconnecting) setMailAccountBusyId(reconnecting); else setBusy(connector);
+    setMessage(''); setHandoff(null); setFailedSignIn(null);
+    try {
+      const outcome = await connectGoogleConnector(connector, {
+        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
+        ...how,
+        vaultOwnerCapability: vaultOwnerToken,
+        isCurrent: current,
+      });
+      if (!current()) return;
+      if (!outcome.ok) {
+        if ('handoff' in outcome) setHandoff(outcome.handoff);
+        else if (!signInWasCancelled(outcome.code)) {
+          setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
+          if (!reconnecting) setFailedSignIn({ connector, adding: Boolean(mailAccount) });
+        }
+        return;
+      }
+      if (!mailAccount && outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
+      if (current()) await refresh({ force: true, includeAccounts: true, ...(mailAccount ? {} : { connector }) });
+    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
+    finally {
+      if (pending.current === operation) {
+        pending.current = null;
+        if (current()) { if (reconnecting) setMailAccountBusyId(null); else setBusy(null); }
+      }
+    }
+  };
   const run = async (connector: GoogleConnector, disconnect: boolean) => {
     if (!enabled || !isCurrent() || pending.current) return;
     const entry = entries.find(item => item.connector === connector);
@@ -257,48 +291,11 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (only && entry.accounts.length === 1) requestDisconnect(connector, only);
       return;
     }
-    const operation = {}; pending.current = operation;
-    const current = isCurrent;
-    setBusy(connector); setMessage(''); setHandoff(null); setFailedSignIn(null);
-    try {
-      const outcome = await connectGoogleConnector(connector, {
-        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
-        ...(entry.canUpgrade ? { upgradeCustody: true } : {}),
-        vaultOwnerCapability: vaultOwnerToken,
-        isCurrent: current,
-      });
-      if (!current()) return;
-      if (!outcome.ok) {
-        if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
-        return;
-      }
-      if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
-      if (current()) await refresh({ force: true, includeAccounts: true, connector });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
-    finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
+    await signIn(connector, entry.canUpgrade ? { upgradeCustody: true } : {});
   };
   const addConnectorAccount = async (connector: GoogleConnector = 'gmail') => {
     if (!enabled || !isCurrent() || pending.current) return;
-    const operation = {}; pending.current = operation;
-    const current = isCurrent;
-    setBusy(connector); setMessage(''); setHandoff(null); setFailedSignIn(null);
-    try {
-      const outcome = await connectGoogleConnector(connector, {
-        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
-        mailAccount: { mode: 'add' },
-        vaultOwnerCapability: vaultOwnerToken,
-        isCurrent: current,
-      });
-      if (!current()) return;
-      if (!outcome.ok) {
-        if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else if (!signInWasCancelled(outcome.code)) { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
-        return;
-      }
-      if (current()) await refresh({ force: true, includeAccounts: true });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
-    finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
+    await signIn(connector, { mailAccount: { mode: 'add' } });
   };
   const addMailAccount = () => addConnectorAccount('gmail');
   // Try again repeats the exact sign-in that failed: adding an account stays
@@ -309,25 +306,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const reconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
     if (account.custody === 'hub' || account.connectorId !== connector) return;
     if (!enabled || !isCurrent() || pending.current) return;
-    const operation = {}; pending.current = operation;
-    const current = isCurrent;
-    setMailAccountBusyId(account.accountId); setMessage(''); setHandoff(null);
-    try {
-      const outcome = await connectGoogleConnector(connector, {
-        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
-        mailAccount: { mode: 'reconnect', accountId: account.accountId, credentialId: account.credentialId },
-        vaultOwnerCapability: vaultOwnerToken,
-        isCurrent: current,
-      });
-      if (!current()) return;
-      if (!outcome.ok) {
-        if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else if (!signInWasCancelled(outcome.code)) setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
-        return;
-      }
-      if (current()) await refresh({ force: true, includeAccounts: true });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
-    finally { if (pending.current === operation) { pending.current = null; if (current()) setMailAccountBusyId(null); } }
+    await signIn(connector, { mailAccount: { mode: 'reconnect', accountId: account.accountId, credentialId: account.credentialId } });
   };
   const reconnectMailAccount = (account: PrivateMailAccount) => reconnectConnectorAccount('gmail', account);
   const requestDisconnect = (connector: GoogleConnector, account: PrivateGoogleAccount) => {

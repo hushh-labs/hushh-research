@@ -10,7 +10,7 @@ vi.mock("@/lib/auth/session-owner", () => ({
   isValidatedAuthSessionOwnerCurrent: () => true,
 }));
 vi.mock("@/lib/cache/connector-status-cache", () => ({
-  fetchPrivateGoogleConnectorStatuses: vi.fn(async () => ({ statuses: { gmail: "connected" }, readable: {}, managed: {} })),
+  fetchPrivateGoogleConnectorStatuses: vi.fn(async () => ({ statuses: { gmail: "connected", calendar: "absent" }, readable: {}, managed: {} })),
   peekPrivateGoogleConnectorStatuses: () => undefined,
 }));
 vi.mock("@/lib/services/private-google-connections", async (original) => ({
@@ -41,6 +41,36 @@ test("a refused second account offers Try again that adds an account again", asy
   await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
   expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ mailAccount: { mode: "add" } });
   await waitFor(() => expect(result.current.retrySignIn).toBeNull());
+});
+
+test("reconnecting an account drops the Try again of an earlier add", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SCOPE_NOT_GRANTED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "gmail" }));
+  await act(async () => { await result.current.addConnectorAccount("gmail"); });
+  await act(async () => {
+    await result.current.reconnectConnectorAccount("gmail", {
+      connectorId: "gmail", custody: "pod", accountId: "a".repeat(32), credentialId: "slot", status: "reconnect_required",
+    } as unknown as Parameters<typeof result.current.reconnectConnectorAccount>[1]);
+  });
+  expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ mailAccount: { mode: "reconnect" } });
+  expect(result.current.message).toBe("Google did not grant access to Gmail. Try again and allow access.");
+  expect(result.current.retrySignIn).toBeNull();
+});
+
+test("connecting, adding and reconnecting Google Calendar all ask for the calendar list", async () => {
+  google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+  const { result } = renderHook(() => usePrivateGoogleConnectorsModel({ open: true, visitKey: "calendar" }));
+  await waitFor(() => expect(result.current.entries.find((entry) => entry.connector === "calendar")?.canConnect).toBe(true));
+  await act(async () => { await result.current.run("calendar", false); });
+  await act(async () => { await result.current.addConnectorAccount("calendar"); });
+  await act(async () => {
+    await result.current.reconnectConnectorAccount("calendar", {
+      connectorId: "calendar", custody: "pod", accountId: "a".repeat(32), credentialId: "slot", status: "reconnect_required",
+    } as unknown as Parameters<typeof result.current.reconnectConnectorAccount>[1]);
+  });
+  expect(google.connect.mock.calls.map(([, how]) => [how.includeCalendarList, how.mailAccount?.mode])).toEqual([
+    [true, undefined], [true, "add"], [true, "reconnect"],
+  ]);
 });
 
 test("closing Google's window reports nothing", async () => {
