@@ -1,0 +1,15 @@
+/* Resolve semantic names at each theme boundary so nested dark surfaces
+   recompute their colors from the local palette. */
+:root,
+.dark {
+  --app-primary-label: var(--app-label);
+  --app-card-surface-standard: var(--app-card-surface-default-solid);
+  --app-card-shadow-soft: var(--app-card-shadow-standard);
+  --app-card-radius: var(--app-card-radius-standard);
+  --app-card-radius-md: var(--app-card-radius-standard);
+  --app-card-radius-sm: var(--app-card-radius-compact);
+  --app-radius-control: var(--app-radius-md);
+
+  /* Connect's solid red swipe action needs dark ink in both themes. */
+  --app-on-accent: #1d1d1f;
+}
