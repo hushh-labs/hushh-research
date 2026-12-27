@@ -517,7 +517,7 @@ def _total_after_discount(
     cur, total = found.pop()
     stated = [total]
     # Only what is printed below the total was added to it. A list price above it was not.
-    for block in re.split("subtotal", text, flags=re.IGNORECASE)[1:]:
+    for block in re.split("(?=subtotal)", text, flags=re.IGNORECASE)[1:]:
         labels = [
             (match.end(), _parse_decimal(match["num"]))
             for match in _TOTAL_LABEL_RE.finditer(block)
