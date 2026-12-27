@@ -1,0 +1,118 @@
+"""A calendar email in the Inbox says what happened to which event, and when (report page 27)."""
+
+from __future__ import annotations
+
+import base64
+
+import pytest
+
+from hushh_mcp.services import pod_mail_notices
+from hushh_mcp.services.pod_mail_notices import calendar_notice
+from tests.test_pod_mail_inbox import _page, client, gmail  # noqa: F401
+
+INVITE = """BEGIN:VCALENDAR
+METHOD:{method}
+BEGIN:VTIMEZONE
+TZID:Asia/Kolkata
+BEGIN:STANDARD
+DTSTART:19700101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+DTSTART;TZID=Asia/Kolkata:20261228T170000
+DTEND;TZID=Asia/Kolkata:20261228T173000
+ORGANIZER;CN="Rao: Priya":mailto:priya@example.test
+ATTENDEE;PARTSTAT={answer};CN=Sam:mailto:sam@example.test
+SUMMARY:Test meeting\\, part
+  one
+SEQUENCE:{sequence}
+BEGIN:VALARM
+SUMMARY:Alarm
+END:VALARM
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def _ics(method="REQUEST", sequence="0", answer="NEEDS-ACTION") -> str:
+    return INVITE.format(method=method, sequence=sequence, answer=answer).replace("\n", "\r\n")
+
+
+@pytest.fixture(autouse=True)
+def _nothing_read_yet():
+    pod_mail_notices._read.clear()
+
+
+@pytest.mark.parametrize(
+    ("ics", "change"),
+    [
+        (_ics(), "invited"),
+        (_ics(sequence="2"), "updated"),
+        (_ics("CANCEL", "3"), "cancelled"),
+        (_ics("REPLY", answer="ACCEPTED"), "accepted"),
+        (_ics("REPLY", answer="DECLINED"), "declined"),
+        (_ics("COUNTER"), "proposed"),
+    ],
+)
+def test_the_file_says_what_happened_to_the_event(ics, change):
+    assert calendar_notice(ics) == {
+        "change": change,
+        "title": "Test meeting, part one",
+        "start": "2026-12-28T17:00:00+05:30",
+        "end": "2026-12-28T17:30:00+05:30",
+    }
+
+
+def test_a_file_that_is_not_about_one_event_gives_nothing():
+    assert calendar_notice("") is None
+    assert calendar_notice(_ics("PUBLISH")) is None  # A calendar someone shared, not a notice.
+    assert calendar_notice(_ics("REPLY")) is None  # Nobody answered yet.
+    assert calendar_notice(_ics().replace("SUMMARY:Test", "X-A:Test")) is None
+    unknown = calendar_notice(_ics().replace("Asia/Kolkata", "Made/Up"))
+    assert unknown["start"] is None and unknown["end"] is None
+
+
+def _notice(ics: str, *, attached: bool) -> dict:
+    data = base64.urlsafe_b64encode(ics.encode()).decode().rstrip("=")
+    inline = {"mimeType": "text/calendar", "filename": "", "body": {"size": 900, "data": data}}
+    file = {
+        "mimeType": "application/ics",
+        "filename": "invite.ics",
+        "body": {"size": 900, **({"attachmentId": "file-1"} if attached else {"data": data})},
+    }
+    headers = [
+        {"name": "From", "value": "Priya Rao <priya@example.test>"},
+        {"name": "Subject", "value": "Invitation from an unknown sender: Test meeting @ Mon"},
+    ]
+    parts = [{"mimeType": "multipart/alternative", "filename": "", "parts": [inline]}, file]
+    return {"payload": {"mimeType": "multipart/mixed", "headers": headers, "parts": parts}}
+
+
+@pytest.mark.parametrize("attached", [True, False])
+def test_an_inbox_row_carries_its_event_and_reads_the_file_once(gmail, client, attached):  # noqa: F811
+    gmail.add("t1", _notice(_ics("CANCEL"), attached=attached))
+    gmail.add("t2")
+    data = base64.urlsafe_b64encode(_ics("CANCEL").encode()).decode()
+    gmail.broken[("GET", "/messages/t1m1/attachments/file-1")] = lambda _r: gmail._json(
+        {"size": 900, "data": data}
+    )
+
+    def rows():
+        return {row["sender"]: row for row in _page(client).json()["items"]}
+
+    row = rows()["Priya Rao"]
+    assert row["notice"]["change"] == "cancelled"
+    assert row["notice"]["title"] == "Test meeting, part one"
+    assert row["subject"].startswith("Invitation from")  # The email itself is not rewritten.
+    assert "notice" not in rows()["Ada 1"]
+    asked = [r.url.path for r in gmail.requests if "/messages/t1m1" in r.url.path]
+    assert len(asked) == 2  # Its parts, then its file. The second page asked for neither.
+
+
+def test_the_inbox_still_opens_when_a_calendar_file_cannot_be_read(gmail, client):  # noqa: F811
+    gmail.add("t1", _notice(_ics(), attached=True))
+    gmail.broken[("GET", "/messages/t1m1/attachments/file-1")] = 500
+    page = _page(client)
+    assert page.status_code == 200
+    assert "notice" not in page.json()["items"][0]
+    assert not pod_mail_notices._read  # So the next visit tries again.
