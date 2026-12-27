@@ -76,7 +76,7 @@
 .scopeOption strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .scopeOption small { display: block; color: var(--s-muted); }
 
-.dateHeader { display: flex; justify-content: flex-start; align-items: center; gap: .5rem .65rem; flex-wrap: wrap; padding-block: .2rem .25rem; }
+.dateHeader { display: flex; justify-content: flex-start; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; padding-block: .75rem .5rem; }
 .dateHeader h2 {
   --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
   --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
@@ -87,13 +87,13 @@
 /* Day strip and month grid */
 .calendar { margin-top: .68rem; overflow: hidden; border: 1px solid var(--s-line); border-radius: 16px; background: var(--s-paper); box-shadow: var(--s-panel-shadow); }
 /* The open day strip: seven tiles on the page, no card. Each selected date has a 34px blue background. */
-.openStrip { margin-top: 8px; }
+.openStrip { margin-top: 1rem; }
 /* Weeks in a row that scrolls sideways: seven tiles wide, each one a snap point, no scrollbar, and the sideways drag stays inside. */
 .openStrip .stripScroll { position: relative; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 12px) / 7); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .openStrip .stripScroll::-webkit-scrollbar { display: none; }
 .openStrip .stripScroll .date { scroll-snap-align: start; }
 .openStrip .week { padding: 0; gap: 2px; }
-.openStrip .date { min-height: 60px; gap: 4px; padding: 4px 0; border-radius: 12px; }
+.openStrip .date { min-height: 66px; gap: 8px; padding: 4px 0; border-radius: 12px; }
 .openStrip .weekday { font-size: var(--one-type-caption-size); line-height: 16px; font-weight: 400; }
 .openStrip .number { width: 34px; height: 34px; aspect-ratio: auto; border-radius: 10px; font-size: 12px; line-height: 1.4; font-weight: 500; }
 .openStrip .date:not([aria-pressed="true"]):hover { background: transparent; }
