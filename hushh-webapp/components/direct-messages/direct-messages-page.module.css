@@ -1648,7 +1648,7 @@ article[data-message-role="peer"] .messageCluster {
    message actions. */
 .page[data-theme="light"] {
   --chat-accent: var(--chat-ios-accent);
-  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 72%, #000000);
+  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 48%, #000000);
   --chat-surface: #ffffff;
   --chat-surface-2: #f2f2f7;
   --chat-surface-3: #e5e5ea;
@@ -1656,7 +1656,7 @@ article[data-message-role="peer"] .messageCluster {
   --chat-muted: #6e6e73;
   --chat-faint: #969ba5;
   --chat-line: #e5e5ea;
-  --chat-blue-tint: #d7ebff;
+  --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 14%, #ffffff);
   --chat-incoming: #f2f2f7;
   --chat-outgoing: #eaf4ff;
   --chat-outgoing-pressed: #d7ebff;
@@ -1665,7 +1665,7 @@ article[data-message-role="peer"] .messageCluster {
   --chat-glass: rgba(255, 255, 255, .66);
   --chat-glass-strong: rgba(255, 255, 255, .84);
   --chat-glass-edge: rgba(255, 255, 255, .72);
-  --chat-row-active: #d7ebff;
+  --chat-row-active: color-mix(in srgb, var(--chat-accent) 16%, #ffffff);
   --foreground: var(--chat-text);
   --muted-foreground: var(--chat-muted);
   --app-accent: var(--chat-accent);
@@ -1687,7 +1687,7 @@ article[data-message-role="peer"] .messageCluster {
   --chat-muted: #a3a8b2;
   --chat-faint: #777d88;
   --chat-line: #282c33;
-  --chat-blue-tint: #102a43;
+  --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 22%, #14161b);
   --chat-incoming: #14161b;
   --chat-outgoing: #17324d;
   --chat-outgoing-text: #e8f4ff;
@@ -1695,7 +1695,7 @@ article[data-message-role="peer"] .messageCluster {
   --chat-glass: rgba(20, 22, 27, .64);
   --chat-glass-strong: rgba(20, 22, 27, .84);
   --chat-glass-edge: rgba(255, 255, 255, .09);
-  --chat-row-active: #102a43;
+  --chat-row-active: color-mix(in srgb, var(--chat-accent) 24%, #14161b);
   --foreground: var(--chat-text);
   --muted-foreground: var(--chat-muted);
   --app-accent: var(--chat-accent);
