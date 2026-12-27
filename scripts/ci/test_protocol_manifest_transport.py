@@ -91,6 +91,70 @@ esac
             self.assertEqual(result.returncode, 1)
             self.assertEqual(log.read_text().splitlines(), ["sync --frozen --group dev"])
 
+    # Every independent check, by a fragment only its own command contains.
+    STATIC_CHECKS = (
+        "sync_runtime_requirements.sh", "generate_capability_graph.py", "generate_plg_observation_contract.py",
+        "generate_capability_run_schema_contracts.py", "generate_location_onboarding_runtime_schema_contracts.py",
+        "generate_scope_commerce_schema_contracts.py", "generate_emoji_reactions.py", "one_voice_instruction_budget.py",
+        "generate-one-location-workflow-card-catalog.mjs", "ruff check", "mypy", "bandit",
+    )
+
+    def _static_checks(self, **shard):
+        """Run the real backend-check.sh with stub tools; return the checks it ran and the shard its tests saw."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("consent-protocol/scripts/ci/backend-check.sh", "scripts/ci/validation-results.sh"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text((ROOT / name).read_text())
+            scripts = root / "consent-protocol/scripts"
+            (scripts / "sync_runtime_requirements.sh").write_text('echo "$0" >> "$CHECK_LOG"\n')
+            (scripts / "run-test-ci.sh").write_text('echo "tests ${PROTOCOL_PARALLEL_SHARD_INDEX:-all}" >> "$CHECK_LOG"\n')
+            binaries = root / "bin"
+            binaries.mkdir()
+            for name in ("uv", "node"):
+                stub = binaries / name
+                stub.write_text('#!/bin/bash\necho "$*" >> "$CHECK_LOG"\n')
+                stub.chmod(0o755)
+            log = root / "checks"
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("PROTOCOL_") and key != "GITHUB_WORKFLOW_REF"}
+            env.update(PATH=f"{binaries}{os.pathsep}{os.environ['PATH']}", CHECK_LOG=str(log), **shard)
+            result = subprocess.run([_bash(), "scripts/ci/backend-check.sh"], cwd=root / "consent-protocol",
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = log.read_text().splitlines()
+            self.assertEqual(lines[0], "sync --frozen --group dev")
+            checks = [[name for name in self.STATIC_CHECKS if name in line] for line in lines[1:-1]]
+            self.assertTrue(all(len(names) == 1 for names in checks), lines)
+            return [names[0] for names in checks], lines[-1]
+
+    def test_three_full_shards_run_every_static_check_exactly_once(self):
+        ran = {}
+        for index in ("1", "2", "3"):
+            ran[index], tests = self._static_checks(
+                PROTOCOL_PARALLEL_SHARD_COUNT="3", PROTOCOL_PARALLEL_SHARD_INDEX=index, PROTOCOL_TEST_SCOPE="all")
+            self.assertEqual(tests, f"tests {index}")
+        self.assertCountEqual(sum(ran.values(), []), self.STATIC_CHECKS)
+        # ci.yml restores the mypy cache only for shard 1.
+        self.assertIn("mypy", ran["1"])
+        self.assertEqual((ran["2"], ran["3"]), (["bandit"], []))
+
+    def test_a_run_with_one_job_runs_every_static_check_in_it(self):
+        first = {"PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1"}
+        recovery = "hushh-labs/hushh-research/.github/workflows/validate-production-recovery-source.yml@refs/heads/main"
+        for shard, expected in (
+            ({}, "tests all"),
+            ({**first, "PROTOCOL_TEST_SCOPE": "affected"}, "tests 1"),
+            ({**first, "PROTOCOL_TEST_SCOPE": "all", "GITHUB_WORKFLOW_REF": recovery}, "tests all"),
+        ):
+            with self.subTest(shard=shard):
+                checks, tests = self._static_checks(**shard)
+                self.assertCountEqual(checks, self.STATIC_CHECKS)
+                self.assertEqual(tests, expected)
+        # The recovery name above must stay the workflow that skips shards 2 and 3.
+        self.assertTrue((ROOT / recovery.split("@")[0].removeprefix("hushh-labs/hushh-research/")).is_file())
+
     def test_large_manifest_keeps_every_argument_and_final_collection(self):
         test_path = "tests/" + "selected_test_" * 7 + ".py"
         expected = [test_path] * 1000
@@ -195,7 +259,10 @@ esac
                 "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": index,
             })
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            observed_parallel.extend(calls[0][5:])
+            self.assertEqual(calls[0][:6], ["-q", "-n", "auto", "--dist", "loadfile", "--no-loadscope-reorder"])
+            observed_parallel.extend(calls[0][6:])
+            # Only the last shard pays for the whole-tree import check.
+            self.assertEqual(calls[1:], [["--collect-only", "-q", "tests/"]] if index == "3" else [])
             collection_calls += len(calls[1:])
         self.assertCountEqual(observed_parallel, parallel_files[:4])
         self.assertEqual(len(set(observed_parallel)), 4)
@@ -244,9 +311,9 @@ esac
         files = ["tests/a.py", endpoint, replay, "tests/b.py"]
         args = ["-q", "-n", "auto", "--dist", "loadfile"]
         shards = [
-            [f"--deselect={moved}", files[0], replay, files[3]],
-            [moved],
-            [endpoint],
+            ["--no-loadscope-reorder", f"--deselect={moved}", replay, files[0], files[3]],
+            ["--no-loadscope-reorder", moved],
+            ["--no-loadscope-reorder", endpoint],
         ]
         for index, expected in enumerate(shards, 1):
             result, calls = self._run_manifest(files, "parallel", shard={
@@ -261,6 +328,37 @@ esac
         })
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[0], [*args, replay])
+
+    def test_real_parallel_manifest_runs_every_file_once_and_starts_slow_files_first(self):
+        manifest = [
+            line.strip() for line in
+            (ROOT / "consent-protocol/scripts/test-ci.manifest.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        result, calls = self._run_manifest(manifest, "parallel")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = calls[0][5:]
+        replay = "tests/test_migrations_are_replay_safe.py"
+        moved = replay + "::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
+        slow = [
+            {replay, "tests/services/test_drive_search_performance_proof.py"},
+            {moved, "tests/test_azure_vm_lifecycle.py", "tests/test_pod_history_checkpoint.py",
+             "tests/test_personal_agent_notification_checkpoint.py"},
+            {"tests/test_data_model_audit_script.py", "tests/test_personal_agent_notification_account_limit.py",
+             "tests/test_personal_agent_renewal_authority.py"},
+        ]
+        # A renamed slow file would quietly start late again.
+        self.assertLessEqual(set().union(*slow) - {moved}, set(expected))
+        observed = []
+        for index, first in enumerate(slow, 1):
+            result, calls = self._run_manifest(manifest, "parallel", shard={
+                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": str(index),
+            })
+            self.assertEqual(result.returncode, 0, result.stderr)
+            files = [argument for argument in calls[0] if argument.startswith("tests/")]
+            self.assertEqual(set(files[:len(first)]), first)
+            observed.extend(files)
+        self.assertCountEqual(observed, [*expected, moved])
 
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]

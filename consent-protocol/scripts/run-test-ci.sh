@@ -136,6 +136,11 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
     exit 2
   fi
   SHARDED_PARALLEL_TESTS=()
+  # xdist starts the files with the most tests first, not the slowest. These took
+  # 29 to 116 s each on hosted runners (27 December 2026); starting them late
+  # left the other workers idle. Start them first. Only the order changes.
+  SLOW_PARALLEL_TESTS=()
+  PYTEST_PARALLEL_ARGS+=(--no-loadscope-reorder)
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
@@ -149,16 +154,24 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
         if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
           PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
         elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
-          SHARDED_PARALLEL_TESTS+=("$moved_case")
+          SLOW_PARALLEL_TESTS+=("$moved_case")
         fi
         ;;
       tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
     esac
     if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
-      SHARDED_PARALLEL_TESTS+=("$test_file")
+      case "$test_file" in
+        tests/test_migrations_are_replay_safe.py|tests/services/test_drive_search_performance_proof.py|tests/test_azure_vm_lifecycle.py|tests/test_pod_history_checkpoint.py|tests/test_personal_agent_notification_checkpoint.py|tests/test_data_model_audit_script.py|tests/test_personal_agent_notification_account_limit.py|tests/test_personal_agent_renewal_authority.py)
+          SLOW_PARALLEL_TESTS+=("$test_file") ;;
+        *) SHARDED_PARALLEL_TESTS+=("$test_file") ;;
+      esac
     fi
     position=$((position + 1))
   done
+  SHARDED_PARALLEL_TESTS=(
+    ${SLOW_PARALLEL_TESTS[@]+"${SLOW_PARALLEL_TESTS[@]}"}
+    ${SHARDED_PARALLEL_TESTS[@]+"${SHARDED_PARALLEL_TESTS[@]}"}
+  )
   if [ "${#SHARDED_PARALLEL_TESTS[@]}" -eq 0 ]; then
     echo "Parallel shard contains no tests" >&2
     exit 2
@@ -266,7 +279,10 @@ fi
 # Collection is cheap -- no test bodies run -- and it is the one check that cannot
 # be passed by a file nobody remembered to list. Same defect class as the DCO hook
 # that was correct, tracked, and had never run.
-if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
+#
+# It runs once: in the last parallel shard, or in the only job when unsharded.
+if [ "$PROTOCOL_TEST_PARTITION" != "database" ] \
+  && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "${PROTOCOL_PARALLEL_SHARD_COUNT:-1}" ]; then
   echo "== Verifying every test file still imports =="
   PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
 fi
