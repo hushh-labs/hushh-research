@@ -27,6 +27,13 @@ describe("the person the greeting names", () => {
     expect(greetingDoubt({ to, body: "Hi Alex and Jordan Rivera,\n" })).toContain("Jordan Rivera");
   });
 
+  it("is the owner on a note to themselves, and only there", () => {
+    const owner = { name: "Jordan Rivera", address: "jr77@example.com" };
+    expect(greetingDoubt({ to: "JR77@example.com", body: "Hi Jordan," }, owner)).toBe("");
+    expect(greetingDoubt({ to, body: "Hi Jordan," }, owner)).toContain("Jordan");
+    expect(greetingDoubt({ to: owner.address, body: "Hi Morgan," }, owner)).toContain("Morgan");
+  });
+
   it("is asked about when they are only in Bcc", () => {
     expect(greetingDoubt({ to, bcc: ["jordan@example.com"], body: "Hello Jordan," })).toBe("The greeting names Jordan, who is only in Bcc.");
   });

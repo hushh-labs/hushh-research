@@ -41,8 +41,11 @@ export function unanswered(missing: readonly MissingPerson[], on: Readonly<Recor
   });
 }
 
-/** The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits. */
-export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
+/**
+ * The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits.
+ * `owner` is the owner's own name and address: a note to themselves greets them by name.
+ */
+export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft, owner?: { name?: string; address: string }): string {
   const found = GREETING.exec(ownWords(body))?.[1];
   if (!found) return "";
   const seen = [...to.split(","), ...cc].map((address) => address.trim()).filter(Boolean);
@@ -50,7 +53,9 @@ export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
     const names = words(person).filter((word) => word.length > 1);
     // A sentence, or a group: no one is named.
     if (!names.length || names.length > 3 || names.some((name) => NOBODY.has(name)) || !/^\p{Lu}|^\p{Lo}/u.test(person.trim())) continue;
-    const among = (addresses: readonly string[]) => addresses.some((address) => names.some((name) => couldBe(name, address)));
+    const isOwner = names.some((name) => words(owner?.name ?? "").includes(name));
+    const among = (addresses: readonly string[]) =>
+      addresses.some((address) => (isOwner && address.toLowerCase() === owner?.address.toLowerCase()) || names.some((name) => couldBe(name, address)));
     if (among(seen)) continue;
     return among(bcc) ? `The greeting names ${person.trim()}, who is only in Bcc.` : `The greeting names ${person.trim()}, who is not in To or Cc.`;
   }

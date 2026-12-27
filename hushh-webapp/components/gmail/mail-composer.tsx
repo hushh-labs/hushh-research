@@ -451,7 +451,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     }
     const doubt = [
       !inThread && !draft.subject ? "There is no subject." : "",
-      greetingDoubt(draft),
+      greetingDoubt(draft, { name: ownerSignatureName(user, box.address), address: box.address }),
       attachmentDoubt(draft),
       documentDoubt(draft),
       plainer && (!warned || asked.includes(PLAINER)) ? PLAINER : "",
