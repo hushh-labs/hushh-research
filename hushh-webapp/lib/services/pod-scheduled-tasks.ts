@@ -211,7 +211,7 @@ function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPrevi
 }
 type RecentScheduledRun = ScheduledRun & { id: string };
 export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" |
-  "reschedule_next" | "skip_occurrence" | "reschedule_occurrence";
+  "reschedule_next" | "skip_occurrence" | "reschedule_occurrence" | "approve_again";
 export type ScheduleOccurrence = { original_at: number; effective_at: number };
 
 export type ScheduledTask = {
@@ -236,6 +236,10 @@ export type ScheduledTask = {
   next_run_at: number;
   run_now_pending?: boolean;
   review_available?: boolean;
+  /** An agent update ended this approval. Only the owner's own tap restores it. */
+  approval_needed?: boolean;
+  /** The model it runs on once approved. Older agents do not send it. */
+  approval_model?: string;
   authorization_expires_at: number;
   last_run: (ScheduledRun & { sent_source?: string }) | null;
   recent_runs?: RecentScheduledRun[];
@@ -317,6 +321,7 @@ function parseTask(value: unknown): ScheduledTask {
     row.next_run_at > 253_402_300_799 ||
     (row.run_now_pending !== undefined && typeof row.run_now_pending !== "boolean") ||
     (row.review_available !== undefined && typeof row.review_available !== "boolean") ||
+    (row.approval_needed !== undefined && typeof row.approval_needed !== "boolean") ||
     !Number.isSafeInteger(row.authorization_expires_at) ||
     row.authorization_expires_at < 1 ||
     (row.recent_runs !== undefined && (!Array.isArray(row.recent_runs) || row.recent_runs.length > 5))
@@ -345,6 +350,10 @@ function parseTask(value: unknown): ScheduledTask {
     next_run_at: row.next_run_at,
     ...(row.run_now_pending !== undefined ? { run_now_pending: row.run_now_pending } : {}),
     ...(row.review_available === true ? { review_available: true } : {}),
+    ...(row.approval_needed === true ? { approval_needed: true } : {}),
+    ...(row.approval_needed === true && typeof row.approval_model === "string" &&
+        row.approval_model.trim() && row.approval_model.length <= 128
+      ? { approval_model: row.approval_model.trim() } : {}),
     authorization_expires_at: row.authorization_expires_at,
     last_run: row.last_run === null ? null : {
       ...parseRun(row.last_run),
@@ -407,6 +416,25 @@ export function scheduledRunBlockMessage(code: string | null): string | null {
       return "This run changed since it was reviewed. Check its current state before confirming again.";
     default:
       return null;
+  }
+}
+
+/** Why the same schedule could not simply be approved again. */
+export function approveAgainBlockMessage(code: string): string | null {
+  switch (code) {
+    case "SCHEDULE_SOURCE_CHANGED":
+    case "SCHEDULE_SOURCE_UNAVAILABLE":
+    case "SCHEDULE_MODEL_CHANGED":
+    case "SCHEDULE_TERMS_CHANGED":
+    case "SCHEDULE_GOAL_LINK_UNAVAILABLE":
+    case "SCHEDULE_NEW_APPROVAL_REQUIRED":
+      return "This work changed since you approved it. Cancel it and set it up again.";
+    case "SCHEDULE_AUTHORIZATION_HORIZON_REFUSED":
+      return "Your access on this device ends before this schedule does. Cancel it and set it up again.";
+    case "SCHEDULE_APPROVAL_CURRENT":
+      return "This schedule changed. Refresh to see its current state.";
+    default:
+      return scheduledRunBlockMessage(code);
   }
 }
 

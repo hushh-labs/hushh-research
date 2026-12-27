@@ -139,6 +139,8 @@ for (const width of [390, 1280]) {
         const hero = page.locator(`[data-mail-${workspace === "overview" ? "hero" : "line"}="${workspace}"]:visible`);
         await expect(hero).toHaveCount(1);
         await awaitProductFont(page);
+        const tabs = page.getByRole("tablist", { name: "Mail" });
+        expect((await tabs.boundingBox())?.height, "Mail uses the shared compact tab strip").toBe(36);
         const layer = page.locator(".ambient-chrome-mask--top");
         const box = (await hero.boundingBox())!;
         const reach = (await layer.boundingBox())!;

@@ -101,7 +101,12 @@ import { useConnectorPacketModels } from "@/components/consent/packets/connector
 import { CustomConnectorsSettings, type CustomConnectorSettingsModel } from "@/components/agent/custom-connectors-settings";
 import { PrivateOwnerConnectorsPanel } from "@/components/connections/private-owner-connectors-panel";
 import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
-import { CatalogConnectorDetails } from "@/components/agent/catalog-connector-details";
+import {
+  CATALOG_UNAVAILABLE_DETAIL,
+  CatalogConnectorDetails,
+  CURATED_RECONNECT_STATUS,
+  CURATED_UNAVAILABLE_STATUS,
+} from "@/components/agent/catalog-connector-details";
 import { useConnectorPlacement } from "./use-connector-placement";
 
 type Props = {
@@ -2473,17 +2478,16 @@ function OwnerConnectorsPanel({
         const curated = item.curatedOAuth === true;
         const canStartCurated =
           curated && curatedRolloutEnabled && item.available === true;
+        const isCatalogUnavailable = item.catalogState === "unavailable";
         const catalogStateLabel =
           item.catalogState === "setup_pending"
             ? "Setup pending"
             : item.catalogState === "discovery_pending"
               ? "Discovery pending"
-              : item.catalogState === "unavailable"
-                ? "Unavailable"
-                : undefined;
+              : undefined;
         const isStripeActionable = Boolean(item.stripeReadiness) && !storedGrant;
         // A curated connection stuck before verification cannot be used by Kai,
-        // so it reads as needing sign-in rather than as connected.
+        // so it reads as needing reconnect rather than as connected.
         const signInNeeded =
           item.status === "needs_reauth" || (curated && item.status === "verifying");
         return {
@@ -2492,9 +2496,15 @@ function OwnerConnectorsPanel({
           detail: isStripeActionable
             ? "Payments & payouts"
             : signInNeeded && canStartCurated
-              ? "Sign-in needed"
+              ? CURATED_RECONNECT_STATUS
               : curated && storedGrant && !canStartCurated
-                ? "Unavailable"
+                ? CURATED_UNAVAILABLE_STATUS
+                : undefined,
+          accountDetail:
+            isCatalogUnavailable && !storedGrant
+              ? CATALOG_UNAVAILABLE_DETAIL
+              : curated && storedGrant && !canStartCurated
+                ? CURATED_UNAVAILABLE_STATUS
                 : undefined,
           connected: curated ? item.status === "connected" : storedGrant,
           onOpen: storedGrant || canStartCurated || item.stripeReadiness ? () => showConnector(item.connectorId) : undefined,
@@ -2524,10 +2534,11 @@ function OwnerConnectorsPanel({
                       disabled: curatedBusy,
                     }
                   : undefined,
-          trailingText: isStripeActionable
-            ? undefined
-            : catalogStateLabel ??
-              (!storedGrant && !curated ? labels[item.status] : undefined),
+          trailingText:
+            isStripeActionable || isCatalogUnavailable
+              ? undefined
+              : catalogStateLabel ??
+                (!storedGrant && !curated ? labels[item.status] : undefined),
         };
       }),
   ];
@@ -2835,8 +2846,8 @@ function OwnerConnectorsPanel({
   const curatedDetail: Extract<ConnectorDetailPresentation, { kind: "curated" }> | null = selectedCatalog ? {
     kind: "curated", name: selectedCatalog.displayName, description: selectedCatalog.description,
     ...(selectedCatalog.accountLabel ? { account: selectedCatalog.accountLabel } : {}),
-    status: selectedCatalog.curatedOAuth === true && !canStartSelectedCurated && !["not_connected", "revoked"].includes(selectedCatalog.status) ? "Unavailable" :
-      selectedCatalog.curatedOAuth === true && selectedCatalog.status === "verifying" ? "Sign-in needed" : labels[selectedCatalog.status] ?? "Status unavailable",
+    status: selectedCatalog.curatedOAuth === true && !canStartSelectedCurated && !["not_connected", "revoked"].includes(selectedCatalog.status) ? CURATED_UNAVAILABLE_STATUS :
+      selectedCatalog.curatedOAuth === true && selectedCatalog.status === "verifying" ? CURATED_RECONNECT_STATUS : labels[selectedCatalog.status] ?? "Status unavailable",
     message: selectedCatalog.curatedOAuth === true ? curatedBusy ? "Working…" : curatedMessage : "",
     ...(selectedCatalog.curatedOAuth === true && canStartSelectedCurated && ["not_connected", "revoked", "needs_reauth", "verifying"].includes(selectedCatalog.status) ? {
       connect: detailAction(["needs_reauth", "verifying"].includes(selectedCatalog.status) ? "Reconnect" : "Connect", curatedBusy || loading, () => { void connectCurated(selectedCatalog.connectorId, selectedCatalog.displayName); }),

@@ -1515,6 +1515,7 @@ tests/test_calendar_series_replies_and_whole_days.py
 tests/test_reschedule_task_tool.py
 tests/test_calendar_cancel_live_event.py
 tests/test_calendar_schedule_table_once.py
+tests/test_plain_mail_results.py
 tests/agents/test_calendar_move_guests.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
@@ -1993,6 +1994,8 @@ tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
 tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
+tests/test_pod_mail_draft.py
+tests/test_mail_roles.py
 tests/test_history_replay_yields.py
 tests/test_finance_200x_logos_filters_parity.py
 
@@ -2067,13 +2070,25 @@ tests/test_mixed_writer_erasure_postgres.py
 
 # Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
 tests/services/test_chat_agent_telemetry.py
+tests/services/vault_delegation/test_actor.py
+tests/services/vault_delegation/test_adversarial.py
+tests/services/vault_delegation/test_audit.py
+tests/services/vault_delegation/test_authority_postgres.py
+tests/services/vault_delegation/test_contracts.py
+tests/services/vault_delegation/test_engine.py
+tests/services/vault_delegation/test_push_notifications.py
+tests/services/vault_delegation/test_recovery_postgres.py
+tests/services/vault_delegation/test_repository.py
+tests/services/vault_delegation/test_router.py
 tests/services/test_plaid_runtime_config.py
 tests/test_approval_policy.py
 tests/test_confidential_sandbox_domain_tools.py
 tests/test_cross_ring_isolation.py
+tests/test_finance_jhumma_pdf_regressions.py
 tests/test_helium_autowriter.py
 tests/test_one_adk_agent_parity_toolsets.py
 tests/test_one_location_list_state_resilience.py
+tests/test_p0_goals_loop_guard_and_telemetry.py
 tests/test_scheduled_memory_review.py
 tests/test_shared_chat_summary.py
 

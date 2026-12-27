@@ -169,3 +169,25 @@ append_optional_env() { echo "$1=$2"; }
         if lane == "production":
             expected.append("WORKOS_SSO_ENABLED=false")
         assert result.stdout.splitlines() == expected
+
+
+@pytest.mark.parametrize(
+    "lane,project,expected",
+    [
+        ("dev", "hushh-pda-dev", ["PLAID_ENV=sandbox"]),
+        ("uat", "hushh-pda-uat", ["PLAID_ENV=sandbox"]),
+        ("production", "hushh-pda", ["PLAID_ENV=production"]),
+        ("production", "hushh-pda-dev", ["PLAID_ENV=sandbox"]),
+        ("production", "hushh-pda-uat", []),
+    ],
+)
+def test_plaid_env_is_explicitly_pinned_per_ring(lane, project, expected):
+    block = BACKEND[
+        BACKEND.index(
+            'if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]; then'
+        ) : BACKEND.index("# Ported from main (2026-09): the Gmail personal-information-request")
+    ]
+    script = 'append_optional_env() { echo "$1=$2"; }\n' + block
+    result = _run(script, _DEPLOY_ENV=lane, PROJECT_ID=project)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == expected

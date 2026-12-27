@@ -492,14 +492,26 @@ function SecretsListBody({
         ? "No matching keys, IDs, or notes"
         : "No keys, IDs, or notes yet";
 
+  // With no visible rows the panel already explains the failure.
+  const retryBelowKeys = singleList && !nonLoginItems.length;
+  const reloadKeys = model.failed ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="compact"
+      className={singleList ? vaultTouchTarget : undefined}
+      onClick={() => void model.refresh()}
+    >
+      {retryBelowKeys ? "Reload keys, IDs, and notes" : "Reload"}
+    </Button>
+  ) : null;
+
   const keysSection = (
     <div className="space-y-4">
-      {model.failed ? (
+      {model.failed && !retryBelowKeys ? (
         <div className="flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
           <span>Saved keys could not be refreshed.</span>
-          <Button variant="ghost" size="compact" onClick={() => void model.refresh()}>
-            Reload
-          </Button>
+          {reloadKeys}
         </div>
       ) : null}
       {!trimmedQuery && <IdentityDocumentsFilingCard compact model={model} />}
@@ -529,11 +541,12 @@ function SecretsListBody({
         }}
         onRemove={(item) => model.askRemove(item.id)}
       />
+      {retryBelowKeys && reloadKeys}
     </div>
   );
 
   const activeList = (
-    <div className="space-y-3" data-testid={`vault-tab-panel-${section}`}>
+    <div className={singleList ? "space-y-4" : "space-y-3"} data-testid={`vault-tab-panel-${section}`}>
       {showLogins && (
         <WebsiteLoginsList
           model={loginModel}
@@ -554,6 +567,7 @@ function SecretsListBody({
     <div className="space-y-3" data-profile-type-scale="page" aria-label="Secrets vault" data-testid="unified-pkm-vault">
       {singleList ? (
         <div className="space-y-2" data-testid="vault-section-switcher">
+          {searchAndAddRow}
           <div role="group" aria-label="Filter Vault" className="flex flex-wrap gap-1">
             {tabOptions.map(({ value }) => (
               <Button
@@ -569,7 +583,6 @@ function SecretsListBody({
               </Button>
             ))}
           </div>
-          {searchAndAddRow}
         </div>
       ) : useTopBarExtension ? (
         <TopBarRouteExtension width="agent">

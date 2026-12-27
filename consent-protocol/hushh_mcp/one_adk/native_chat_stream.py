@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from ag_ui.core import RunErrorEvent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.events import Event
 
 from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
@@ -25,13 +26,15 @@ from hushh_mcp.one_adk.follow_up_suggestions import (
     turn_next_steps,
 )
 from hushh_mcp.one_adk.native_chat_output import (
+    HeldSchedule,
     encode_native_activity_frames,
     encode_native_chat_output,
-    shows_calendar_review,
+    schedule_to_show,
 )
 from hushh_mcp.one_adk.output_privacy import normalize_history_error, safe_exception_event
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
 from hushh_mcp.one_adk.run_errors import (
+    CALL_LIMIT_CODE,
     EMPTY_RESPONSE_CODE,
     NATIVE_CHAT_TRANSPORT,
     SERVER_RESTARTING_NATIVE_FRAME,
@@ -69,6 +72,9 @@ def _step_failure_code(event: Event) -> str | None:
     """Classify a failed ADK step with the rules AG-UI chat uses; unknown causes stay generic."""
     if stopped := provider_stop_code(event.error_code):
         return stopped
+    if event.error_code == LlmCallsLimitExceededError.__name__:
+        # ADK reports its step limit as an event before it raises, and the turn ends here.
+        return CALL_LIMIT_CODE
     mapped = normalize_history_error(
         RunErrorEvent(message=event.error_message or "", code=_STEP_FAILURE_CODE)
     )
@@ -228,9 +234,17 @@ async def native_chat_frames(
         location_tool_calls: list[str] = []
         location_follow_up_meta: dict[str, Any] = {}
         seen_thoughts: set[str] = set()
-        # A schedule table waits for the end of the turn. A review card says it better.
-        held_schedules: list[bytes] = []
-        saw_calendar_review = False
+        # A schedule table waits for the end of the turn, which shows if the answer needs it.
+        held_schedules: list[HeldSchedule] = []
+        said: list[str] = []
+
+        def schedule() -> list[bytes]:
+            return schedule_to_show(
+                held_schedules,
+                answer="\n".join(said),
+                tools={result.name or "" for result in turn_results},
+            )
+
         async with aclosing(open_source()) as source:
             async for event in source:
                 if not event.partial or time.monotonic() - checked_at >= 1.5:
@@ -258,8 +272,8 @@ async def native_chat_frames(
                     # Correlate the terminal step to the Edge request without logging
                     # arbitrary provider-controlled error codes or message text.
                     pod_phase("native_step_failed", opened)
-                    for schedule in [] if saw_calendar_review else held_schedules:
-                        yield schedule
+                    for table in schedule():
+                        yield table
                     yield _failed(_step_failure_code(event))
                     return
                 if announce_start and not started:
@@ -366,7 +380,6 @@ async def native_chat_frames(
                     ):
                         account_answer = True
                     yield r_offer
-                saw_calendar_review = saw_calendar_review or shows_calendar_review(event)
                 if frame := encode_native_chat_output(
                     event,
                     location_chat_review=location_chat_review,
@@ -387,15 +400,16 @@ async def native_chat_frames(
                             if not part.thought and isinstance(part.text, str) and part.text.strip()
                         ]
                         if visible_chunks:
+                            said.extend(visible_chunks)
                             final_answer_text = "\n".join(visible_chunks)
                             last_visible_answer_id = event.id
                             if announce_start and event.is_final_response():
                                 final_answer_id = event.id
                     yield frame
         pod_phase("native_source_closed", opened)
-        for schedule in [] if saw_calendar_review else held_schedules:
+        for table in [] if awaiting_review else schedule():
             visible = True
-            yield schedule
+            yield table
         if not awaiting_review and (not visible or unfinished_work):
             # Unfinished work may already have taken effect, so it is never
             # reported as an empty answer that is safe to send again.

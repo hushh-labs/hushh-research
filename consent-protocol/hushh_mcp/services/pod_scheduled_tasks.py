@@ -34,6 +34,7 @@ from hushh_mcp.services.pod_scheduled_recurrence import (
     EDITABLE_RECURRING_CAPABILITIES,
     apply_occurrence_exception,
     following_slot,
+    needs_approval_again,
     schedule_occurrence_options,
     scheduled_slot,
     set_scheduled_slot,
@@ -256,6 +257,7 @@ class ScheduledTasks:
             "reschedule_next",
             "skip_occurrence",
             "reschedule_occurrence",
+            "approve_again",
         }:
             raise ScheduleRefused("SCHEDULE_CONTROL_REFUSED")
         occurrence_change = operation in {"skip_occurrence", "reschedule_occurrence"}
@@ -268,11 +270,31 @@ class ScheduledTasks:
             "skip_next",
             "run_now",
             "reschedule_next",
+            "approve_again",
         }
+        renewed: dict = {}
         if needs_delivery:
             self.delivery.require_ready()
             if not confirmed:
                 raise ScheduleRefused("SCHEDULE_APPROVAL_REQUIRED")
+        if operation == "approve_again":
+            renewed = await self._renewed_approval(schedule_id, revision, caller_grant)
+
+        def reopen(row: dict) -> None:
+            """Queue the next regular time. Work missed meanwhile is not run in bulk."""
+            earliest = int(self.clock()) + 60
+            slot = scheduled_slot(row)
+            row.pop("regular_run_at", None)
+            if slot.effective_at < earliest and row["repeat"] == "once":
+                row["next_run_at"] = earliest
+            else:
+                if slot.effective_at < earliest:
+                    slot = following_slot(row, slot, earliest - 1)
+                if slot is None:
+                    raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+                set_scheduled_slot(row, slot)
+            if row["next_run_at"] >= row["authorization_expires_at"]:
+                raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
 
         def edit(rows):
             row = rows.get(schedule_id)
@@ -284,6 +306,16 @@ class ScheduledTasks:
                 raise ScheduleRefused("SCHEDULE_CANCELLATION_PENDING")
             if operation == "pause" and row["state"] == "running":
                 raise ScheduleRefused("SCHEDULE_ACTIVE_PAUSE_REFUSED")
+            if operation == "approve_again":
+                if not needs_approval_again(row, self.access.incarnation, self.clock()):
+                    raise ScheduleRefused("SCHEDULE_APPROVAL_CURRENT")
+                # The end date, title and recurrence stay exactly as first approved.
+                row.update(incarnation=self.access.incarnation, **renewed)
+                row["revision"] += 1
+                if row["state"] != "paused":
+                    reopen(row)
+                    row.update(state="pending_delivery", delivery_revision=row["revision"])
+                return row
             if occurrence_change and original_run_at is not None:
                 if row["incarnation"] != self.access.incarnation:
                     raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
@@ -383,19 +415,7 @@ class ScheduledTasks:
                 last_run = row.get("last_run")
                 if last_run and last_run["state"] in {"running", "outcome_uncertain"}:
                     raise ScheduleRefused("SCHEDULE_OUTCOME_UNCERTAIN")
-                earliest = int(self.clock()) + 60
-                slot = scheduled_slot(row)
-                row.pop("regular_run_at", None)
-                if slot.effective_at < earliest and row["repeat"] == "once":
-                    row["next_run_at"] = earliest
-                else:
-                    if slot.effective_at < earliest:
-                        slot = following_slot(row, slot, earliest - 1)
-                    if slot is None:
-                        raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
-                    set_scheduled_slot(row, slot)
-                if row["next_run_at"] >= row["authorization_expires_at"]:
-                    raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+                reopen(row)
             if operation == "pause" and row["state"] in {"scheduled", "pending_delivery"}:
                 row["next_run_at"] = row.pop("regular_run_at", None) or row["next_run_at"]
             row["state"] = (
@@ -432,6 +452,31 @@ class ScheduledTasks:
             await self._release(self.capabilities.get(row["capability"]), row["terms"])
         return await self.get(row["id"])
 
+    async def _renewed_approval(
+        self, schedule_id: str, revision: int, caller_grant: dict | None
+    ) -> dict:
+        """What the owner's new tap covers: the same work, checked against the updated agent.
+
+        The signed-in app session that tapped becomes the approver, so a device that was
+        since removed cannot keep a schedule alive. Access is never wider than before.
+        """
+        rows, _ = await self._snapshot()
+        row = rows.get(schedule_id)
+        if row is None or row["revision"] != revision:
+            raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
+        if not needs_approval_again(row, self.access.incarnation, self.clock()):
+            raise ScheduleRefused("SCHEDULE_APPROVAL_CURRENT")
+        capability = self.capabilities.get(row["capability"])
+        renew = getattr(capability, "renew", None)
+        if capability is None or renew is None:
+            raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
+        if caller_grant is None:
+            raise ScheduleRefused("SCHEDULE_GRANT_REFUSED")
+        scopes = capability_scopes(capability)
+        if not set(scopes) <= set(row["grant"].get("scopes", ["pod.act", "files.manage"])):
+            raise ScheduleRefused("SCHEDULE_NEW_APPROVAL_REQUIRED")
+        return {"terms": await renew(row["terms"]), "grant": {**caller_grant, "scopes": scopes}}
+
     async def _snapshot(self):
         return await self.journal.snapshot()
 
@@ -442,10 +487,28 @@ class ScheduledTasks:
         await self.journal.check_horizon(row)
 
     async def list(self, *, goal_id: str | None = None) -> list[dict]:
-        return await self.journal.list(goal_id=goal_id)
+        return await self._name_models(await self.journal.list(goal_id=goal_id))
 
     async def get(self, schedule_id: str) -> dict:
-        return await self.journal.get(schedule_id)
+        [view] = await self._name_models([await self.journal.get(schedule_id)])
+        return view
+
+    async def _name_models(self, views: list[dict]) -> list[dict]:
+        """Name the model a held schedule would run on, so the owner sees it before approving."""
+        names: dict[str, str | None] = {}
+        for view in views:
+            if not view.get("approval_needed"):
+                continue
+            key = view["capability"]
+            if key not in names:
+                name = getattr(self.capabilities.get(key), "approval_model", None)
+                try:
+                    names[key] = await name() if name else None
+                except ScheduleRefused:
+                    names[key] = None  # Approving states the reason; the list must still load.
+            if names[key]:
+                view["approval_model"] = names[key]
+        return views
 
     async def occurrence_options(self, schedule_id: str) -> dict:
         rows, _ = await self.journal.snapshot()

@@ -63,7 +63,7 @@ function ThoughtProcessBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color:var(--app-card-border-standard)] px-5 py-3.5 pr-14">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color:var(--app-card-border-standard)] px-5 py-3.5 pr-16">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden="true"
@@ -101,7 +101,7 @@ function ThoughtProcessBody({
             aria-label={copied ? "Thought process copied" : "Copy thought process"}
             title={copied ? "Copied" : "Copy"}
             data-testid="agent-thought-copy"
-            className="relative grid size-8 shrink-0 place-items-center rounded-full text-[color:var(--app-secondary-label)] transition-[color,background-color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+            className="relative grid size-8 shrink-0 place-items-center rounded-full text-[color:var(--app-secondary-label)] after:absolute after:-inset-1.5 after:content-[''] transition-[color,background-color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
           >
             {copied ? (
               <Check className="size-4 text-[color:var(--app-accent)]" />

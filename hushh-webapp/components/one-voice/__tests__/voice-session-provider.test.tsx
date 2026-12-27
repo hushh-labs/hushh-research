@@ -13,14 +13,16 @@ import {
 } from "@/lib/agent/agent-voice-settings";
 import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
+  NativeOneVoiceInvocation,
   OneVoiceLiveAudioSessionBridge,
   type NativeLiveAudioSessionEvent,
   type NativeLiveAudioSessionResult,
 } from "@/lib/capacitor/one-voice-invocation";
 import { forgetSpeakerphoneSafePreference, writeSpeakerphoneSafePreference } from "@/lib/one-voice/speakerphone-preferences";
-import type {
-  CaptureStartOptions,
-  CaptureStartResult,
+import {
+  LiveAudioCapture,
+  type CaptureStartOptions,
+  type CaptureStartResult,
 } from "@/lib/one-voice/audio/capture";
 import type {
   AppContextInput,
@@ -63,7 +65,7 @@ vi.mock("@/lib/agent/agent-runtime-context", () => ({
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => harness.native, getPlatform: () => harness.platform },
   WebPlugin: class {},
-  registerPlugin: () => ({}),
+  registerPlugin: () => ({ startLiveAudioSession: vi.fn() }),
 }));
 vi.mock("@capacitor/app", () => ({ App: {} }));
 vi.mock("@/lib/services/api-service", () => ({
@@ -390,6 +392,41 @@ describe("VoiceSessionProvider native iOS audio", () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it("releases a matching lease with a contradictory mode before opening the mic", async () => {
+    const { capture, start, stop, remove } = setup();
+    start.mockRestore();
+    const nativeStart = vi.mocked(NativeOneVoiceInvocation.startLiveAudioSession);
+    nativeStart.mockImplementationOnce(async ({ sessionId }) => ({
+      ...activeLease(sessionId), mode: "unsupported",
+    }));
+    const microphone = vi.spyOn(capture, "start");
+    await act(async () => controller!.start());
+    const { sessionId } = nativeStart.mock.calls[0]![0];
+    expect(stop).toHaveBeenCalledBefore(microphone);
+    expect(controller!.state.halfDuplex).toBe(true);
+    act(() => setPlaybackSpeaking(true));
+    capture.options!.onFrame(new Uint8Array(640));
+    expect(FakeClient.instances[0]!.audioFrames).toHaveLength(0);
+    await act(async () => controller!.stop());
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ sessionId });
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false, null])("uses only WebView echo cancellation on Android (%s)", async (aec) => {
+    const { capture, start, listen, stop } = setup();
+    harness.platform = "android";
+    capture.echoCancellation = aec;
+    await act(async () => controller!.start());
+    expect(listen).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(controller!.state.halfDuplex).toBe(aec !== true);
+    act(() => setPlaybackSpeaking(true));
+    capture.options!.onFrame(new Uint8Array(640));
+    expect(FakeClient.instances[0]!.audioFrames).toHaveLength(aec === true ? 1 : 0);
+    await act(async () => controller!.stop());
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it.each(["Safari", "speakerphone-safe", "track disabled", "busy", "rejected", "no AEC", "foreign lease", "listener failed"])(
     "protects playback from microphone echo with %s",
     async (scenario) => {
@@ -585,6 +622,35 @@ describe("VoiceSessionProvider ownership", () => {
       expect(send).toHaveBeenCalledOnce();
     },
   );
+  it("does not start Android capture when the app backgrounds during lazy client loading", async () => {
+    harness.native = true;
+    harness.platform = "android";
+    let finish!: () => void;
+    const { capture } = mount(true, undefined, {
+      createClient: async (options) => {
+        await new Promise<void>(resolve => { finish = resolve; });
+        return new FakeClient(options);
+      },
+    });
+    let opening!: Promise<void>;
+    await act(async () => { opening = controller!.start(); });
+    await act(async () => publishLifecycle("background"));
+    await act(async () => { finish(); await opening; });
+    expect(capture.started).toBe(0);
+    expect(FakeClient.instances[0]!.connected).toBe(0);
+    expect(FakeClient.instances[0]!.closeReasons).toEqual(["local:cancelled"]);
+    expect(controller!.state.phase).toBe("idle");
+  });
+
+  it.each(["setMuted", "start"] as const)("cleans up synchronous microphone %s errors before awaiting startup", async (method) => {
+    const { capture } = mount();
+    vi.spyOn(capture, method).mockImplementationOnce(() => { throw new Error("capture unavailable"); });
+    await act(async () => controller!.start());
+    expect(capture.stopped).toBe(1);
+    expect(controller!.state.phase).toBe("idle");
+    expect(FakeClient.instances[0]!.closeReasons).toEqual(["local:start_failed"]);
+  });
+
   it("Stop settles during lazy client loading and retires its late resources without closing a newer session", async () => {
     const { deps, rerender } = mount();
     let resolveClient!: (value: FakeClient) => void;
@@ -1252,6 +1318,22 @@ describe("VoiceSessionProvider ownership", () => {
     await waitFor(() => expect(received[0]?.outcome).toBe("accepted"));
   });
 
+  it.each(["", null])("an open vault whose pass ran out (%s) renews it and never asks to unlock", async (vaultOwnerToken) => {
+    const retryOwnerTokenRenewal = vi.fn().mockResolvedValue(undefined);
+    harness.vault = Object.assign({ isVaultUnlocked: true, vaultOwnerToken: "" }, { vaultOwnerToken, retryOwnerTokenRenewal });
+    mount();
+    await act(async () => {
+      await controller!.start({ source: "bar" });
+    });
+    expect(retryOwnerTokenRenewal).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(controller!.state.error).toMatchObject({
+      message: "Voice couldn't verify access. Try again.",
+      recoverable: true,
+    });
+    expect(FakeClient.instances).toHaveLength(0);
+  });
+
   it("voice turned off in preferences refuses with a local error and no session", async () => {
     updateVoicePreferences("owner-1", (current) => ({
       ...current,
@@ -1327,6 +1409,80 @@ describe("VoiceSessionProvider ownership", () => {
     expect(harness.leases).toHaveLength(2);
     await act(async () => publishLifecycle("active"));
     expect(capture.started).toBe(2);
+  });
+
+  it.each(["foreground", "reconnect", "offline retry"])(
+    "keeps Android typed sessions microphone-free through %s until explicit unmute",
+    async (transition) => {
+      harness.platform = "android";
+      harness.native = true;
+      const { capture } = mount();
+      await act(async () => controller!.start({ source: "typed" }));
+      const first = FakeClient.instances[0]!;
+      if (transition === "foreground") {
+        await act(async () => publishLifecycle("background"));
+        await act(async () => publishLifecycle("active"));
+      } else {
+        const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(transition === "reconnect");
+        await act(async () => first.options.onClose({
+          code: 1006, reason: "abnormal", clean: false, resumable: true,
+        }));
+        if (transition === "offline retry") {
+          online.mockReturnValue(true);
+          await act(async () => window.dispatchEvent(new Event("online")));
+        }
+        expect(FakeClient.instances).toHaveLength(2);
+      }
+      expect(controller!.state.muted).toBe(true);
+      expect(capture.started).toBe(0);
+      await act(async () => controller!.setMuted(false));
+      expect(capture.started).toBe(1);
+    },
+  );
+
+  it("keeps a typed session muted after denied access until the owner retries", async () => {
+    harness.platform = "android";
+    harness.native = true;
+    const { capture } = mount();
+    const start = vi.spyOn(capture, "start").mockRejectedValueOnce(new Error("permission denied"));
+    await act(async () => controller!.start({ source: "typed" }));
+    await act(async () => controller!.setMuted(false));
+    expect(controller!.state.muted).toBe(true);
+    await act(async () => publishLifecycle("background"));
+    await act(async () => publishLifecycle("active"));
+    expect(start).toHaveBeenCalledOnce();
+    await act(async () => controller!.setMuted(false));
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(controller!.state.muted).toBe(false);
+  });
+
+  it.each(["stop", "timeout"])("settles a pending Android permission prompt on %s and releases a late grant", async (reason) => {
+    harness.platform = "android";
+    harness.native = true;
+    vi.useFakeTimers();
+    try {
+      let grant!: (stream: MediaStream) => void;
+      const capture = new LiveAudioCapture({
+        getUserMedia: () => new Promise(resolve => { grant = resolve; }),
+      });
+      mount(true, undefined, { createCapture: () => capture });
+      let opening!: Promise<void>;
+      await act(async () => { opening = controller!.start(); });
+      expect(grant).toBeTypeOf("function");
+      await act(async () => {
+        if (reason === "stop") controller!.stop();
+        else await vi.advanceTimersByTimeAsync(30_000);
+        await opening;
+      });
+      expect(controller!.state.phase).toBe("idle");
+      expect(controller!.state.error?.code).toBe(reason === "stop" ? undefined : "mic_not_readable");
+      const stop = vi.fn();
+      await act(async () => grant({ getTracks: () => [{ stop }] } as unknown as MediaStream));
+      expect(stop).toHaveBeenCalledOnce();
+      expect(capture.running).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reopens the same conversation after an abnormal network close", async () => {

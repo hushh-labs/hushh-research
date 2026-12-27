@@ -61,6 +61,22 @@ export function candidateDisambiguator(
         RELATIONSHIP_LABEL[relationship] ?? relationship.replace(/_/g, " "),
       );
     if (candidate.has_location_key === true) parts.push("Ready for location");
+    const maskedPhone = String(candidate.masked_phone || "").trim();
+    if (maskedPhone) parts.push(maskedPhone);
+    const maskedEmail = String(candidate.masked_email || "").trim();
+    if (maskedEmail) parts.push(maskedEmail);
+    const roleLabel = String(candidate.role_label || "").trim();
+    if (roleLabel) parts.push(roleLabel);
+    if (
+      typeof candidate.mutual_connection_count === "number" &&
+      candidate.mutual_connection_count > 0
+    ) {
+      parts.push(
+        `${candidate.mutual_connection_count} mutual ${
+          candidate.mutual_connection_count === 1 ? "connection" : "connections"
+        }`,
+      );
+    }
   }
   return parts.join(" · ");
 }

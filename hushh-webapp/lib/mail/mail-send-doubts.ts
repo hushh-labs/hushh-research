@@ -11,7 +11,7 @@ const NOBODY = new Set(("all everyone everybody team folks there both sir madam 
 const SHARED = /^(?:info|contact|hello|hi|support|sales|admin|office|team|desk|help|billing|accounts?|hr|careers|jobs|mail|no-?reply|service|enquiries|inquiries)\b/;
 /** An email that is passed on is below this line. Its words are not the owner's. */
 const FORWARDED = /^[ \t]*-{2,}[ \t]*Forwarded message[ \t]*-{2,}[ \t]*$/imu;
-const ownWords = (body: string) => body.split(FORWARDED)[0]!;
+export const ownWords = (body: string) => body.split(FORWARDED)[0]!;
 const letters = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const words = (text: string) => letters(text).split(/[^\p{L}]+/u).filter(Boolean);
 
@@ -41,8 +41,11 @@ export function unanswered(missing: readonly MissingPerson[], on: Readonly<Recor
   });
 }
 
-/** The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits. */
-export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
+/**
+ * The person greeted who is not among those who will see it, or only in Bcc. Empty when everyone fits.
+ * `owner` is the owner's own name and address: a note to themselves greets them by name.
+ */
+export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft, owner?: { name?: string; address: string }): string {
   const found = GREETING.exec(ownWords(body))?.[1];
   if (!found) return "";
   const seen = [...to.split(","), ...cc].map((address) => address.trim()).filter(Boolean);
@@ -50,7 +53,9 @@ export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
     const names = words(person).filter((word) => word.length > 1);
     // A sentence, or a group: no one is named.
     if (!names.length || names.length > 3 || names.some((name) => NOBODY.has(name)) || !/^\p{Lu}|^\p{Lo}/u.test(person.trim())) continue;
-    const among = (addresses: readonly string[]) => addresses.some((address) => names.some((name) => couldBe(name, address)));
+    const isOwner = names.some((name) => words(owner?.name ?? "").includes(name));
+    const among = (addresses: readonly string[]) =>
+      addresses.some((address) => (isOwner && address.toLowerCase() === owner?.address.toLowerCase()) || names.some((name) => couldBe(name, address)));
     if (among(seen)) continue;
     return among(bcc) ? `The greeting names ${person.trim()}, who is only in Bcc.` : `The greeting names ${person.trim()}, who is not in To or Cc.`;
   }
@@ -60,6 +65,36 @@ export function greetingDoubt({ to, cc = [], bcc = [], body }: Draft): string {
 const ATTACHED = /\b(?:attached|attaching|attachments?|enclosed)\b/iu;
 /** Their file, or none at all, is not a file the owner forgot. */
 const NOT_MINE = /\b(?:you(?:'ve|’ve| have)?|your|no|not|without|any|an? earlier|previous(?:ly)?) (?:\w+ )?(?:attached|attachments?|enclosed)\b/giu;
+
+/**
+ * Kinds of document that are not each other. Words with a common second meaning are left out ("bill",
+ * "quote", "statement"), and kinds that are often sent for one another count as one.
+ */
+const KINDS: readonly (readonly [name: string, words: RegExp])[] = [
+  ["an invoice", /\b(?:invoices?|receipts?|quotations?|purchase orders?)\b/],
+  ["a resume", /\b(?:cv|curriculum vitae|cover letter|resumes?)\b/],
+  ["a contract", /\b(?:contracts?|agreements?|nda|lease|offer letter)\b/],
+  ["a payslip", /\b(?:pay ?slips?|salary slips?)\b/],
+  ["a presentation", /\b(?:presentations?|pitch deck|slide deck|slides)\b/],
+  ["a passport", /\bpassports?\b/],
+  ["a boarding pass", /\bboarding pass(?:es)?\b/],
+];
+/** "Resume the project" is not a document. It is one only at the end of the subject, or before "for" or "of". */
+const RESUMING = /\bresumes?\b(?! ?$| (?:for|of|from|and)\b)/;
+const kindsIn = (text: string) => KINDS.filter(([, words]) => words.test(text)).map(([name]) => name);
+
+/** The subject names one kind of document and every file's name names another. Nothing is said when either is unclear. */
+export function documentDoubt({ subject, attachments = [] }: Pick<NonNullable<MailFollowup["draft"]>, "subject" | "attachments">): string {
+  const about = words(subject).join(" ");
+  const wanted = kindsIn(about);
+  if (wanted.length !== 1 || RESUMING.test(about) || !attachments.length) return "";
+  // "JaneDoe_Resume2024.pdf" is three words and a number.
+  const kinds = attachments.map(({ name }) => kindsIn(words(name.replace(/\.[^.]+$/, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")).join(" ")));
+  if (kinds.some((found) => found.length !== 1 || found[0] === wanted[0])) return "";
+  return attachments.length === 1
+    ? `The subject is about ${wanted[0]}, but the file looks like ${kinds[0]![0]}.`
+    : `The subject is about ${wanted[0]}, but the files look like something else.`;
+}
 
 /** The words promise a file and there is none. */
 export const attachmentDoubt = ({ body, attachments }: Draft): string =>

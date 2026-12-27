@@ -166,6 +166,15 @@ def open_call(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.mark.asyncio
+async def test_the_relay_says_it_treats_local_speech_as_a_hint(open_call: Any) -> None:
+    """The app sends ``voice_activity_start`` only to a relay that says so."""
+    async with open_call() as call:
+        ready = next(frame for frame in call.sent if "setupComplete" in frame)
+        ready = json.loads(ready) if isinstance(ready, str) else ready
+        assert ready["setupComplete"] == {"voiceActivityHint": True}
+
+
+@pytest.mark.asyncio
 async def test_a_new_spoken_request_lifts_the_write_block(open_call: Any) -> None:
     async with open_call() as call:
         await call.tool_finishes(READ)

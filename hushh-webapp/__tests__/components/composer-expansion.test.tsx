@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
 import postcss, { type AtRule, type Rule } from "postcss";
@@ -34,7 +34,10 @@ beforeEach(() => {
     return measured(this as HTMLElement);
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it.each([["wrapping text", "a sentence longer than one line"], ["a line break", "a\n"]])(
   "opens on %s and closes only when empty", (_name, text) => {
@@ -62,13 +65,41 @@ it("reads the height once per key and never writes a style", () => {
   expect(screen.getByLabelText("Message").getAttribute("style")).toBe(before);
 });
 
-it("treats spaces as empty and a line break as text", () => {
+it("keeps the same field expanded through the last space, then resets for a new draft", () => {
   render(<Composer />);
-  type("a sentence longer than one line");
-  type("  ");
-  expect(expanded()).toBe("false");
+  const field = screen.getByLabelText("Message");
+  field.focus();
   type("\n");
   expect(expanded()).toBe("true");
+  type(" ");
+  expect(expanded()).toBe("true");
+  expect(field).toHaveFocus();
+  type("");
+  expect(expanded()).toBe("false");
+  type("short");
+  expect(expanded()).toBe("false");
+});
+
+it("opens when a narrower field wraps remaining spaces and stays open when widened", () => {
+  let resize: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() { resize = undefined; }
+  });
+  render(<Composer />);
+  type(" ".repeat(20));
+  expect(expanded()).toBe("false");
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get");
+  height.mockReturnValue(2 * LINE + 20);
+  act(() => resize?.());
+  expect(expanded()).toBe("true");
+  expect(resize).toBeUndefined();
+  height.mockReturnValue(LINE + 20);
+  type(" ");
+  expect(expanded()).toBe("true");
+  type("");
+  expect(expanded()).toBe("false");
 });
 
 it("opens for a file, reply or selection, and closes once it and the text are gone", () => {

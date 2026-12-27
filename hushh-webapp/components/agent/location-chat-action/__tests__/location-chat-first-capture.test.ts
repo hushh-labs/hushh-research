@@ -36,6 +36,21 @@ test("a device that already allowed Location gets no second silent attempt", asy
   service.captureCurrentPosition.mockRejectedValueOnce(timeout());
   await expect(captureChatLocation()).rejects.toThrow("Could not get your location.");
   expect(service.captureCurrentPosition).toHaveBeenCalledOnce();
+  expect(service.captureCurrentPosition).toHaveBeenCalledWith({
+    maxAgeMs: 50_000,
+    fastNetworkFallback: true,
+  });
+});
+
+test("prompt permission state still requires a fresh measurement while granted state allows cached LocationBus fallback", async () => {
+  service.getPermissionState.mockResolvedValueOnce(state("prompt"));
+  service.captureCurrentPosition.mockResolvedValueOnce(point);
+  await expect(captureChatLocation()).resolves.toEqual({ point, reducedAccuracy: false });
+  expect(service.captureCurrentPosition).toHaveBeenCalledWith({
+    maxAgeMs: 50_000,
+    fastNetworkFallback: true,
+    requireMeasurement: true,
+  });
 });
 
 test("captureChatPublicLinkLocation matches /one/location 2-minute reuse and still refuses permission denial", async () => {

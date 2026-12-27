@@ -24,7 +24,7 @@ from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
+from hushh_mcp.one_adk.memory_telemetry import measure_grounding, measure_memory_operation
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
     LENGTHS,
@@ -369,21 +369,25 @@ def invalidate_core_files_cache(
     next_version = _CORE_FILES_VERSIONS.get(clean_owner, 0) + 1
     _CORE_FILES_VERSIONS[clean_owner] = next_version
 
+    start = time.perf_counter()
+    outcome = "ok"
     # Clear cached per-invocation instruction strings so Tier 3 tail picks up fresh Core Files.
     try:
         from hushh_mcp.one_adk import agent_tree
 
         agent_tree._INVOCATION_INSTRUCTION_CACHE.clear()
     except Exception:  # noqa: BLE001
-        pass
+        outcome = "clear_failed"
     canonical = normalize_core_file_name(doc_id) if doc_id else None
     safe_trigger = trigger if trigger in _CORE_FILE_INVALIDATE_TRIGGERS else "invalidate"
     with suppress(Exception):
         logger.info(
-            "one.core_files_invalidated file_name=%s trigger=%s cache_version=%d",
+            "one.core_files_invalidated file_name=%s trigger=%s cache_version=%d outcome=%s elapsed_ms=%d",
             canonical or "all",
             safe_trigger,
             next_version,
+            outcome,
+            max(0, round((time.perf_counter() - start) * 1000)),
         )
     return next_version
 
@@ -637,6 +641,7 @@ def _admit_core_files_owner(tool_context: ToolContext) -> tuple[str | None, dict
     return owner, None
 
 
+@measure_grounding("core_files_refresh")
 async def read_core_file(
     name: CoreFileName,
     tool_context: ToolContext,

@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from google.adk.telemetry.context import ContentCapturingMode
@@ -17,6 +17,117 @@ from opentelemetry.instrumentation.utils import _SUPPRESS_INSTRUMENTATION_KEY
 from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY, STATE_USER_ID
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import PodConfig, apply_changes
+
+
+def _exhaust_calls(config, expected):
+    from google.adk.agents.invocation_context import InvocationContext
+    from google.adk.sessions import InMemorySessionService, Session
+
+    invocation = InvocationContext(
+        invocation_id="turn",
+        session_service=InMemorySessionService(),
+        session=Session(id="thread", app_name="hussh_one", user_id="owner"),
+        run_config=config,
+    )
+    try:
+        for _ in range(expected):
+            invocation.increment_llm_call_count()
+    except Exception as error:
+        pytest.fail(f"ADK stopped before {expected} calls: {type(error).__name__}")
+    invocation.increment_llm_call_count()
+    pytest.fail("ADK allowed an extra model call")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "limit"), [("puppy", 16), ("gemini", 32)])
+async def test_native_call_limit_ends_with_a_safe_terminal_frame(provider, limit):
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.native_pod_chat import native_turn_run_config
+
+    config = native_turn_run_config(SimpleNamespace(run_id="run", decision=None), provider=provider)
+
+    async def source():
+        _exhaust_calls(config, limit)
+        yield  # pragma: no cover
+
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="owner",
+            conversation_id="thread",
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            announce_start=True,
+        )
+    ]
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_RUNTIME_LLM_CALL_LIMIT"}\n\n'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(("provider", "limit"), [("puppy", 16), ("gemini", 32)])
+async def test_native_call_limit_through_a_real_runner_names_the_limit(provider, limit, nested):
+    """ADK yields its own error event before it raises, so the stream ends on the event."""
+    from google.adk.agents import LlmAgent
+    from google.adk.apps import App
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.adk.tools.agent_tool import AgentTool
+    from google.genai import types
+
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.native_pod_chat import native_turn_run_config
+
+    class Looping(BaseLlm):
+        calls: int = 0
+        tool: str = "ping"
+
+        async def generate_content_async(self, llm_request, stream=False):
+            self.calls += 1
+            args = {"request": "again"} if self.tool == "child" else {}
+            call = types.FunctionCall(name=self.tool, args=args)
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(function_call=call)])
+            )
+
+    def ping() -> dict:
+        """Return a fixed value."""
+        return {"ok": True}
+
+    inner = Looping(model="synthetic-inner")
+    outer = Looping(model="synthetic", tool="child" if nested else "ping")
+    child = LlmAgent(name="child", model=inner, tools=[ping])
+    root = LlmAgent(name="one", model=outer, tools=[AgentTool(child)] if nested else [ping])
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="limit", user_id="owner", session_id="thread")
+    runner = Runner(app=App(name="limit", root_agent=root), session_service=sessions)
+    config = native_turn_run_config(SimpleNamespace(run_id="run", decision=None), provider=provider)
+
+    async def source():
+        async for event in runner.run_async(
+            user_id="owner",
+            session_id="thread",
+            new_message=types.Content(role="user", parts=[types.Part(text="hi")]),
+            run_config=config,
+        ):
+            yield event
+
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="owner",
+            conversation_id="thread",
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            announce_start=True,
+        )
+    ]
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_RUNTIME_LLM_CALL_LIMIT"}\n\n'
+    assert (inner.calls if nested else outer.calls) == limit
 
 
 def test_native_turn_run_config_bounds_llm_calls_and_enforces_private_telemetry(monkeypatch):
@@ -103,11 +214,15 @@ async def test_text_runtime_bounds_puppy_and_remote_llm_calls_with_private_telem
     from google.genai import types as genai_types
 
     from hushh_mcp.one_adk import text_runtime
+    from hushh_mcp.services.agent_chat_service import AgentChatService, AgentRuntimeProviderError
 
     seen_configs: list[tuple[str, int | None, object]] = []
     current_provider = ["gemini"]
+    exhaust = False
 
     async def fake_run_async(self, *, run_config=None, **kwargs):
+        if exhaust:
+            _exhaust_calls(run_config, 16 if current_provider[0] == "puppy" else 32)
         seen_configs.append(
             (
                 current_provider[0],
@@ -135,11 +250,13 @@ async def test_text_runtime_bounds_puppy_and_remote_llm_calls_with_private_telem
     monkeypatch.setattr(text_runtime, "_resolve_pod_memory_service", lambda: None)
     monkeypatch.setattr(text_runtime, "_catch_up_memory_review", AsyncMock(return_value=None))
 
-    for provider in ("gemini", "puppy"):
+    service = AgentChatService(model="gemini-helium")
+
+    async def collect(provider):
         current_provider[0] = provider
-        events = [
+        return [
             ev
-            async for ev in text_runtime.stream_one_text_turn(
+            async for ev in service.stream_one_turn(
                 user_id="owner-1",
                 conversation_id="conv-1",
                 message="Hello",
@@ -148,13 +265,23 @@ async def test_text_runtime_bounds_puppy_and_remote_llm_calls_with_private_telem
                 timezone="UTC",
                 screen_context={},
                 pkm_context="",
-                runtime_provider=provider,
-                runtime_model="gemini-helium",
-                runtime_mode="byok",
+                runtime=SimpleNamespace(provider=provider, model="gemini-helium", mode="byok"),
                 runtime_credential="",
+                runtime_credential_transport="developer_api",
+                runtime_vertex_project=None,
+                runtime_vertex_location=None,
             )
         ]
-        assert isinstance(events, list)
+
+    for provider in ("gemini", "puppy"):
+        assert any(event.kind == "token" for event in await collect(provider))
+    exhaust = True
+    for provider in ("gemini", "puppy"):
+        with pytest.raises(AgentRuntimeProviderError) as caught:
+            await collect(provider)
+        assert caught.value.error_code == "AGENT_RUNTIME_LLM_CALL_LIMIT"
+        assert isinstance(caught.value.__cause__, text_runtime.OneTextCallLimitError)
+        assert "step limit" in str(caught.value)
 
     assert [(p, cap) for p, cap, _ in seen_configs] == [("gemini", 32), ("puppy", 16)]
     for _, _, telemetry in seen_configs:
@@ -340,9 +467,10 @@ async def test_product_activity_plugin_admits_verified_scheduled_owner_and_block
 @pytest.mark.asyncio
 async def test_scheduled_runner_and_resident_delivery_emit_zero_pii_telemetry(caplog):
     from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
-    from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
+    from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery, logger
     from hushh_mcp.services.pod_scheduled_lease import ScheduledExecutionLease
     from hushh_mcp.services.pod_scheduled_runner import ScheduledTaskRunner
+    from mcp_modules.log_redaction import SensitiveLogFilter
 
     class _FakeLease(ScheduledExecutionLease):
         def __init__(self, claimed):
@@ -417,12 +545,19 @@ async def test_scheduled_runner_and_resident_delivery_emit_zero_pii_telemetry(ca
         clock=lambda: 100.0,
         runner=AsyncMock(side_effect=ScheduleRefused("SCHEDULE_LOCKDOWN_PAUSED")),
     )
-    with caplog.at_level(logging.WARNING):
+    # The runtime record factory can redact arguments before any handler sees them.
+    # Forward the real call and apply the same filter to the standalone capture sink.
+    with (
+        patch.object(logger, "warning", wraps=logger.warning) as warning,
+        caplog.at_level(logging.WARNING),
+        caplog.filtering(SensitiveLogFilter()),
+    ):
         await refused_delivery._wait_and_run("schedule_" + "a" * 32, 1, "b" * 32, 90)
-    assert any(
-        r.getMessage() == "pod.schedule_resident_refused code=SCHEDULE_LOCKDOWN_PAUSED"
-        for r in caplog.records
+    warning.assert_called_once_with(
+        "pod.schedule_resident_refused code=%s", "SCHEDULE_LOCKDOWN_PAUSED"
     )
+    assert "pod.schedule_resident_refused code=[REDACTED]" in caplog.text
+    assert "SCHEDULE_LOCKDOWN_PAUSED" not in caplog.text
 
     caplog.clear()
     bad_runtime = SimpleNamespace(

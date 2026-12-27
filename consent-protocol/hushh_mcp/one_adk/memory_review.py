@@ -39,10 +39,9 @@ WHAT THIS IS NOT
   confirms; nothing here writes to the person's records.
 - Not a scheduler. The triggers are the existing close and turn requests.
 
-Timeouts append nothing: the sink is applied only after the model finished
-inside the budget. On the catch-up path the checkpoint is still recorded so
-the next answer does not pay the same timeout again (the risk table in the
-plan: "timeout leaves the checkpoint and the answer proceeds").
+A review that runs out of time or model calls discards its queued changes.
+Catch-up still records a checkpoint so the next answer can proceed without
+repeating the same review. A close leaves the records available for catch-up.
 """
 
 from __future__ import annotations
@@ -529,6 +528,7 @@ async def run_memory_review(
     max_records: int,
     session_owner_id: str,
     policy: Optional[MemoryReviewPolicy] = None,
+    split_on_call_limit: bool = True,
 ) -> MemoryReviewResult:
     """Review the un-reviewed records once, bounded, on the conversation's model.
 
@@ -696,6 +696,7 @@ async def run_memory_review(
         ],
     )
 
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError  # noqa: PLC0415
     from google.adk.agents.run_config import RunConfig, StreamingMode  # noqa: PLC0415
     from google.adk.apps import App  # noqa: PLC0415
     from google.adk.runners import Runner  # noqa: PLC0415
@@ -752,8 +753,29 @@ async def run_memory_review(
                         text = getattr(part, "text", None)
                         if isinstance(text, str) and text.strip():
                             final_text = text.strip()
-    except (asyncio.TimeoutError, TimeoutError):
+    except (TimeoutError, LlmCallsLimitExceededError) as exc:
         # Append nothing: a half-reviewed set must not become half-remembered.
+        if (
+            reason == "catch_up"
+            and split_on_call_limit
+            and len(records) > 1
+            and isinstance(exc, LlmCallsLimitExceededError)
+        ):
+            # Too much for one pass. Review the older half once, in the time left. The
+            # rest stays unreviewed for the next message, so every pass still advances.
+            logger.info("one_memory_review.call_limit_split records=%d", len(records))
+            return await run_memory_review(
+                memory_service=memory_service,
+                model=model,
+                runtime_provider=runtime_provider,
+                runtime_model=runtime_model,
+                reason=reason,
+                budget_seconds=budget_seconds - (time.perf_counter() - started),
+                max_records=len(records) // 2,
+                session_owner_id=session_owner_id,
+                policy=policy,
+                split_on_call_limit=False,
+            )
         checkpoint = None
         if reason == "catch_up":
             # The answer must proceed; do not pay this timeout on every message.

@@ -25,7 +25,7 @@ import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-l
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "./location-chat-permission";
-import { locationReviewDecision, locationTextPage, nextLocationTextPage, type LocationConversationReply, type LocationWaitingReview } from "@/lib/agent/main-chat-location-conversation";
+import { formatLocationClockTime, locationReviewDecision, locationTextPage, nextLocationTextPage, type LocationConversationReply, type LocationWaitingReview } from "@/lib/agent/main-chat-location-conversation";
 import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
@@ -53,10 +53,9 @@ function deliveryFacts(result: ChatSosDelivery) {
   const unknown = result.delivery.filter((row) => !row.failed && row.alerted === null).map((row) => row.displayName);
   const liveGrantCount = result.incident?.grantIds?.length ?? 0;
   const startedMs = result.incident?.startedAt ? Date.parse(result.incident.startedAt) : NaN;
-  const sentClock = (Number.isFinite(startedMs) ? new Date(startedMs) : new Date()).toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const sentClock = formatLocationClockTime(
+    (Number.isFinite(startedMs) ? new Date(startedMs) : new Date()).toISOString(),
+  );
   return [
     ...(confirmed.length ? [{ label: "SMS alerts sent", value: confirmed.join(", ") }] : []),
     ...(sharedWithoutPush.length
@@ -344,7 +343,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       });
       if (result.unresolved.length) setError(`Couldn’t stop sharing with ${result.unresolved.length} emergency contact(s). Try stopping the alert again.`);
       else {
-        const stopClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const stopClock = formatLocationClockTime(new Date().toISOString());
         setStatus(`SMS alert stopped (${stopClock}).`);
         setDelivery(null);
         setClosed(true);

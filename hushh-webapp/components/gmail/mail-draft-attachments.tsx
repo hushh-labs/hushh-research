@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 
 import { Archive, FileText, ImageIcon, Paperclip, Table, X } from "@/components/icons";
 import {
@@ -61,6 +61,7 @@ export function MailDraftAttachments({
   onRemove,
   onBusyChange,
   tools,
+  picker,
   children,
 }: {
   attachments: MailAttachment[];
@@ -77,10 +78,13 @@ export function MailDraftAttachments({
   onBusyChange?: (busy: boolean) => void;
   /** Shown before Attach, on the same line. */
   tools?: ReactNode;
+  /** Lets another button open the file picker. */
+  picker?: RefObject<HTMLInputElement | null>;
   /** The message area. Files dropped anywhere on it are attached. */
   children?: ReactNode;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const ownInput = useRef<HTMLInputElement>(null);
+  const input = picker ?? ownInput;
   // The chosen files, by the id the pod gave them, so Preview can open what is on this device.
   const [local, setLocal] = useState<ReadonlyMap<string, File>>(() => new Map());
   const live = useRef(true);

@@ -910,10 +910,10 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await hydrogen.click();
     await expect(picker).toHaveAccessibleName("Model and runtime, Gemini 4 Hydrogen");
     await page.getByRole("button", { name: "Close One profile" }).click();
-    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache");
+    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.");
     await expect(notice.getByText(width < 640
-      ? "Gemini 4 Hydrogen · Same thread, fresh cache"
-      : "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache", { exact: true })).toBeVisible();
+      ? "Gemini 4 Hydrogen · May reread this chat"
+      : "Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.", { exact: true })).toBeVisible();
     expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect((await notice.boundingBox())!.y).toBeGreaterThan(420);
     await expect(notice).toHaveCSS("font-size", "12px");

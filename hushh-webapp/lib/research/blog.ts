@@ -36,7 +36,7 @@ export const BLOG_POSTS: BlogPost[] = [
     readingMinutes: 6,
     tags: ["Jobs to be done", "Consent", "Finance"],
     excerpt:
-      "Every year, millions of people email statements to their CPA, screenshot balances for a loan officer, and lose track of who has a copy of what. Here is why that is a protocol problem — and what solving it unlocks.",
+      "How to share financial records with an accountant or lender without losing track of who has a copy.",
     body: `Picture the last time you had to share your financial life with someone who works *for* you.
 
 Maybe it was tax season, and your CPA needed a year of brokerage statements, 1099s, and bank exports. Maybe you were applying for a loan, and the banker needed to see your accounts to underwrite it. Maybe your lawyer needed your holdings for an estate plan, or an auditor needed a scoped slice for a review.
@@ -88,13 +88,13 @@ Read the [specification](/research/protocol), and tell us where it is unclear. W
     title:
       "The missing consent layer of the agentic internet",
     subtitle:
-      "This week the internet gave agents payment, legitimacy, and authorization. It still has not given the person consent. PCHP is proposed to fill that gap — a peer to TLS.",
+      "An app can verify who you are and still have no record of what you agreed to share.",
     author: AUTHOR,
     date: "2026-07-12",
     readingMinutes: 6,
     tags: ["Positioning", "Protocol", "Networking"],
     excerpt:
-      "x402 settles payments, PACT verifies legitimacy, OAuth authorizes apps — and none of them answer whether the human owner consented to a read of their own data. Here is why consent belongs at the protocol layer, alongside TLS.",
+      "Payment and sign-in tools leave one question open. Did you agree to share your data?",
     body: `This week, the infrastructure of the internet took several big steps toward an agentic future — and in doing so, made the case for PCHP better than we could have ourselves.
 
 Cloudflare, with AWS and Stripe, wired **x402** into the edge so agents can *pay* for access to pages, datasets, APIs, and tools. Cloudflare, with Chrome, Firefox, and Edge, proposed **PACT** — Private Access Control Tokens — so a site can tell a legitimate human or authorized bot from an abuser *without tracking anyone*. OAuth for agents went generally available, so an agent can be granted scoped, revocable permission to an *application*. Agents can now even spin up temporary accounts and deploy code on their own.
@@ -152,7 +152,7 @@ Read the [specification](/research/protocol), and specifically [Where PCHP Sits]
     readingMinutes: 7,
     tags: ["Announcement", "Protocol", "Open source"],
     excerpt:
-      "PCHP is an open standard for sharing personal information with consent and control built into every transaction. Today we are publishing the first unified specification as a public request for comments — and dedicating it to the commons.",
+      "Why we published the Personal Consent Handshake Protocol and how you can help shape it.",
     body: `Today we are publishing the first unified specification for **PCHP — the Personal Consent Handshake Protocol** — as a public request for comments, and donating it to the open-source community under the most permissive license we can offer.
 
 ## The one idea
@@ -199,13 +199,13 @@ That only works if you take it, use it, break it, and tell us. Read the [spec](/
     slug: "the-consent-handshake-in-five-minutes",
     title: "The consent handshake in five minutes",
     subtitle:
-      "The shortest path from zero to a working understanding of PCHP — for the developer who has five minutes.",
+      "A developer’s guide to the six steps of the consent handshake.",
     author: AUTHOR,
     date: "2026-07-12",
     readingMinutes: 5,
     tags: ["Tutorial", "Getting started", "Developers"],
     excerpt:
-      "Ease of use is the whole point. Here is the entire protocol — discover, ask, approve, deliver — in one readable pass, with the shape of the calls you will make.",
+      "Follow a single request from the first question to the moment the data arrives.",
     body: `Ease of adoption is a requirement of PCHP, not an afterthought. If you cannot understand the protocol in five minutes, we have failed. So here is the whole thing, fast.
 
 ## The mental model

@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 
+from hushh_mcp.services import google_drive_permission_adapter
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.drive_bulk_share_store import DriveBulkShareStore, bulk_outcome_summary
 from hushh_mcp.services.drive_bulk_share_worker import DriveBulkShareWorker
@@ -23,6 +24,7 @@ from hushh_mcp.services.drive_sharing_contract import DriveSharingError
 from hushh_mcp.services.google_drive_adapter import DRIVE_BASE, DRIVE_POLICY, LIVE_POLICY_HASH
 from hushh_mcp.services.google_drive_permission_adapter import GoogleDrivePermissionAdapter
 from tests.drive_postgres_test_support import apply_bulk_search_fixture_migrations
+from tests.helpers.scoped_httpx import ScopedHttpx
 from tests.services.test_external_connector_lifecycle_postgres import (  # noqa: F401
     connector_postgres_url,
     lifecycle,
@@ -587,11 +589,8 @@ class _Drive:
     def __init__(self, monkeypatch, create):
         self.calls, self.acl, self.create = [], {}, create
         self.list_failures = []
-        original = httpx.AsyncClient
         monkeypatch.setattr(
-            httpx,
-            "AsyncClient",
-            lambda **kw: original(**kw, transport=httpx.MockTransport(self)),
+            google_drive_permission_adapter, "httpx", ScopedHttpx(httpx.MockTransport(self))
         )
 
     def __call__(self, request):

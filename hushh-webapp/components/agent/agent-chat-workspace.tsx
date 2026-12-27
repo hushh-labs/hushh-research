@@ -32,7 +32,7 @@ import {
   type MemoryRemovalNote,
   type MemoryRemovalSpot,
 } from "@/lib/agent/memory-removal-receipt";
-import { ignoreTapBehindOneHeader, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
+import { ignoreTapBehindChatBars, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
@@ -159,7 +159,8 @@ import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/mode
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
-import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
+import { useExchangeDeleteReview } from "./workspace/use-exchange-delete-review";
+import { createPuppyModelMenu, puppyConnectionLabel } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import {
   recordAgentActionRun,
@@ -1998,10 +1999,11 @@ export function AgentChatWorkspace({
   // The one bottom occluder for every transcript reveal and "in view" check:
   // the dock (or the embedded composer stack) plus the Jump to latest slot
   // floating above it, so revealed rows and choice chips never land under it.
-  const transcriptOccluder = useMemo(
-    () => transcriptBottomOccluder(() => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)),
+  const messageBar = useCallback(
+    () => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current),
     [agentDockOccluder, isCanonicalChatRoute],
   );
+  const transcriptOccluder = useMemo(() => transcriptBottomOccluder(messageBar), [messageBar]);
   const searchParams = useSearchParams();
   const localCrmEnabled = isLocalCrmBuildEnabled();
   const { user, userId: applicationOwnerId, loading: authLoading, phoneNumber, sessionVerificationRequired } = useAuth();
@@ -3945,6 +3947,9 @@ export function AgentChatWorkspace({
   const runtimeKey = JSON.stringify([renderedWorkspaceOwnerId, chatChromeContext, hasChatAccess]);
   const runtimeEnabled = isCanonicalChatActive && hasChatAccess;
   const pickerLink = usePuppyLink(runtimeEnabled && puppyLiveOnBuild, isPuppySurface || runtimeMenuOwner === runtimeKey);
+  const displayedPresence = !isPuppySurface ? onePresenceState
+    : pickerLink?.state === "live" ? "connected"
+    : puppyLiveOnBuild && !pickerLink ? "connecting" : "waiting";
   useEffect(() => {
     if (hasChatAccess) return;
     driveCompilationAbortRef.current?.abort();
@@ -9006,6 +9011,16 @@ export function AgentChatWorkspace({
     },
     [applicationOwnerId, chatMemory, isStreaming],
   );
+
+  const { requestDeleteExchange, deleteExchangeDialog } = useExchangeDeleteReview({
+    ownerId: applicationOwnerId,
+    conversationId,
+    unlockGeneration: vaultUnlock,
+    active: hasChatAccess && !isPuppySurface && !openingConversationId && (!isCanonicalChatRoute || isCanonicalChatActive),
+    pathname,
+    isCurrent: () => workspaceOwnerIdRef.current === applicationOwnerId && conversationIdRef.current === conversationId,
+    onDelete: handleDeleteMessage,
+  });
 
   // Capture belongs to the unlocked owner session. Changing screens or chats
   // must not discard a profile while its semantic preparation is still running.
@@ -19306,6 +19321,7 @@ export function AgentChatWorkspace({
       data-one-chat-surface
     >
       {transitionDialog}
+      {deleteExchangeDialog}
       <CustomConnectorChatContext.Provider value={customConnectorChat}>
       <AgentConnectorContinuationContext.Provider
         value={connectorContinuationContextValue}
@@ -19408,7 +19424,7 @@ export function AgentChatWorkspace({
                   onClick={() => setIsOneProfileOpen(true)}
                   className="!size-[var(--one-header-artwork-size,44px)] !rounded-none !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                 >
-                  <OnePresenceAvatar state={isPuppySurface ? "connected" : onePresenceState} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
+                  <OnePresenceAvatar state={displayedPresence} className="size-[var(--one-header-artwork-size,32px)] shrink-0" />
                 </ShellActionSurface>
               </div>
               {/* The name in the header is the reader's only guarantee about
@@ -19417,7 +19433,7 @@ export function AgentChatWorkspace({
               <div
                 data-agent-chat-identity-pill="true"
                 data-agent-state={agentEdgeState ?? undefined}
-                aria-describedby={isPuppySurface ? undefined : agentHeaderStatusId}
+                aria-describedby={agentHeaderStatusId}
                 role="button"
                 tabIndex={0}
                 aria-label={isPuppySurface ? "Open Puppy One status and profile" : `Open ${oneDisplayName} status and profile`}
@@ -19439,14 +19455,20 @@ export function AgentChatWorkspace({
               <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
                 </div>
-                <ChatAgentSubtitle text={chatHeaderSubtitle({
-                  isPuppySurface,
-                  activeToolCalls: headerToolCalls,
-                  statusText,
-                  nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
-                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
-                  icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
-                  id={agentHeaderStatusId} />
+                {isPuppySurface ? (
+                  <p id={agentHeaderStatusId} aria-live="polite" className="m-0 truncate text-xs leading-4 text-muted-foreground">
+                    {puppyConnectionLabel(puppyLiveOnBuild, pickerLink?.state ?? null)}
+                  </p>
+                ) : (
+                  <ChatAgentSubtitle text={chatHeaderSubtitle({
+                    isPuppySurface,
+                    activeToolCalls: headerToolCalls,
+                    statusText,
+                    nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
+                  })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                    icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
+                    id={agentHeaderStatusId} />
+                )}
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
             </div>
@@ -19500,7 +19522,7 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
-          <OneAgentProfileSheet presenceState={isPuppySurface ? "connected" : onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
+          <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={
               <ModelRuntimeCombobox
@@ -19511,6 +19533,7 @@ export function AgentChatWorkspace({
                 saving={modelPreferenceSaving}
                 puppyLive={puppyLiveOnBuild}
                 puppyState={pickerLink?.state ?? null}
+                puppyDeviceId={pickerLink?.device?.id ?? null}
                 disabled={!runtimeEnabled}
                 onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
                 onPuppyHost={setPuppyPickerHost}
@@ -19626,7 +19649,7 @@ export function AgentChatWorkspace({
 
             <div
               data-one-transcript-viewport="true"
-              onClickCapture={ignoreTapBehindOneHeader}
+              onClickCapture={(event) => ignoreTapBehindChatBars(event, messageBar())}
               aria-hidden={isPuppySurface || undefined}
               className={cn(
                 "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
@@ -20226,7 +20249,7 @@ export function AgentChatWorkspace({
                           (message.status === "streaming" ||
                             (isStreaming && message.id === latestVisibleMessage?.id))
                         )
-                          ? handleDeleteMessage
+                          ? requestDeleteExchange
                           : undefined
                       }
                       onRetry={
@@ -21606,7 +21629,7 @@ export function AgentChatWorkspace({
               ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
-              <div ref={messagesEndRef} className="pointer-events-none h-10 shrink-0" aria-hidden="true" />
+              <div ref={messagesEndRef} className="pointer-events-none h-px shrink-0" aria-hidden="true" />
             </div>
             </div>
           </div>

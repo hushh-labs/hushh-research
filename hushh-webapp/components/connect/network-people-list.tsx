@@ -4,7 +4,10 @@ import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { Input } from "@/components/ui/input";
-import { Search } from "@/components/icons";
+import { Search, Users } from "@/components/icons";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Button } from "@hushh/morphy/ui/button";
+import styles from "./connect-workspace.module.css";
 import { NetworkPersonRow } from "@/components/connect/network-person-row";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -48,6 +51,45 @@ function markRequests(page: NetworkPage, requested: ReadonlySet<string>): Networ
     if (!previous?.networkDegree || person.networkDegree) items.set(person.publicPersonRef, mark(person));
   }
   return { ...page, items: [...items.values()], suggestions: page.suggestions?.map(mark) };
+}
+
+function NetworkEmptyState({ mode, degree, searching, onDismiss }: {
+  mode: NetworkListMode;
+  degree?: NetworkDegree;
+  searching: boolean;
+  onDismiss?: () => void;
+}) {
+  const extended = mode === "discovery" && degree === 3;
+  const Icon = searching ? Search : Users;
+  const [title, description] = searching
+    ? ["No matching profiles", "Try a different name or check the spelling."]
+    : mode === "mutuals"
+      ? ["No mutual connections", "People you both know will appear here."]
+      : extended
+        ? ["No extended network yet", "Connect with people you know to grow your network."]
+        : degree === 2
+          ? ["No introductions yet", "People your connections know will appear here."]
+          : ["No connections yet", mode === "connections"
+            ? "Connections this person shares will appear here."
+            : "People you connect with will appear here."];
+
+  return (
+    <Empty className="gap-3 px-3 py-6 sm:gap-3 sm:p-6 md:gap-3 md:p-6">
+      <EmptyHeader>
+        <EmptyMedia aria-hidden="true" className={styles.emptyCenteredBadge}>
+          <Icon className="size-7" />
+        </EmptyMedia>
+        <EmptyTitle className={styles.emptyCenteredTitle}>{title}</EmptyTitle>
+        <EmptyDescription className={styles.emptyCenteredSubtitle}>{description}</EmptyDescription>
+      </EmptyHeader>
+      {extended && !searching && onDismiss ? (
+        <Button type="button" variant="muted" size="compact" data-connect-role="action"
+          data-voice-control-id="network-find-people" className="min-h-11" onClick={onDismiss}>
+          Back to Find people
+        </Button>
+      ) : null}
+    </Empty>
+  );
 }
 
 /** Shared list owner. Navigation history and snapshots contain no rows. */
@@ -289,8 +331,9 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
   };
   // Enforce the selected distance during staggered API rollouts and cache reads.
   const people = (result?.items ?? []).filter(person => !degree || person.networkDegree === degree);
+  const showEmpty = result && !error && !searchPending && (!busy || result.page === page) && !people.length;
   const Heading = embedded ? "h3" : "h1";
-  return <section ref={root} tabIndex={-1} className={cn("mx-auto w-full min-w-0 max-w-[880px] space-y-3 sm:space-y-4", !embedded && "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5")} data-testid={mode === "mutuals" ? "mutual-connections-list" : "network-people-list"}>
+  return <section ref={root} tabIndex={-1} className={cn(styles.network, "mx-auto w-full min-w-0 max-w-[880px] space-y-3", embedded && showEmpty && "flex min-h-full flex-col", !embedded && "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5")} data-testid={mode === "mutuals" ? "mutual-connections-list" : "network-people-list"}>
     <header className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
       {!embedded || mode !== "discovery" ? <Heading data-connect-role="section">{title}</Heading> : null}
       <p data-connect-role="description" className="max-w-prose text-sm leading-snug text-muted-foreground">{mode === "mutuals" ? `People connected to both you${result?.person ? ` and ${connectPersonName(result.person)}` : " and this person"}.` : mode === "connections" ? "Eligible people connected to your direct connection." : extended ? "People across your extended network." : "Connected through your network."}</p>
@@ -299,7 +342,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
     {mode !== "mutuals" ? (
       <div className="relative">
         <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input aria-label={extended ? "Search people by name" : "Search network by name"} placeholder="Search by name" value={draftQuery} className="ps-9" maxLength={160}
+        <Input aria-label={extended ? "Search people by name" : "Search network by name"} placeholder="Search by name" value={draftQuery} className="min-h-11 rounded-full ps-9" maxLength={160}
           onChange={event => {
             const nextQuery = event.target.value;
             setDraftQuery(nextQuery);
@@ -353,15 +396,9 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         openPersonProfilePreview({ personRef: person.publicPersonRef }, element);
       }} />)}
     </ul> : null}
-    {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-one-body text-muted-foreground">
-      <p data-one-type-role="body" role="status" className="text-one-body text-muted-foreground">{extended && !query.trim()
-        ? "No extended network profiles to show yet. Connect with people you know to grow your network."
-        : `No profiles to show${query.trim() ? " for this name" : " right now"}.`}</p>
-      {extended && !query.trim() && onDismiss ? <button data-connect-role="action" type="button"
-        data-voice-control-id="network-find-people"
-        className="min-h-11 rounded-md text-[color:var(--app-accent)] hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-        onClick={onDismiss}>Back to Find people</button> : null}
-    </div> : null}
+    {showEmpty ? (
+      <NetworkEmptyState mode={mode} degree={degree} searching={Boolean(query)} onDismiss={onDismiss} />
+    ) : null}
     {result && !result.hasMore && result.totalCount !== undefined && result.items.length < result.totalCount ? <p data-connect-role="description" className="text-[12px] text-muted-foreground">Some mutual connections are unavailable to view.</p> : null}
     {extended && result && people.length > 0 && !result.hasMore && !error ? <p data-connect-role="description" role="status" className="text-[12px] text-muted-foreground">You’ve reached the end of this list.</p> : null}
     {result?.hasMore && !error ? <button data-connect-role="action" type="button" className="min-h-11 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-5 text-[color:var(--app-label)] transition-colors hover:bg-[color:var(--app-neutral-fill)]" disabled={busy} onClick={() => setPage(result.page + 1)}>{mode === "mutuals" ? "Load more mutual connections" : extended ? "Load more people" : "Load more connections"}</button> : null}

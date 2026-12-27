@@ -361,6 +361,113 @@ async def test_a_timeout_on_catch_up_records_the_checkpoint_so_the_answer_procee
     assert [f["text"] for f in await service.fact_index()] == ["the dachshund is named Pushkin"]
 
 
+@pytest.mark.parametrize("reason", ["catch_up", "close"])
+async def test_review_call_limit_discards_queued_facts_and_only_checkpoints_catch_up(
+    tmp_path, reason
+):
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai import types
+
+    calls = 0
+
+    class LoopingModel(BaseLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            nonlocal calls
+            calls += 1
+            assert calls <= 16
+            call = types.FunctionCall(name="remember", args={"fact": "never lands"})
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(function_call=call)])
+            )
+
+    service, _ = await _seed(tmp_path)
+    result = await _run(service, reason=reason, model=LoopingModel(model="gemini-test"))
+    # A catch-up tries the older half once, never more, and gives up only on that half.
+    assert calls == (16 if reason == "catch_up" else 8)
+    assert result.outcome == "timeout"
+    assert (result.checkpoint_seq is not None) == (reason == "catch_up")
+    restored = _service(tmp_path)
+    pending = await restored.unreviewed(limit=12)
+    assert len(pending) == (2 if reason == "catch_up" else 3)
+    assert [f["text"] for f in await restored.fact_index()] == ["the dachshund is named Pushkin"]
+
+
+async def test_a_catch_up_over_the_call_limit_saves_its_older_half_and_keeps_the_rest(
+    tmp_path, monkeypatch
+):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    budgets: list[float] = []
+    prompts: list[str] = []
+    real_timeout = asyncio.timeout
+
+    class TooMuchAtOnce(_ScriptedRunner):
+        script = [("remember", {"fact": "saved from the smaller pass"})]
+
+        async def run_async(self, **kwargs):
+            prompts.append(kwargs["new_message"].parts[0].text)
+            if len(prompts) == 1:
+                raise LlmCallsLimitExceededError("limit")
+            async for event in super().run_async(**kwargs):
+                yield event
+
+    service, _ = await _seed(tmp_path)
+    before = await service.unreviewed(limit=12)
+    monkeypatch.setattr("google.adk.runners.Runner", TooMuchAtOnce)
+    monkeypatch.setattr(
+        review_mod.asyncio, "timeout", lambda s: budgets.append(s) or real_timeout(s)
+    )
+    result = await _run(service, reason="catch_up")
+
+    assert (result.outcome, result.records, len(prompts)) == ("applied", 1, 2)
+    assert result.through_seq == before[0]["seq"]
+    # Both passes share one time budget.
+    assert budgets[1] <= budgets[0]
+    assert "saved from the smaller pass" in [f["text"] for f in await service.fact_index()]
+    restored = _service(tmp_path)
+    assert [r["seq"] for r in await restored.unreviewed(limit=12)] == [r["seq"] for r in before[1:]]
+
+
+@pytest.mark.parametrize("may_retire", [True, False])
+async def test_the_smaller_catch_up_runs_once_with_the_same_authority(
+    tmp_path, monkeypatch, may_retire
+):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    policies: list[Any] = []
+    sizes: list[int] = []
+    real = review_mod.run_memory_review
+
+    async def recorded(**kwargs):
+        policies.append(kwargs["policy"])
+        sizes.append(kwargs["max_records"])
+        return await real(**kwargs)
+
+    class AlwaysTooMuch(_ScriptedRunner):
+        boom = LlmCallsLimitExceededError("limit")
+
+    service = _service(tmp_path)
+    await service.add_session_to_memory(
+        _Session(*(("user", f"synthetic note number {n} about the garden") for n in range(8)))
+    )
+    monkeypatch.setattr("google.adk.runners.Runner", AlwaysTooMuch)
+    monkeypatch.setattr(review_mod, "run_memory_review", recorded)
+    result = await _run(service, reason="catch_up", retire=may_retire)
+    assert (result.outcome, sizes, service.unreviewed_count()) == ("timeout", [4], 4)
+    assert policies == [MemoryReviewPolicy(may_retire=may_retire, authority="test")]
+
+
+async def test_one_record_over_the_call_limit_is_settled_instead_of_retried(tmp_path, scripted):
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    service, _ = await _seed(tmp_path)
+    scripted(boom=LlmCallsLimitExceededError("limit"))
+    for left in (2, 1, 0):
+        result = await _run(service, reason="catch_up", max_records=1)
+        assert (result.outcome, service.unreviewed_count()) == ("timeout", left)
+
+
 async def test_a_model_failure_writes_nothing_and_is_reported(tmp_path, scripted):
     service, _ = await _seed(tmp_path)
     scripted(script=[("remember", {"fact": "never lands"})], boom=RuntimeError("provider down"))
@@ -1166,3 +1273,54 @@ async def test_a_denied_correction_survives_for_the_door_that_may_retire(tmp_pat
     assert "she takes her coffee black" in texts
     assert held not in {f["memory_id"] for f in await service.fact_index()}
     assert (await service.memory_status())["tombstones"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_chat_catch_up_that_runs_out_of_budget_is_not_paid_for_again(
+    tmp_path, scripted, monkeypatch
+):
+    """The chat's own limit must not stop the review before it records its timeout."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import pod_chat_memory
+    from hushh_mcp.services import pod_config
+
+    service, _ = await _seed(tmp_path)
+    runner = scripted(script=[], delay=3.0)
+    calls = 0
+    original = runner.run_async
+
+    async def counted(self, **kwargs):
+        nonlocal calls
+        calls += 1
+        async for event in original(self, **kwargs):
+            yield event
+
+    monkeypatch.setattr(runner, "run_async", counted)
+    monkeypatch.setattr(
+        pod_config,
+        "active_pod_config",
+        lambda: SimpleNamespace(
+            memory_review_catch_up=True,
+            memory_review_budget_seconds=0.1,
+            memory_review_max_records=12,
+        ),
+    )
+    limits: list[float] = []
+    wait_for = asyncio.wait_for
+
+    async def recorded(work, timeout):
+        limits.append(timeout)
+        return await wait_for(work, timeout)
+
+    monkeypatch.setattr(pod_chat_memory.asyncio, "wait_for", recorded)
+    context = SimpleNamespace(hushh_id="pod", owner="owner", require_access=AsyncMock())
+    for _turn in range(3):
+        memory = pod_chat_memory.PodChatMemory(context, service)
+        task = memory._schedule_catch_up_memory_review(model="m", provider="gemini", model_id="g")
+        if task is not None:
+            await task
+    assert (calls, service.unreviewed_count()) == (1, 0)
+    # Follows the owner's configured budget, which can be set well past the default.
+    assert limits[0] == pytest.approx(0.1 + pod_chat_memory._CATCH_UP_REVIEW_CLOSE_GRACE_SECONDS)

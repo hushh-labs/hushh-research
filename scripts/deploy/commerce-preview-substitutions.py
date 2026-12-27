@@ -38,11 +38,6 @@ def substitutions(value: str, kind: str) -> str:
         for key in tuple(pairs):
             if key.startswith(("_PLAID_", "_GMAIL_", "_ONE_EMAIL_")):
                 pairs[key] = ""
-        # Keep machine routes authenticated but unconfigured and unscheduled.
-        pairs |= {
-            "_ONE_EMAIL_WEBHOOK_AUTH_ENABLED": "true",
-            "_ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED": "true",
-        }
     else:
         pairs |= {
             "_SECRET_PREFIX": PREFIX,

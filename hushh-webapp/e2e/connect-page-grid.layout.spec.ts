@@ -210,13 +210,13 @@ test("Connect preloads Explore before opening and keeps warmed tabs ready", asyn
   });
   await source.click();
   const preview = page.getByRole("dialog", { name: "Your network" });
-  await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
+  await expect(preview.getByText("No connections yet")).toBeVisible();
   await preview.getByRole("button", { name: "Through connections" }).click();
-  await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
+  await expect(preview.getByText("No introductions yet")).toBeVisible();
   await preview.getByRole("button", { name: "Back to previous screen" }).click();
   await expect(preview).toHaveCount(0);
   await source.click();
-  await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
+  await expect(preview.getByText("No connections yet")).toBeVisible();
   await expect(html).toHaveAttribute("data-network-list-reads", "4");
   expect(await html.getAttribute("data-network-loader-seen")).toBeNull();
 });

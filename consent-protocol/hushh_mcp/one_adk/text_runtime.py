@@ -21,6 +21,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.events import Event
 from google.adk.runners import Runner
@@ -47,6 +48,7 @@ from hushh_mcp.one_adk.agent_tree import (
     build_one_intro_text_agent,
     build_one_text_agent,
 )
+from hushh_mcp.one_adk.run_errors import CALL_LIMIT_CODE, CALL_LIMIT_RUN_ERROR
 from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
 from hushh_mcp.runtime_providers import (
     ManagedGeminiRuntimeBinding,
@@ -149,6 +151,12 @@ class OneTextStreamEvent:
     # recalls ({queryChars, hits, backend}), the catch-up review (counts), how many
     # records the turn wrote, and the provider outcome vocabulary. Shape only.
     memory: dict[str, Any] | None = None
+
+
+class OneTextCallLimitError(RuntimeError):
+    """The turn exhausted its model calls and must not replay in another region."""
+
+    code = CALL_LIMIT_CODE
 
 
 class OneTextEmptyResponseError(RuntimeError):
@@ -1166,6 +1174,8 @@ async def stream_one_text_turn(
                     location,
                 )
             return
+        except LlmCallsLimitExceededError:
+            raise OneTextCallLimitError(CALL_LIMIT_RUN_ERROR.message) from None
         except Exception as error:  # noqa: BLE001 - provider boundary
             status = getattr(error, "code", None)
             status_code = (

@@ -1047,9 +1047,6 @@ export function DeveloperDocsHub({
   const isMobile = useIsMobile();
 
   const { user, userId, loading, signOut, setNativeUser, checkAuth } = useAuth();
-  const [integrationTab, setIntegrationTab] = useState<
-    "rest" | "remote-mcp" | "npm"
-  >("remote-mcp");
   const [mobileOpenSections, setMobileOpenSections] = useState<string[]>(
     DEFAULT_OPEN_SECTIONS,
   );
@@ -1915,15 +1912,6 @@ export function DeveloperDocsHub({
                         key={mode.id}
                         title={mode.title}
                         description={mode.summary}
-                        trailing={
-                          integrationTab === mode.id ? (
-                            <span className="text-one-action font-semibold text-foreground">
-                              Selected
-                            </span>
-                          ) : undefined
-                        }
-                        stackTrailingOnMobile
-                        onClick={() => setIntegrationTab(mode.id)}
                       />
                     ))}
                   </SettingsGroup>
