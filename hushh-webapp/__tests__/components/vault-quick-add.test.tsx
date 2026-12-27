@@ -57,5 +57,46 @@ it("clears a previous secret when switching to Passkey and back", () => {
   expect((screen.getByTestId("vault-secret-value-input") as HTMLInputElement).value).toBe("");
 });
 
-it.each(["What is a passkey?", "Add a login button", "Don't save my password", "Remember to reset my password", "Add a reminder to change my password"])(
+it.each([
+  "What is a passkey?",
+  "Add a login button",
+  "Don't save my password",
+  "Remember to reset my password",
+  "Add a reminder to change my password",
+  "Add password rotation to my calendar tomorrow",
+  "Schedule a login review tomorrow",
+  "Add my login to my reminders",
+  "Add password to my task list",
+  "Save login as an email draft",
+  "Add my password to my todo",
+])(
   "leaves unrelated requests alone: %s", text => expect(vaultAddIntent(text)).toBeNull());
+
+it.each([
+  ["Save my passkey for example.org", "passkey"],
+  ["Add my password to my vault", "login"],
+  ["Store my passkey in my vault", "passkey"],
+  ["Please save my website login for example.org", "login"],
+])("routes direct vault add requests to the blank editor: %s", (text, expected) => {
+  expect(vaultAddIntent(text)).toBe(expected);
+});
+
+it("re-enables the website login quick-add form after an unconfirmed save", async () => {
+  const saveLogin = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce(true);
+  const { SecretsVaultService } = await import("@/lib/pkm/secrets-vault-service");
+  Object.assign(SecretsVaultService, { saveWebsiteLogin: saveLogin });
+  render(<SecretPlaceholderText text="Please save my website login for example.org" />);
+  fireEvent.click(screen.getByRole("button", { name: /Add website login/ }));
+  const site = await screen.findByPlaceholderText("https://portal.example.com", {}, { timeout: 4000 });
+  fireEvent.change(screen.getByLabelText("Login name"), { target: { value: "Example" } });
+  fireEvent.change(site, { target: { value: "https://example.org" } });
+  fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: "alice" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-pass" } });
+  const submit = screen.getByRole("button", { name: "Save login" }) as HTMLButtonElement;
+  fireEvent.click(submit);
+  await waitFor(() => expect(saveLogin).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  expect(submit.closest("fieldset")?.disabled).toBeFalsy();
+  fireEvent.click(submit);
+  await waitFor(() => expect(saveLogin).toHaveBeenCalledTimes(2));
+});

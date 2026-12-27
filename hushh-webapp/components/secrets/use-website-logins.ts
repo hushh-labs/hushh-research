@@ -101,8 +101,10 @@ export function useWebsiteLogins({ loadList = true } = {}) {
         WEBSITE_CSV_HEADERS_UNSUPPORTED: "CSV headers must include URL/Website, Username, and Password columns.",
         WEBSITE_CSV_NO_HTTPS_ROWS: "No valid HTTPS logins were found to import (non-HTTPS and incomplete rows were skipped).",
       };
-      if (current()) setView(previous => ({ ...previous, uncertain: !preflight[code],
-        message: preflight[code] ?? "The change was not confirmed. Refresh before trying again." }));
+      if (current()) setView(previous => ({ ...previous, uncertain: loadList && !preflight[code],
+        message: preflight[code] ?? (loadList
+          ? "The change was not confirmed. Refresh before trying again."
+          : "The change was not confirmed. Check Vault before trying again.") }));
     } finally {
       owner.pending = false;
       if (current()) setView(previous => ({ ...previous, busy: false }));

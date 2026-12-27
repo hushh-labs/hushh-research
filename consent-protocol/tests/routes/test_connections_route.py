@@ -567,7 +567,7 @@ def test_chat_review_checks_identity_before_directory_grouping(identities, more)
         params = {"query": name, "name_only": True, "limit": 2, "chat": chat_digest("sample")}
         url = "/api/one/connections/directory"
         client = _client()
-        assert len(client.get(url, params=params).json()["items"]) == 1
+        assert len(client.get(url, params=params).json()["items"]) == identities
         response = client.get(url, params={**params, "review": "1"})
         assert response.status_code == 200
         if identities == 2 or more is not False:
