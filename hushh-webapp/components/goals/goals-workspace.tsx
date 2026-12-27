@@ -21,6 +21,7 @@ import { Button } from "@hushh/morphy/ui/button";
 import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { Button as ActionButton } from "@/components/ui/button";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
 import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -220,7 +221,8 @@ function ColdPodGoalsWorkspace({
           <>
             <Link
               href={tasksHref}
-              className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-primary hover:underline"
+              data-one-type-role="action"
+              className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline"
             >
               Tasks
             </Link>
@@ -234,8 +236,8 @@ function ColdPodGoalsWorkspace({
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
             <div className="grid gap-3">
-              {selected.outcome !== selected.title ? <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+              {selected.outcome !== selected.title ? <p className="whitespace-pre-wrap break-words text-one-body leading-relaxed text-foreground/85">{selected.outcome}</p> : null}
+              <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-[color:var(--app-secondary-label)]">
                 <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">
                   {statusLabel(selected)}
                 </span>
@@ -258,7 +260,8 @@ function ColdPodGoalsWorkspace({
                 </div>
                 <Link
                   href={tasksHref}
-                  className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
+                  data-one-type-role="action"
+                  className="inline-flex min-h-11 items-center rounded-md px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
                 >
                   Open Tasks
                 </Link>
@@ -270,13 +273,13 @@ function ColdPodGoalsWorkspace({
                     return (
                       <li
                         key={id}
-                        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed"
+                        className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-one-body leading-relaxed"
                       >
                         <span className="min-w-0 break-words">
                           {task?.title ?? "This step is no longer available."}
                         </span>
                         {task ? (
-                          <span className="whitespace-nowrap text-muted-foreground">
+                          <span data-one-type-role="caption" className="whitespace-nowrap text-one-caption text-[color:var(--app-secondary-label)]">
                             {task.status === "done" ? "Done" : "To do"}
                           </span>
                         ) : null}
@@ -308,12 +311,12 @@ function ColdPodGoalsWorkspace({
               >
                 <SurfaceCard className="space-y-1 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <span className="min-w-0 break-words font-medium">{goal.title}</span>
-                    <span className="text-sm text-muted-foreground">{statusLabel(goal)}</span>
+                    <span data-one-type-role="label" className="min-w-0 break-words text-one-label font-medium text-foreground">{goal.title}</span>
+                    <span data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">{statusLabel(goal)}</span>
                   </div>
-                  <p className="line-clamp-2 text-sm text-muted-foreground">{goal.outcome}</p>
+                  <p className="line-clamp-2 text-one-body text-[color:var(--app-secondary-label)]">{goal.outcome}</p>
                   {goal.targetDate ? (
-                    <time className="text-sm text-muted-foreground" dateTime={goal.targetDate}>
+                    <time data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]" dateTime={goal.targetDate}>
                       {targetDateLabel(goal.targetDate)}
                     </time>
                   ) : null}
@@ -709,7 +712,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 </span>
               </div>
               {selected.outcome !== selected.title ? (
-                <p data-one-type-role="body" className="whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+                <p data-one-type-role="body" className="whitespace-pre-wrap break-words text-one-body leading-relaxed text-foreground/85">
                   {selected.outcome}
                 </p>
               ) : null}
@@ -733,20 +736,16 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                     {selectedProgressPct}%
                   </span>
                 </div>
-                <div
-                  aria-hidden="true"
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--app-neutral-fill)]"
-                >
-                  <div
-                    className={cn(
-                      "h-full w-full origin-left rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none",
-                      selected.status === "completed"
-                        ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
-                        : "bg-[color:var(--app-accent)]",
-                    )}
-                    style={{ transform: `scaleX(${selectedProgressRatio})` }}
-                  />
-                </div>
+                <Progress
+                  value={selectedProgressPct}
+                  aria-label="Goal progress"
+                  className="h-1.5 bg-[color:var(--app-neutral-fill)]"
+                  indicatorClassName={
+                    selected.status === "completed"
+                      ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
+                      : "bg-[color:var(--app-accent)]"
+                  }
+                />
               </div>
             </div>
             {selectedNextStep ? (
@@ -862,6 +861,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 type="button"
                 size="compact"
                 variant={activeZoneFilter === "all" ? undefined : "plain"}
+                className={
+                  activeZoneFilter === "all"
+                    ? "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full px-3.5"
+                    : "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                }
                 onClick={() => setActiveZoneFilter("all")}
               >
                 All
@@ -872,6 +876,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                   type="button"
                   size="compact"
                   variant={activeZoneFilter === zone.id ? undefined : "plain"}
+                  className={
+                    activeZoneFilter === zone.id
+                      ? "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full px-3.5"
+                      : "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                  }
                   onClick={() => setActiveZoneFilter(zone.id)}
                 >
                   {zone.label}

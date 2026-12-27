@@ -1550,7 +1550,7 @@ describe("LocationImmersiveMap demo experience", () => {
 
     const legend = screen.getByTestId("one-location-nearby-search-area-legend");
     expect(legend).toHaveTextContent("You are here");
-    expect(legend).toHaveTextContent("Checking in at Hotel Two");
+    expect(legend).toHaveTextContent("Selected: Hotel Two");
     expect(legend).not.toHaveTextContent("180 m from you");
     await waitFor(() => {
       expect(mapHarness.map.addMarkers).toHaveBeenLastCalledWith([

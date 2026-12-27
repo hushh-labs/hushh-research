@@ -282,7 +282,7 @@ function mailFollowupsClient() {
       undefined,
       () => !signal.aborted,
     );
-    const response = ["brief", "recent", "search", "open", "thread", "check", "draft"].includes(path)
+    const response = ["brief", "recent", "people", "search", "open", "thread", "check", "draft"].includes(path)
       ? await readOwnerConnectorWithWake(request, signal, true)
       : await request();
     if (!response.ok) {
@@ -306,7 +306,7 @@ function mailFollowupsClient() {
         if (response.status === 422) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
         throw new Error(SUMMARY_FAILED);
       }
-      if (path === "thread" && [404, 405, 422].includes(response.status))
+      if (["thread", "people"].includes(path) && [404, 405, 422].includes(response.status))
         throw new OlderPodRefusedRequest("older pod");
       if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
         throw new Error("No file is attached to this email. Describe what you’re waiting for.");
@@ -487,6 +487,8 @@ function mailFollowupsClient() {
           // The pod found that the owner is taking over: the reply goes to the person waiting, with the
           // people already on the email, and is sent the same way.
           ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
+          // The owner's own email went to more than one person, and so does its reply.
+          ...(!extra.replyAll && !result.hand_over && result.cc?.length ? { cc: result.cc } : {}),
         };
     // Revalidate free time on reopen. The pod reuses the text if the options
     // still match. An intent and the immediate click still share one request.
@@ -839,6 +841,15 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    /** Names and addresses from recent Sent and Inbox mail, headers only. Null from an agent that cannot say. */
+    recentPeople: (box: FollowupMailbox, signal: AbortSignal) =>
+      read("people", selection(box), z.object({ people: z.array(z.object({ name: z.string(), address: z.string() })) }), signal).then(
+        ({ people }) => people,
+        (error) => {
+          if (error instanceof OlderPodRefusedRequest) return null;
+          throw error;
+        },
+      ),
     /** Who wrote and about what, for conversations the agent itself named. Asks nothing of the AI. */
     conversationRows: (box: FollowupMailbox, conversations: readonly string[], signal: AbortSignal) =>
       read("recent", { ...selection(box), conversations }, z.object({
@@ -987,8 +998,10 @@ function mailFollowupsClient() {
     blankReply: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
       const found = await read("draft", { ...selection(box), source, expectation: "Reply", blank: true }, z.object({
         to: z.string().email(), subject: z.string().max(998), reply_all_cc: z.array(z.string().email()),
+        cc: z.array(z.string().email()).optional(),
       }), signal);
-      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc };
+      // A reply to the owner's own email goes to everyone in its To. Those after the first are in Cc.
+      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc, ...(found.cc?.length ? { cc: found.cc } : {}) };
     },
     /**
      * A reply written from the whole conversation, today's date in the owner's time zone, and what One

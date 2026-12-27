@@ -13,6 +13,17 @@ from cloudbuild_telemetry import RATES
 MAX_PAGES = 50
 PAGE_SIZE = 200
 TERMINAL = {"SUCCESS", "FAILURE", "TIMEOUT", "INTERNAL_ERROR", "CANCELLED", "EXPIRED"}
+# Default-pool list prices in us-central1 (https://cloud.google.com/build/pricing).
+# An unspecified default worker is billed at the largest supported rate.
+DEFAULT_POOL_RATES = {
+    "E2_MEDIUM": 0.003,
+    "E2_HIGHCPU_8": 0.016,
+    "N1_HIGHCPU_8": 0.016,
+    "E2_HIGHCPU_32": 0.064,
+    "N1_HIGHCPU_32": 0.064,
+}
+DEFAULT_POOL_UNKNOWN = object()
+MAX_DEFAULT_RATE = max(*DEFAULT_POOL_RATES.values(), *RATES.values())
 
 
 def _timestamp(value):
@@ -77,13 +88,28 @@ def _machine(build, policy):
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise ValueError
     machines = [tag.removeprefix("machine-") for tag in tags if tag.startswith("machine-")]
-    pool = build.get("options", {}).get("pool", {}).get("name")
-    if not pool or pool != policy.worker_pool:
+    options = build.get("options", {})
+    if not isinstance(options, dict):
         raise ValueError
-    override = build["options"].get("machineType", "UNSPECIFIED")
+    pool_config = options.get("pool", {})
+    if not isinstance(pool_config, dict):
+        raise ValueError
+    pool = pool_config.get("name")
+    if pool is not None and not isinstance(pool, str):
+        raise ValueError
+    override = options.get("machineType", "UNSPECIFIED")
     if override in ("UNSPECIFIED", "MACHINE_TYPE_UNSPECIFIED"):
         override = None
     elif not isinstance(override, str) or not override:
+        raise ValueError
+    if not pool:
+        # A default-pool build cannot inherit private-pool pricing or tags.
+        if machines and machines != ["unresolved"] and (
+            override not in DEFAULT_POOL_RATES or machines != [override]
+        ):
+            raise ValueError
+        return override if override in DEFAULT_POOL_RATES else DEFAULT_POOL_UNKNOWN
+    if pool != policy.worker_pool:
         raise ValueError
     if not machines or machines == ["unresolved"]:
         return override
@@ -104,6 +130,7 @@ def snapshot(api, policy, *, now=None):
         "legacy_builds": 0,
         "pool_priced_builds": 0,
         "pinned_pool_builds": 0,
+        "outside_pool_builds": 0,
         "max_rate_builds": 0,
         "uncertainty": None,
     }
@@ -157,7 +184,14 @@ def snapshot(api, policy, *, now=None):
                                 result["pool_priced_builds"] += 1
                                 if through is not None:
                                     result["pinned_pool_builds"] += 1
-                    if machine in RATES:
+                    if machine is DEFAULT_POOL_UNKNOWN:
+                        result["outside_pool_builds"] += 1
+                        result["max_rate_builds"] += 1
+                        rate = MAX_DEFAULT_RATE
+                    elif machine in DEFAULT_POOL_RATES:
+                        result["outside_pool_builds"] += 1
+                        rate = DEFAULT_POOL_RATES[machine]
+                    elif machine in RATES:
                         rate = RATES[machine]
                     else:
                         result["max_rate_builds"] += 1

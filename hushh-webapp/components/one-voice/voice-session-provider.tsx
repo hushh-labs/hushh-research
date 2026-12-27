@@ -214,6 +214,8 @@ export type VoiceSessionDeps = {
 export const ONE_VOICE_LEASE_OWNER = "one-voice-live" as const;
 /** Transport acknowledgement bound, not a conversational turn timeout. */
 const TYPED_INPUT_ACK_TIMEOUT_MS = 10_000;
+// A permission prompt or suspended audio graph may never settle.
+const MICROPHONE_START_TIMEOUT_MS = 30_000;
 export const CLIENT_STEP_TIMEOUT_MS = 25_000;
 /**
  * The most a server-advertised `timeout_s` may extend a client step. A device
@@ -462,6 +464,8 @@ type ClientStepEntry = {
   done: boolean;
 };
 
+type SessionRequest = { conversationId: string; typedOnly: boolean };
+
 type LiveSession = {
   conversationId: string;
   isReconnect: boolean;
@@ -500,6 +504,7 @@ type LiveSession = {
   closeHandled: boolean;
   unsubscribes: Array<() => void>;
   captureGeneration: number;
+  cancelCaptureStart: (() => void) | null;
   resumePromise: Promise<boolean> | null;
   clientSteps: Map<string, ClientStepEntry>;
   directiveTimers: Set<ReturnType<typeof setTimeout>>;
@@ -572,6 +577,7 @@ function stopCapture(session: LiveSession): void {
   const capture = session.capture;
   session.capture = null;
   session.captureReady = false;
+  session.cancelCaptureStart?.();
   session.releaseNativeAudio?.();
   try {
     capture?.stop();
@@ -722,7 +728,7 @@ export function VoiceSessionProvider({
   deps?: VoiceSessionDeps;
 }) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken, vaultKey, getVaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultOwnerToken, vaultKey, getVaultOwnerToken, retryOwnerTokenRenewal } = useVault();
   const readiness = useOneVoiceReadiness();
   const runtime = useAgentRuntimeStateOptional();
   const pathname = usePathname();
@@ -874,19 +880,16 @@ export function VoiceSessionProvider({
   }, []);
 
   const openSessionRef = useRef<
-    (input: {
-      conversationId: string;
-      isReconnect: boolean;
-    }) => Promise<boolean>
+    (input: SessionRequest & { isReconnect: boolean }) => Promise<boolean>
   >(async () => false);
 
   const reconnectsRef = useRef(0);
   /** A resumable close waits here when the app is backgrounded or offline. */
-  const pendingNetworkReconnectRef = useRef<string | null>(null);
+  const pendingNetworkReconnectRef = useRef<SessionRequest | null>(null);
   const reconnectEpochRef = useRef(0);
   const reconnectRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queueFailedReconnectRef = useRef<(
-    conversationId: string,
+    request: SessionRequest,
     epoch: number,
   ) => void>(() => undefined);
 
@@ -902,6 +905,7 @@ export function VoiceSessionProvider({
         paused: session.paused,
         captureLive: session.captureReady && session.capture?.isTrackLive?.() !== false,
       });
+      const request = { conversationId: session.conversationId, typedOnly: session.typedOnly };
       const wasBackgroundPaused =
         session.paused && session.pauseReason === "app_backgrounded";
       teardown(session, `closed:${info.reason}`);
@@ -945,7 +949,7 @@ export function VoiceSessionProvider({
         now: now(),
       });
       if ((serverAsked || networkLost) && eligible && !reconnect && (offline || !active))
-        pendingNetworkReconnectRef.current = session.conversationId;
+        pendingNetworkReconnectRef.current = request;
       if (wasBackgroundPaused && info.code === 4009 && !reconnect) {
         // The relay's idle watchdog may expire while a tab is hidden. Keep
         // the conversation id for an explicit retry, and explain why the mic
@@ -963,12 +967,8 @@ export function VoiceSessionProvider({
         pendingNetworkReconnectRef.current = null;
         reconnectsRef.current += 1;
         const epoch = reconnectEpochRef.current;
-        void openSessionRef.current({
-          conversationId: session.conversationId,
-          isReconnect: true,
-        }).then((opened) => {
-          if (!opened)
-            queueFailedReconnectRef.current(session.conversationId, epoch);
+        void openSessionRef.current({ ...request, isReconnect: true }).then((opened) => {
+          if (!opened) queueFailedReconnectRef.current(request, epoch);
         });
       }
     },
@@ -1390,17 +1390,26 @@ export function VoiceSessionProvider({
       session.speechEndProbe.reset();
       const native = supportsNativeVoiceChatHardwareAec();
       let result: CaptureStartResult;
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        session.cancelCaptureStart = () => reject(new Error("Capture stopped"));
+        timer = setTimeout(() => reject(new MicCaptureError({
+          code: "not_readable",
+          message: "Microphone setup timed out. Check microphone access and try again.",
+        })), MICROPHONE_START_TIMEOUT_MS);
+      });
       try {
         if (native) {
-          await acquireNativeAudio(session, current, () => {
+          const activation = acquireNativeAudio(session, current, () => {
             session.halfDuplex = true;
             session.speechEndProbe.reset();
             dispatch({ type: "half_duplex", enabled: true });
           });
+          await Promise.race([activation, deadline]);
           if (!current()) return;
         }
         capture.setMuted(mutedRef.current);
-        result = await capture.start({
+        const starting = capture.start({
           ...(session.audioContext
             ? { audioContext: session.audioContext }
             : {}),
@@ -1435,13 +1444,15 @@ export function VoiceSessionProvider({
             });
           },
         });
+        result = await Promise.race([starting, deadline]);
       } catch (error) {
-        if (!current()) {
-          capture.stop();
-          return;
-        }
+        if (!current()) return;
+        session.cancelCaptureStart = null;
         stopCapture(session);
         throw error;
+      } finally {
+        clearTimeout(timer!);
+        if (session.captureGeneration === generation) session.cancelCaptureStart = null;
       }
       if (!current()) {
         capture.stop();
@@ -1476,11 +1487,7 @@ export function VoiceSessionProvider({
   // -- open ---------------------------------------------------------------------
 
   const openSession = useCallback(
-    async (input: {
-      conversationId: string;
-      isReconnect: boolean;
-      micOptional?: boolean;
-    }): Promise<boolean> => {
+    async (input: SessionRequest & { isReconnect: boolean }): Promise<boolean> => {
       if (sessionRef.current || openingRef.current) return false;
       dispatch({ type: "connecting", conversationId: input.conversationId });
 
@@ -1508,7 +1515,7 @@ export function VoiceSessionProvider({
         client: null as unknown as VoiceLiveClientLike,
         capture: null,
         captureReady: false,
-        typedOnly: Boolean(input.micOptional),
+        typedOnly: input.typedOnly,
         playback,
         speechEndProbe: new SpeechEndProbe(),
         firstAudioReceivedAt: new Map(),
@@ -1526,6 +1533,7 @@ export function VoiceSessionProvider({
         closeHandled: false,
         unsubscribes: [],
         captureGeneration: 0,
+        cancelCaptureStart: null,
         resumePromise: null,
         clientSteps: new Map(),
         directiveTimers: new Set(),
@@ -1621,13 +1629,20 @@ export function VoiceSessionProvider({
         return false;
       }
       if (openingRef.current === opening) openingRef.current = null;
-      if (opening.cancelled || sessionRef.current) {
+      if (
+        opening.cancelled ||
+        sessionRef.current ||
+        appInteractionCoordinator.getLifecycleSnapshot().state !== "active"
+      ) {
         // Release the early AudioContext/player without letting this stale
         // attempt overwrite the state of a newer owner or session.
         session.stoppedLocally = true;
         session.closeHandled = true;
         teardown(session, "cancelled");
         session.client.close(localCloseReason("cancelled"));
+        if (!opening.cancelled && !sessionRef.current) {
+          dispatch({ type: "closed", code: 1000, reason: localCloseReason("cancelled"), now: now() });
+        }
         return false;
       }
       sessionRef.current = session;
@@ -1728,7 +1743,7 @@ export function VoiceSessionProvider({
         return true;
       }
 
-      if (!session.typedOnly && !input.isReconnect && mutedRef.current) {
+      if (!input.isReconnect && mutedRef.current) {
         mutedRef.current = false;
         dispatch({ type: "muted", muted: false });
       }
@@ -1738,18 +1753,10 @@ export function VoiceSessionProvider({
         startCapture(session),
       ]);
       if (sessionRef.current !== session || session.tornDown) return false;
-      const micErrorIgnored =
-        Boolean(input.micOptional) &&
-        connected.status === "fulfilled" &&
-        captured.status === "rejected";
-      if (micErrorIgnored) {
-        mutedRef.current = true;
-        dispatch({ type: "muted", muted: true });
-      }
       const failure =
         connected.status === "rejected"
           ? connected.reason
-          : !micErrorIgnored && captured.status === "rejected"
+          : captured.status === "rejected"
             ? captured.reason
             : null;
       if (failure !== null) {
@@ -1805,7 +1812,7 @@ export function VoiceSessionProvider({
         }
         const lease = session.lease;
         try {
-          await startCapture(session);
+          if (!session.typedOnly) await startCapture(session);
         } catch (error) {
           if (
             sessionRef.current === session &&
@@ -1824,8 +1831,7 @@ export function VoiceSessionProvider({
           sessionRef.current !== session ||
           session.tornDown ||
           session.captureGeneration !== generation ||
-          !session.capture ||
-          !session.captureReady ||
+          (!session.typedOnly && (!session.capture || !session.captureReady)) ||
           session.lease !== lease ||
           !lease.isCurrent() ||
           appInteractionCoordinator.getLifecycleSnapshot().state !== "active"
@@ -1865,9 +1871,16 @@ export function VoiceSessionProvider({
       vaultOwnerToken: token,
       userId: current,
     } = latest.current;
-    if (!unlocked || !token) {
+    if (!unlocked) {
       setUnlockOpen(true);
       return "unlock_required";
+    }
+    if (!token) {
+      // The vault is open; only its short-lived pass ran out. Renew the pass
+      // instead of asking for a passphrase that would not help.
+      void retryOwnerTokenRenewal();
+      dispatch({ type: "local_error", error: voiceAccessError(latest.current) });
+      return "refused";
     }
     if (!readVoicePreferences(current).voiceEnabled) {
       if (options?.source !== "typed") {
@@ -1890,10 +1903,10 @@ export function VoiceSessionProvider({
     const opened = await openSession({
       conversationId: conversationIdRef.current,
       isReconnect: false,
-      micOptional: options?.source === "typed",
+      typedOnly: options?.source === "typed",
     });
     return opened ? "started" : "refused";
-  }, [dispatch, openSession, resumeSession]);
+  }, [dispatch, openSession, resumeSession, retryOwnerTokenRenewal]);
   const beginRef = useRef(begin);
 
   // -- pause on background --------------------------------------------------------
@@ -1928,7 +1941,7 @@ export function VoiceSessionProvider({
   }, [begin, openSession, pause, stopSession]);
 
   useEffect(() => {
-    const queueFailedReconnect = (conversationId: string, epoch: number) => {
+    const queueFailedReconnect = (request: SessionRequest, epoch: number) => {
       if (
         reconnectEpochRef.current !== epoch ||
         sessionRef.current ||
@@ -1936,7 +1949,7 @@ export function VoiceSessionProvider({
         pendingNetworkReconnectRef.current ||
         reconnectsRef.current >= MAX_AUTO_RECONNECTS
       ) return;
-      pendingNetworkReconnectRef.current = conversationId;
+      pendingNetworkReconnectRef.current = request;
       if (
         isNetworkOnline() &&
         appInteractionCoordinator.getLifecycleSnapshot().state === "active" &&
@@ -1950,9 +1963,9 @@ export function VoiceSessionProvider({
     };
     queueFailedReconnectRef.current = queueFailedReconnect;
     const reconnectWhenOnline = () => {
-      const conversationId = pendingNetworkReconnectRef.current;
+      const request = pendingNetworkReconnectRef.current;
       if (
-        !conversationId ||
+        !request ||
         sessionRef.current ||
         openingRef.current ||
         !latest.current.enabled ||
@@ -1970,8 +1983,8 @@ export function VoiceSessionProvider({
       reconnectsRef.current += 1;
       pendingNetworkReconnectRef.current = null;
       const epoch = reconnectEpochRef.current;
-      void openSessionRef.current({ conversationId, isReconnect: true }).then((opened) => {
-        if (!opened) queueFailedReconnect(conversationId, epoch);
+      void openSessionRef.current({ ...request, isReconnect: true }).then((opened) => {
+        if (!opened) queueFailedReconnect(request, epoch);
       });
     };
     const lifecycleChanged = () => {
@@ -2209,6 +2222,7 @@ export function VoiceSessionProvider({
           })
           .catch((error) => {
             if (sessionRef.current === session && !session.tornDown) {
+              session.typedOnly = true;
               mutedRef.current = true;
               dispatch({ type: "muted", muted: true });
               dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });

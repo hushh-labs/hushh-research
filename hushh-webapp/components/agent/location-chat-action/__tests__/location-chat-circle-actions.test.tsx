@@ -507,6 +507,55 @@ describe("Two connections with one name", () => {
     await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
     expect(add.mock.calls[0]![0].inviteeUserIds).toEqual(["user-robin"]);
   });
+
+  it("asks before creating a Circle when a space-insensitive prefix matches two connections (Sharukhan vs Sharu Khan)", async () => {
+    const sharukhan = robin("user-sharukhan", "Sharukhan");
+    const sharuKhan = robin("user-sharu-khan", "Sharu Khan");
+    vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      recipients: [sharukhan, sharuKhan],
+      ownerGrants: [],
+      receivedGrants: [],
+      requests: [],
+      publicInvites: [],
+      circles: [],
+    } as never);
+    vi.spyOn(OneLocationService, "listRecipients").mockResolvedValue([sharukhan, sharuKhan]);
+    vi.spyOn(OneLocationService, "listCircles").mockResolvedValue([]);
+    const create = vi
+      .spyOn(OneLocationService, "createNamedCircle")
+      .mockResolvedValue({ id: "circle-weekend", name: "Weekend", kind: "other" } as never);
+    const add = vi.spyOn(OneLocationService, "addNamedCircleMembers").mockImplementation(
+      async ({ inviteeUserIds }) =>
+        ({ added: inviteeUserIds, invited: [], skipped: [], skippedReasons: {} }) as never,
+    );
+    const said = vi.fn();
+
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "sharukh-disambig-create",
+          action: "manage_circles",
+          circleMemberOp: "create",
+          circles: ["Weekend"],
+          people: ["Sharukh"],
+          autoExecute: true,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+        onConversationText={said}
+      />,
+    );
+
+    const pick = await screen.findByRole("button", { name: "Sharu Khan" });
+    expect(screen.getByRole("button", { name: "Sharukhan" })).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+
+    fireEvent.click(pick);
+    await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
+    expect(add.mock.calls[0]![0].inviteeUserIds).toEqual(["user-sharu-khan"]);
+  });
 });
 
 describe("InviteToCircleFlow skip reason formatting", () => {

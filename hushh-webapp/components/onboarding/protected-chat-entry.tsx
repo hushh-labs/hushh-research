@@ -77,8 +77,12 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
           router.replace(buildOneSetupFinanceImportRoute(destination));
           return;
         }
-        if (destination) router.replace(destination);
-        else setReady(true);
+        if (destination) {
+          setReady(true);
+          router.replace(destination);
+        } else {
+          setReady(true);
+        }
         return;
       }
       if (state.setupCompleted === false) {
@@ -143,8 +147,10 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
       primeOneSetupResolved({ userId: owner, skipped: false, completedAt: completed.setupCompletedAt });
       notifyGeminiRuntimeConfigurationChanged(owner);
       if (PreVaultSensitiveDraftService.hasFinanceIntent(owner)) router.replace(buildOneSetupFinanceImportRoute(destination));
-      else if (destination) router.replace(destination);
-      else setReady(true);
+      else if (destination) {
+        setReady(true);
+        router.replace(destination);
+      } else setReady(true);
     }
     void enter(userId, user).catch(() => { if (active) setFailure("entry"); });
     return () => { active = false; };

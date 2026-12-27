@@ -23,6 +23,7 @@ MODEL_CAPACITY_CODE = "RESOURCE_EXHAUSTED"
 MODEL_UNAVAILABLE_CODE = "MODEL_UNAVAILABLE"
 TEXT_AUTHORITY_ENDED_CODE = "TEXT_AUTHORITY_ENDED"
 TEXT_CONTENT_FILTERED_CODE = "TEXT_CONTENT_FILTERED"
+CALL_LIMIT_CODE = "AGENT_RUNTIME_LLM_CALL_LIMIT"
 EMPTY_RESPONSE_CODE = "AGENT_RUNTIME_EMPTY_RESPONSE"
 UNFINISHED_WORK_CODE = "AGENT_RUNTIME_UNFINISHED_WORK"
 RETRYABLE_METADATA = {"retryable": True}
@@ -47,6 +48,14 @@ TEXT_AUTHORITY_ENDED_RUN_ERROR = RunErrorEvent(
     code=TEXT_AUTHORITY_ENDED_CODE,
     metadata={"retryable": False},
 )
+CALL_LIMIT_RUN_ERROR = RunErrorEvent(
+    message=(
+        "One reached the step limit for this request. "
+        "Check completed steps before continuing with a smaller request."
+    ),
+    code=CALL_LIMIT_CODE,
+    metadata={"retryable": False},
+)
 TEXT_CONTENT_FILTERED_RUN_ERROR = RunErrorEvent(
     message="This response was filtered. Try rephrasing your message.",
     code=TEXT_CONTENT_FILTERED_CODE,
@@ -68,6 +77,7 @@ _AUTHORED = {
         MODEL_UNAVAILABLE_RUN_ERROR,
         TEXT_AUTHORITY_ENDED_RUN_ERROR,
         TEXT_CONTENT_FILTERED_RUN_ERROR,
+        CALL_LIMIT_RUN_ERROR,
     )
 }
 # The installed bridge turns an exception raised by the ADK run into one of
@@ -308,6 +318,7 @@ _KNOWN_ERROR_CODES = frozenset(
         SERVER_RESTARTING_CODE,
         TEXT_AUTHORITY_ENDED_CODE,
         TEXT_CONTENT_FILTERED_CODE,
+        CALL_LIMIT_CODE,
     }
 )
 

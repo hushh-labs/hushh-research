@@ -357,6 +357,7 @@ class Control(StrictContract):
         "reschedule_next",
         "skip_occurrence",
         "reschedule_occurrence",
+        "approve_again",
     ]
     confirmed: bool = False
     run_at: int | None = Field(default=None, gt=0, le=253402300799)

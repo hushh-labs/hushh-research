@@ -77,7 +77,7 @@ export function GoalDetailExtensions({
     <div data-one-type-scale="16-14-12" className="space-y-4">
       {truth.isOverdue ? (
         <SurfaceCard className="border-amber-500/40 bg-amber-500/5 p-4">
-          <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+          <p role="note" data-one-type-role="label" className="text-one-label font-medium text-amber-800 dark:text-amber-300">
             {truth.overdueSteps.length > 0
               ? `${truth.overdueSteps.length} ${truth.overdueSteps.length === 1 ? "step is" : "steps are"} overdue.`
               : "This goal’s target date has passed."}
@@ -98,19 +98,19 @@ export function GoalDetailExtensions({
           <div className="space-y-2">
             {goal.stages.map((stage, stageIdx) => (
               <SurfaceCard key={`${stage.name}-${stageIdx}`} className="space-y-2 p-4">
-                <p className="text-sm font-semibold text-foreground">
+                <p data-one-type-role="label" className="text-one-label font-semibold text-foreground">
                   {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
                 </p>
-                <ul className="space-y-1.5 text-sm">
+                <ul className="space-y-1.5 text-one-body">
                   {stage.steps.map((step, stepIdx) => (
                     <li key={`${step.title}-${stepIdx}`} className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <span className="text-foreground">{step.title}</span>
                         {step.why ? (
-                          <p className="text-xs text-muted-foreground">{step.why}</p>
+                          <p data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">{step.why}</p>
                         ) : null}
                       </div>
-                      <span data-one-type-role="caption" className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-one-caption font-medium text-muted-foreground">
+                      <span data-one-type-role="caption" className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)]">
                         {step.owner === "one" ? "One" : "You"}
                       </span>
                     </li>
@@ -214,11 +214,11 @@ export function GoalDetailExtensions({
               <ul className="divide-y divide-border/60">
                 {visibleEntries.map((entry) => (
                   <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
-                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <div data-one-type-role="caption" className="flex items-center justify-between gap-2 text-one-caption text-[color:var(--app-secondary-label)]">
                       <span className="capitalize">{entry.kind}</span>
                       <time dateTime={entry.at}>{formatEntryDate(entry.at)}</time>
                     </div>
-                    <p className="mt-0.5 text-sm text-foreground">
+                    <p className="mt-0.5 text-one-body text-foreground">
                       {entry.value !== undefined ? (
                         <strong className="mr-1.5">
                           {entry.value}

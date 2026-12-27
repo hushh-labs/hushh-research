@@ -440,44 +440,29 @@ function retryAfterMs(error: ApiError, fallback: number) {
     : fallback;
 }
 
-function nestedErrorCode(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return null;
-  }
+const PRIVATE_RUNTIME = "AGENT_PRIVATE_RUNTIME_REQUIRED";
+
+function placementCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
   if (typeof record.code === "string" && record.code.trim()) {
-    return record.code.trim();
+    const code = record.code.trim();
+    if (code === PRIVATE_RUNTIME && typeof record.hostingMode === "string") {
+      return `${code}:${record.hostingMode}`;
+    }
+    return code;
   }
-  return nestedErrorCode(record.detail) ?? nestedErrorCode(record.error);
+  return placementCode(record.detail) ?? placementCode(record.error);
 }
 
-/**
- * True when the hub refused Personal World Model routes with HTTP 409 because
- * the owner runs on a private runtime (for example `mode=byoc`).
- */
-export function isWorldModelPrivateRuntimeRequiredError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const status = error instanceof ApiError
-    ? error.status
-    : typeof (error as { status?: unknown }).status === "number"
-      ? (error as { status: number }).status
-      : null;
-  if (status !== 409) return false;
-  const payload = error instanceof ApiError
-    ? error.payload
-    : (error as { payload?: unknown }).payload;
-  const code = nestedErrorCode(payload);
-  if (
-    code === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
-    code?.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
-  ) {
-    return true;
-  }
-  const message = error instanceof Error ? error.message.trim() : "";
-  return (
-    message === "AGENT_PRIVATE_RUNTIME_REQUIRED" ||
-    message.startsWith("AGENT_PRIVATE_RUNTIME_REQUIRED:")
-  );
+// owner_placement_guard uses the same 409 while provisioning and for BYOC.
+// Only an explicit byoc placement is terminal. Never infer it from a bare code.
+export function worldModelPlacementRefusal(error: unknown): "byoc" | "retry" | null {
+  if (!error || typeof error !== "object" || !("status" in error) || error.status !== 409) return null;
+  const code = placementCode("payload" in error ? error.payload : null)
+    ?? (error instanceof Error ? error.message.trim() : "");
+  if (code === `${PRIVATE_RUNTIME}:byoc`) return "byoc";
+  return code === PRIVATE_RUNTIME || code.startsWith(`${PRIVATE_RUNTIME}:`) ? "retry" : null;
 }
 
 function settlePlacementUnavailable(
@@ -556,7 +541,7 @@ async function streamStep(
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
-    if (isWorldModelPrivateRuntimeRequiredError(error)) {
+    if (worldModelPlacementRefusal(error) === "byoc") {
       return settlePlacementUnavailable(input, session);
     }
     if (!local.signal.aborted) {
@@ -643,7 +628,8 @@ async function step(
     return settle(input, session, result);
   } catch (error) {
     if (input.signal.aborted) throw error;
-    if (isWorldModelPrivateRuntimeRequiredError(error)) {
+    const placement = worldModelPlacementRefusal(error);
+    if (placement === "byoc") {
       return settlePlacementUnavailable(input, session);
     }
     input.onInterrupted?.();
@@ -656,12 +642,14 @@ async function step(
       }
       return retryAfterMs(error, RATE_LIMITED_READ_MS);
     }
-    if (error instanceof ApiError && error.status < 500) throw error;
+    if (placement !== "retry" && error instanceof ApiError && error.status < 500) throw error;
     if (method === "POST" && session.startFailureAt === null)
       session.startFailureAt = Date.now();
     if (++session.failures >= MAX_FAILURES) throw error;
-    // A lost response can already have started research; read before retrying.
-    session.next = { path: "jobs", method: "GET" };
+    // A placement refusal never started the job. Keep the original intent so
+    // a stale unavailable GET cannot consume it during the POST cooldown.
+    // Other lost responses may have started work, so read before retrying.
+    if (placement !== "retry") session.next = { path: "jobs", method: "GET" };
     return Math.min(30_000, 3000 * 2 ** session.failures);
   }
 }

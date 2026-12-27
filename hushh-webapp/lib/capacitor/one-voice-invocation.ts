@@ -343,12 +343,18 @@ export const OneVoiceLiveAudioSessionBridge = {
     if (!this.isSupported()) return UNSUPPORTED_LIVE_AUDIO_SESSION;
     try {
       const result = await NativeOneVoiceInvocation.startLiveAudioSession(options);
+      // Preserve active ownership for cleanup even when the AEC receipt is invalid.
+      const active = result?.active === true;
+      const supported = result?.supported === true;
+      const mode = result?.mode === "voice_chat" ? "voice_chat" : "unsupported";
       return {
-        active: result?.active === true,
-        supported: result?.supported !== false,
-        hardwareAec: result?.active === true && result?.hardwareAec === true,
+        active,
+        supported,
+        hardwareAec:
+          active && supported && mode === "voice_chat" &&
+          result.sessionId === options.sessionId && result.hardwareAec === true,
         ...(typeof result?.sessionId === "string" ? { sessionId: result.sessionId } : {}),
-        mode: result?.mode === "voice_chat" ? "voice_chat" : "unsupported",
+        mode,
         route: result?.route ?? "default",
         ...(typeof result?.reason === "string" ? { reason: result.reason } : {}),
       };

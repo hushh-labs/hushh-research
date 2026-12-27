@@ -247,3 +247,30 @@ describe("a refused schedule request", () => {
     }
   });
 });
+
+it("sends the owner's approval of a held schedule once and keeps only the display flag", async () => {
+  const held = {
+    id: SCHEDULE, title: "Weekly goal check", capability: "agent_one.execute_task.v1",
+    revision: 3, state: "needs_review", approval_needed: true, repeat: "weekly", timezone: "UTC",
+    next_run_at: 1_800_000_000, authorization_expires_at: 1_800_864_000, last_run: null,
+  };
+  const status = (task: unknown) => answer(200, {
+    available: true, code: null, authorization_limit_at: 1_800_864_000,
+    templates: ["agent_one.execute_task.v1"], tasks: [task],
+  });
+  const client = new PodScheduledTasksClient("owner");
+  api.pod.mockResolvedValueOnce(status({ ...held, incarnation: "private" }));
+  const [task] = (await client.status()).tasks;
+  expect(task).toEqual(held);
+
+  const { approval_needed: _held, ...approved } = held;
+  api.pod.mockResolvedValueOnce(answer(200, { ...approved, revision: 5, state: "scheduled" }));
+  const updated = await client.control(task!, "approve_again");
+  expect(updated).not.toHaveProperty("approval_needed");
+  expect(JSON.parse(api.pod.mock.calls[1]![1].body)).toEqual({
+    schedule_id: SCHEDULE, revision: 3, operation: "approve_again", confirmed: true,
+  });
+
+  api.pod.mockResolvedValueOnce(status({ ...held, approval_needed: "yes" }));
+  await expect(client.status()).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
+});

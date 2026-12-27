@@ -6,8 +6,9 @@ import asyncio
 import hashlib
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
-from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurrence_id
 from hushh_mcp.services.pod_scheduled_journal import ScheduledTaskJournal, SettledOccurrence
+from hushh_mcp.services.pod_scheduled_recurrence import update_ended_approval
 from hushh_mcp.services.scheduled_run_notice import (
     NOTICE_PATH,
     ScheduledRunNotice,
@@ -32,14 +33,15 @@ class ScheduledRunNotices:
     async def publish(
         self, schedule_id: str, occurrence: str, *, after_revision: int | None = None
     ) -> None:
-        from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
-
         if not scheduled_run_notices_enabled():
             return
         target = SettledOccurrence(schedule_id, occurrence)
         rows, _ = await self.journal.snapshot(settled_occurrence=target, background=True)
         row = rows.get(schedule_id)
-        if not row or row["incarnation"] != self.journal.access.incarnation:
+        if not row:
+            return
+        if row["incarnation"] != self.journal.access.incarnation:
+            await self._ask_for_approval(row, occurrence)
             return
         last = row.get("last_run") or {}
         now = self.journal.clock()
@@ -75,13 +77,37 @@ class ScheduledRunNotices:
             transition, marker = "finished", occurrence
         else:
             return
-        notice = ScheduledRunNotice(
-            schedule_id=schedule_id,
-            occurrence_id=occurrence,
-            transition_id=marker,
-            transition=transition,
-            settled_at=run["finished_at"],
+        await self._send(
+            ScheduledRunNotice(
+                schedule_id=schedule_id,
+                occurrence_id=occurrence,
+                transition_id=marker,
+                transition=transition,
+                settled_at=run["finished_at"],
+            )
         )
+
+    async def _ask_for_approval(self, row: dict, occurrence: str) -> None:
+        """An agent update ended this approval. Say so once, instead of skipping in silence."""
+        now = int(self.journal.clock())
+        incarnation = self.journal.access.incarnation
+        if occurrence != occurrence_id(
+            row["id"], row["delivery_revision"], row["next_run_at"]
+        ) or not update_ended_approval(row, incarnation, now):
+            return
+        await self._send(
+            ScheduledRunNotice(
+                schedule_id=row["id"],
+                occurrence_id=occurrence,
+                transition_id=hashlib.sha256(f"approval:{incarnation}".encode()).hexdigest()[:32],
+                transition="review",
+                settled_at=now,
+            )
+        )
+
+    async def _send(self, notice: ScheduledRunNotice) -> None:
+        from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
+
         try:
             await self.journal.check_background()
             response = await asyncio.to_thread(

@@ -17,7 +17,7 @@ import {
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { formatPublicInviteDisplayUrl, publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";
-import { locationDurationReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
+import { formatLocationClockTime, locationDurationReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 import type { OneLocationPublicInvite, OneLocationState, PlainLocationPoint } from "@/lib/one-location/types";
@@ -169,7 +169,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     if (!isCurrent()) return;
     const nextInvite = { ...created.invite, publicUrl: created.publicUrl };
     const createdExpiryClock = nextInvite.expiresAt
-      ? new Date(nextInvite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      ? formatLocationClockTime(nextInvite.expiresAt)
       : "";
     const createdLabelBit = effectiveLinkLabel ? ` “${effectiveLinkLabel}”` : "";
     const createdAudienceBit = effectiveIntendedAudience ? ` for ${effectiveIntendedAudience}` : "";
@@ -199,7 +199,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     onFinished?.(Boolean(active || cancelled || settledReceipt));
   }, [active, cancelled, onFinished, settledReceipt]);
   const expiryClockLabel = active && invite?.expiresAt
-    ? new Date(invite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    ? formatLocationClockTime(invite.expiresAt)
     : "";
   const labelBit = effectiveLinkLabel ? ` “${effectiveLinkLabel}”` : "";
   const audienceBit = effectiveIntendedAudience ? ` for ${effectiveIntendedAudience}` : "";

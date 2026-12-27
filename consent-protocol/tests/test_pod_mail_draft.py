@@ -732,15 +732,25 @@ def test_only_a_real_name_is_ever_signed_and_never_an_address_or_an_id():
         assert drafting.clean_person_name(refused) is None
 
 
-def test_the_sign_off_is_the_models_phrase_plus_the_verified_name_and_nothing_else():
-    assert drafting.sign_off("Best regards,\nJhumma", "Sharukhan") == "Best regards,\nSharukhan"
-    assert drafting.sign_off("Thanks", "Sharukhan") == "Thanks,\nSharukhan"
+def test_the_sign_off_is_the_owners_usual_phrase_or_a_plain_one_plus_the_verified_name():
+    assert drafting.sign_off("Best regards,\nJhumma", "Sharukhan") == "Thanks,\nSharukhan"
+    assert drafting.sign_off("Cheers", "Sharukhan") == "Cheers,\nSharukhan"
+    # The owner's own usual phrase wins, also when it is a formal one.
+    assert drafting.sign_off("Cheers", "Sharukhan", "Kind regards") == "Kind regards,\nSharukhan"
     # A name, a long line or digits where the phrase belongs fall back to a plain phrase.
-    assert drafting.sign_off("Sharukhan", "Sharukhan") == "Best regards,\nSharukhan"
-    assert drafting.sign_off("Kind regards, Neha", "Sharukhan") == "Best regards,\nSharukhan"
-    assert drafting.sign_off("Cheers 2", "Sharukhan") == "Best regards,\nSharukhan"
+    assert drafting.sign_off("Sharukhan", "Sharukhan") == "Thanks,\nSharukhan"
+    assert drafting.sign_off("Kind regards, Neha", "Sharukhan") == "Thanks,\nSharukhan"
+    assert drafting.sign_off("Cheers 2", "Sharukhan") == "Thanks,\nSharukhan"
     # No verified name: no sign-off, rather than "Best regards," hanging over nothing.
     assert drafting.sign_off("Best regards,", None) == ""
+
+
+def test_the_owners_usual_closing_is_only_a_closing_they_wrote():
+    assert drafting.usual_closing(["Thanks, noted.\nCheers,\nJhumma", "Best,\nJhumma"]) == "Cheers"
+    assert drafting.usual_closing(["Approved.\nJhumma", "Kind regards\nJhumma"]) == "Kind regards"
+    # A word to one person, or none at all, is not how every email ends.
+    assert drafting.usual_closing(["Done.\nThanks Priya,\nJhumma"]) == ""
+    assert drafting.usual_closing([]) == drafting.usual_closing(None) == ""
 
 
 def test_a_number_address_or_link_the_conversation_does_not_hold_is_flagged():
@@ -876,9 +886,7 @@ async def test_the_owners_account_name_signs_the_draft_and_no_sent_mail_is_read_
         consent_token=None,
         model_factory=lambda: object(),
     )
-    assert (
-        result["body"] == "Hi Sharu,\n\nThank you for the print proof.\n\nBest regards,\nSharukhan"
-    )
+    assert result["body"] == "Hi Sharu,\n\nThank you for the print proof.\n\nThanks,\nSharukhan"
     reader.read.assert_not_awaited()  # the name was supplied, so no second mailbox read
     assert gene.await_count == 1
     assert json.loads(gene.await_args.kwargs["prompt"])["sender"]["name"] == "Sharukhan"
@@ -1086,7 +1094,7 @@ async def test_gmails_own_name_for_the_mailbox_signs_the_draft_whatever_the_one_
     draft, reader, gene, lookups = _draft_fixture(monkeypatch, send_as="Sharukhan Khan")
     # The One account says another name entirely; Gmail's own name for this mailbox wins.
     result = await draft(signer="Someone Else")
-    assert result["body"].endswith("Best regards,\nSharukhan Khan")
+    assert result["body"].endswith("Thanks,\nSharukhan Khan")
     assert json.loads(gene.await_args.kwargs["prompt"])["sender"]["name"] == "Sharukhan Khan"
     reader.read.assert_not_awaited()  # nothing verified was missing, so no sent-mail read
 
@@ -1106,8 +1114,8 @@ async def test_when_gmail_has_no_usable_name_the_accounts_name_is_next_and_the_m
     draft, _, _, lookups = _draft_fixture(
         monkeypatch, send_as="sharukhansharukhan926"
     )  # not a name
-    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
-    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Thanks,\nSharukhan")
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Thanks,\nSharukhan")
     assert lookups.count == 1  # a refused name is a remembered miss, not a lookup per draft
 
 
@@ -1115,7 +1123,7 @@ async def test_when_gmail_has_no_usable_name_the_accounts_name_is_next_and_the_m
 async def test_a_gmail_name_lookup_that_fails_never_fails_the_draft(monkeypatch):
     draft, _, _, lookups = _draft_fixture(monkeypatch, send_as=RuntimeError("provider down"))
     result = await draft(signer="Sharukhan")
-    assert result["body"].endswith("Best regards,\nSharukhan")
+    assert result["body"].endswith("Thanks,\nSharukhan")
     await draft(signer="Sharukhan")
     assert lookups.count == 1  # a failure is not retried on every draft either
 
@@ -1143,7 +1151,7 @@ async def test_a_name_on_the_owners_own_sent_mail_is_the_last_verified_source(mo
             "owner_recent_sent_closings": [],
         },
     )
-    assert (await draft())["body"].endswith("Best regards,\nNeha Rao")
+    assert (await draft())["body"].endswith("Thanks,\nNeha Rao")
 
 
 def test_the_gmail_name_cache_forgets_after_its_time_and_keeps_misses_short():
@@ -1444,7 +1452,7 @@ async def test_guidance_and_writing_share_the_verified_conversation_and_keep_int
     assert written["to"] == "sharu@example.test"
     assert written["body"] == (
         "Hi Sharu,\n\nThank you for the news about the revised cover.\n\n"
-        "Could you send the print proof for review?\n\nRegards,\nJhumma"
+        "Could you send the print proof for review?\n\nThanks,\nJhumma"
     )
     prompt = json.loads(gene.await_args.kwargs["prompt"])
     assert prompt["mode"] == "reply" and prompt["owner_note"] == choices[0]["text"]
@@ -1540,6 +1548,6 @@ async def test_guided_acknowledgement_can_add_a_specific_requirement_without_a_p
     result = await drafting.write_reply(prompt, writer, name="Alex", greet="Maya")
     assert result["body"] == (
         "Hi Maya,\n\nThank you for the expense report instructions.\n\n"
-        "I understand the revised form requires receipts.\n\nRegards,\nAlex"
+        "I understand the revised form requires receipts.\n\nThanks,\nAlex"
     )
     assert writer.await_count == 1

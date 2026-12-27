@@ -46,10 +46,10 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
           {goal.taskIds.length ? `Steps · ${goal.taskIds.length}` : "Steps"}
         </SectionLabel>
       </div>
-      {showSummary ? <p role="status" className="px-1 text-sm text-muted-foreground">{goalProgress(goal, tasks)}</p> : null}
+      {showSummary ? <p role="status" data-one-type-role="caption" className="px-1 text-one-caption text-[color:var(--app-secondary-label)]">{goalProgress(goal, tasks)}</p> : null}
       {showSummary && goal.status === "active" && next ? (
-        <p className="px-1 text-sm">
-          <span className="text-muted-foreground">Next step: </span>
+        <p className="px-1 text-one-body">
+          <span className="text-[color:var(--app-secondary-label)]">Next step: </span>
           {next.title}
         </p>
       ) : null}
@@ -68,7 +68,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                         role="checkbox"
                         aria-label={`Complete ${task.title}`}
                         aria-checked={done}
-                        className="group/step-check size-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
+                        className="group/step-check size-11 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                         disabled={saving || goal.status !== "active"}
                         onClick={() => void onToggle(task)}
                       >
@@ -192,7 +192,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                 type="button"
                 disabled={saving}
                 onClick={() => { setEditing("new"); setName(""); }}
-                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+                className="inline-flex min-h-11 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
               >
                 <Plus className="size-4 shrink-0" aria-hidden="true" />
                 Add step

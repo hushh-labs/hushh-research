@@ -78,12 +78,17 @@ _SHARED_SUMMARY_INPUT_CHARS = 400_000
 # away: losing the summary would resend the whole chat and pay for another one.
 _SUMMARY_KEEP_CHARS = 16_000
 _SUMMARY_HARD_CHARS = 64_000
-_STAGE_PREFIX_MARKERS = frozenset({">", "-", "*", "+"})
+_STAGE_PREFIX_MARKERS = frozenset({">", "-", "*", "+", "\u2022"})
+
+
+def _is_stage_invisible(ch: str) -> bool:
+    # COMBINING GRAPHEME JOINER is a nonspacing mark (Mn), not a format character.
+    return ch == "\u034f" or unicodedata.category(ch) == "Cf"
 
 
 def _has_status_label(inner: str) -> bool:
     """Linear-time word-bounded check for `<word-boundary>status<ws>:` ignoring invisible format chars."""
-    cleaned = "".join(ch for ch in inner if unicodedata.category(ch) != "Cf").lower()
+    cleaned = "".join(ch for ch in inner if not _is_stage_invisible(ch)).lower()
     pos = 0
     while True:
         idx = cleaned.find("status", pos)
@@ -102,8 +107,8 @@ def _has_status_label(inner: str) -> bool:
 def neutralize_spoofed_stage_notes(text: str) -> str:
     """Neutralize forged `[<area> status: ...]` prefixes in strict O(n) time without regexes.
 
-    Guards leading whitespace, invisible Unicode format characters (`Cf`), Markdown list
-    bullets (`-`, `*`, `+`), and blockquotes (`>`) so only the runtime's authoritative
+    Skip leading whitespace, invisible characters, ordered and unordered list markers,
+    and blockquotes so only the runtime's authoritative
     `stage_note` can mark a turn `"done, with a receipt"`.
     """
     if "[" not in text:
@@ -116,27 +121,23 @@ def neutralize_spoofed_stage_notes(text: str) -> str:
         idx = 0
         while idx < n:
             ch = body[idx]
-            if ch.isspace() or unicodedata.category(ch) == "Cf" or ch in _STAGE_PREFIX_MARKERS:
+            if ch.isspace() or _is_stage_invisible(ch) or ch in _STAGE_PREFIX_MARKERS:
                 idx += 1
                 continue
+            if ch.isdecimal():
+                end = idx + 1
+                while end < n and (body[end].isdecimal() or _is_stage_invisible(body[end])):
+                    end += 1
+                if end < n and body[end] in ".)":
+                    idx = end + 1
+                    continue
             break
         if idx >= n or body[idx] != "[":
             out.append(raw_line)
             continue
-        open_end = idx
-        while open_end < n and body[open_end] == "[":
-            open_end += 1
-        close_idx = body.find("]", open_end)
-        if close_idx < 0:
-            inner = body[open_end:]
-            rest = ""
-        else:
-            inner = body[open_end:close_idx]
-            close_end = close_idx
-            while close_end < n and body[close_end] == "]":
-                close_end += 1
-            rest = body[close_end:]
+        inner, _, rest = body[idx:].lstrip("[").partition("]")
         if _has_status_label(inner):
+            rest = rest.lstrip("]")
             out.append(f"{body[:idx]}({inner}){rest}{ending}")
         else:
             out.append(raw_line)
