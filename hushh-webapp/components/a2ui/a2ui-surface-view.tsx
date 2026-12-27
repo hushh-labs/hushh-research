@@ -577,12 +577,14 @@ function SurfaceNode({
         </RowDescription>
       );
     case "FinancePortfolioUpload":
-      return (
+      return financeActionOfferId ? (
         <FinancePortfolioUploadCard
-          offerId={financeActionOfferId || inputCtx.surfaceId}
+          offerId={financeActionOfferId}
           allowUpload
           onFollowUpPrompt={inputCtx.triggerFollowUp}
         />
+      ) : (
+        <RowDescription>Portfolio upload offered.</RowDescription>
       );
     case "FinanceStockPreview":
       return (
@@ -601,7 +603,11 @@ function SurfaceNode({
     case "FinancePortfolioPicker":
       return <FinancePortfolioSwitchCard mode={node.mode} allowSwitch={Boolean(financeActionOfferId)} />;
     case "FinancePlaidConnection":
-      return <PlaidConnectorChatCard allowAction />;
+      return financeActionOfferId ? (
+        <PlaidConnectorChatCard allowAction />
+      ) : (
+        <RowDescription>Plaid connection offered.</RowDescription>
+      );
     case "SavedPortfolio":
       return portfolioConversationId ? (
         <FinancePortfolioCard

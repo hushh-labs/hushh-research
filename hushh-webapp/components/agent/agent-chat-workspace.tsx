@@ -19963,8 +19963,26 @@ export function AgentChatWorkspace({
                           ? liveNativeVisual.surfaces
                           : message.nativeSurfaces
                       }
-                      allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
-                        liveNativeVisual.complete && message.id === latestTranscriptMessageId}
+                      allowNativeFinanceActions={
+                        (liveNativeVisual?.assistantMessageId === message.id &&
+                          liveNativeVisual.complete &&
+                          message.id === latestTranscriptMessageId) ||
+                        Boolean(
+                          !initialMessageIds.has(message.id) &&
+                            isVaultUnlocked &&
+                            message.role === "assistant" &&
+                            message.status !== "streaming" &&
+                            message.status !== "error" &&
+                            message.nativeSurfaces &&
+                            [...message.nativeSurfaces.values()].some((surface) =>
+                              [...surface.components.values()].some(
+                                (comp) =>
+                                  comp.component === "FinancePortfolioUpload" ||
+                                  comp.component === "FinancePlaidConnection",
+                              ),
+                            ),
+                        )
+                      }
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
                       onConfirmFinanceAnalysis={async (confirmation) => {
                         if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken) return;

@@ -142,7 +142,7 @@ export function PortfolioImportView({
     plaidStage === "saving"
       ? "Saving brokerage connection…"
       : plaidStage === "preparing" || isPlaidBusy
-        ? "Preparing Plaid connection…"
+        ? "Opening Plaid…"
         : undefined;
 
   if (presentation !== "list") {
