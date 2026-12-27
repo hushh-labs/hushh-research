@@ -20,6 +20,17 @@ function readAgentWorkspaceSources() {
 }
 
 describe("private-agent chat shell contract", () => {
+  it("binds the selected device to its live heartbeat and reviews individual exchange removal", () => {
+    const workspace = read("components/agent/agent-chat-workspace.tsx");
+    expect(workspace).toContain('pickerLink?.state === "live" ? "connected"');
+    expect(workspace).not.toContain('isPuppySurface ? "connected"');
+    expect(workspace).toContain("puppyDeviceId={pickerLink?.device?.id ?? null}");
+    expect(workspace).toContain("puppyConnectionLabel(puppyLiveOnBuild, pickerLink?.state ?? null)");
+    expect(workspace).toMatch(/onDeleteMessage=\{[^}]*\? requestDeleteExchange/);
+    expect(workspace).toContain("onDelete: handleDeleteMessage");
+    expect(workspace).toContain("{deleteExchangeDialog}");
+  });
+
   it("keeps recent Drive searches out of the chat workspace", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
 
