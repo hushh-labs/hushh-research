@@ -301,7 +301,7 @@ function mailFollowupsClient() {
       if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
         throw new Error("No file is attached to this email. Describe what you’re waiting for.");
       if (path === "track" && response.status === 422)
-        throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+        throw new Error("One found no promise in this email. Choose another email, or say what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
         throw new Error("The AI service couldn’t authorize this draft. Try again.");
       if (path === "draft" && REPLY_REFUSALS[code]) throw new ReplyRefused(REPLY_REFUSALS[code]);
@@ -1093,7 +1093,7 @@ function mailFollowupsClient() {
           return await read("track", plain, followupSchema, signal);
         } catch (error) {
           if (error instanceof OlderPodRefusedRequest)
-            throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+            throw new Error("One found no promise in this email. Choose another email, or say what you’re waiting for.");
           throw error;
         }
       };
