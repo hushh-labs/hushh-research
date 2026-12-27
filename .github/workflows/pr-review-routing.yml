@@ -3,9 +3,12 @@ name: PR Review Routing
 on:
   # Public repositories refuse pull_request_target by default. Same-repository
   # branches get a write token here; forks never do, so they are routed by hand.
+  # Drop synchronize while GITHUB_TOKEN lacks org-membership access to assign
+  # teams (HTTP 403/422); re-enable only with a dedicated Team-Routing App
+  # (members: read + pull_requests: write), never the read-only security App.
   pull_request:
     branches: [dev, uat, main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ permissions:
 
 concurrency:
   group: review-routing-${{ github.event.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   route:

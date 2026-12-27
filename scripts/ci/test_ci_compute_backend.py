@@ -579,13 +579,19 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=github")
 
     def test_preflight_xcode_and_cost_controls(self):
+        self.assertEqual(POLICY.daily_spend_cap_usd, 200.0)
+        self.assertEqual(POLICY.raw["dependency_cache_bucket"], "hussh-ci-dependency-cache")
+        self.assertEqual(
+            POLICY.raw["cache_seeder_service_account"],
+            "hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com",
+        )
         with patch.object(cb, "read_queue", return_value=cb.QueueStats(8, 121)):
             self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
-            self.assertEqual(self.plan(None, ios="false", cost=749.99)[0], "compute=cloudbuild")
+            self.assertEqual(self.plan(None, ios="false", cost=199.99)[0], "compute=cloudbuild")
             for mode in ("cloudbuild", "shadow", "auto"):
                 for cost, reason in [
-                    (750.0, "daily_spend_cap_exceeded"),
-                    (751, "daily_spend_cap_exceeded"),
+                    (200.0, "daily_spend_cap_exceeded"),
+                    (201, "daily_spend_cap_exceeded"),
                     (None, "daily_spend_unavailable"),
                 ]:
                     with self.subTest(mode=mode, cost=cost), tempfile.TemporaryDirectory() as tmp:
