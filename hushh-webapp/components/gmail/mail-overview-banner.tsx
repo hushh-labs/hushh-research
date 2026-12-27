@@ -178,16 +178,22 @@ export function MailOverviewBanner({
                 ) : null}
                 {extendHistory && (
                   <div className="flex items-end gap-2">
-                    <label className="min-w-0 flex-1">
-                      Custom date
-                      <input
-                        type="date"
-                        className="block min-h-11 w-full rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value"
-                        max={new Date().toISOString().slice(0, 10)}
-                        value={custom}
-                        onChange={(event) => setCustom(event.target.value)}
-                      />
-                    </label>
+                    <div className="relative min-w-0 flex-1">
+                      <label className="block">
+                        Custom date
+                        <input
+                          type="date"
+                          className="block min-h-11 w-full rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value"
+                          max={new Date().toISOString().slice(0, 10)}
+                          value={custom}
+                          onChange={(event) => setCustom(event.target.value)}
+                        />
+                      </label>
+                      {/* An iPhone draws an empty date box blank. Other browsers show the format in it. */}
+                      {custom ? null : (
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-0 start-3 hidden h-11 items-center text-[var(--app-secondary-label)] ui-text-input-value supports-[-webkit-touch-callout:none]:flex">Choose a date</span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       className="min-h-11 rounded-[var(--mail-radius-button,var(--app-radius-pill))] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
