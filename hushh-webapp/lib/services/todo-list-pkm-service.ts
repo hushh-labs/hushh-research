@@ -775,9 +775,13 @@ export const TodoListPkmService = {
   trackMail(persistence: TodoWriteParams, finding: MailFollowup) {
     const item = followupSchema.parse(finding);
     const task = mailTask(item);
-    return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}`,
-      current => current.tasks.some(existing => existing.id === task.id)
-        ? current.tasks : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks]);
+    return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}:${crypto.randomUUID()}`,
+      current => {
+        // One the owner took off earlier and tracks again starts over. Any other is left as it is.
+        const existing = current.tasks.find(row => row.id === task.id);
+        return existing && existing.status !== "deleted" ? current.tasks
+          : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks.filter(row => row !== existing)];
+      });
   },
 
   updateMail(persistence: TodoWriteParams, task: TodoItem, change:
