@@ -1823,6 +1823,73 @@ describe("DirectMessagesPage", () => {
     expect(mocks.getViewerProfile).not.toHaveBeenCalled();
   });
 
+  it("hides connections with existing chats from the default New chat list while still allowing explicit search", async () => {
+    mocks.search = "";
+    const existingPeer = {
+      connectionId: "connection-existing",
+      userId: "existing-user",
+      publicPersonRef: mocks.conversation.peerPersonRef,
+      displayName: "Ankit Kumar Singh",
+      photoUrl: null,
+      createdAt: null,
+    };
+    const newPeer = {
+      connectionId: "connection-new",
+      userId: "new-user",
+      publicPersonRef: "person-new",
+      displayName: "Divya",
+      photoUrl: null,
+      createdAt: null,
+    };
+    mocks.listConnectionsPage.mockImplementation(async ({ query }: { query?: string }) =>
+      acceptedPage(
+        query?.trim()
+          ? [existingPeer, newPeer].filter((person) =>
+              person.displayName.toLowerCase().includes(query.trim().toLowerCase()),
+            )
+          : [existingPeer, newPeer],
+      ),
+    );
+    renderConnectionThread();
+    await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true });
+    fireEvent.click(screen.getByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    expect(await picker.findByRole("button", { name: "Message Divya" })).toBeVisible();
+    expect(picker.queryByRole("button", { name: "Message Ankit Kumar Singh" })).toBeNull();
+
+    fireEvent.change(picker.getByRole("searchbox", { name: "Search connections" }), {
+      target: { value: "Ankit" },
+    });
+    expect(await picker.findByRole("button", { name: "Message Ankit Kumar Singh" })).toBeVisible();
+  });
+
+  it("shows a truthful empty state in New chat when all connections already have existing chats", async () => {
+    mocks.search = "";
+    mocks.listConnectionsPage.mockResolvedValue(
+      acceptedPage([
+        {
+          connectionId: "connection-existing",
+          userId: "existing-user",
+          publicPersonRef: mocks.conversation.peerPersonRef,
+          displayName: "Ankit Kumar Singh",
+          photoUrl: null,
+          createdAt: null,
+        },
+      ]),
+    );
+    renderConnectionThread();
+    await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true });
+    fireEvent.click(screen.getByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    expect(
+      await picker.findByText("You already have chats with all your connections."),
+    ).toBeVisible();
+    expect(picker.getByRole("link", { name: "Find people in Connect" })).toHaveAttribute(
+      "href",
+      "/one/connect",
+    );
+  });
+
   it("starts a chat with an accepted connection that has no conversation yet", async () => {
     mocks.search = "";
     const view = renderConnectionThread();

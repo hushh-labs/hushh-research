@@ -2025,14 +2025,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     },
     [isFilteredInbox, refreshFilteredInbox, user, userId],
   );
-  const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
+  const chatPeople = useMemo(
+    () =>
+      new Set(
+        inboxItems
+          .map((chat) => chat.peerPersonRef)
+          .filter((ref): ref is string => Boolean(ref)),
+      ),
+    [inboxItems],
+  );
   const connectedPeople = isFilteredInbox ? [] : connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
   const inboxChoiceDetails = connectionChoiceDetails([
     ...visibleConversations.map(chat => ({ id: `chat:${chat.id}`, name: conversationLabel(chat), email: connectionEmails.get(chat.peerPersonRef ?? "") })),
     ...connectedPeople.map(person => ({ id: `person:${person.userId}`, name: person.displayName || "Connection", email: person.email })),
   ]);
-  const newChatChoiceDetails = connectionChoiceDetails(newChatPeople.map(person => ({
+  const hasNewChatQuery = newChatQuery.trim().length > 0;
+  const visibleNewChatPeople = useMemo(
+    () =>
+      hasNewChatQuery
+        ? newChatPeople
+        : newChatPeople.filter(
+            (person) =>
+              !person.publicPersonRef || !chatPeople.has(person.publicPersonRef),
+          ),
+    [chatPeople, hasNewChatQuery, newChatPeople],
+  );
+  const newChatChoiceDetails = connectionChoiceDetails(visibleNewChatPeople.map(person => ({
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   })));
 
@@ -4245,11 +4264,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
               }} />
             <div className={styles.newChatResults}>
-              {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {newChatLoading && !visibleNewChatPeople.length ? <p role="status">Loading connections…</p> : null}
               {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-              {!newChatLoading && !newChatError && !newChatPeople.length ? (
+              {!newChatLoading && !newChatError && !visibleNewChatPeople.length && !newChatHasMore ? (
                 <div className={styles.newChatEmpty}>
-                  <p>No connections found.</p>
+                  <p>
+                    {!hasNewChatQuery && newChatPeople.length > 0
+                      ? "You already have chats with all your connections."
+                      : "No connections found."}
+                  </p>
                   <Link
                     href={ROUTES.CONNECT}
                     className={quietStyles.action}
@@ -4259,7 +4282,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </Link>
                 </div>
               ) : null}
-              {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
+              {!newChatLoading && !newChatError && !visibleNewChatPeople.length && newChatHasMore ? (
+                <p role="status">All loaded connections already have a chat.</p>
+              ) : null}
+              {visibleNewChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
                 aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
                 disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
                 <ConnectionPersonAvatar
