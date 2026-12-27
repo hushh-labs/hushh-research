@@ -797,7 +797,7 @@ export function useOneAgentRosterModel({
     // A sum without one of them would be too low, so there is no number until each has its own.
     const uncounted = shownMailboxes.filter((account) => privateMail.attentionCounts[account.accountId] === undefined);
     if (uncounted.length > 0) {
-      const failed = uncounted.some((account) => privateMail.readableLanes.some((lane) =>
+      const failed = privateMail.decisionsFailed || uncounted.some((account) => privateMail.readableLanes.some((lane) =>
         lane.mailbox.accountId === account.accountId && lane.error && !lane.brief));
       return failed ? { value: "—", label: "not checked" } : checking;
     }
