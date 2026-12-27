@@ -1766,11 +1766,12 @@ article[data-message-role="peer"] .messageCluster {
 }
 .emptyCard,
 .inboxEmptyCard {
+  padding: 18px;
+}
+.emptyCard {
   border: 0;
   background: transparent;
   box-shadow: none;
-}
-.emptyCard {
   padding: 24px 18px;
   gap: 14px;
 }
@@ -1781,14 +1782,7 @@ article[data-message-role="peer"] .messageCluster {
   margin-bottom: 4px;
 }
 .inboxEmptyCard {
-  margin: 12px calc(var(--messages-pane-inset) - var(--messages-list-inset)) 0;
-  padding: 20px 16px;
-  gap: 6px;
-}
-.inboxEmptyCard p:first-of-type {
-  color: var(--chat-muted);
-  font-size: var(--one-type-label-size, 0.875rem);
-  font-weight: 500;
+  margin: 0 calc(var(--messages-pane-inset) - var(--messages-list-inset));
 }
 .inboxSearchField {
   min-height: 40px;

@@ -3114,15 +3114,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 className={styles.inboxEmptyCard}
                 icon={<MessageCircle className="size-5" aria-hidden="true" />}
                 title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "You're all caught up" : "No favorites yet" : "No chats yet"}
-                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : undefined}
+                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : "Choose a connection to start chatting."}
                 action={isFilteredInbox ? (
                   <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>
                     Show all chats
                   </AppButton>
                 ) : !inboxSearch ? (
-                  <AppButton size="flow" className={styles.inboxEmptyAction} aria-label="Start a new chat" onClick={openNewChat}>
-                    <FilePenLine className="size-4" aria-hidden="true" />
-                    New chat
+                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={openNewChat}>
+                    Start a new chat
                   </AppButton>
                 ) : null}
               />
