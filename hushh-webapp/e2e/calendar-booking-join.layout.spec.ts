@@ -223,3 +223,36 @@ for (const width of [320, 393]) {
     expect(unexpectedRequests).toEqual([]); expect(errors).toEqual([]);
   });
 }
+
+for (const [width, height, dark] of [[390, 844, false], [1280, 900, true], [390, 844, true], [1280, 900, false]] as const) {
+  test(`Calendar meeting and booking at ${width}px in ${dark ? "dark" : "light"} mode`, async ({ page }, testInfo) => {
+    const { errors } = await openFixture(page, width, false, "busy", false, true);
+    await page.setViewportSize({ width, height });
+    await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
+    await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
+    const event = page.getByRole("button", { name: /^QA Client Call 1/ }).first();
+    await expect(event).toBeVisible();
+    const shot = async (name: string) => {
+      const file = path.join(screenshotDirectory, `${name}-${width}-${dark ? "dark" : "light"}.png`);
+      await page.screenshot({ animations: "disabled", path: file });
+      await testInfo.attach(name, { path: file, contentType: "image/png" });
+    };
+    await shot("schedule");
+    await event.click();
+    const dialog = page.getByRole("dialog");
+    const join = dialog.getByRole("link", { name: /^Join / });
+    await expect(join).toHaveText("Join");
+    await expect(dialog.getByRole("button", { name: "Copy meeting link" })).toBeVisible();
+    await shot("meeting");
+    expect((await join.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Find free time" }).click();
+    const slot = page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first();
+    await slot.scrollIntoViewIfNeeded();
+    await shot("openings");
+    await slot.click();
+    await expect(page.getByRole("dialog", { name: "Schedule meeting" })).toBeVisible();
+    await shot("booking");
+    expect(errors).toEqual([]);
+  });
+}
