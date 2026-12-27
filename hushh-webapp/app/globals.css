@@ -11855,6 +11855,10 @@ html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"]
 [data-testid="settings-row"][data-tone="destructive"]
   [data-slot="settings-row-title"].ui-text-row-label,
 [data-testid="settings-row"][data-tone="destructive"]
+  [data-slot="settings-row-title"],
+[data-slot="settings-row"][data-tone="destructive"]
+  [data-slot="settings-row-title"].ui-text-row-label,
+[data-slot="settings-row"][data-tone="destructive"]
   [data-slot="settings-row-title"] {
   color: var(--app-destructive) !important;
 }
@@ -15202,4 +15206,5 @@ html:has([data-app-top-bar]) .toaster {
 @keyframes vault-password-autofilled { from { outline-color: transparent; } }
 @keyframes vault-password-autofill-cleared { from { outline-color: transparent; } }
 input[data-vault-password] { animation: vault-password-autofill-cleared 1ms; }
-input[data-vault-password]:autofill { animation-name: vault-password-autofilled; }
+input[data-vault-password]:autofill,
+input[data-vault-password]:-webkit-autofill { animation-name: vault-password-autofilled; }
