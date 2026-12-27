@@ -17,6 +17,8 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.external_read_boundary import (
+    MESSAGE_READ_TOOLS,
+    OUTSIDE_TEXT_TOOLS,
     READ_TOOLS,
     STATE_CHAINED_READ_COUNT,
     STATE_DRIVE_READ_OUTCOME,
@@ -25,6 +27,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXTERNAL_READ_CONTINUATION,
     STATE_MAIL_DRILLDOWN_USED,
     STATE_MAIL_EMPTY_RETRIES,
+    STATE_OUTSIDE_TEXT,
     STATE_OWNER_AVAILABILITY_ONLY,
     STATE_PROBE_UNTRUSTED,
     STATE_SELECTED_DRIVE_SHARE,
@@ -64,6 +67,9 @@ from hushh_mcp.one_adk.wiki_recall_tools import (
 )
 from hushh_mcp.services.pod_browser.contracts import BrowserBinding
 
+# These limits last one turn, so saved chat redacts the results they covered.
+_REDACTED_READS = READ_TOOLS.keys() | MESSAGE_READ_TOOLS | OUTSIDE_TEXT_TOOLS
+
 _EPHEMERAL = frozenset(
     {
         "hussh:pending_directive:calendar_invitations",
@@ -72,6 +78,7 @@ _EPHEMERAL = frozenset(
         STATE_DRIVE_READ_OUTCOME,
         STATE_EXTERNAL_READ,
         STATE_EXTERNAL_READ_CONTINUATION,
+        STATE_OUTSIDE_TEXT,
         STATE_OWNER_AVAILABILITY_ONLY,
         STATE_PROBE_UNTRUSTED,
         STATE_CHAINED_READ_COUNT,
@@ -354,8 +361,8 @@ def durable_external_read_projection(session: Session) -> Session:
         for event in session.events
         if event.content
         for part in (event.content.parts or [])
-        if (part.function_call and part.function_call.name in READ_TOOLS)
-        or (part.function_response and part.function_response.name in READ_TOOLS)
+        if (part.function_call and part.function_call.name in _REDACTED_READS)
+        or (part.function_response and part.function_response.name in _REDACTED_READS)
     }
     private_draft_invocations = {
         event.invocation_id
@@ -567,7 +574,7 @@ def durable_external_read_projection(session: Session) -> Session:
             # Unrelated tools may have completed before Mail was selected;
             # retain their governed history cards. After Mail, only governed
             # reviewed MCP calls or the redacted client-only draft may follow.
-            if part.function_call and part.function_call.name in READ_TOOLS:
+            if part.function_call and part.function_call.name in _REDACTED_READS:
                 part.function_call.args = {}
             if part.function_call and part.function_call.name == A2UI_TOOL_NAME:
                 part.function_call.args = {}
@@ -585,7 +592,7 @@ def durable_external_read_projection(session: Session) -> Session:
                 }
             if part.thought and part.text:
                 part.text = None
-            if part.function_response and part.function_response.name in READ_TOOLS:
+            if part.function_response and part.function_response.name in _REDACTED_READS:
                 # The choices the owner was shown, in the same words. Nothing else is kept.
                 steps = tool_next_steps(
                     part.function_response.name, part.function_response.response
