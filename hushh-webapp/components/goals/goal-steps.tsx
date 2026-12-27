@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Check, ClipboardCheck, Plus } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -31,8 +31,14 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const addInputRef = useRef<HTMLInputElement | null>(null);
   const next = goal.taskIds.map(id => tasks.get(id)).find(task => task && task.status !== "done");
   const close = () => { setEditing(null); setName(""); };
+  useEffect(() => {
+    if (editing === "new") {
+      addInputRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [editing]);
   useBackLayer(ROUTES.ONE_GOALS, editing ? 3 : 0, () => {
     if (!editing) return false;
     if (!saving) close();
@@ -109,6 +115,11 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                           />
                           <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Save</ActionButton>
                           <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+                          {name.length >= 180 ? (
+                            <span data-one-type-role="caption" className="w-full text-right text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+                              {name.length} / 240
+                            </span>
+                          ) : null}
                         </form>
                       ) : (
                         <button
@@ -169,6 +180,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                 }}
               >
                 <Input
+                  ref={addInputRef}
                   autoFocus
                   aria-label="Write the step"
                   placeholder="Write the step"
@@ -186,6 +198,11 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                 />
                 <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Add</ActionButton>
                 <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+                {name.length >= 180 ? (
+                  <span data-one-type-role="caption" className="w-full text-right text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+                    {name.length} / 240
+                  </span>
+                ) : null}
               </form>
             ) : (
               <button

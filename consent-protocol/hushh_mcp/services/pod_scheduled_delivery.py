@@ -12,10 +12,22 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 
+from hushh_mcp.services.pod_scheduled_journal import LOCKDOWN_PAUSED, WAKE_BUDGET_PAUSED
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
 from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT
 
 logger = logging.getLogger(__name__)
+# Only resident wake and delivery diagnostics belong in shared logs.
+_RESIDENT_REFUSALS = frozenset(
+    {
+        LOCKDOWN_PAUSED,
+        WAKE_BUDGET_PAUSED,
+        "SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED",
+        "SCHEDULE_DELIVERY_REFUSED",
+        "SCHEDULE_NOT_FOUND",
+        "SCHEDULE_REVISION_CONFLICT",
+    }
+)
 _RESIDENT_STATES = frozenset(
     {
         "pending_delivery",
@@ -185,7 +197,11 @@ class ResidentScheduledDelivery:
             raise
         except ScheduleRefused as exc:
             with suppress(Exception):
-                logger.warning("pod.schedule_resident_refused code=%s", exc.code)
+                code = exc.code
+                logger.warning(
+                    "pod.schedule_resident_refused code=%s",
+                    code if type(code) is str and code in _RESIDENT_REFUSALS else "unknown",
+                )
             return
         except Exception as exc:
             # Transient or refused execution leaves state in the sealed journal for

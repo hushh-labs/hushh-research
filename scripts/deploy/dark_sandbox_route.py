@@ -5,15 +5,24 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
 import re
+import ssl
 import subprocess
+import tempfile
+import urllib.request
 from typing import Any
 
 EDGE = "sandbox-edge-gateway"
 API = "consent-protocol"
 PROJECT = "hushh-pda"
 REGION = "us-central1"
+CLUSTER = "hussh-one-sandbox-prod"
+SANDBOX_NAMESPACE = "hussh-agents"
+SANDBOX_WARMPOOL_API = f"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/{SANDBOX_NAMESPACE}/sandboxwarmpools"
+DARK_POOL_RE = re.compile(r"^one-dark-[1-9][0-9]{0,14}-[1-9][0-9]{0,3}$")
 
 
 def describe(kind: str, name: str) -> dict[str, Any]:
@@ -248,6 +257,100 @@ def retire_superseded_stage(tag: str, candidate: str) -> None:
         print(f"{service}: retired {len(tags)} superseded stage tags")
 
 
+def _cluster_connection() -> tuple[str, bytes, str]:
+    info = json.loads(
+        subprocess.check_output(
+            [
+                "gcloud",
+                "container",
+                "clusters",
+                "describe",
+                CLUSTER,
+                f"--project={PROJECT}",
+                f"--region={REGION}",
+                "--format=json(endpoint,masterAuth.clusterCaCertificate)",
+            ],
+            timeout=45,
+        )
+    )
+    endpoint = str(info.get("endpoint") or "").strip()
+    ca_b64 = str(
+        (info.get("masterAuth") or {}).get("clusterCaCertificate") or ""
+    ).strip()
+    require(endpoint and ca_b64, "missing sandbox cluster endpoint or CA")
+    token = (os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN") or "").strip()
+    if not token:
+        token = subprocess.check_output(
+            ["gcloud", "auth", "print-access-token"], text=True, timeout=30
+        ).strip()
+    require(token, "missing cluster access token")
+    return endpoint, base64.b64decode(ca_b64), token
+
+
+def _k8s_request(
+    endpoint: str,
+    ca_pem: bytes,
+    token: str,
+    path: str,
+    *,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    with tempfile.NamedTemporaryFile(delete=False) as tf:
+        tf.write(ca_pem)
+        ca_path = tf.name
+    try:
+        ctx = ssl.create_default_context(cafile=ca_path)
+        headers = {"Authorization": f"Bearer {token}"}
+        data: bytes | None = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/merge-patch+json"
+        req = urllib.request.Request(
+            f"https://{endpoint}{path}", data=data, headers=headers, method=method
+        )
+        with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:  # noqa: S310
+            return json.loads(resp.read().decode("utf-8"))
+    finally:
+        os.unlink(ca_path)
+
+
+def superseded_dark_pools(pools: dict[str, Any], *, tag: str) -> list[str]:
+    """Return older ``one-dark-*`` warm pools still holding standby replicas."""
+    require(re.fullmatch(r"dark-[1-9][0-9]{0,14}-[1-9][0-9]{0,3}", tag), "invalid tag")
+    current_pool = f"one-{tag}"
+    names = {
+        str((item.get("metadata") or {}).get("name") or "")
+        for item in pools.get("items") or ()
+    }
+    require(current_pool in names, "current dark warm pool is missing")
+    superseded: list[str] = []
+    for item in pools.get("items") or ():
+        name = str((item.get("metadata") or {}).get("name") or "")
+        replicas = int((item.get("spec") or {}).get("replicas") or 0)
+        if name != current_pool and DARK_POOL_RE.fullmatch(name) and replicas > 0:
+            superseded.append(name)
+    return sorted(superseded)
+
+
+def retire_superseded_dark_pools(tag: str) -> list[str]:
+    """Scale superseded ``one-dark-*`` warm pools to zero after dark proof passes."""
+    endpoint, ca_pem, token = _cluster_connection()
+    pools = _k8s_request(endpoint, ca_pem, token, SANDBOX_WARMPOOL_API)
+    old_pools = superseded_dark_pools(pools, tag=tag)
+    for name in old_pools:
+        _k8s_request(
+            endpoint,
+            ca_pem,
+            token,
+            f"{SANDBOX_WARMPOOL_API}/{name}",
+            method="PATCH",
+            payload={"spec": {"replicas": 0}},
+        )
+    print(f"sandboxwarmpools: scaled {len(old_pools)} superseded dark pools to 0")
+    return old_pools
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -256,10 +359,13 @@ if __name__ == "__main__":
     parser.add_argument("--image", default="")
     parser.add_argument("--candidate", default="")
     parser.add_argument("--retire-superseded", action="store_true")
+    parser.add_argument("--retire-pools", action="store_true")
     args = parser.parse_args()
     if args.retire_superseded:
         require(args.tag and args.candidate, "missing --tag or --candidate")
         retire_superseded_stage(args.tag, args.candidate)
+        if args.retire_pools:
+            retire_superseded_dark_pools(args.tag)
     elif args.live:
         print(verify_live(image=args.image))
     else:

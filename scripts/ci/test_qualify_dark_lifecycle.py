@@ -214,13 +214,13 @@ def test_declared_defaults_and_explicit_authority(env):
         (CI.parents[1] / ".github/workflows/deploy-production.yml").read_text()
     )
     declared = workflow[True]["workflow_dispatch"]["inputs"]
+    assert declared["traffic_posture"]["default"] == "stage_dark"
     explicit = {
         key: INPUTS[key]
         for key in (
             "operation",
             "sha",
             "scope",
-            "traffic_posture",
             "phone_rollback_sha",
             "phone_rollback_qualification",
             "main_approval_sha",
@@ -229,6 +229,7 @@ def test_declared_defaults_and_explicit_authority(env):
     for data in (
         {**{k: v["default"] for k, v in declared.items()}, **explicit},
         explicit,
+        {**explicit, "traffic_posture": "stage_dark"},
     ):
         env["DARK_DISPATCH_INPUTS"] = json.dumps(data)
         assert gate.authority(env, gate.dispatch_inputs(env)) == (APP, MAIN)
@@ -238,6 +239,9 @@ def test_declared_defaults_and_explicit_authority(env):
         )
         with pytest.raises((KeyError, ValueError)):
             gate.authority(env, gate.dispatch_inputs(env))
+    env["DARK_DISPATCH_INPUTS"] = json.dumps({**explicit, "traffic_posture": "live"})
+    with pytest.raises(ValueError):
+        gate.authority(env, gate.dispatch_inputs(env))
 
 
 def test_postflight_fails_if_main_has_advanced(env, probes, monkeypatch):

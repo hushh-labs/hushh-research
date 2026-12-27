@@ -7,6 +7,7 @@ import pytest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.runtime_providers.model_catalog import text_model_label
 from hushh_mcp.services.pod_scheduled_model import ScheduledModel
 from hushh_mcp.services.pod_scheduled_one import ScheduledOneTask
 from tests.test_adk_specialist_chat_services import _ScriptedModel
@@ -1511,6 +1512,50 @@ async def test_sealed_scheduled_discovery_once(
     assert document.markdown.count(fact) == int(expected)
 
 
+@pytest.mark.parametrize("change", ["edited", "completed", "deleted"])
+async def test_approving_again_follows_an_edited_goal_and_refuses_one_no_longer_active(
+    one_scheduler, monkeypatch, change
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    goals = [SimpleNamespace(id="goal_q1_launch", status="active", title="Launch in March")]
+    read = AsyncMock(side_effect=lambda *_, **__: (SimpleNamespace(goals=goals), 1))
+    monkeypatch.setattr("hushh_mcp.services.pod_goals_projection.read_pod_goals_projection", read)
+    terms = await one_scheduler.cap.prepare(
+        {"goal": "Prepare a brief.", "goal_id": "goal_q1_launch"}
+    )
+    if change == "edited":
+        goals[0].title = "Launch in June"
+        assert await one_scheduler.cap.renew(terms) == terms
+        return
+    if change == "completed":
+        goals[0].status = "completed"
+    else:
+        goals.clear()
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_GOAL_LINK_UNAVAILABLE"):
+        await one_scheduler.cap.renew(terms)
+
+
+async def test_a_held_schedule_still_lists_when_its_model_cannot_be_named(
+    one_scheduler, monkeypatch
+):
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    world = one_scheduler
+    created, _ = await _create(world, repeat="daily")
+    await _cold_restart(world, incarnation="next-serving-incarnation")
+    monkeypatch.setattr(
+        ScheduledOneTask,
+        "approval_model",
+        AsyncMock(side_effect=ScheduleRefused("SCHEDULE_MODEL_UNAVAILABLE")),
+    )
+    shown = {row["id"]: row for row in await world.task.runtime.list()}[created["id"]]
+    assert shown["approval_needed"] is True
+    assert "approval_model" not in shown
+
+
 async def test_an_updated_agent_continues_a_goal_only_after_the_owner_approves_it_again(
     one_scheduler, monkeypatch
 ):
@@ -1522,6 +1567,13 @@ async def test_an_updated_agent_continues_a_goal_only_after_the_owner_approves_i
     token, _ = await _cold_restart(world, incarnation="next-serving-incarnation")
     shown = await world.task.runtime.get(created["id"])
     assert (shown["state"], shown["approval_needed"]) == ("needs_review", True)
+    # The owner sees which model it will run on before approving, not after.
+    renewed = await world.cap.renew(
+        (await world.task.runtime.journal.snapshot())[0][created["id"]]["terms"]
+    )
+    assert shown["approval_model"] == text_model_label(renewed["model_binding"]["model"])
+    listed = {row["id"]: row for row in await world.task.runtime.list()}
+    assert listed[created["id"]]["approval_model"] == shown["approval_model"]
     body = {
         "schedule_id": created["id"],
         "revision": shown["revision"],
@@ -1537,6 +1589,7 @@ async def test_an_updated_agent_continues_a_goal_only_after_the_owner_approves_i
     response = await _owner_request(world, token, monkeypatch, "control", body)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "scheduled"
+    assert "approval_model" not in response.json()
     rows, _ = await world.task.runtime.journal.snapshot()
     terms = rows[created["id"]]["terms"]
     assert (terms["goal"], terms["agent_version"]) == ("Complete this synthetic task.", "1.0.1")

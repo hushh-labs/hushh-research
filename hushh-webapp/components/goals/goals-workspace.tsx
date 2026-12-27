@@ -89,7 +89,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
       <AppPageHeaderRegion>
         <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
       </AppPageHeaderRegion>
-      <AppPageContentRegion className="space-y-4 pb-6">{children}</AppPageContentRegion>
+      <AppPageContentRegion className="space-y-4 pb-32">{children}</AppPageContentRegion>
     </AppPageShell>
   );
 }
@@ -435,7 +435,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   });
 
   const newLabel = "New goal";
-  const editLabel = "Rename";
+  const editLabel = "Edit goal";
 
   function openEditor(goal: Goal | null) {
     setError(null);
@@ -746,6 +746,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                       : "bg-[color:var(--app-accent)]"
                   }
                 />
+                {selected.status === "active" ? (
+                  <p data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">
+                    Progress tracks completed steps. Use Entries below to log progress notes and milestones.
+                  </p>
+                ) : null}
               </div>
             </div>
             {selectedNextStep ? (
