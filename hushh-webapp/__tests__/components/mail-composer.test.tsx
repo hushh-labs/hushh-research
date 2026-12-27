@@ -268,22 +268,22 @@ describe("the 30 seconds before an email goes out", () => {
   });
 
   it("says that an email was not sent when the app was closed first, once and only to its owner", async () => {
-    localStorage.setItem("mail_waiting_send:old", JSON.stringify({ owner: "owner", due: Date.now() - 120_000 }));
-    localStorage.setItem("mail_waiting_send:other", JSON.stringify({ owner: "someone", due: Date.now() - 120_000 }));
-    localStorage.setItem("mail_waiting_send:live", JSON.stringify({ owner: "owner", due: Date.now() + 10_000 }));
+    window.localStorage.setItem("mail_waiting_send:old", JSON.stringify({ owner: "owner", due: Date.now() - 120_000 }));
+    window.localStorage.setItem("mail_waiting_send:other", JSON.stringify({ owner: "someone", due: Date.now() - 120_000 }));
+    window.localStorage.setItem("mail_waiting_send:live", JSON.stringify({ owner: "owner", due: Date.now() + 10_000 }));
     const { unmount } = render(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
     await notice("An email was not sent, because the app was closed first. It is in your Gmail Drafts.");
     unmount();
-    expect(Object.keys(localStorage).filter((key) => key.startsWith("mail_waiting_send:")).sort()).toEqual(["mail_waiting_send:live", "mail_waiting_send:other"]);
-    localStorage.clear();
+    expect(Object.keys(window.localStorage).filter((key) => key.startsWith("mail_waiting_send:")).sort()).toEqual(["mail_waiting_send:live", "mail_waiting_send:other"]);
+    window.localStorage.clear();
   });
 
   it("leaves no mark behind once an email is sent", async () => {
     await onItsWay();
-    expect(Object.keys(localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(true);
+    expect(Object.keys(window.localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(true);
     await act(async () => hold.over!());
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
-    expect(Object.keys(localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(false);
+    expect(Object.keys(window.localStorage).some((key) => key.startsWith("mail_waiting_send:"))).toBe(false);
   });
 
   it("shows Undo again when another notice took its place", async () => {
