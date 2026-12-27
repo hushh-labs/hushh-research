@@ -450,6 +450,8 @@ describe("the 30 seconds before an email goes out", () => {
       expect(new Set(toast.noticeText.mock.calls.map(([, options]) => options.id))).toEqual(new Set([waiting.id]));
       await act(async () => { overs[0]!(); });
       expect(toast.noticeText.mock.lastCall![0]).toMatch(/^Sending in \d+ seconds/);
+      // Each email is hashed before it goes, which takes as long as it takes.
+      await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
       await act(async () => { overs[1]!(); });
       await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
       expect(mail.sendReply.mock.calls.map(([, sent]) => [sent.source, sent.draft.saved.draft])).toEqual([[source, `ms1.${"g".repeat(24)}`], [other.kind === "reply" && other.source, `ms1.${"h".repeat(24)}`]]);
