@@ -82,7 +82,8 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
   const lists = [["Recurring payments", ready?.found ?? []], ["Not recurring", ready?.removed ?? []]] as const;
   /** Only a list or an email needs the tall window. A form or a short message is as tall as it is. */
   const tall = !form && (state.status === "loading" || payments.length > 0);
-  const unclear = ready?.rows.filter((row) => row.not_counted && !row.answer).length ?? 0;
+  // A refund is never a repeating payment, so nothing is asked about it.
+  const unclear = ready?.rows.filter((row) => row.not_counted && !row.refund && !row.answer).length ?? 0;
   return (
     <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={form === "add" ? "Add a cost" : opened ? opened.shop : "Recurring costs"} className={tall ? styles.mathWindow : undefined}>
       {form ? (
