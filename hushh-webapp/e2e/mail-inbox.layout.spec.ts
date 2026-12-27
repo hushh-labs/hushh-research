@@ -512,7 +512,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       ["one", "", "December spending$412.60"],
       ["all", 'data-boxes="2"', "December spending$432.60"],
       ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50Some receipts weren’t read."],
-      ["none", 'data-receipts="none"', "December spendingNo payments found"],
+      ["none", 'data-receipts="none"', "December spendingNo payments"],
       ["slow", 'data-receipts="slow"', "December spendingAdding up…"],
     ] as const;
     for (const [name, attributes, copy] of cases) {

@@ -98,11 +98,12 @@ export function MailOverviewBanner({
     <>
       <MailHero
         keep
-        action={reviewable ? (
-          <button type="button" onClick={review}>
+        action={
+          // Out of sight and reach until there is something to review. Its room stays, so nothing moves.
+          <button type="button" style={{ visibility: reviewable ? undefined : "hidden" }} onClick={review}>
             Review emails <ChevronRight aria-hidden="true" className="size-4" />
           </button>
-        ) : undefined}
+        }
         chip={
           <button
             type="button"

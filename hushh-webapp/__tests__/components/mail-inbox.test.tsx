@@ -334,7 +334,7 @@ describe("Places in Mail", () => {
       const now = new Date();
       for (let back = 1; back <= 11; back++) {
         fireEvent.click(go("Previous month"));
-        await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments found$/));
+        await waitFor(() => expect(total()).toHaveTextContent(/spendingNo payments$/));
         const [, since, , before] = mail.receiptsSince.mock.lastCall!;
         expect([since, before]).toEqual([new Date(now.getFullYear(), now.getMonth() - back, 1), new Date(now.getFullYear(), now.getMonth() - back + 1, 1)]);
       }
@@ -464,7 +464,7 @@ describe("Places in Mail", () => {
       expect(screen.queryByText(/\$9/)).toBeNull();
       mail.receiptsSince.mockResolvedValue({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] });
       fireEvent.click(within(alert.parentElement!).getByRole("button", { name: "Try again" }));
-      await waitFor(() => expect(total()).toHaveTextContent("No payments found"));
+      await waitFor(() => expect(total()).toHaveTextContent("No payments"));
     });
 
     it("says nothing about a total an older agent cannot give", async () => {
