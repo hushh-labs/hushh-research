@@ -211,6 +211,13 @@ function sendOnLeaving() {
     for (const row of [...waiting.values()]) row.send();
   })).catch(() => { watching = false; });
 }
+/** The iPhone app reads this when the owner leaves, and keeps the page awake while it is above zero: see SceneDelegate.swift. */
+const page = globalThis as { mailOnItsWay?: number };
+/** Marks an email on its way, from Send until Gmail has it. Call the result when it is done. */
+export function onItsWay() {
+  page.mailOnItsWay = (page.mailOnItsWay ?? 0) + 1;
+  return () => { page.mailOnItsWay! -= 1; };
+}
 let count = 0;
 let stillWaiting = 0;
 /** The browser asks before it closes a page with an email that still waits. */
@@ -231,8 +238,10 @@ export function holdSend(email: HeldSend): void {
   held.set(id, email);
   waits.note(mark, email.owner, due);
   stillWaiting += 1;
+  const arrived = onItsWay();
   window.addEventListener("beforeunload", leaving);
   const left = () => {
+    arrived();
     stillWaiting -= 1;
     if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
   };
@@ -283,6 +292,8 @@ export function holdSend(email: HeldSend): void {
   sendOnLeaving();
   waiting.set(id, { due, send: () => void send(), takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
   showWaiting();
+  // The owner left while this email was made ready, so "pause" has already passed.
+  if (Capacitor.isNativePlatform() && document.hidden) void send();
 }
 
 /** Emails to open again, first one first, and the mail windows on screen that can show one. */

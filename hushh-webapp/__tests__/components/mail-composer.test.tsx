@@ -307,6 +307,21 @@ describe("the 30 seconds before an email goes out", () => {
     } finally { phone.native = false; }
   });
 
+  it("sends at once when the owner left while the email was made ready, and marks it until it is sent", async () => {
+    const mark = globalThis as { mailOnItsWay?: number };
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    phone.native = true;
+    let arrive = () => {};
+    mail.sendReply.mockImplementationOnce(() => new Promise((done) => { arrive = () => done({ status: "sent" } as never); }));
+    try {
+      await onItsWay(fresh, "Sending in 30 seconds.");
+      await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+      expect(mark.mailOnItsWay).toBeGreaterThan(0);
+      await act(async () => arrive());
+      await waitFor(() => expect(mark.mailOnItsWay).toBe(0));
+    } finally { phone.native = false; hidden.mockRestore(); }
+  });
+
   it("takes the older agent's notice away once that email went out from Drafts", async () => {
     drafts.saveMailDraft.mockResolvedValueOnce({ content: "c".repeat(64), names: null });
     const first = show(fresh);
@@ -465,7 +480,7 @@ describe("the 30 seconds before an email goes out", () => {
     await ready();
     type("Message", "The small hall.");
     fireEvent.click(button("Confirm and send"));
-    await notice(/^Nothing was sent\. Your private agent needs an update .* It is in your Gmail Drafts\. Open it there to send it\.$/);
+    await notice(/^Nothing was sent\. Your private agent needs an update\. Send it from Drafts instead\.$/);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(drafts.saveMailDraft).toHaveBeenCalledTimes(1);
     expect(drafts.readSavedDraft).not.toHaveBeenCalled();

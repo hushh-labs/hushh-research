@@ -14,7 +14,7 @@ import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/m
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, onItsWay, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -464,15 +464,17 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       }
       // Goes on when the owner moves to another screen: they pressed Send.
       const going = new AbortController().signal;
+      const draftNow = over ? await overGmail(going) : kept;
+      const arrived = onItsWay();
       const ready = await keepForSending({
-        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: madeHere(), answering: answered, tried,
+        owner: userId!, box, draft, saved: draftNow, made: madeHere(), answering: answered, tried,
         allowed: () => isVaultUnlockGenerationCurrent(unlocked),
-      }, going);
+      }, going).finally(() => setTimeout(arrived)); // After holdSend below has marked it too.
       if (!ready) {
         if (held) reopened.close(held);
         letFilesGo();
         refresh.current?.();
-        stayedInDrafts("Nothing was sent. Your private agent needs an update to send this from here. It is in your Gmail Drafts. Open it there to send it.", "mail-older-agent");
+        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent");
         return "";
       }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
