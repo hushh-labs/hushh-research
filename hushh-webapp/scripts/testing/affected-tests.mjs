@@ -104,6 +104,7 @@ const SCOPED_DOMAIN_SCANNERS = new Map([
   ["__tests__/lib/vault-copy.test.ts", /^(?:components\/(?:vault|onboarding|auth|profile|agent)\/|lib\/vault\/|app\/(?:login|one\/vault)\/)/],
   ["__tests__/native/css-modules-pure.contract.test.ts", /(?:\.module\.s?css$|^app\/globals\.css$)/],
   ["__tests__/navigation/fullscreen-flow-top-clearance.contract.test.ts", /^(?:app\/|components\/app-ui\/|lib\/navigation\/app-route-layout)/],
+  ["__tests__/scripts/direct-icon-imports.test.ts", /^(?:components\/icons\/|scripts\/testing\/direct-icon-imports\.ts$|vitest\.config\.ts$)/],
   ["__tests__/services/advisor-review-service.test.ts", /^(?:lib\/advisor-review\/|components\/(?:finance|ria|advisor))/],
   ["__tests__/services/cache-hit-rate-contract.test.ts", /^(?:lib\/(?:cache\/|services\/(?:cache|pkm))|components\/profile\/(?:pkm-|use-pkm-)|scripts\/architecture\/audit-cache-coherence|cache-coherence-screen-manifest|app\/.+\/page\.tsx$)/],
   ["__tests__/services/observability-route-map.test.ts", /^(?:app\/|lib\/observability\/)/],

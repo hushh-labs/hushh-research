@@ -166,10 +166,15 @@ PRE_SHARDED_PROTOCOL_JOBS = {
     and not name.startswith("Web Targeted Contracts (browser-")
 } | {UNIT_JOB}
 PRE_BROWSER_REMOVAL_JOBS = PRE_SHARDED_PROTOCOL_JOBS | {"Web Targeted Contracts (browser)", "Protected Document WebKit (macOS)"}
-REQUIRED_JOBS = (
+FOUR_SHARD_DB_REQUIRED_JOBS = (
     {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
     | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
     | {f"Protocol Database ({index}/4)" for index in (1, 2, 3, 4)}
+)
+REQUIRED_JOBS = (
+    {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
+    | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
+    | {f"Protocol Database ({index}/8)" for index in range(1, 9)}
 )
 IOS_WEB_EXPORT_JOB = "iOS Web Export (Linux)"
 OPTIONAL_NATIVE = {IOS_WEB_EXPORT_JOB, "iOS Native (Xcode)", "Android Native (Gradle)"}
@@ -485,7 +490,20 @@ def _pre_sharded_protocol_workflow(candidate: str) -> bool:
         'name: "Protocol Database (1/2)"' in workflow
         and 'name: "Protocol Database (2/2)"' in workflow
         and 'name: "Protocol Database (1/4)"' not in workflow
+        and 'name: "Protocol Database (1/8)"' not in workflow
         and 'name: "Protocol (Python) (2/3)"' not in workflow
+    )
+
+
+def _four_shard_db_workflow(candidate: str) -> bool:
+    try:
+        workflow = git("show", f"{candidate}:.github/workflows/ci.yml").decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("UAT workflow is not valid UTF-8") from None
+    return (
+        'name: "Protocol Database (1/4)"' in workflow
+        and 'name: "Protocol Database (4/4)"' in workflow
+        and 'name: "Protocol Database (1/8)"' not in workflow
     )
 
 
@@ -501,23 +519,32 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
     )
     # Only historical serving receipts may use the prior immutable workflow's
     # inventory. Current qualification requires the new release-core policy,
-    # except when an ordinary protected UAT candidate predates the 4-shard
-    # workflow cutover in its own committed `.github/workflows/ci.yml`.
+    # except when an ordinary protected UAT candidate predates the 4-shard or
+    # 8-shard workflow cutover in its own committed `.github/workflows/ci.yml`.
     legacy = not current and any(job.get("name") == "Web Full Suite (Vitest) 1/3" for job in jobs)
     exact_job = _exact_candidate_job(jobs, base, allow_legacy_static=legacy)
     historical_browser = not current and any(job.get("name") == "Web Targeted Contracts (browser)" for job in jobs)
     two_shard_db_inventory = (
         any(job.get("name") == "Protocol Database (1/2)" for job in jobs)
-        and not any(job.get("name") == "Protocol Database (1/4)" for job in jobs)
+        and not any(job.get("name") in {"Protocol Database (1/4)", "Protocol Database (1/8)"} for job in jobs)
     )
     historical_two_shard_db = two_shard_db_inventory and (
         not current
         or (not isolated_candidate and _pre_sharded_protocol_workflow(candidate))
     )
+    four_shard_db_inventory = (
+        any(job.get("name") == "Protocol Database (1/4)" for job in jobs)
+        and not any(job.get("name") == "Protocol Database (1/8)" for job in jobs)
+    )
+    historical_four_shard_db = four_shard_db_inventory and (
+        not current
+        or (not isolated_candidate and _four_shard_db_workflow(candidate))
+    )
     required_jobs = (
         LEGACY_REQUIRED_JOBS if legacy
         else PRE_BROWSER_REMOVAL_JOBS if historical_browser
         else PRE_SHARDED_PROTOCOL_JOBS if historical_two_shard_db
+        else FOUR_SHARD_DB_REQUIRED_JOBS if historical_four_shard_db
         else REQUIRED_JOBS
     )
     # Runs from before the iOS web export had its own Linux job built it inside

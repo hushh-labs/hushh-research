@@ -710,7 +710,7 @@ class ExactUatAttemptTest(unittest.TestCase):
             for job in jobs
             if job["name"] in {"Exact UAT Candidate", f"Exact UAT Candidate ({base})"}
         )
-        database = next(job for job in jobs if job["name"] == "Protocol Database (1/4)")
+        database = next(job for job in jobs if job["name"] == "Protocol Database (1/8)")
         runs = [run]
         check = _attempt_check(candidate)
 
@@ -1004,7 +1004,7 @@ class ExactUatAttemptTest(unittest.TestCase):
         post_cutover_workflow = (
             '  protocol-check:\n    name: "Protocol (Python)"\n'
             '  protocol-check-two:\n    name: "Protocol (Python) (2/3)"\n'
-            '  protocol-database-check:\n    name: "Protocol Database (1/4)"\n'
+            '  protocol-database-check:\n    name: "Protocol Database (1/8)"\n'
         )
         with patch.object(subject, "git", return_value=pre_cutover_workflow.encode()) as observed:
             self.assertEqual(
