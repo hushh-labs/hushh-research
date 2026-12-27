@@ -288,6 +288,43 @@ class CollectTests(unittest.TestCase):
         self.assertIn("`sha256:888888888888`", plan.body)
         self.assertIn("PKM_ANSWER_STRIPE_MODE=unset", plan.body)
 
+    def test_dark_sync_drops_unverified_route_and_digest_even_after_partial_refresh(self) -> None:
+        lanes = {"production": _production(_dark_revision())}
+        now = "2026-12-18T12:00:00Z"
+        fresh = sync.plan_publish(_body(), lanes, FakeGit(), now=now)
+        assert fresh.body is not None
+        stale = {
+            "edge_tag": "dark-1234-1",
+            "edge_revision": "sandbox-edge-gateway-dark-1234-1-warm",
+            "pod_digest": "sha256:" + "d" * 64,
+        }
+        current = _rings(fresh.body)["stage_dark"]
+        self.assertTrue(stale.keys().isdisjoint(current))
+        for case in ("new train", "backend only", "already refreshed"):
+            with self.subTest(case=case):
+                snapshot = rvc.extract_snapshot_from_markdown(fresh.body)
+                assert snapshot is not None
+                rings = {row["environment"]: row for row in snapshot["rings"]}
+                live = rings["production"]
+                live.update(edge_revision="public-edge", pod_digest="sha256:" + "9" * 64)
+                dark = rings["stage_dark"]
+                dark.update(stale, hold_active=True)
+                if case != "already refreshed":
+                    dark.update(backend_revision="prior-api", pod_image="sha256:" + "d" * 12)
+                if case == "new train":
+                    dark["web_revision"] = "prior-web"
+                body = rvc.render_control_center_markdown(snapshot)
+                plan = sync.plan_publish(body, lanes, FakeGit(), now=now)
+                assert plan.body is not None
+                updated = _rings(plan.body)
+                self.assertEqual(updated["production"], live)
+                self.assertEqual(updated["stage_dark"], {**current, "hold_active": True})
+                self.assertTrue(plan.changes)
+                for value in stale.values():
+                    self.assertNotIn(value, str(plan.changes))
+                again = sync.plan_publish(plan.body, lanes, FakeGit(), now=now)
+                self.assertIsNone(again.body)
+
     def test_dark_reads_are_independent_and_fail_closed(self) -> None:
         wrong = _dark_revision()
         wrong["metadata"]["name"] = "other-revision"
