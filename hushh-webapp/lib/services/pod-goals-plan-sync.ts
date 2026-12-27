@@ -9,6 +9,7 @@
  * remains strictly fenced by `session_only_lockdown` and `background_prep_enabled`.
  */
 
+import { recordGoalTaskProgressed } from "@/lib/agent/memory-autowriter-telemetry";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -83,7 +84,48 @@ type SaveQueue = {
   itemRevisions?: Map<string, number>;
   revision?: string;
   v1Only?: boolean;
+  completedTaskIds?: Set<string>;
+  completedGoalIds?: Set<string>;
 };
+
+function collectDoneTaskIds(tasks: readonly { id?: unknown; status?: unknown }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const task of tasks) {
+    if (typeof task?.id === "string" && task.status === "done") ids.add(task.id);
+  }
+  return ids;
+}
+
+function collectCompletedGoalIds(goals: readonly { id?: unknown; status?: unknown }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const goal of goals) {
+    if (typeof goal?.id === "string" && goal.status === "completed") ids.add(goal.id);
+  }
+  return ids;
+}
+
+function recordCommittedGoalProgression(
+  state: SaveQueue,
+  payload: PodGoalsPlanWirePayload,
+  outcome: "saved" | "unchanged",
+  elapsedMs: number,
+): void {
+  const nextDoneTasks = collectDoneTaskIds(payload.tasks);
+  const nextCompletedGoals = collectCompletedGoalIds(payload.goals);
+  const prevDoneTasks = state.completedTaskIds ?? new Set<string>();
+  const prevCompletedGoals = state.completedGoalIds ?? new Set<string>();
+  let completedTasks = 0;
+  for (const id of nextDoneTasks) {
+    if (!prevDoneTasks.has(id)) completedTasks++;
+  }
+  let progressedGoals = 0;
+  for (const id of nextCompletedGoals) {
+    if (!prevCompletedGoals.has(id)) progressedGoals++;
+  }
+  state.completedTaskIds = nextDoneTasks;
+  state.completedGoalIds = nextCompletedGoals;
+  recordGoalTaskProgressed({ outcome, completedTasks, progressedGoals, elapsedMs });
+}
 
 // Only one signed-in owner can dispatch in this browser context.
 let queue: SaveQueue | undefined;
@@ -359,6 +401,8 @@ async function readVersion(state: SaveQueue) {
     recordedEmpty: !body.goals.length && !body.tasks.length &&
       (body.planRevision !== undefined ? body.planRevision !== "0" : body.recordedAtMs > 0),
     fingerprint: canonicalPlanFingerprint(body.goals, body.tasks),
+    completedTaskIds: collectDoneTaskIds(body.tasks),
+    completedGoalIds: collectCompletedGoalIds(body.goals),
   };
 }
 
@@ -387,6 +431,8 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
     state.conflicted = false;
     state.revision = observed.revision;
     state.acknowledged = fingerprint;
+    state.completedTaskIds = observed.completedTaskIds;
+    state.completedGoalIds = observed.completedGoalIds;
     return true;
   }
 
@@ -401,12 +447,15 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
       return false;
     }
     state.revision = base.revision;
+    state.completedTaskIds = base.completedTaskIds;
+    state.completedGoalIds = base.completedGoalIds;
     if (base.fingerprint === fingerprint) {
       state.acknowledged = fingerprint;
       return true;
     }
   }
   state.acknowledged = undefined;
+  const started = performance.now();
   try {
     let response = await ApiService.ownerPodRequest("goals-plan", {
       method: "PUT",
@@ -439,24 +488,40 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
       if (state.revision !== undefined && !receipt.planRevision) return false;
       if (typeof receipt.planRevision === "string") state.revision = receipt.planRevision;
       state.acknowledged = fingerprint;
+      recordCommittedGoalProgression(
+        state,
+        effectivePayload,
+        receipt.updated ? "saved" : "unchanged",
+        performance.now() - started,
+      );
       return true;
     }
     if (response.status === 409) {
       markConflict(state);
+      recordGoalTaskProgressed({ outcome: "conflict", elapsedMs: performance.now() - started });
       return false;
     }
-    if (response.status < 500) return false;
+    if (response.status < 500) {
+      recordGoalTaskProgressed({ outcome: "failed", elapsedMs: performance.now() - started });
+      return false;
+    }
   } catch {
     // A timeout can follow a successful commit. Verify before acknowledging it.
   }
   const observed = await readVersion(state);
   if (!observed || !state.current()) return false;
   if (observed.fingerprint !== fingerprint) {
-    if (observed.revision !== state.revision) markConflict(state);
+    if (observed.revision !== state.revision) {
+      markConflict(state);
+      recordGoalTaskProgressed({ outcome: "conflict", elapsedMs: performance.now() - started });
+    } else {
+      recordGoalTaskProgressed({ outcome: "failed", elapsedMs: performance.now() - started });
+    }
     return false;
   }
   state.revision = observed.revision;
   state.acknowledged = fingerprint;
+  recordCommittedGoalProgression(state, effectivePayload, "saved", performance.now() - started);
   return true;
 }
 

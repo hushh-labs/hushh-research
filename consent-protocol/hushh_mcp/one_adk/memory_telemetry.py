@@ -14,7 +14,7 @@ from typing import Literal, ParamSpec, TypeVar, get_args
 logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
-Operation = Literal["memory_autowriter", "wiki_recall", "core_files_sync"]
+Operation = Literal["memory_autowriter", "wiki_recall", "core_files_sync", "chat_stm"]
 Review = Literal["memory_review", "scheduled_memory_review"]
 
 _OUTCOMES = (
@@ -32,17 +32,101 @@ _OUTCOMES = (
     "timeout",
     "failed",
     "disabled",
+    "saved",
+    "pending",
+    "withdrawn",
+    "blocked",
+    "cancelled",
+    "unchanged",
+    "cleared",
+    "refused",
 )
+
+_WIKI_PROJECTION_OUTCOMES = frozenset(
+    {"saved", "pending", "withdrawn", "disabled", "unchanged", "failed", "error"}
+)
+_WIKI_PROJECTION_ERROR_CODES = frozenset(
+    {
+        "none",
+        "WIKI_PKM_INVALID_DOCUMENT",
+        "WIKI_PKM_INVENTORY_INCOMPLETE",
+        "WIKI_PKM_RETRACTION_INCOMPLETE",
+        "WIKI_PKM_LOAD_FAILED",
+        "WIKI_PKM_SYNC_FAILED",
+        "WIKI_BATCH_INCOMPLETE",
+        "WIKI_NOT_FOUND",
+        "WIKI_CONFLICT",
+        "WIKI_SCHEMA_INVALID",
+        "WIKI_SECRET_REFUSED",
+        "WIKI_AUTHORITY_CHANGED",
+        "WIKI_UNKNOWN_ERROR",
+    }
+)
+_CONNECTOR_MEMORY_SOURCES = frozenset(
+    {"gmail", "calendar", "drive", "contacts", "plaid", "stripe", "location", "mcp"}
+)
+_CONNECTOR_MEMORY_OUTCOMES = frozenset(
+    {"saved", "unchanged", "pending", "refused", "unavailable", "failed"}
+)
+_GOAL_TASK_OUTCOMES = frozenset({"saved", "unchanged", "cleared", "conflict", "failed"})
 
 
 def safe_provider(provider: str) -> str:
-    if not provider:
+    normalized = (provider or "").strip().lower()
+    if not normalized:
         return "unknown"
+    if normalized == "azure-openai":
+        normalized = "azure_openai"
     return (
-        provider
-        if provider in ("gemini", "vertex", "openai", "azure_openai", "anthropic", "puppy")
+        normalized
+        if normalized in ("gemini", "vertex", "openai", "azure_openai", "anthropic", "puppy")
         else "other"
     )
+
+
+def safe_model(model: str, provider: str = "") -> str:
+    """Map runtime model identifiers to closed canonical labels without leaking custom names."""
+    raw = (model or "").strip().lower()
+    if not raw:
+        return "unknown"
+    leaf = raw.rsplit("/", 1)[-1]
+    if leaf == "gemini-helium" or leaf.startswith("gemini-helium-"):
+        return "gemini-helium"
+    if leaf == "gemini-4-hydrogen" or leaf.startswith("gemini-4-hydrogen-"):
+        return "gemini-4-hydrogen"
+    prov = safe_provider(provider)
+    if (
+        leaf in ("puppy-one", "puppy")
+        or leaf.startswith(("puppy-one-", "puppy-"))
+        or prov == "puppy"
+    ):
+        return "puppy-one"
+    if (
+        leaf in ("azure-openai", "azure_openai")
+        or leaf.startswith(("azure-openai-", "azure_openai_"))
+        or prov == "azure_openai"
+    ):
+        return "azure-openai"
+    return "other"
+
+
+def classify_wiki_projection_error(error_or_code: object) -> str:
+    """Bucket a Wiki/PKM projection failure into a closed error code without message leakage."""
+    if error_or_code is None or error_or_code == "":
+        return "none"
+    raw = (
+        error_or_code
+        if isinstance(error_or_code, str)
+        else getattr(error_or_code, "code", None) or str(error_or_code)
+    )
+    candidate = str(raw or "").strip()
+    if not candidate or candidate == "none":
+        return "none"
+    if candidate in _WIKI_PROJECTION_ERROR_CODES:
+        return candidate
+    if candidate.startswith("WIKI_PKM_"):
+        return "WIKI_PKM_SYNC_FAILED"
+    return "WIKI_UNKNOWN_ERROR"
 
 
 def record_memory_event(
@@ -56,7 +140,7 @@ def record_memory_event(
 ) -> None:
     if event not in (*get_args(Review), *get_args(Operation)):
         return
-    model_label = "gemini-helium" if model == "gemini-helium" else "other" if model else "unknown"
+    model_label = safe_model(model, provider)
     # A failing log adapter must never turn a committed write into a retry.
     with suppress(Exception):
         logger.info(
@@ -65,8 +149,78 @@ def record_memory_event(
             model_label,
             safe_provider(provider),
             outcome if outcome in _OUTCOMES else "unknown",
-            ops_count,
-            elapsed_ms,
+            max(0, int(ops_count)),
+            max(0, int(elapsed_ms)),
+        )
+
+
+def record_wiki_projection_event(
+    *,
+    outcome: str,
+    materialized_count: int = 0,
+    candidate_count: int = 0,
+    conflicted_count: int = 0,
+    retracted_count: int = 0,
+    error_code: object = "none",
+    elapsed_ms: int = 0,
+) -> None:
+    """Emit content-free Personal Wiki / PKM projection counts and closed error buckets."""
+    safe_outcome = outcome if outcome in _WIKI_PROJECTION_OUTCOMES else "unknown"
+    with suppress(Exception):
+        logger.info(
+            "one.wiki_projection outcome=%s materialized=%d candidate=%d conflicted=%d retracted=%d error_code=%s elapsed_ms=%d",
+            safe_outcome,
+            max(0, int(materialized_count)),
+            max(0, int(candidate_count)),
+            max(0, int(conflicted_count)),
+            max(0, int(retracted_count)),
+            classify_wiki_projection_error(error_code),
+            max(0, int(elapsed_ms)),
+        )
+
+
+def record_connector_memory_saved(
+    *,
+    connector: str,
+    outcome: str,
+    ops_count: int = 0,
+    elapsed_ms: int = 0,
+) -> None:
+    """Emit content-free connector memory commit counters with closed connector and outcome labels."""
+    normalized_connector = (connector or "").strip().lower()
+    if not normalized_connector:
+        safe_connector = "unknown"
+    elif normalized_connector in _CONNECTOR_MEMORY_SOURCES:
+        safe_connector = normalized_connector
+    else:
+        safe_connector = "other"
+    safe_outcome = outcome if outcome in _CONNECTOR_MEMORY_OUTCOMES else "unknown"
+    with suppress(Exception):
+        logger.info(
+            "one.connector_memory_saved connector=%s outcome=%s ops_count=%d elapsed_ms=%d",
+            safe_connector,
+            safe_outcome,
+            max(0, int(ops_count)),
+            max(0, int(elapsed_ms)),
+        )
+
+
+def record_goal_task_progressed(
+    *,
+    outcome: str,
+    completed_tasks: int = 0,
+    progressed_goals: int = 0,
+    elapsed_ms: int = 0,
+) -> None:
+    """Emit content-free goal/task progression commit counters without titles or identifiers."""
+    safe_outcome = outcome if outcome in _GOAL_TASK_OUTCOMES else "unknown"
+    with suppress(Exception):
+        logger.info(
+            "one.goal_task_progressed outcome=%s completed_tasks=%d progressed_goals=%d elapsed_ms=%d",
+            safe_outcome,
+            max(0, int(completed_tasks)),
+            max(0, int(progressed_goals)),
+            max(0, int(elapsed_ms)),
         )
 
 

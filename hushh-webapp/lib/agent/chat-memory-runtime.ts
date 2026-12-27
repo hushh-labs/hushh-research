@@ -580,8 +580,10 @@ export function createChatMemoryRuntime(deps: {
   async function applyOwnerInstruction(input: { mode: "edit" | "import"; text: string; fileName?: string; signal?: AbortSignal }):
     Promise<{ ok: true; changedPages: string[]; restoredPages: string[] } | { ok: false; reason: string }> {
     if ((await resolveFormat()) !== "v2") return { ok: false, reason: "unsupported_memory_format" };
-    if (hasWikiCredential(input.text) || (input.fileName && hasWikiCredential(input.fileName)))
+    if (hasWikiCredential(input.text) || (input.fileName && hasWikiCredential(input.fileName))) {
+      recordMemoryCheck(input.mode, 1, "rejected");
       return { ok: false, reason: "MEMORY_SECRET_REFUSED" };
+    }
     const text = input.text.trim();
     if (!text) return { ok: false, reason: "empty_instruction" };
     if (text.length > MAX_BATCH_CHARS) return { ok: false, reason: "instruction_too_long" };

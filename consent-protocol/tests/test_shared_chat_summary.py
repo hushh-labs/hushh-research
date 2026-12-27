@@ -367,3 +367,52 @@ async def test_a_long_summary_is_clipped_instead_of_thrown_away(monkeypatch):
     service = SimpleNamespace(commit_chat_summary=commit)
     await stm._summarize(service, identity, object(), snapshot)
     assert len(commit.await_args.kwargs["checkpoint"]["summary"]) == 16_000
+
+
+@pytest.mark.asyncio
+async def test_chat_stm_emits_telemetry_for_applied_stale_and_failed_commits(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="hushh_mcp.one_adk.memory_telemetry")
+    snapshot = dict.fromkeys(("version", "cutoff", "prefixDigest", "consentDigest", "expected"))
+    identity = {"app_name": "one", "user_id": "private-owner", "session_id": "private-chat"}
+    result = stm.SummaryResult(summary="private-summary-content", cutoff="c")
+    monkeypatch.setattr(stm, "generate_summary", AsyncMock(return_value=result))
+
+    # 1. Committed STM update with Hydrogen model attribution
+    applied_service = SimpleNamespace(commit_chat_summary=AsyncMock(return_value=True))
+    await stm._summarize(
+        applied_service,
+        identity,
+        SimpleNamespace(model="gemini-4-hydrogen", provider="gemini"),
+        snapshot,
+    )
+
+    # 2. CAS conflict / stale commit with local Puppy model attribution
+    stale_service = SimpleNamespace(commit_chat_summary=AsyncMock(return_value=False))
+    await stm._summarize(
+        stale_service,
+        identity,
+        SimpleNamespace(model="private-local.gguf", provider="puppy"),
+        snapshot,
+    )
+
+    # 3. Failed summary generation with Azure OpenAI attribution
+    monkeypatch.setattr(stm, "generate_summary", AsyncMock(side_effect=RuntimeError("private-err")))
+    await stm._summarize(
+        applied_service,
+        identity,
+        SimpleNamespace(model="private-azure-deploy", provider="azure_openai"),
+        snapshot,
+    )
+
+    assert (
+        "one.chat_stm model=gemini-4-hydrogen provider=gemini outcome=applied ops_count=1"
+        in caplog.text
+    )
+    assert "one.chat_stm model=puppy-one provider=puppy outcome=stale ops_count=0" in caplog.text
+    assert (
+        "one.chat_stm model=azure-openai provider=azure_openai outcome=failed ops_count=0"
+        in caplog.text
+    )
+    assert "private-" not in caplog.text

@@ -262,6 +262,31 @@ const EVENT_ALLOWED_KEYS: Record<ObservabilityEventName, readonly string[]> = {
   one_memory_autowriter: [
     ...BASE_ALLOWED_KEYS, "operation", "source_kind", "outcome", "ops_bucket", "duration_ms_bucket",
   ],
+  one_wiki_projection_sync: [
+    ...BASE_ALLOWED_KEYS,
+    "trigger",
+    "outcome",
+    "materialized_bucket",
+    "candidate_bucket",
+    "conflicted_bucket",
+    "retracted_bucket",
+    "error_code",
+    "duration_ms_bucket",
+  ],
+  one_connector_memory_saved: [
+    ...BASE_ALLOWED_KEYS,
+    "connector",
+    "outcome",
+    "ops_bucket",
+    "duration_ms_bucket",
+  ],
+  one_goal_task_progressed: [
+    ...BASE_ALLOWED_KEYS,
+    "outcome",
+    "completed_tasks_bucket",
+    "progressed_goals_bucket",
+    "duration_ms_bucket",
+  ],
   live_memory_source_verified: [
     ...BASE_ALLOWED_KEYS,
     "kind",
