@@ -22,6 +22,12 @@ const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn
 const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn(), getToasts: vi.fn(() => [{}] as object[]) }));
 const pod = vi.hoisted(() => ({ later: false }));
+const phone = vi.hoisted(() => ({ native: false, leave: null as null | (() => void) }));
+vi.mock("@capacitor/core", async (original) => {
+  const core = await original<typeof import("@capacitor/core")>();
+  return { ...core, Capacitor: { ...core.Capacitor, isNativePlatform: () => phone.native } };
+});
+vi.mock("@capacitor/app", () => ({ App: { addListener: async (event: string, run: () => void) => { if (event === "pause") phone.leave = run; } } }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
 }));
@@ -286,6 +292,43 @@ describe("the 30 seconds before an email goes out", () => {
     // Nothing changed since, so closing asks nothing: the draft is in Gmail.
     close();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("sends at once when the owner leaves the iPhone or Android app, and only once", async () => {
+    phone.native = true;
+    try {
+      await onItsWay(fresh, "Sending in 30 seconds.");
+      await waitFor(() => expect(phone.leave).not.toBeNull());
+      expect(mail.sendReply).not.toHaveBeenCalled();
+      await act(async () => phone.leave!());
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+      await act(async () => hold.over!());
+      expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    } finally { phone.native = false; }
+  });
+
+  it("takes the older agent's notice away once that email went out from Drafts", async () => {
+    drafts.saveMailDraft.mockResolvedValueOnce({ content: "c".repeat(64), names: null });
+    const first = show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "Hi Ada.");
+    fireEvent.click(button("Confirm and send"));
+    const stayed = await notice(/^Nothing was sent\./);
+    // The reason is read to its end, not cut at two lines.
+    expect(stayed.classNames).toEqual({ title: "line-clamp-none!" });
+    expect(toast.dismiss).not.toHaveBeenCalledWith("mail-older-agent");
+    first.unmount();
+
+    hold.waits = true;
+    drafts.openSavedDraft.mockResolvedValue(kept);
+    show({ kind: "draft", box: work, source, subject: "Venue" });
+    await screen.findByText("plan.pdf");
+    fireEvent.click(button("Confirm and send"));
+    await notice("Sending in 30 seconds. Keep the app open.");
+    expect(toast.dismiss).not.toHaveBeenCalledWith("mail-older-agent");
+    await act(async () => hold.over!());
+    await waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith("mail-older-agent"));
   });
 
   it("asks before the page closes while an email waits, and not after", async () => {
@@ -571,6 +614,18 @@ describe("what is asked before an email goes out", () => {
     expect(button("Send later")).toBeDisabled();
     type("To", "ada@example.test");
     expect(button("Send later")).toBeEnabled();
+  });
+
+  it("says why Send later is not there for an email with files", async () => {
+    pod.later = true;
+    drafts.openSavedDraft.mockResolvedValue(kept);
+    show({ kind: "reply", box: work, source, subject: "Venue", to: "ada@example.test" });
+    await screen.findByRole("button", { name: "Send later" });
+    expect(screen.queryByText("Send later is not available for an email with files.")).toBeNull();
+    mail.attach.mockResolvedValue(kept.attachments[0]);
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["plan"], "plan.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("Send later is not available for an email with files.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send later" })).toBeNull();
   });
 
   it("offers ready times, and names the time zone they are in", async () => {

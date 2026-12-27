@@ -478,7 +478,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
       const { handOver, delegate, replyAll } = draft;
       holdSend({
-        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current,
+        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current, fromDrafts: held ? held.fromDrafts : Boolean(saved),
         // Its card keeps the reply as it was reviewed, not as the Gmail draft it went out from.
         onSent: onCard ? ({ saved: _saved, delegate: _delegate, ...email }, delivered) => onCard.sent(
           { ...email, ...(handOver ? { handOver } : {}), ...(delegate ? { delegate } : {}), ...(replyAll ? { replyAll } : {}) },
@@ -831,6 +831,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : null}
                 {bin}
               </div>
+              {(schedule || canSendLater) && !sendAt && files.length > 0 && !(card && !bound) ? <p className={styles.note}>Send later is not available for an email with files.</p> : null}
             </>
           )}
         </div>
