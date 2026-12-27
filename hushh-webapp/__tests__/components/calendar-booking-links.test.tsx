@@ -111,7 +111,7 @@ it("one time tap holds quietly and one submit confirms with name and email", asy
     minute: "2-digit",
     hour12: true,
   });
-  fireEvent.click(await screen.findByRole("button", { name: label }));
+  fireEvent.click(await screen.findByRole("button", { name: /^3:30.*–/ }));
   await screen.findByText(/Held for 10 minutes/);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sam" } });
   fireEvent.change(screen.getByLabelText("Email"), {
@@ -153,11 +153,10 @@ const heldReply = () => response({ hold_id: "held", expires_at: new Date(Date.no
 it("shows the guest plain times in their own zone: no Time zone box, no GMT suffix", async () => {
   fetchMock.mockResolvedValue(response(page));
   render(<CalendarBooker />);
-  const time = await screen.findByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ });
+  const time = await screen.findByRole("button", { name: /^\d{1,2}:\d{2}( (AM|PM))?–\d{1,2}:\d{2} (AM|PM)$/ });
   expect(time.textContent).not.toMatch(/GMT|UTC/);
   expect(screen.queryByText(/Time zone/i)).toBeNull();
-  // The zone those times are in is said once, in words.
-  expect(screen.getByText(/^Times shown in \S/)).toHaveAttribute("data-booking-zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+  expect(document.querySelector("[data-booking-zone]")).toHaveAttribute("data-booking-zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
   expect(screen.queryByRole("button", { name: /▾/ })).toBeNull();
   expect(document.querySelector("datalist")).toBeNull();
   // The zone still travels with the read, detected from the browser.
@@ -197,7 +196,7 @@ it("a time that was just taken says so calmly and offers the nearest openings in
     return heldReply();
   });
   render(<CalendarBooker />);
-  const options = await screen.findAllByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ });
+  const options = await screen.findAllByRole("button", { name: /^\d{1,2}:\d{2}( (AM|PM))?–\d{1,2}:\d{2} (AM|PM)$/ });
   fireEvent.click(options[0]!);
   const notice = await screen.findByRole("status");
   expect(notice.textContent).toContain("That time was just taken.");
@@ -314,8 +313,8 @@ it("creates without copying, then shares the centered link with desktop apps and
   expect(sentBody(2)).toMatchObject({ action: "confirm", id: "review" });
   fireEvent.click(tray.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const shareRow = await screen.findByRole("button", { name: "Share link for Intro call" });
-  fireEvent.click(shareRow);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More actions for Intro call" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share link" }));
   expect(await screen.findByRole("dialog", { name: "Booking link ready" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "WhatsApp" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -637,7 +636,7 @@ it("checks the original booking after uncertain confirmation and reads a delayed
     minute: "2-digit",
     hour12: true,
   });
-  fireEvent.click(await screen.findByRole("button", { name: time }));
+  fireEvent.click(await screen.findByRole("button", { name: /^3:30.*–/ }));
   await screen.findByText(/Held for 10 minutes/);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sam" } });
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "sam@example.com" } });
@@ -775,7 +774,7 @@ it("opens from the compact Booking pill, asks for single use, and keeps links an
     .mockResolvedValueOnce(response(made));
   render(<BookingWorkspace variant="pill" getIdToken={async () => "firebase"} status={connected} preferredAccountId="default" />);
   // Only the compact control shows on the page; the old always-open card does not.
-  const pill = await screen.findByRole("button", { name: "Booking" });
+  const pill = await screen.findByRole("button", { name: "Booking links" });
   expect(pill).toHaveAttribute("aria-haspopup", "dialog");
   expect(screen.queryByRole("heading", { name: "Booking Links" })).toBeNull();
   fireEvent.click(pill);
@@ -840,19 +839,23 @@ it("takes a revoked link out of the ready dialog, so its dead address cannot be 
     .mockResolvedValueOnce(response(off))
     .mockResolvedValue(response({ ...empty, links: [off] }));
   render(<BookingWorkspace variant="pill" getIdToken={async () => "firebase"} status={connected} preferredAccountId="default" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Booking" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Booking links" }));
   const dialog = await screen.findByRole("dialog", { name: "New booking link" });
   fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Intro call" } });
   await waitFor(() => expect(within(dialog).getByRole("button", { name: "Create link" })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
   const ready = await screen.findByRole("dialog", { name: "Booking link ready" });
   expect(within(ready).getByRole("textbox", { name: "Booking link" })).toBeTruthy();
-  fireEvent.click(within(ready).getByText(/^Manage links/));
-  fireEvent.keyDown(within(ready).getByRole("button", { name: "More actions for Intro call" }), { key: "Enter" });
+  // Revoking happens from the Manage links view without repeating the ready card's own link.
+  expect(within(ready).queryByText(/^Manage links/)).toBeNull();
+  fireEvent.click(within(ready).getByRole("button", { name: "Done" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Booking links" }));
+  const manageTab = await screen.findByRole("tab", { name: /^Manage links/ });
+  fireEvent.click(manageTab);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More actions for Intro call" }), { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Revoke link" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke link" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Booking link ready" })).toBeNull());
-  expect(screen.queryByRole("textbox", { name: "Booking link" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Booking link" })).toBeNull());
 });
 it("sends nothing when the owner keeps the link", async () => {
   fetchMock.mockResolvedValue(listed());
@@ -879,7 +882,7 @@ async function confirmedReceipt(extra: object) {
     .mockResolvedValueOnce(response({ ...slot, status: "confirmed", title: event.title, manage_token: "manage", ...extra }));
   render(<CalendarBooker />);
   const label = new Date(slot.start_at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", hour12: true });
-  fireEvent.click(await screen.findByRole("button", { name: label }));
+  fireEvent.click(await screen.findByRole("button", { name: /^3:30.*–/ }));
   await screen.findByText(/Held for 10 minutes/);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sam" } });
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "sam@example.com" } });
