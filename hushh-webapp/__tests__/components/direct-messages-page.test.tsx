@@ -1577,7 +1577,7 @@ describe("DirectMessagesPage", () => {
     expect(laneTabs.getByRole("tab", { name: "People 1" })).toHaveAttribute("aria-selected", "true");
     expect(laneTabs.getByRole("tab", { name: "Circles count unavailable" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByLabelText("Search conversations")).toBeVisible();
-    expect(screen.getByText("Select a conversation to see the chat here.")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Select a conversation" })).getByText("Start a conversation")).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
     expect(screen.getByTestId("shared-chat-dock")).not.toBeVisible();
 
@@ -1852,6 +1852,19 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => expect(picker.getAllByRole("button", { name: "Message Divya, Account details unavailable" })).toHaveLength(2));
     if (email) expect(picker.queryByText(email)).not.toBeInTheDocument();
     expect(mocks.getViewerProfile).not.toHaveBeenCalled();
+  });
+
+  it("restores a warm cached inbox immediately on remount without flashing Loading conversations", async () => {
+    mocks.search = "";
+    const first = renderConnectionThread();
+    expect(await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
+    first.unmount();
+
+    mocks.listConversations.mockImplementationOnce(() => new Promise(() => {}));
+    renderConnectionThread();
+    expect(screen.getByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
+    expect(screen.queryByText("Loading conversations…")).toBeNull();
+    expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
   });
 
   it("hides connections with existing chats from the default New chat list while still allowing explicit search", async () => {

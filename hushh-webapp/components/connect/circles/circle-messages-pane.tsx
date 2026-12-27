@@ -257,7 +257,9 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   const closeThread = () => {
     setSelectedId(null);
-    writeLastMessagesSelection(ownerId, { lane: "circles", circleId: null });
+    if (paneActiveRef.current) {
+      writeLastMessagesSelection(ownerId, { lane: "circles", circleId: null });
+    }
   };
 
   useEffect(() => {

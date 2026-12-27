@@ -138,6 +138,7 @@ import {
   SunIcon,
   Plus,
   Image as ImageIcon,
+  FilePenLine,
   FileText,
   Download,
   Trash2,
@@ -537,7 +538,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ownerId: string;
     items: InboxConversation[];
     nextCursor: string | null;
-  } | null>(null);
+  } | null>(() => {
+    if (!userId) return null;
+    const cached = DirectMessagesResourceService.readInbox(userId);
+    return cached
+      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor }
+      : null;
+  });
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
   const [loadingInboxPage, setLoadingInboxPage] = useState(false);
   const [inboxRefreshOwner, setInboxRefreshOwner] = useState<string | null>(null);
@@ -684,7 +691,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageDialogFocus = useRef<{ opening: MessageMenuOpening; scope: object } | null>(null);
   const forwardFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage; ownerId: string; selection: string; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const inboxLoadGeneration = useRef(0);
-  const successfulInboxOwner = useRef<string | null>(null);
+  const inboxCacheSession = useRef<object | null>(null);
+  const successfulInboxOwner = useRef<string | null>(
+    userId && storedInbox?.ownerId === userId ? userId : null,
+  );
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const invalidateThreadRead = useCallback(() => { ++loadGeneration.current; }, []);
   const invalidateInboxRead = useCallback(() => {
@@ -879,10 +889,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   useLayoutEffect(() => {
     invalidateInboxRead();
-    successfulInboxOwner.current = null;
+    const cached = userId ? DirectMessagesResourceService.readInbox(userId) : null;
+    inboxCacheSession.current = userId ? DirectMessagesResourceService.beginRequest(userId) : null;
     setInboxSearch("");
     setInboxError(null);
-    setLoadingInbox(Boolean(userId));
+    if (cached && userId) {
+      successfulInboxOwner.current = userId;
+      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor });
+      setLoadingInbox(false);
+    } else {
+      successfulInboxOwner.current = null;
+      setLoadingInbox(Boolean(userId));
+    }
     return invalidateInboxRead;
   }, [invalidateInboxRead, userId]);
   useEffect(() => {
@@ -1204,12 +1222,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // Focus and metadata refresh the head without restarting an already
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
-        setInbox(current => ({ ownerId: userId,
-          items: preserveSnapshot && current?.ownerId === userId
-            ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
-            : inbox.items,
-          nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
-        }));
+        setInbox(current => {
+          const next = {
+            ownerId: userId,
+            items: preserveSnapshot && current?.ownerId === userId
+              ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
+              : inbox.items,
+            nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
+          };
+          if (inboxCacheSession.current) {
+            DirectMessagesResourceService.writeInbox(userId, inboxCacheSession.current, {
+              items: next.items,
+              nextCursor: next.nextCursor,
+            });
+          }
+          return next;
+        });
         if (!preserveSnapshot) setInboxPageError(null);
         setInboxError(null);
         const durationMs = Math.max(0, performance.now() - startedAt);
@@ -1477,8 +1505,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   useEffect(() => {
     if (!user) return;
-    void loadInbox();
-  }, [loadInbox, user]);
+    void loadInbox({ preserveItems: Boolean(userId && successfulInboxOwner.current === userId) });
+  }, [loadInbox, user, userId]);
 
   useEffect(() => {
     if (!user) return;
@@ -3299,10 +3327,115 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             <section className={styles.selectThread} aria-label="Select a conversation">
               <EmptyState
                 className={styles.emptyCard}
-                icon={<MessageCircle className="size-6" aria-hidden="true" />}
-                title="Your messages"
-                description="Select a conversation to see the chat here."
-                action={<AppButton size="flow" onClick={openNewChat}>Start a new chat</AppButton>}
+                icon={
+                  <svg
+                    viewBox="0 0 140 124"
+                    fill="none"
+                    className={styles.emptyCardIllustration}
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <radialGradient id="dm-empty-ground-shadow" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stopColor="#8FAFD6" stopOpacity="0.38" />
+                        <stop offset="55%" stopColor="#A8C4E5" stopOpacity="0.16" />
+                        <stop offset="100%" stopColor="#8FAFD6" stopOpacity="0" />
+                      </radialGradient>
+                      <linearGradient id="dm-empty-back-fill" x1="68" y1="36" x2="122" y2="96" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#EBF4FF" />
+                        <stop offset="45%" stopColor="#D4E6FF" />
+                        <stop offset="100%" stopColor="#B0D0FF" />
+                      </linearGradient>
+                      <linearGradient id="dm-empty-back-rim" x1="72" y1="34" x2="122" y2="98" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
+                        <stop offset="50%" stopColor="#C6DFFF" stopOpacity="0.65" />
+                        <stop offset="100%" stopColor="#8CB8F8" stopOpacity="0.85" />
+                      </linearGradient>
+                      <radialGradient id="dm-empty-back-specular" cx="35%" cy="24%" r="55%">
+                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.85" />
+                        <stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.15" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                      </radialGradient>
+                      <linearGradient id="dm-empty-front-fill" x1="28" y1="12" x2="86" y2="86" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#38A3FF" />
+                        <stop offset="38%" stopColor="#0D7CFF" />
+                        <stop offset="78%" stopColor="#005CE6" />
+                        <stop offset="100%" stopColor="#0045B5" />
+                      </linearGradient>
+                      <radialGradient id="dm-empty-front-gloss" cx="46%" cy="18%" r="52%">
+                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.58" />
+                        <stop offset="45%" stopColor="#9CD2FF" stopOpacity="0.2" />
+                        <stop offset="100%" stopColor="#2997FF" stopOpacity="0" />
+                      </radialGradient>
+                      <linearGradient id="dm-empty-front-rim" x1="24" y1="12" x2="84" y2="86" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#8AD0FF" stopOpacity="0.9" />
+                        <stop offset="45%" stopColor="#2997FF" stopOpacity="0.35" />
+                        <stop offset="100%" stopColor="#003899" stopOpacity="0.7" />
+                      </linearGradient>
+                      <radialGradient id="dm-empty-dot" cx="38%" cy="32%" r="65%">
+                        <stop offset="0%" stopColor="#FFFFFF" />
+                        <stop offset="65%" stopColor="#F2F7FF" />
+                        <stop offset="100%" stopColor="#C8DCFA" />
+                      </radialGradient>
+                      <filter id="dm-empty-front-shadow" x="0" y="0" width="130" height="115" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                        <feDropShadow dx="2" dy="6" stdDeviation="5" floodColor="#004EC2" floodOpacity="0.24" />
+                      </filter>
+                      <filter id="dm-empty-back-shadow" x="45" y="25" width="95" height="90" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                        <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#5B8AD0" floodOpacity="0.16" />
+                      </filter>
+                      <filter id="dm-empty-dot-shadow" x="-30%" y="-30%" width="160%" height="180%">
+                        <feDropShadow dx="0" dy="1.4" stdDeviation="1.1" floodColor="#003694" floodOpacity="0.35" />
+                      </filter>
+                    </defs>
+                    <ellipse
+                      className={styles.emptyCardShadow}
+                      cx="70"
+                      cy="112"
+                      rx="42"
+                      ry="8.5"
+                      fill="url(#dm-empty-ground-shadow)"
+                    />
+                    <g className={styles.emptyCardFloat}>
+                      <g filter="url(#dm-empty-back-shadow)">
+                        <path
+                          d="M93.5 39C74.45 39 59 51.6 59 67.15C59 82.7 74.45 95.3 93.5 95.3C99.05 95.3 104.3 94.22 108.95 92.3C112.95 95.15 117.75 97.4 121.35 98.15C122.45 98.38 123.35 97.3 122.92 96.26C121.55 92.95 120.42 88.82 120.12 85.15C125.05 80.32 128 74.02 128 67.15C128 51.6 112.55 39 93.5 39Z"
+                          fill="url(#dm-empty-back-fill)"
+                          stroke="url(#dm-empty-back-rim)"
+                          strokeWidth="1.4"
+                        />
+                        <ellipse cx="95" cy="53" rx="22" ry="10" fill="url(#dm-empty-back-specular)" />
+                      </g>
+                      <g filter="url(#dm-empty-front-shadow)">
+                        <path
+                          d="M57 12C33.25 12 14 27.68 14 47.02C14 55.62 17.8 63.5 24.1 69.58C23.62 74.32 22.05 79.45 20.12 83.48C19.55 84.66 20.62 85.98 21.9 85.68C26.75 84.55 33.1 81.82 38.28 78.32C44.02 80.72 50.36 82.05 57 82.05C80.75 82.05 100 66.37 100 47.02C100 27.68 80.75 12 57 12Z"
+                          fill="url(#dm-empty-front-fill)"
+                          stroke="url(#dm-empty-front-rim)"
+                          strokeWidth="1.35"
+                        />
+                        <path
+                          d="M57 15.2C36.6 15.2 20.5 27.4 18.8 43.2C26.5 33.8 40.6 28.8 57 28.8C73.4 28.8 87.5 33.8 95.2 43.2C93.5 27.4 77.4 15.2 57 15.2Z"
+                          fill="url(#dm-empty-front-gloss)"
+                        />
+                        <path
+                          d="M36 74.8C42.2 77.6 49.4 79.1 57 79.1C76.5 79.1 92.6 67.8 96.4 53C91.5 65.5 76.2 75.8 57 75.8C49.5 75.8 42.3 75.4 36 74.8Z"
+                          fill="#62BCFF"
+                          fillOpacity="0.28"
+                        />
+                        <g filter="url(#dm-empty-dot-shadow)">
+                          <circle cx="38.5" cy="47.2" r="5.3" fill="url(#dm-empty-dot)" />
+                          <circle cx="57" cy="47.2" r="5.3" fill="url(#dm-empty-dot)" />
+                          <circle cx="75.5" cy="47.2" r="5.3" fill="url(#dm-empty-dot)" />
+                        </g>
+                      </g>
+                    </g>
+                  </svg>
+                }
+                title="Start a conversation"
+                action={
+                  <AppButton size="flow" aria-label="Start a new chat" onClick={openNewChat}>
+                    <FilePenLine className="size-4" aria-hidden="true" />
+                    New chat
+                  </AppButton>
+                }
               />
             </section>
           ) : null}

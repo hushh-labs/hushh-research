@@ -12,6 +12,7 @@ export type DirectMessageThread = {
   nextBefore: string | null;
 };
 type ThreadSnapshot = { selection: string; thread: DirectMessageThread; messages: DirectMessage[]; savedAt: number };
+type InboxSnapshot = { items: DirectMessageConversation[]; nextCursor: string | null; savedAt: number };
 type RouteSnapshot = DirectMessageSelection & { token: string; savedAt: number };
 const TTL = 5 * 60_000;
 const cache = () => CacheService.getInstance();
@@ -36,6 +37,25 @@ export class DirectMessagesResourceService {
     const session = {};
     cache().set(key, session, TTL);
     return session;
+  }
+
+  static readInbox(owner: string): InboxSnapshot | null {
+    const entry = cache().get<InboxSnapshot>(CACHE_KEYS.DIRECT_MESSAGE_INBOX(owner));
+    if (!entry || Date.now() - entry.savedAt > TTL) return null;
+    return entry;
+  }
+
+  static writeInbox(
+    owner: string,
+    session: object,
+    inbox: { items: DirectMessageConversation[]; nextCursor: string | null },
+  ): void {
+    if (cache().get(CACHE_KEYS.DIRECT_MESSAGE_SESSION(owner)) !== session) return;
+    cache().set(
+      CACHE_KEYS.DIRECT_MESSAGE_INBOX(owner),
+      { items: inbox.items, nextCursor: inbox.nextCursor, savedAt: Date.now() },
+      TTL,
+    );
   }
 
   static readThread(owner: string, selection: string): ThreadSnapshot | null {
