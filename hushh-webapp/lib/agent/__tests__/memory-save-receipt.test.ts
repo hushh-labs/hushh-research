@@ -32,7 +32,7 @@ describe("a saved memory", () => {
     saved();
     const [title, options] = await shown();
     expect(title).toBe("Saved to Wiki");
-    expect(options.position).toBe("bottom-center");
+    expect(options).toMatchObject({ id: "memory-saved", position: "bottom-center" });
     expect(options.description).toBeUndefined();
     options.action.onClick();
     await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith(expect.any(String), { id: "memory-saved", position: "bottom-center" }));
