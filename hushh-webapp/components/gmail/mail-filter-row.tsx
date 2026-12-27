@@ -29,7 +29,7 @@ function PersonChoice({ id, word, value, people, onChange, onClose }: {
       </form>
       {value && !text ? <button type="button" className={styles.option} onClick={() => onChange()}>Anyone</button> : null}
       {word === "From" && !text ? <button type="button" className={styles.option} onClick={() => onChange(ME)}>Me</button> : null}
-      {people.match(text, word === "To").map((person) => (
+      {people.rows(text, word === "To").map((person) => (
         <button key={person.address} type="button" className={styles.option} onClick={() => onChange(person)}>
           <span className={styles.main}><b>{person.name}</b><small>{addressesOf(person).join(", ")}</small></span>
         </button>

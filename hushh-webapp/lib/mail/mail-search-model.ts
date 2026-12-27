@@ -49,17 +49,22 @@ export class MailPeople {
     }
   };
 
-  /**
-   * People whose name or address has a word starting with every word typed. Gmail itself only matches whole words.
-   * `writable` leaves out addresses no one reads.
-   */
-  match(text: string, writable = false): MailPerson[] {
+  private *found(text: string, writable = false) {
     const typed = words(text);
-    if (!typed.length) return [];
-    return together([...this.byAddress.values()].filter((person) => {
+    if (typed.length) for (const person of this.byAddress.values()) {
       const own = [...words(person.name), ...words(person.address)];
-      return !(writable && UNREAD_ADDRESS.test(person.address)) && typed.every((word) => own.some((part) => part.startsWith(word)));
-    }));
+      if (!(writable && UNREAD_ADDRESS.test(person.address)) && typed.every((word) => own.some((part) => part.startsWith(word)))) yield person;
+    }
+  }
+
+  /** Each address whose name or address has a word starting with every word typed. Gmail itself only matches whole words. */
+  match(text: string): MailPerson[] {
+    return [...this.found(text)].slice(0, MAX_PEOPLE);
+  }
+
+  /** The same people, one row for each name. `writable` leaves out addresses no one reads. */
+  rows(text: string, writable = false): MailPerson[] {
+    return together([...this.found(text, writable)]);
   }
 
   /** People whose name is a slip or two from what was typed, closest first. For when a search found nothing. */
