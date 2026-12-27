@@ -1557,5 +1557,95 @@ class TeamCheckLifecycleTest(unittest.TestCase):
             with self.assertRaisesRegex(team.Refused, 'uncertain'):
                 team.write_check('fixture', payload, read=read)
 
+class HeadShaIndexRetryTest(unittest.TestCase):
+    def _fixture(self):
+        import github_team_authority as team
+
+        run_payload = {
+            "id": 9101,
+            "run_attempt": 1,
+            "head_sha": HEAD,
+            "path": ".github/workflows/queue-validation.yml@refs/heads/dev",
+            "event": "merge_group",
+            "workflow_id": 202,
+            "run_started_at": "2026-12-27T09:51:12Z",
+            "repository": {"full_name": team.REPOSITORY},
+        }
+        other_run = {
+            **run_payload,
+            "id": 9100,
+            "run_started_at": "2026-12-27T09:50:00Z",
+        }
+        listing_path = (
+            f"repos/{team.REPOSITORY}/actions/workflows/queue-validation.yml"
+            f"/runs?head_sha={HEAD}&per_page=100"
+        )
+        base = {
+            f"repos/{team.REPOSITORY}/actions/runs/9101": run_payload,
+            f"repos/{team.REPOSITORY}/actions/workflows/queue-validation.yml": {
+                "id": 202,
+                "path": ".github/workflows/queue-validation.yml",
+            },
+        }
+        return team, run_payload, other_run, listing_path, base
+
+    def test_source_identity_retries_transient_empty_or_missing_head_sha_listing(self):
+        team, run_payload, other_run, listing_path, base = self._fixture()
+        for responses, expected_sleeps in (
+            (
+                [
+                    {"total_count": 0, "workflow_runs": []},
+                    {"total_count": 1, "workflow_runs": [run_payload]},
+                ],
+                [1],
+            ),
+            (
+                [
+                    {"total_count": 1, "workflow_runs": [other_run]},
+                    {"total_count": 0, "workflow_runs": []},
+                    {"total_count": 2, "workflow_runs": [other_run, run_payload]},
+                ],
+                [1, 2],
+            ),
+        ):
+            with self.subTest(expected_sleeps=expected_sleeps):
+                replies = iter(responses)
+                sleeps = []
+
+                def read(path, replies=replies):
+                    if path == listing_path:
+                        return next(replies)
+                    return base[path]
+
+                resolved = team.source_identity(
+                    read,
+                    {"id": 9101, "run_attempt": 1, "head_sha": HEAD},
+                    sleep=sleeps.append,
+                )
+                self.assertEqual(resolved["id"], 9101)
+                self.assertEqual(sleeps, expected_sleeps)
+
+    def test_source_identity_fails_closed_after_persistent_empty_head_sha_listing(self):
+        team, _, _, listing_path, base = self._fixture()
+        calls = 0
+        sleeps = []
+
+        def read(path):
+            nonlocal calls
+            if path == listing_path:
+                calls += 1
+                return {"total_count": 0, "workflow_runs": []}
+            return base[path]
+
+        with self.assertRaisesRegex(team.Refused, "Current validation chronology is unavailable"):
+            team.source_identity(
+                read,
+                {"id": 9101, "run_attempt": 1, "head_sha": HEAD},
+                sleep=sleeps.append,
+            )
+        self.assertEqual(calls, 4)
+        self.assertEqual(sleeps, [1, 2, 4])
+
+
 if __name__ == "__main__":
     unittest.main()

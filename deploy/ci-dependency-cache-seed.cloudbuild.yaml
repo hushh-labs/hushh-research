@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+#
+# Trusted Cloud Build cache seeder for gs://hussh-ci-dependency-cache.
+# Runs ONLY as hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com
+# (roles/storage.objectCreator on the cache bucket, roles/logging.logWriter on
+# the project). Never run as the pull request worker identity.
+#
+# Invokes the exact pinned ci_compute_backend.lane_image digest so glibc,
+# Node, npm, Python, uv, and Java versions match worker lanes byte-for-byte.
+#
+# Usage (from a trusted dev or main commit):
+#   TRUSTED_SHA=$(git rev-parse origin/dev)
+#   LANE_IMAGE=$(python3 -c 'import json; print(json.load(open("config/ci-governance.json"))["ci_compute_backend"]["lane_image"])')
+#   gcloud builds submit --no-source --project=hussh-ci-compute --region=us-central1 \
+#     --service-account="projects/hussh-ci-compute/serviceAccounts/hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com" \
+#     --config=deploy/ci-dependency-cache-seed.cloudbuild.yaml \
+#     --substitutions="_TRUSTED_SHA=${TRUSTED_SHA},_LANE_IMAGE=${LANE_IMAGE},_KINDS=web mcp uv next gradle,_CACHE_BUCKET=hussh-ci-dependency-cache"
+#
+# Runs inside the private hussh-ci-mirror worker pool (e2-standard-16) with an
+# explicit machine-e2-standard-16 tag so rolling 24h spend admission prices it
+# accurately without falling back to default-pool estimates.
+#
+# Shell variables are written as $$name because Cloud Build expands $NAME.
+tags:
+  - hussh-ci
+  - cache-seed
+  - machine-e2-standard-16
+
+steps:
+  - name: "gcr.io/cloud-builders/git"
+    id: "checkout"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        if [[ ! "${_TRUSTED_SHA}" =~ ^[0-9a-f]{40}$$ ]]; then
+          echo "_TRUSTED_SHA must be a full 40-char commit SHA" >&2
+          exit 2
+        fi
+        git clone --quiet --filter=blob:none --no-checkout --depth 1 --no-single-branch https://github.com/hushh-labs/hushh-research.git /workspace/repo
+        cd /workspace/repo
+        git fetch --quiet --filter=blob:none --depth 1 origin "${_TRUSTED_SHA}"
+        git checkout --quiet --detach "${_TRUSTED_SHA}"
+        test "$$(git rev-parse HEAD)" = "${_TRUSTED_SHA}"
+        echo "Checked out trusted seed commit ${_TRUSTED_SHA}"
+
+  - name: "${_LANE_IMAGE}"
+    id: "seed"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        bash /workspace/repo/scripts/ci/cloudbuild-lane-bootstrap.sh
+        chown -R runner:runner /workspace/repo
+        sudo -u runner -H env \
+          TRUSTED_SHA="${_TRUSTED_SHA}" \
+          KINDS="${_KINDS}" \
+          CACHE_BUCKET="${_CACHE_BUCKET}" \
+          GITHUB_EVENT_NAME=push \
+          NEXT_PUBLIC_BACKEND_URL=https://api.example.com \
+          NEXT_PUBLIC_DEVELOPER_API_URL=https://api.example.com \
+          NEXT_PUBLIC_FIREBASE_API_KEY=test-api-key \
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=dummy-project.firebaseapp.com \
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID=dummy-project \
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=dummy-project.appspot.com \
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=123456789 \
+          NEXT_PUBLIC_FIREBASE_APP_ID=1:123456789:web:abcdef123456 \
+          bash -euo pipefail -c '
+            cd /workspace/repo
+            NODE24_BIN="$$(ls -d "$$HOME"/hostedtoolcache/node/24.*/x64/bin | sort -V | tail -n 1)"
+            UV_BIN="$$HOME/hostedtoolcache/uv/0.10.10"
+            export JAVA_HOME="$$HOME/hostedtoolcache/Java_Temurin-Hotspot_jdk/21/x64"
+            export ANDROID_HOME="$$HOME/android-sdk"
+            export ANDROID_SDK_ROOT="$$HOME/android-sdk"
+            export UV_PYTHON_INSTALL_DIR="$$HOME/hostedtoolcache/python"
+            PY_BIN="$$( "$$UV_BIN/uv" python find --managed-python --offline 3.13 )"
+            PY_SHIM="/tmp/ci-seed-python-shim"
+            mkdir -p "$$PY_SHIM"
+            ln -sfn "$$PY_BIN" "$$PY_SHIM/python"
+            ln -sfn "$$PY_BIN" "$$PY_SHIM/python3"
+            export PATH="$$PY_SHIM:$$NODE24_BIN:$$UV_BIN:$$JAVA_HOME/bin:$$ANDROID_HOME/cmdline-tools/latest/bin:$$ANDROID_HOME/platform-tools:$$PATH"
+
+            ensure_web_modules() {
+              if [ ! -d hushh-webapp/node_modules ]; then
+                npm ci --prefix hushh-webapp --no-audit --progress=false
+              fi
+            }
+
+            for kind in $$KINDS; do
+              case "$$kind" in
+                web)
+                  echo "=== Warming npm cache: web ==="
+                  npm ci --prefix hushh-webapp --no-audit --progress=false
+                  ;;
+                mcp)
+                  echo "=== Warming npm cache: mcp ==="
+                  npm ci --prefix packages/hushh-mcp --ignore-scripts --no-audit --progress=false
+                  ;;
+                uv)
+                  echo "=== Warming uv cache ==="
+                  (cd consent-protocol && uv sync --frozen --group dev)
+                  ;;
+                gradle)
+                  echo "=== Warming gradle cache ==="
+                  ensure_web_modules
+                  (
+                    cd hushh-webapp
+                    export CAPACITOR_PLATFORM=android
+                    cp __tests__/fixtures/native/google-services.compile-only.json android/app/google-services.json
+                    mkdir -p android/app/src/main/assets/public
+                    npx cap update android
+                    cd android
+                    ./gradlew :app:testDebugUnitTest --no-daemon
+                  )
+                  ;;
+                next)
+                  echo "=== Warming next cache (webpack + .tsbuildinfo) ==="
+                  ensure_web_modules
+                  (
+                    cd hushh-webapp
+                    mkdir -p .next/cache
+                    ./node_modules/.bin/next typegen || true
+                    npm run typecheck -- --declarationMap false --emitDeclarationOnly false --tsBuildInfoFile .next/cache/.tsbuildinfo
+                    npm run build
+                  )
+                  ;;
+                *)
+                  echo "Unsupported cache kind: $$kind" >&2
+                  exit 2
+                  ;;
+              esac
+              echo "=== Publishing immutable snapshot: $$kind ==="
+              seed_args=(scripts/ci/cloudbuild_cache.py seed --trusted-base "$$TRUSTED_SHA")
+              if [ -n "$${CACHE_BUCKET:-}" ]; then
+                seed_args+=(--bucket "$$CACHE_BUCKET")
+              fi
+              seed_args+=("$$kind")
+              python3 "$${seed_args[@]}"
+            done
+          '
+
+substitutions:
+  _TRUSTED_SHA: ""
+  _LANE_IMAGE: ""
+  _KINDS: "web mcp uv next gradle"
+  _CACHE_BUCKET: ""
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: MUST_MATCH
+  pool:
+    name: projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror
+timeout: 1800s

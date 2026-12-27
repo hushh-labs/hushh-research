@@ -25,6 +25,15 @@ runs:
     - uses: astral-sh/setup-uv@v7
       with:
         version: "0.10.10"
+        enable-cache: true
+        # Default prune-cache=true runs `uv cache prune --ci`, which strips
+        # PyPI wheels and leaves a ~0 MB cache on GitHub Actions. Retain full
+        # wheels and save only on trusted main pushes so every PR and merge
+        # queue runner restores one shared warm wheel cache with zero PR bloat.
+        prune-cache: false
+        save-cache: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+        cache-suffix: "full-wheels"
+        cache-dependency-glob: "${{ inputs.protocol-dir }}/uv.lock"
 
     - shell: bash
       run: |

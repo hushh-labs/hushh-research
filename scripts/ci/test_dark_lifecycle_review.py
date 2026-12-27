@@ -268,15 +268,23 @@ def test_floor_refused(sources, policy, monkeypatch, ref):
 
 
 def test_real_pinned_history_with_simulated_main_merge(monkeypatch, capsys):
-    # This fixture is optional in shallow CI. Runtime always refuses missing history.
+    # This fixture is optional in shallow or partial (blob:none) CI checkouts.
+    # Runtime always refuses missing history.
     app = "ba29e04b17abe5686e26f9dd5c2adf791caca0bf"
     git = review.git
     try:
         for ref in (*review.PINNED, app):
             git("cat-file", "-e", ref)
+            git("cat-file", "-e", f"{ref}:{review.MANIFEST}")
     except subprocess.CalledProcessError:
         pytest.skip("Offline historical fixture unavailable")
     if git("rev-parse", "--is-shallow-repository") != b"false\n":
+        pytest.skip("Incomplete offline fixture")
+    try:
+        promisor = git("config", "--get-regexp", r"^remote\..*\.promisor$")
+    except subprocess.CalledProcessError:
+        promisor = b""
+    if b"true" in promisor.lower():
         pytest.skip("Incomplete offline fixture")
     tree_id = git("rev-parse", app + "^{tree}")
     simulated = {

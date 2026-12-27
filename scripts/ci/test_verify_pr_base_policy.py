@@ -297,9 +297,10 @@ class PolicyRouting(unittest.TestCase):
 
     def test_ci_passes_the_head_commit_with_full_history(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        workflow = workflow.split("  pr-base-policy:", 1)[1].split("  repo-governance:", 1)[0]
+        workflow = workflow.split("  preflight-checks:", 1)[1].split("  preflight-gate:", 1)[0]
         self.assertIn("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}", workflow)
         self.assertIn('if [[ "$PR_BASE_REF" == uat ]]; then', workflow)
+        self.assertIn("trap cleanup_head EXIT", workflow)
         self.assertLess(workflow.index('git switch --detach "$PR_BASE_SHA"'),
                         workflow.index("python3 scripts/ci/verify-pr-base-policy.py"))
         self.assertIn("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}", workflow)

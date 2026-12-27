@@ -75,10 +75,17 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
         guarded = {"operation", "sha", *verify.VERIFY_DEFAULTS}
         self.assertEqual(declared, guarded)
         self.assertIn("default: deploy", input_source)
+        self.assertIn('default: "stage_dark"', input_source)
         self.assertIn('default: ""', input_source)
         validation = _job_block(self.workflow, "validate-dispatch")
         passed = set(re.findall(r"^          INPUT_([A-Z0-9_]+):", validation, re.MULTILINE))
         self.assertEqual(passed, {name.upper() for name in guarded})
+        deploy_job = _job_block(self.workflow, "deploy")
+        self.assertIn("PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}", deploy_job)
+        self.assertIn(
+            "Refusing live production traffic promotion without promote_dark_train=true",
+            deploy_job,
+        )
 
     def test_verification_job_keeps_environment_gate_without_deployment_record(self):
         job = _job_block(self.workflow, "verify-current-production")
@@ -251,7 +258,18 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
             "sha": "a" * 40,
             **verify.VERIFY_DEFAULTS,
         }
+        live_inputs = {**base_inputs, "traffic_posture": "live"}
         with tempfile.TemporaryDirectory() as tmp:
+            missing_hold = Path(tmp) / "missing-hold.json"
+            with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_missing"):
+                verify.validate_dispatch(
+                    dict(base_inputs),
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository="hushh-labs/hushh-research",
+                    hold_path=missing_hold,
+                )
+
             hold_path = Path(tmp) / "hold.json"
             hold_path.write_text(
                 json.dumps(
@@ -266,7 +284,7 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
                 verify.validate_dispatch(
-                    dict(base_inputs),
+                    dict(live_inputs),
                     event_name="workflow_dispatch",
                     ref="refs/heads/main",
                     repository="hushh-labs/hushh-research",
@@ -275,7 +293,7 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
 
             self.assertEqual(
                 verify.validate_dispatch(
-                    {**base_inputs, "traffic_posture": "stage_dark"},
+                    dict(base_inputs),
                     event_name="workflow_dispatch",
                     ref="refs/heads/main",
                     repository="hushh-labs/hushh-research",
@@ -286,7 +304,7 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 verify.validate_dispatch(
                     {
-                        **base_inputs,
+                        **live_inputs,
                         "emergency_source_ref": "hotfix/live-metrics",
                         "emergency_reason": "INC-101 isolated hotfix off live baseline",
                     },
@@ -300,7 +318,7 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
             for extra in ({}, {"emergency_source_ref": "hotfix/live", "emergency_reason": "INC-101"}):
                 with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
                     verify.validate_dispatch(
-                        {**base_inputs, **extra, "promote_dark_train": "true"},
+                        {**live_inputs, **extra, "promote_dark_train": "true"},
                         event_name="workflow_dispatch",
                         ref="refs/heads/main",
                         repository="hushh-labs/hushh-research",
@@ -320,9 +338,17 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
                 )
 
             hold_path.write_text(json.dumps({"active": False}), encoding="utf-8")
+            with self.assertRaisesRegex(verify.VerificationError, "dark_stage_promotion_required"):
+                verify.validate_dispatch(
+                    dict(live_inputs),
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository="hushh-labs/hushh-research",
+                    hold_path=hold_path,
+                )
             self.assertEqual(
                 verify.validate_dispatch(
-                    {**base_inputs, "promote_dark_train": "true"},
+                    {**live_inputs, "promote_dark_train": "true"},
                     event_name="workflow_dispatch",
                     ref="refs/heads/main",
                     repository="hushh-labs/hushh-research",

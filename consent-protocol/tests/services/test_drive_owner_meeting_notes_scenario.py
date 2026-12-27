@@ -38,6 +38,7 @@ from sqlalchemy import text
 
 from hushh_mcp.services import drive_owner_metadata_index as gear1
 from hushh_mcp.services import drive_request_bulk_service as bulk_module
+from hushh_mcp.services import google_drive_adapter
 from hushh_mcp.services import google_drive_rest_transport as rest
 from hushh_mcp.services.drive_owner_index_port import MetadataOwnerIndex
 from hushh_mcp.services.drive_owner_search_service import DriveOwnerSearchService
@@ -55,6 +56,7 @@ from hushh_mcp.services.google_drive_adapter import (
     GoogleDriveAdapter,
     query_has_full_text_term,
 )
+from tests.helpers.scoped_httpx import ScopedHttpx
 from tests.services.test_drive_request_bulk_postgres import request_bulk
 from tests.services.test_drive_search_performance_proof import drive_query
 from tests.services.test_drive_sharing_store import (
@@ -280,12 +282,7 @@ class OwnerDrive:
 
 
 def _rest_transport(monkeypatch, drive_fake):
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        "AsyncClient",
-        lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(drive_fake)),
-    )
+    monkeypatch.setattr(google_drive_adapter, "httpx", ScopedHttpx(httpx.MockTransport(drive_fake)))
     connection = {
         "status": "connected",
         "validation_state": "verified",

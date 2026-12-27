@@ -131,13 +131,13 @@ on:
         default: "all"
         type: string
       traffic_posture:
-        description: "Traffic target: live (100% public traffic) or stage_dark (0% public traffic tagged stage, cold sandbox pool)"
+        description: "Traffic target: stage_dark (0% public traffic tagged stage, 1 warm standby sandbox pod by default) or live (100% public traffic)"
         required: true
-        default: "live"
+        default: "stage_dark"
         type: choice
         options:
-          - live
           - stage_dark
+          - live
       promote_dark_train:
         description: "Request 100% live promotion only after separate dark-stage hold clearance"
         required: true
@@ -166,7 +166,7 @@ env:
   # This explicitly authorized production lane requires immutable status proof.
   HUSSH_PRODUCTION_MAINTENANCE_EVIDENCE_REPAIR: "true"
   PHONE_DEPLOY_PHASE: ${{ inputs.phone_phase || 'standard' }}
-  TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'live' }}
+  TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'stage_dark' }}
   GCP_PROJECT_ID: hushh-pda
   GCP_REGION: us-central1
   BACKEND_SERVICE: consent-protocol
@@ -242,7 +242,7 @@ jobs:
           INPUT_PHONE_SCHEMA_ORIGIN_RUN_ID: ${{ inputs.phone_schema_origin_run_id }}
           INPUT_PHONE_SCHEMA_ORIGIN_ATTEMPT: ${{ inputs.phone_schema_origin_attempt }}
           INPUT_NEARBY_CHECK_IN_COHORT: ${{ inputs.nearby_check_in_cohort }}
-          INPUT_TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'live' }}
+          INPUT_TRAFFIC_POSTURE: ${{ inputs.traffic_posture || 'stage_dark' }}
           INPUT_PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
         run: python3 scripts/ci/verify-current-production.py validate-dispatch
 
@@ -508,6 +508,7 @@ jobs:
             > "${RUNNER_TEMP}/release-tools/protected-document-reader-commit"
           cp scripts/ci/verify-predecessor-acceptance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/production_recovery_ci.py "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/await-prebuilt-image.sh scripts/ci/uat_backend_build_config.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/release_acceptance_provenance.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/uat_exact_ci.py scripts/ci/github_security_authority.py scripts/ci/verify-protected-pipeline-edits.py "${RUNNER_TEMP}/release-tools/"
           cp config/ci-governance.json "${RUNNER_TEMP}/release-tools/ci-governance.json"
@@ -520,6 +521,8 @@ jobs:
           # The deployment SHA may predate this verifier; always use main's.
           cp scripts/ci/resolve-uat-verified-image.py \
             "${RUNNER_TEMP}/release-tools/resolve-uat-verified-image.py"
+          cp scripts/ci/image_input_manifest.py scripts/ci/reuse-uat-pod-image.sh \
+            "${RUNNER_TEMP}/release-tools/"
           # Release gates come from current main even when the exact UAT image
           # is older than this workflow's production voice enablement.
           cp deploy/backend.cloudbuild.yaml \
@@ -631,7 +634,7 @@ jobs:
           git checkout --detach "${{ github.event.inputs.sha }}"
           cp "${RUNNER_TEMP}/release-tools/backend.cloudbuild.yaml" \
             deploy/backend.cloudbuild.yaml
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             cp "${RUNNER_TEMP}/release-tools/frontend.cloudbuild.yaml" \
               deploy/frontend.cloudbuild.yaml
           fi
@@ -640,7 +643,7 @@ jobs:
           mkdir -p deploy/phone deploy/sso
           cp "${RUNNER_TEMP}/release-tools/phone/"*.py deploy/phone/
           cp "${RUNNER_TEMP}/release-tools/sso/"* deploy/sso/
-          for tool in verify-predecessor-acceptance.py release_acceptance_provenance.py production_recovery_ci.py; do
+          for tool in verify-predecessor-acceptance.py image_input_manifest.py release_acceptance_provenance.py production_recovery_ci.py await-prebuilt-image.sh uat_backend_build_config.py; do
             cp "${RUNNER_TEMP}/release-tools/$tool" "scripts/ci/$tool"
           done
           cp "${RUNNER_TEMP}/release-tools/verify-cloudrun-revision-provenance.py" scripts/ci/
@@ -696,7 +699,7 @@ jobs:
             scripts/ci/account-deletion-fence-decision.py
           mkdir -p deploy/account-deletion
           cp "${RUNNER_TEMP}/release-tools/account-deletion/"* deploy/account-deletion/
-          cp "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" scripts/ci/
+          cp "${RUNNER_TEMP}/release-tools/verify-predecessor-acceptance.py" "${RUNNER_TEMP}/release-tools/image_input_manifest.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/release_acceptance_provenance.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/uat_exact_ci.py" "${RUNNER_TEMP}/release-tools/github_security_authority.py" "${RUNNER_TEMP}/release-tools/verify-protected-pipeline-edits.py" scripts/ci/
           cp "${RUNNER_TEMP}/release-tools/ci-governance.json" config/ci-governance.json
@@ -1217,8 +1220,9 @@ jobs:
       # promote-from-uat preflight. Runs before the secret sync, backup, fence
       # and migrations so a missing UAT release or missing IAM stops the run
       # before it changes anything. Evidence chain, all of which must agree:
-      #   healthy-UAT git tag for exactly this SHA -> the backend revision it
-      #   recorded -> that revision's deploy-sha label, env and @sha256 image.
+      #   healthy-UAT git tag for this SHA, or for a commit whose image inputs are
+      #   identical -> the backend revision it recorded -> that revision's
+      #   deploy-sha label, env and @sha256 image.
       - name: Resolve UAT-verified backend image for promotion
         id: uat-verified-backend-image
         if: steps.scope.outputs.deploy_backend == 'true' && github.event.inputs.backend_image_source == 'promote-from-uat'
@@ -1230,18 +1234,20 @@ jobs:
           iam_help="Grant the production deployer read access to UAT as written in deploy/iam/README.md (Production image promotion), or dispatch again with backend_image_source=build-from-source."
 
           # deploy-uat.yml writes deployed/uat/<sha8>-<time> only after a UAT
-          # release classified healthy. Newest first; each must peel to this SHA.
+          # release classified healthy. This SHA's own release comes first, then the
+          # newest release built from identical image inputs, recomputed from Git.
           git fetch --force --no-tags origin 'refs/tags/deployed/uat/*:refs/tags/deployed/uat/*'
-          release_tags="$(git for-each-ref --sort=-creatordate \
+          release_tags="$(git for-each-ref --sort=-creatordate --count=200 \
             --format='%(refname) %(*objectname)' 'refs/tags/deployed/uat/' \
-            | awk -v sha="${DEPLOY_SHA}" '$2 == sha { print $1 }')"
+            | python3 "${RUNNER_TEMP}/release-tools/image_input_manifest.py" \
+                candidates --kind backend --target "${DEPLOY_SHA}")"
           if [ -z "${release_tags}" ]; then
-            echo "Refusing promotion: ${DEPLOY_SHA} has no healthy UAT release. Deploy it to UAT first, or dispatch with backend_image_source=build-from-source." >&2
+            echo "Refusing promotion: ${DEPLOY_SHA} has no healthy UAT release, and no healthy UAT release was built from the same image inputs. Deploy it to UAT first, or dispatch with backend_image_source=build-from-source." >&2
             exit 1
           fi
 
           image_reference=""
-          while IFS= read -r release_tag; do
+          while read -r release_tag released_sha; do
             [ -n "${release_tag}" ] || continue
             git for-each-ref --format='%(contents)' "${release_tag}" > /tmp/prod-uat-release-tag.txt
             uat_revision="$(sed -n 's/^backend_revision: //p' /tmp/prod-uat-release-tag.txt | head -n 1)"
@@ -1261,7 +1267,7 @@ jobs:
               continue
             fi
             if image_reference="$(python3 "${RUNNER_TEMP}/release-tools/resolve-uat-verified-image.py" \
-              --sha "${DEPLOY_SHA}" \
+              --sha "${DEPLOY_SHA}" --released-sha "${released_sha}" \
               --revision-json /tmp/prod-uat-backend-revision.json \
               --release-tag-annotation /tmp/prod-uat-release-tag.txt \
               --expected-repository "${{ env.UAT_BACKEND_IMAGE_REPOSITORY }}" \
@@ -1516,6 +1522,49 @@ jobs:
           echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
           echo "prebuilt=true" >> "$GITHUB_OUTPUT"
 
+      # Build-only work beside the frontend image. The exact join stays inside the
+      # sandbox reconcile step, which keeps its own hold and runtime checks.
+      - name: Start Confidential Sandbox pod image build in parallel
+        id: start-pod-image-build
+        if: steps.scope.outputs.deploy_backend == 'true'
+        shell: bash
+        env:
+          PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          # Off by default. Needs the registry grants in deploy/iam/README.md.
+          REUSE_UAT_POD_IMAGE: ${{ vars.PRODUCTION_REUSE_UAT_POD_IMAGE || 'false' }}
+        run: |
+          set -euo pipefail
+          # Skip exactly the releases that never reconcile the sandbox cluster.
+          if [ ! -f consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py ]; then
+            echo "Confidential Sandbox runtime is absent on this SHA; no pod image to build."
+            exit 0
+          fi
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != stage_dark ] && [ "$PROMOTE_DARK_TRAIN" != true ] \
+            && python3 -c "import json; from pathlib import Path; raise SystemExit(json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is not True)"; then
+            echo "Active dark-stage hold; the staged sandbox cluster is preserved."
+            exit 0
+          fi
+          pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          if [ "$REUSE_UAT_POD_IMAGE" = true ]; then
+            gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+            reused_image="$(bash "${RUNNER_TEMP}/release-tools/reuse-uat-pod-image.sh" "${{ github.event.inputs.sha }}" \
+              "us-central1-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/one-pod-release/consent-protocol-pod:${pod_tag}")"
+            if [ -n "$reused_image" ]; then
+              echo "reused_image=${reused_image}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          build_id="$(gcloud builds submit --async \
+            --project="${{ env.GCP_PROJECT_ID }}" \
+            --config=deploy/pod-image.cloudbuild.yaml \
+            --format='value(id)' \
+            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}")"
+          if [[ ! "${build_id}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo "Pod image build did not return a Cloud Build id." >&2
+            exit 1
+          fi
+          echo "build_id=${build_id}" >> "$GITHUB_OUTPUT"
+
       - name: Build and pin backend image before lifecycle migration
         id: build-backend-image
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -1583,7 +1632,7 @@ jobs:
             --json-output /tmp/prod-backend-image.json)"
           # Retained and UAT images may predate the serving gate. Check the exact
           # executable child before changing shared infrastructure or deploying it.
-          if [[ "${TRAFFIC_POSTURE:-live}" == live && "${PHONE_DEPLOY_PHASE:-standard}" == standard ]]; then
+          if [[ "${TRAFFIC_POSTURE:-stage_dark}" == live && "${PHONE_DEPLOY_PHASE:-standard}" == standard ]]; then
             docker buildx imagetools inspect "$image_reference" --format '{{json .Image}}' |
               python3 -c 'import json,sys
           labels = json.load(sys.stdin)["config"]["Labels"]
@@ -1644,6 +1693,17 @@ jobs:
           bash scripts/ci/await-prebuilt-image.sh \
             --project "${{ env.GCP_PROJECT_ID }}" \
             --build-id "${FRONTEND_IMAGE_BUILD_ID}" --status-only
+
+      - name: Refuse an already failed pod image before lifecycle migration
+        if: steps.start-pod-image-build.outputs.build_id != ''
+        shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+            --project "${{ env.GCP_PROJECT_ID }}" \
+            --build-id "${POD_IMAGE_BUILD_ID}" --status-only
 
       - name: Revalidate recovery baseline before runtime mutation
         if: inputs.restoration_validation_run != ''
@@ -2117,11 +2177,18 @@ jobs:
         shell: bash
         env:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          STAGE_DARK_WARM_REPLICAS: ${{ vars.HUSSH_STAGE_DARK_WARM_REPLICAS || '1' }}
           TARGET_SHA: ${{ github.event.inputs.sha }}
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+          REUSED_POD_IMAGE: ${{ steps.start-pod-image-build.outputs.reused_image }}
         run: |
           set -euo pipefail
-          if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$PROMOTE_DARK_TRAIN" != "true" ] && [ -f deploy/production-dark-stage-hold.json ]; then
-            if python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ]; then
+            if [ ! -f deploy/production-dark-stage-hold.json ]; then
+              echo "Missing deploy/production-dark-stage-hold.json; refusing live sandbox cluster promotion." >&2
+              exit 1
+            fi
+            if [ "$PROMOTE_DARK_TRAIN" != "true" ] && python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
               echo "Active dark-stage hold with promote_dark_train=false; preserving dark-staged Production Confidential Sandbox cluster and Edge Gateway."
               exit 0
             fi
@@ -2135,13 +2202,16 @@ jobs:
             exit 0
           fi
           pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
-          gcloud builds submit \
-            --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/pod-image.cloudbuild.yaml \
-            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          # Join this run's exact build. The build itself refuses an image without
+          # an immutable digest; a missing build id fails here, never a fallback.
+          # A reused image was copied under this run's tag and proven by digest.
+          if [ -z "$REUSED_POD_IMAGE" ]; then
+            bash "${RUNNER_TEMP}/release-tools/await-prebuilt-image.sh" \
+              --project "${{ env.GCP_PROJECT_ID }}" --build-id "$POD_IMAGE_BUILD_ID" --wait-only
+          fi
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
-              HUSSH_SANDBOX_WARM_REPLICAS=0 SANDBOX_HUB_TAG=stage \
+              HUSSH_SANDBOX_WARM_REPLICAS="${STAGE_DARK_WARM_REPLICAS:-1}" SANDBOX_HUB_TAG=stage \
               DARK_EDGE_TAG="${{ steps.sandbox-baseline.outputs.tag }}" \
               PUBLIC_EDGE_REVISION="${{ steps.sandbox-baseline.outputs.public }}" \
               bash scripts/deploy/reconcile-sandbox-cluster.sh
@@ -2218,7 +2288,7 @@ jobs:
           if grep -q '^[[:space:]]*_DRIVE_WORK_DRAIN_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_DRIVE_WORK_DRAIN_ENABLED=${drive_work_enabled}"
           fi
-          DRIVE_SUBSTITUTIONS+=",_ONE_EMAIL_ADDRESS=one@hushh.ai,_ONE_EMAIL_DELEGATED_USER=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
+          DRIVE_SUBSTITUTIONS+=",_ONE_EMAIL_ADDRESS=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
           if grep -Fq '_ONE_LIFECYCLE_REMINDERS_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_ONE_LIFECYCLE_REMINDERS_ENABLED=${{ vars.ONE_LIFECYCLE_REMINDERS_PROD_ENABLED || 'false' }}"
           fi
@@ -2233,7 +2303,7 @@ jobs:
           if grep -q '^  _PUPPY_ONE_ENABLED:' deploy/backend.cloudbuild.yaml; then
             BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
           fi
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             BACKEND_SUBSTITUTIONS+=",_DARK_EDGE_ROUTE=${{ steps.sandbox-baseline.outputs.tag }}:${{ steps.sandbox-baseline.outputs.public }}"
           fi
           # Same sizing as UAT: two gunicorn workers plus the E5 query leaf
@@ -2242,9 +2312,20 @@ jobs:
           # Payment rollout is explicitly off until production Drive parity,
           # live Stripe keys, the webhook endpoint, and acceptance are ready.
           # Keep credentials bound after switch-off for existing paid requests.
+
+          # The candidate takes no traffic, so it may warm beside its own model gate.
+          # Any other shape keeps the shared template, which runs them in series.
+          backend_config=deploy/backend.cloudbuild.yaml
+          if [[ "$PHONE_DEPLOY_PHASE" == standard && ",${BACKEND_SUBSTITUTIONS}," == *",_CLOUD_RUN_NO_TRAFFIC=true,"* ]] \
+            && "${{ env.PROTOCOL_PYTHON }}" "${RUNNER_TEMP}/release-tools/uat_backend_build_config.py" \
+              --environment production --output /tmp/prod-backend-parallel.cloudbuild.json; then
+            backend_config=/tmp/prod-backend-parallel.cloudbuild.json
+          else
+            echo "::notice title=Backend deploy::Running the model gate and the candidate in series."
+          fi
           build_id="$(gcloud builds submit \
             --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/backend.cloudbuild.yaml \
+            --config="$backend_config" \
             --suppress-logs --format='value(id)' \
             "--substitutions=${BACKEND_SUBSTITUTIONS}")"
           [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Cloud Build id is invalid" >&2; exit 1; }
@@ -2583,7 +2664,7 @@ jobs:
         run: |
           set -euo pipefail
           SUBSTITUTIONS="_FRONTEND_SERVICE=${{ env.FRONTEND_SERVICE }},_REGION=${{ env.GCP_REGION }},_CLOUD_RUN_NO_TRAFFIC=true,_CLOUD_RUN_MEMORY=1Gi,_CLOUD_RUN_CONCURRENCY=25,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=20,_CLOUD_RUN_TIMEOUT_SECONDS=300,_DEPLOY_SOURCE=deploy-production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             SUBSTITUTIONS+=",_TRAFFIC_POSTURE=stage_dark"
           fi
           if [ -z "${FRONTEND_BUILD_SUBSTITUTIONS}" ]; then
@@ -2884,10 +2965,14 @@ jobs:
         if: env.PHONE_DEPLOY_PHASE != 'cold' && (steps.verify-parity.outcome == 'success' && (steps.scope.outputs.deploy_backend != 'true' || (steps.phone-rollback-qualified.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')) && (env.TRAFFIC_POSTURE == 'stage_dark' || steps.scope.outputs.deploy_backend != 'true' || steps.drive-mode.outputs.active != 'true' || steps.deploy-drive-worker.outcome == 'success')) && (inputs.restoration_validation_run != '' || steps.dispatch-authority.outputs.mode == 'manual-emergency' || steps.main-source-recheck.outcome == 'success')
         continue-on-error: true
         shell: bash
+        env:
+          PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          DISPATCH_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          RESTORATION_VALIDATION_RUN: ${{ inputs.restoration_validation_run }}
         run: |
           set -euo pipefail
           # Only governed retention can prove that an idle revision is not a rollback.
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
               python3 scripts/deploy/dark_sandbox_route.py \
                 --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
@@ -2907,6 +2992,10 @@ jobs:
               bash scripts/ci/cloudrun-http-health.sh "https://stage.one.hussh.ai" "/" 3 30 5 200
             fi
             exit 0
+          fi
+          if [ "${PROMOTE_DARK_TRAIN:-false}" != "true" ] && [ "${DISPATCH_MODE:-}" != "manual-emergency" ] && [ -z "${RESTORATION_VALIDATION_RUN:-}" ]; then
+            echo "Refusing live production traffic promotion without promote_dark_train=true on a non-emergency deploy." >&2
+            exit 1
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
             gcloud run services update-traffic "${{ env.BACKEND_SERVICE }}" \
@@ -2991,7 +3080,7 @@ jobs:
           # 200<->503) can never reach a stable streak, so this fails and the
           # rollback step below reverts traffic to the predeploy revision.
           target_backend_url="${{ steps.backend-url.outputs.url }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_backend_url="https://stage.api.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3005,7 +3094,7 @@ jobs:
         run: |
           set -euo pipefail
           target_frontend_url="${{ steps.frontend-url.outputs.url }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_frontend_url="https://stage.one.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3027,7 +3116,7 @@ jobs:
           # skew and must roll the selected release back instead of stranding users
           # behind the fail-closed reconnect screen.
           target_session_origin="${{ env.CONSENT_API_PUBLIC_ORIGIN }}"
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             target_session_origin="https://stage.api.hussh.ai"
           fi
           bash scripts/ci/cloudrun-http-health.sh \
@@ -3116,7 +3205,7 @@ jobs:
           if [ "$DEPLOY_BACKEND" = "true" ] && [ "$CONNECTED_SYSTEMS_OUTCOME" != "success" ]; then
             connected_systems_failed=true
           fi
-          if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$DEPLOY_BACKEND" = "true" ] && [ "$PARITY_OUTCOME" = "success" ] \
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$DEPLOY_BACKEND" = "true" ] && [ "$PARITY_OUTCOME" = "success" ] \
              && [ "$CONNECTED_SYSTEMS_OUTCOME" = "success" ] && [ "$PROMOTE_OUTCOME" = "success" ]; then
             if [ "$DRIVE_ENABLED" = "true" ] && [ "$DRIVE_WORKER_OUTCOME" != "success" ]; then
               drive_worker_failed=true
@@ -3140,17 +3229,17 @@ jobs:
             fi
           fi
           if [ "$DEPLOY_BACKEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$BACKEND_PROVENANCE_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$BACKEND_PROVENANCE_OUTCOME" != "success" ]; then
             backend_provenance_failed=true
             backend_failure=true
           fi
           if [ "$DEPLOY_FRONTEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$FRONTEND_PROVENANCE_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$FRONTEND_PROVENANCE_OUTCOME" != "success" ]; then
             frontend_provenance_failed=true
             frontend_failure=true
           fi
           if [ "$DEPLOY_FRONTEND" = "true" ] && [ "$PROMOTE_OUTCOME" = "success" ] \
-             && [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$PASSKEY_ASSOCIATIONS_OUTCOME" != "success" ]; then
+             && [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$PASSKEY_ASSOCIATIONS_OUTCOME" != "success" ]; then
             passkey_associations_failed=true
             frontend_failure=true
           fi
@@ -3483,7 +3572,7 @@ jobs:
         run: |
           set -euo pipefail
           # Runs only after the new stage is proven, so a failed deploy leaves the old one intact.
-          python3 scripts/deploy/dark_sandbox_route.py --retire-superseded \
+          python3 scripts/deploy/dark_sandbox_route.py --retire-superseded --retire-pools \
             --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
             --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
 
@@ -3496,24 +3585,24 @@ jobs:
           STATUS="blocked"
           if [ "${{ steps.classify.outputs.release_failed }}" = "false" ]; then
             STATUS="healthy"
-            if [[ "${TRAFFIC_POSTURE:-live}" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
+            if [[ "${TRAFFIC_POSTURE:-stage_dark}" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
                && [ "${{ steps.final-state.outputs.backend_serving }}" != "${{ steps.candidate-state.outputs.backend_revision }}" ]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ] \
                && [ "${{ steps.final-state.outputs.frontend_serving }}" != "${{ steps.candidate-state.outputs.frontend_revision }}" ]; then
               STATUS="blocked"
             fi
             # A backend release is healthy only once tombstone-aware deletion is
             # activated; until then the fence keeps account deletion fail-closed.
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
                && [ "${{ steps.activate-account-deletion.outcome }}" != "success" ]; then
               STATUS="blocked"
             fi
-            if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$STATUS" = healthy ] && [ "${{ steps.scope.outputs.deploy_backend }}" = true ]; then
+            if [ "${TRAFFIC_POSTURE:-stage_dark}" != "stage_dark" ] && [ "$STATUS" = healthy ] && [ "${{ steps.scope.outputs.deploy_backend }}" = true ]; then
               if [ "${{ steps.activate-account-deletion.outputs.activated }}" = true ]; then
                 :
               elif [ "${{ steps.activate-account-deletion.outputs.pending }}" = true ]; then
@@ -3662,6 +3751,26 @@ jobs:
               ;;
             *)
               echo "Frontend image build ${FRONTEND_IMAGE_BUILD_ID} is already ${status}; nothing to cancel."
+              ;;
+          esac
+
+      - name: Cancel an unused parallel pod image build
+        # Hygiene only, as above. A finished or joined build is left alone.
+        if: always() && steps.start-pod-image-build.outputs.build_id != '' && steps.reconcile-prod-sandbox-cluster.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          POD_IMAGE_BUILD_ID: ${{ steps.start-pod-image-build.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          status="$(gcloud builds describe "${POD_IMAGE_BUILD_ID}" \
+            --project="${{ env.GCP_PROJECT_ID }}" --format='value(status)')"
+          case "${status}" in
+            QUEUED|PENDING|WORKING)
+              gcloud builds cancel "${POD_IMAGE_BUILD_ID}" --project="${{ env.GCP_PROJECT_ID }}"
+              ;;
+            *)
+              echo "Pod image build ${POD_IMAGE_BUILD_ID} is already ${status}; nothing to cancel."
               ;;
           esac
 
@@ -3850,7 +3959,7 @@ jobs:
           SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+          if [ "${TRAFFIC_POSTURE:-stage_dark}" = "stage_dark" ]; then
             if [[ "${{ steps.promote-traffic.outcome }}" != success || "${{ steps.classify.outputs.release_failed }}" != false ||
                   "${{ steps.dark-proof.outcome }}" != success || "${{ steps.release-status.outputs.status }}" != healthy ]]; then
               echo "Zero-traffic dark staging deploy did not pass stage tag promotion and health verification." >&2

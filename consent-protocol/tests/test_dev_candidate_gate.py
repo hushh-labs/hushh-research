@@ -41,7 +41,9 @@ def test_manual_ci_secret_range_includes_diverged_candidate_commits(tmp_path):
     candidate = git("rev-parse", "HEAD")
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     step = next(
-        step for step in workflow["jobs"]["secret-scan"]["steps"] if step.get("id") == "scan-range"
+        step
+        for step in workflow["jobs"]["preflight-checks"]["steps"]
+        if step.get("id") == "scan-range"
     )
     function = step["run"].split('if [ "${{ github.event_name }}"', 1)[0]
     function = function.replace("${{ github.event.repository.default_branch }}", "main")

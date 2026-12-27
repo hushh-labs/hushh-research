@@ -25,6 +25,14 @@ from tests.helpers.deployment_cli import executable_manifest as _direct_manifest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy-production.yml"
 VERIFIER = ROOT / "scripts" / "ci" / "resolve-uat-verified-image.py"
+INPUTS = ROOT / "scripts" / "ci" / "image_input_manifest.py"
+IMAGE_INPUT_FILES = {
+    ".gcloudignore": "tests/\ndocs/\n",
+    "consent-protocol/.dockerignore": "tests/\ndocs/\n",
+    "consent-protocol/server.py": "app = 1\n",
+    "contracts/a.json": "{}\n",
+    "deploy/backend-image.cloudbuild.yaml": "steps: []\n",
+}
 IMAGE_RESOLVER = ROOT / "scripts" / "ci" / "resolve-cloud-run-image.py"
 UAT_REPOSITORY = "gcr.io/hushh-pda-uat/consent-protocol"
 PROD_REPOSITORY = "gcr.io/hushh-pda/consent-protocol"
@@ -211,7 +219,9 @@ def test_release_gates_survive_checkout_of_older_uat_sha() -> None:
     for path in ("deploy/backend.cloudbuild.yaml", "scripts/ci/assert_one_voice_live_probe.py"):
         assert f"cp {path} " in preserve
         assert checkout.index("git checkout --detach") < checkout.index(path)
-    assert "--config=deploy/backend.cloudbuild.yaml" in deploy
+    # The parallel schedule derives from this same preserved template.
+    assert "backend_config=deploy/backend.cloudbuild.yaml" in deploy
+    assert '--config="$backend_config"' in deploy
     assert "_SKIP_IMAGE_BUILD=true" in deploy
 
 
@@ -265,11 +275,14 @@ def _preflight(tmp_path: Path, scenario: str):
     release_tools = tmp_path / "runner" / "release-tools"
     release_tools.mkdir(parents=True)
     shutil.copy(VERIFIER, release_tools / VERIFIER.name)
+    shutil.copy(INPUTS, release_tools / INPUTS.name)
     _git(repo, "init", "-q")
     _git(repo, "config", "user.email", "ci@example.com")
     _git(repo, "config", "user.name", "CI")
-    (repo / "f.txt").write_text("x\n")
-    _git(repo, "add", "f.txt")
+    for name, body in {**IMAGE_INPUT_FILES, "f.txt": "x\n"}.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(body)
+    _git(repo, "add", *IMAGE_INPUT_FILES, "f.txt")
     _git(repo, "commit", "-qm", "c")
     sha = _git(repo, "rev-parse", "HEAD")
     if scenario != "no-tag":
@@ -282,6 +295,14 @@ def _preflight(tmp_path: Path, scenario: str):
             "-m",
             f"Last known good - uat\nsha: {sha}\nbackend_revision: consent-protocol-00500-abc\n",
         )
+
+    selected = sha
+    if scenario in {"release-merge", "changed-inputs"}:
+        # Production selects a newer commit than the one UAT released.
+        changed = "f.txt" if scenario == "release-merge" else "consent-protocol/server.py"
+        (repo / changed).write_text("changed\n")
+        _git(repo, "commit", "-qam", "release")
+        selected = _git(repo, "rev-parse", "HEAD")
 
     manifest, digest = _direct_manifest()
     revision = _revision(sha)
@@ -324,7 +345,7 @@ def _preflight(tmp_path: Path, scenario: str):
         {
             "GITHUB_OUTPUT": output.as_posix(),
             "RUNNER_TEMP": (tmp_path / "runner").as_posix(),
-            "DEPLOY_SHA": sha,
+            "DEPLOY_SHA": selected,
         }
     )
     result = subprocess.run(  # noqa: S603 - trusted workflow body, guarded commands
@@ -340,8 +361,9 @@ def _preflight(tmp_path: Path, scenario: str):
     return result, outputs, uat_ref
 
 
-def test_preflight_resolves_the_uat_verified_digest(tmp_path: Path) -> None:
-    result, outputs, uat_ref = _preflight(tmp_path, "ok")
+@pytest.mark.parametrize("scenario", ["ok", "release-merge"])
+def test_preflight_resolves_the_uat_verified_digest(tmp_path: Path, scenario: str) -> None:
+    result, outputs, uat_ref = _preflight(tmp_path, scenario)
     assert "UNEXPECTED_" not in result.stdout + result.stderr
     assert result.returncode == 0, result.stderr
     assert f"image_reference={uat_ref}" in outputs
@@ -352,6 +374,7 @@ def test_preflight_resolves_the_uat_verified_digest(tmp_path: Path) -> None:
     ("scenario", "message"),
     [
         ("no-tag", "has no healthy UAT release"),
+        ("changed-inputs", "no healthy UAT release was built from the same image inputs"),
         ("frontend-only-uat", "A frontend-only UAT release does not verify a backend image"),
         ("no-run-viewer", "cannot read Cloud Run revisions in hushh-pda-uat"),
         ("no-registry-reader", "cannot read gcr.io/hushh-pda-uat/consent-protocol@"),
@@ -368,7 +391,14 @@ def test_preflight_fails_closed_with_a_clear_reason(
         assert "build-from-source" in result.stderr
 
 
-def _build_step(tmp_path: Path, uat_ref: str, described_digest: str, *, serving_gate=True):
+def _build_step(
+    tmp_path: Path,
+    uat_ref: str,
+    described_digest: str,
+    *,
+    serving_gate: bool = True,
+    traffic_posture: str = "live",
+):
     labels = {"ai.hussh.push-serving-gate": "v1"} if serving_gate else {}
     image = json.dumps({"config": {"Labels": labels}})
     manifest, digest = _direct_manifest()
@@ -401,6 +431,7 @@ def _build_step(tmp_path: Path, uat_ref: str, described_digest: str, *, serving_
             "GITHUB_OUTPUT": output.as_posix(),
             "BACKEND_IMAGE_SOURCE": "promote-from-uat",
             "UAT_VERIFIED_IMAGE_REFERENCE": uat_ref,
+            "TRAFFIC_POSTURE": traffic_posture,
         }
     )
     result = subprocess.run(  # noqa: S603 - trusted workflow body, guarded commands
