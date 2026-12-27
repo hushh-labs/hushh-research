@@ -480,6 +480,8 @@ function mailFollowupsClient() {
           // The pod found that the owner is taking over: the reply goes to the person waiting, with the
           // people already on the email, and is sent the same way.
           ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
+          // The owner's own email went to more than one person, and so does its reply.
+          ...(!extra.replyAll && !result.hand_over && result.cc?.length ? { cc: result.cc } : {}),
         };
     // Revalidate free time on reopen. The pod reuses the text if the options
     // still match. An intent and the immediate click still share one request.
@@ -923,7 +925,8 @@ function mailFollowupsClient() {
       const found = await read("draft", { ...selection(box), source, expectation: "Reply", blank: true }, z.object({
         to: z.string().email(), subject: z.string().max(998), reply_all_cc: z.array(z.string().email()),
       }), signal);
-      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc };
+      // A reply to the owner's own email goes to everyone in its To. Those after the first are in Cc.
+      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc, ...(found.cc?.length ? { cc: found.cc } : {}) };
     },
     /**
      * A reply written from the whole conversation, today's date in the owner's time zone, and what One

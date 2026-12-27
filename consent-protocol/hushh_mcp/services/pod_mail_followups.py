@@ -1196,7 +1196,10 @@ async def _write_draft_reply(
             name=voice["sender"].get("name"),
             delegation=delegation,
             greet=sender_first,
-            perspective=lambda body: mail_roles.check_reply(
+            # The owner's note to themselves is answered to them, so there are no roles to mix up.
+            perspective=None
+            if envelope.recipient_email == owner_email.strip().casefold()
+            else lambda body: mail_roles.check_reply(
                 body,
                 to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
                 owner_email=owner_email,

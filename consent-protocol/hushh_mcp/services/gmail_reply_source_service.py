@@ -364,7 +364,12 @@ def reply_source_from_message(
     mode: ReplyMode = "reply",
     fingerprint_key: bytes | None = None,
 ) -> GmailReplySource:
-    """Derive the reply envelope from one validated provider message."""
+    """Derive the reply envelope from one validated provider message.
+
+    ``followup_to_sent`` is the Mail window's own request: the owner opened their email and sees
+    whom the reply goes to. Voice and chat leave it off, so there a reply to the owner's own email
+    is still refused, and an email someone else sent never addresses the owner anywhere.
+    """
     effective_mode: ReplyMode = mode if mode in _VALID_REPLY_MODES else "reply"
     allow_sent_followup = followup_to_sent or effective_mode == "follow_up"
     message_id = str(message.get("id") or "")
@@ -383,7 +388,6 @@ def reply_source_from_message(
             status_code=422,
         )
     headers = _header_map(message)
-    routing_headers = headers
     cc_list: tuple[str, ...] = ()
     if effective_mode == "hand_over" and "SENT" in labels:
         raise _error(TARGET_AMBIGUOUS, "That email has no one waiting on you to answer.", 422)
@@ -391,30 +395,33 @@ def reply_source_from_message(
         # Follow up the original addressee(s) while excluding the owner.
         if not owner_email or not headers.get("to"):
             raise _error(TARGET_AMBIGUOUS, "Choose an email addressed to one person.", 422)
-        if effective_mode == "follow_up":
-            owner_key = _mailbox_key(owner_email)
-            parsed_to = [
-                (n, a.strip().lower())
-                for n, a in getaddresses([_safe_header(headers.get("to", ""))])
-                if a.strip() and "@" in a and _mailbox_key(a) != owner_key
-            ]
-            if not parsed_to:
-                raise _error(
-                    TARGET_IS_OWNER, "That email is addressed only to you.", status_code=422
-                )
-            primary_name, primary_addr = parsed_to[0]
+        owner_key = _mailbox_key(owner_email)
+        written_to = [
+            (n, a.strip().lower())
+            for n, a in getaddresses([_safe_header(headers.get("to", ""))])
+            if a.strip() and "@" in a
+        ]
+        parsed_to = [item for item in written_to if _mailbox_key(item[1]) != owner_key]
+        if not parsed_to and followup_to_sent:
+            # A note the owner wrote to themselves: its reply goes where the note went.
+            parsed_to = written_to
+        if not parsed_to:
+            raise _error(TARGET_IS_OWNER, "That email is addressed only to you.", status_code=422)
+        primary_name, primary_addr = parsed_to[0]
+        try:
             recipient_email = normalize_draft({"to": primary_addr, "subject": "", "body": ""}).to[0]
-            recipient_display = _display_name(primary_name, recipient_email)
-            cc_list = _collect_reply_all_cc(
-                headers, owner_email=owner_email, primary_to=recipient_email
-            )
-        else:
-            if headers.get("cc"):
-                raise _error(TARGET_AMBIGUOUS, "Choose an email addressed to one person.", 422)
-            routing_headers = {"from": headers["to"]}
-            recipient_email, recipient_display = _recipient(
-                routing_headers, owner_email=owner_email.lower()
-            )
+        except GmailDeliveryError:
+            raise _error(
+                RECIPIENT_INVALID, "That email has no usable reply address.", status_code=422
+            ) from None
+        recipient_display = _display_name(primary_name, recipient_email)
+        # As in Gmail, a reply goes to everyone in To, and only reply-all adds the people in Cc.
+        # The first stays the reply's one bound recipient; the others are carried in Cc.
+        cc_list = _collect_reply_all_cc(
+            headers if effective_mode == "follow_up" else {"to": headers["to"]},
+            owner_email=owner_email,
+            primary_to=recipient_email,
+        )
     elif effective_mode == "hand_over":
         # Someone handed the conversation over and copied the owner: the owner answers the person
         # who is waiting, the first person the email was written to who is neither the owner nor
@@ -439,9 +446,7 @@ def reply_source_from_message(
             if _mailbox_key(address) != sender_key
         )
     else:
-        recipient_email, recipient_display = _recipient(
-            routing_headers, owner_email=owner_email.lower()
-        )
+        recipient_email, recipient_display = _recipient(headers, owner_email=owner_email.lower())
         if effective_mode == "reply_all":
             cc_list = _collect_reply_all_cc(
                 headers, owner_email=owner_email, primary_to=recipient_email

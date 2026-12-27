@@ -163,7 +163,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const id = useId();
 
   const [box, setBox] = useState(request.box);
-  // A message the owner sent names the owner as its sender: who it goes to is then read from the email.
+  // A message the owner sent names the owner as its sender: who it goes to is then read from the email,
+  // which says the owner's own address only for a note they wrote to themselves.
   const [setIn, setTo] = useState(card?.draft ? card.draft.to : reply?.to && reply.to.toLowerCase() !== request.box.address.toLowerCase() ? reply.to : prefill?.to ?? held?.kept.to ?? "");
   /** Typed in To and not a chip yet. It counts as a recipient, so nothing typed is left out. */
   const [typedTo, setTypedTo] = useState("");
@@ -248,11 +249,16 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         if (controller.signal.aborted) return;
         setTo(found.to);
         setWords((now) => ({ ...now, subject: found.subject }));
-        const others = found.replyAllCc.map((address) => address.toLowerCase());
+        // The owner's own email can have gone to several people. Its reply goes to all of them.
+        const always = (found.cc ?? []).map((address) => address.toLowerCase());
+        const others = found.replyAllCc.map((address) => address.toLowerCase()).filter((address) => !always.includes(address));
         const leaveOut = [found.to.toLowerCase(), ...removed.current];
         setReplyAllCc(others);
-        // Off is what the toggle leaves behind, so the owner's answer stands when the email is read again.
-        if (reply.replyAll && others.length) setExtra((now) => (now.replyAll === false ? now : { ...now, replyAll: true, cc: withFound(now, others, leaveOut) }));
+        if (always.length || (reply.replyAll && others.length)) setExtra((now) => {
+          // Off is what the toggle leaves behind, so the owner's answer stands when the email is read again.
+          const all = reply.replyAll && others.length > 0 && now.replyAll !== false;
+          return { ...now, ...(all ? { replyAll: true } : {}), cc: withFound(now, all ? [...always, ...others] : always, leaveOut) };
+        });
       }, (cause) => {
         if (controller.signal.aborted || !(cause instanceof ReplyRefused)) return;
         setTo("");
@@ -583,11 +589,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           setGoes({ handOver: answer.handOver, delegate: answer.delegate });
           // An address the owner typed for someone else stays.
           if (!goes.delegate || !to.trim()) setTo(answer.to);
-          setReplyAllCc(others);
+          setReplyAllCc(others.filter((address) => !answer.cc?.includes(address)));
           const leaveOut = [...parseAddresses(answer.to).addresses, ...removed.current];
-          const copied = [...(answer.handOver ? withFound(extra, answer.cc ?? [], leaveOut) : extra.cc ?? []), ...(extra.bcc ?? [])];
+          const copied = [...(answer.cc?.length ? withFound(extra, answer.cc, leaveOut) : extra.cc ?? []), ...(extra.bcc ?? [])];
           sentTo = [...(!goes.delegate || !to.trim() ? parseAddresses(answer.to).addresses : people.addresses), ...copied].join();
-          if (answer.handOver) setExtra((now) => ({ ...now, cc: withFound(now, answer.cc ?? [], leaveOut) }));
+          if (answer.cc?.length) setExtra((now) => ({ ...now, cc: withFound(now, answer.cc!, leaveOut) }));
           after = { subject: answer.subject, body: answer.body };
         } else {
           // An agent that is not updated yet can still write to someone else. This reply stays with its person.

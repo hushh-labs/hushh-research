@@ -162,6 +162,29 @@ describe("a reply", () => {
     expect(button("Confirm and send")).toBeDisabled();
   });
 
+  it("goes to everyone the owner wrote to when it answers their own email, and Reply all adds the rest", async () => {
+    mail.blankReply.mockResolvedValue({ to: "desk@example.test", subject: "Re: Venue", cc: ["kay@example.test"], replyAllCc: ["kay@example.test", "lee@example.test"] });
+    show({ ...reply, to: work.address });
+    await ready();
+    expect(goesTo()).toEqual(["desk@example.test"]);
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("kay@example.test");
+    const all = screen.getByRole("checkbox", { name: /Reply all/ });
+    fireEvent.click(all);
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent(/kay@example.test.*lee@example.test/);
+    fireEvent.click(all);
+    type("Message", "One more thing.");
+    fireEvent.click(button("Confirm and send"));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(sentDraft()).toMatchObject({ to: "desk@example.test", cc: ["kay@example.test"] });
+  });
+
+  it("goes to the owner for a note they wrote to themselves, once the email says so", async () => {
+    mail.blankReply.mockResolvedValue({ to: work.address, subject: "Re: Note", replyAllCc: [] });
+    show({ ...reply, to: work.address });
+    await ready();
+    expect(goesTo()).toEqual([work.address]);
+  });
+
   it("says why an email cannot be answered, and does not offer to try again", async () => {
     mail.blankReply.mockRejectedValue(new ReplyRefused("This email is from you. Write a new email instead."));
     show();
