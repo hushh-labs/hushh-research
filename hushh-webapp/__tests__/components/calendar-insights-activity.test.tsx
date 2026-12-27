@@ -144,16 +144,16 @@ describe("Calendar Insights page", () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
     expect(screen.getByRole("heading", { level: 3, name: "Yesterday" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Weekly review, 2:00.*with Manish, Chris/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Weekly review, .*2:00.*with Manish, Chris/ })).toBeVisible();
     const search = screen.getByRole("searchbox", { name: "Search meetings" });
     fireEvent.change(search, { target: { value: "Maya" } });
     expect(screen.getByText("Release review")).toBeVisible();
     expect(screen.queryByText("Planning")).toBeNull();
     fireEvent.change(search, { target: { value: "nothing like this" } });
-    expect(screen.getByText("No meetings match that search.")).toBeVisible();
+    expect(screen.getByText("No meetings match those filters.")).toBeVisible();
   });
 
-  it("shows eight past meetings first, then opens the full list ten to a page", async () => {
+  it("shows eight past meetings first, then loads more cumulatively preserving search", async () => {
     const many = Array.from({ length: 23 }, (_, index) => meeting(`m${index}`, `Sync ${index}`, "default",
       `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z`, `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z`,
       { attendees: [{ email: "lin@example.com", display_name: "Lin" }] }));
@@ -165,25 +165,12 @@ describe("Calendar Insights page", () => {
     const cards = () => screen.getAllByRole("button", { name: /^Sync \d+, / });
     expect(cards()).toHaveLength(8);
     expect(screen.queryByRole("navigation", { name: "Past meetings pages" })).toBeNull();
-    // The static "more meetings in See all" line is a real button now, and says how many there are.
-    fireEvent.click(screen.getByRole("button", { name: "View all meetings (23)" }));
-    expect(cards()).toHaveLength(10);
-    const firstPage = new Set(cards().map(card => card.getAttribute("aria-label")));
-    expect(screen.getByText("Showing 1–10 of 23 meetings")).toBeVisible();
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("Showing 11–20 of 23 meetings")).toBeVisible();
-    // Each page holds different meetings: nothing repeats from the page before.
-    expect(cards()).toHaveLength(10);
-    expect(cards().some(card => firstPage.has(card.getAttribute("aria-label")))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(cards()).toHaveLength(3);
-    expect(screen.getByText("Showing 21–23 of 23 meetings")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-    // A new search starts again on the first page, and closing the list returns to the preview.
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "Sync" } });
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Load more (15 remaining)" }));
+    expect(cards()).toHaveLength(18);
+    fireEvent.click(screen.getByRole("button", { name: "Load more (5 remaining)" }));
+    expect(cards()).toHaveLength(23);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "Sync 1" } });
+    expect(screen.getAllByRole("button", { name: /^Sync 1/ }).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(cards()).toHaveLength(8);

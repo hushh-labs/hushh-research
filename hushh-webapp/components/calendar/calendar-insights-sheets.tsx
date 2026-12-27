@@ -182,10 +182,14 @@ export function LibrarySheet({ kind, rows, checking, today, zone, missingDrive, 
           {link?.download ? <a className={styles.libraryDownload} href={link.download} target="_blank" rel="noopener noreferrer" aria-label={`Download ${link.title} from ${row.event.title}`}><Download size={18} aria-hidden /></a> : null}
         </li>;
       })}
-    </ul> : <p className={styles.empty} role="status">
-      {checking ? "Checking your meetings… A large calendar can take a moment." : rows.length ? "Nothing matches that search."
-        : kind === "notes" ? "Notes from your meetings appear here." : "Recordings from your meetings appear here."}
-    </p>}
+    </ul> : <div className={styles.empty} role="status">
+      <p>{checking ? "Checking your meetings… A large calendar can take a moment." : rows.length ? "Nothing matches that search."
+        : kind === "notes" ? "Notes from your meetings appear here once Drive is connected or notes are attached in Google Meet."
+        : "Recordings from your meetings appear here once recorded in Google Meet and saved to Drive."}</p>
+      {!checking && !rows.length && missingDrive.length ? (
+        <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={onConnect}>Connect Google Drive</MorphyButton>
+      ) : null}
+    </div>}
   </InsightsFrame>;
 }
 
@@ -293,12 +297,11 @@ export function MeetingSheet({
   const files = (kind: "recording" | "notes") => account ? <CalendarMeetingFiles key={kind} userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind={kind}
     getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} remember /> : null;
 
-  return <InsightsFrame title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
-    <div className={styles.meetingHead}>
-      <span className={styles.accountDot} style={{ background: accountDot }} aria-hidden="true" />
+  return <InsightsFrame title={row.event.title} onClose={onClose} plain canvas="detail">
+    <div className={styles.meetingHead} style={{ borderBottom: "1px solid var(--ins-line)", paddingBottom: "12px", marginBottom: "4px" }}>
       <div className={styles.meetingCopy}>
         <DialogTitle className={styles.meetingTitle}>{row.event.title}</DialogTitle>
-        <p className={styles.weekMeta}>{when}</p>
+        <p className={styles.weekMeta}>{when}{account?.google_email ? ` · ${account.google_email}` : ""}</p>
         {row.cancelled ? <p className={styles.cancelNote}>Cancelled{row.event.cancel_reason ? ` · ${row.event.cancel_reason}` : ""}</p> : null}
       </div>
     </div>
