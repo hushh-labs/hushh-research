@@ -797,6 +797,13 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    /** Who wrote and about what, for conversations the agent itself named. Asks nothing of the AI. */
+    conversationRows: (box: FollowupMailbox, conversations: readonly string[], signal: AbortSignal) =>
+      read("recent", { ...selection(box), conversations }, z.object({
+        items: z.array(z.object({
+          source: sealedSource, conversation: sealedSource, subject: z.string(), sender: z.string(), received_at: z.string().nullish(),
+        })),
+      }), signal),
     folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
       const count = z.number().int().nonnegative().safe();
       const result = await read("account", { ...selection(box), folder_counts: true }, z.object({

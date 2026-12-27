@@ -234,7 +234,12 @@ export type MailBrief = {
    * Mail One has listed and not read yet. `nextAt` is when it will next be read without being asked,
    * and `failed` says the last read did not finish. Absent from a source that reads everything.
    */
-  pending?: { count: number; nextAt: string | null; failed: boolean };
+  pending?: {
+    count: number; nextAt: string | null; failed: boolean;
+    /** Which conversations wait, by a sealed name, and how many of the counted emails each holds. Bounded, so
+     * it can name fewer than `count`. Absent from older agents. */
+    conversations?: { source: string; emails: number }[];
+  };
 };
 
 export type CompletedItem = {
@@ -669,7 +674,12 @@ function pendingOf(root: Record<string, unknown>): Pick<MailBrief, "pending"> {
   const row = record(root.pending);
   if (!row || typeof row.count !== "number" || !Number.isInteger(row.count) || row.count < 0) return {};
   const nextAt = typeof row.next_at === "string" && !Number.isNaN(Date.parse(row.next_at)) ? row.next_at : null;
-  return { pending: { count: row.count, nextAt, failed: row.failed === true } };
+  const conversations = Array.isArray(row.conversations) ? row.conversations.flatMap(value => {
+    const item = record(value);
+    return typeof item?.source === "string" && SOURCE_ID.test(item.source) && Number.isInteger(item.emails) && Number(item.emails) > 0
+      ? [{ source: item.source, emails: Number(item.emails) }] : [];
+  }) : undefined;
+  return { pending: { count: row.count, nextAt, failed: row.failed === true, ...(conversations && { conversations }) } };
 }
 
 function closedRemindersOf(root: Record<string, unknown>): Pick<MailBrief, "closedReminders"> {

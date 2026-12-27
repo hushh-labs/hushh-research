@@ -4,9 +4,28 @@ import { useState } from "react";
 
 import { Loader2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import type { MailBrief } from "@/lib/mail/mail-brief-client";
+import type { MailBrief, MailOrigin } from "@/lib/mail/mail-brief-client";
+import { MailCheckedList, type ListedConversation, type ListedEmail } from "./mail-checked-list";
 
 const emails = (count: number) => (count === 1 ? "1 email" : `${count.toLocaleString("en-US")} emails`);
+
+/** What waits in one mailbox. */
+type Waiting = NonNullable<MailBrief["pending"]> & { box?: MailOrigin };
+
+/** The conversations that wait, when every mailbox names them. An older agent only counts them. */
+function named(pending: readonly Waiting[]): ListedConversation[] | null {
+  const rows = pending.filter(row => row.count > 0);
+  if (!rows.every(row => row.box && row.conversations?.length)) return null;
+  return rows.flatMap(({ box, conversations = [] }) => conversations.map(row => ({ ...row, box: box! })));
+}
+
+/** What the check read: what waited before it and does not now. Unknown while some of what waits has no name. */
+function readOf(before: ListedConversation[] | null, pending: readonly Waiting[]): ListedConversation[] {
+  const still = named(pending);
+  if (!before || !still || still.reduce((sum, row) => sum + row.emails, 0) < pending.reduce((sum, row) => sum + row.count, 0)) return [];
+  const left = new Set(still.map(row => row.source));
+  return before.filter(row => !left.has(row.source));
+}
 
 /** The owner's own ask. `begun` once the check it started is under way. */
 type Ask = { count: number; waiting: ListedConversation[] | null; needs: ReadonlySet<string>; begun: boolean };
@@ -35,6 +54,7 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
   /** Opens one of the emails behind a count. Without it they are only counted. */
   onOpen?: (box: MailOrigin, email: ListedEmail) => void;
 }) {
+  const [list, setList] = useState<{ title: string; conversations: ListedConversation[]; total: number } | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [done, setDone] = useState<Outcome | null>(null);
   const count = pending.reduce((sum, row) => sum + row.count, 0);
@@ -42,7 +62,7 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
   if (ask && !ask.begun && busy) setAsk({ ...ask, begun: true });
   if (ask?.begun && !busy) {
     setAsk(null);
-    setDone(failed ? null : { count: ask.count - count, needs: ask.needs, found: [], settled: false });
+    setDone(failed ? null : { count: ask.count - count, read: readOf(ask.waiting, pending), needs: ask.needs, found: [], settled: false });
   }
   // Follow-ups found by the check arrive a moment after it ends, so they are added until another check starts.
   // A card the owner puts away was still found by it.
@@ -77,6 +97,22 @@ export function MailUnreadNotice({ pending, busy, onReadNow, needs = [], failed:
           {failed ? "Try again" : `Check ${emails(count)} now`}
         </Button>
       ) : null}
+      {stopped && !ask && onResume ? (
+        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={onResume}>Resume</Button>
+      ) : null}
+      {checked.length ? (
+        <Button type="button" variant="link" size="sm" className="min-h-11 px-0"
+          onClick={() => setList({ title: "Emails One checked", conversations: checked, total: done!.count })}>
+          See checked emails
+        </Button>
+      ) : null}
+      {waiting ? (
+        <Button type="button" variant="link" size="sm" className="min-h-11 px-0"
+          onClick={() => setList({ title: "Not checked yet", conversations: waiting, total: count })}>
+          See emails not checked
+        </Button>
+      ) : null}
+      {list && onOpen ? <MailCheckedList {...list} onOpen={onOpen} onClose={() => setList(null)} /> : null}
     </div>
   );
 }
