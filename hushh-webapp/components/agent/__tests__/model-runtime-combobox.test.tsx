@@ -215,7 +215,7 @@ it("leaves the keyboard down on touch until the search is tapped", async () => {
 
 const linked = (offer: Partial<PuppyModelOffer> = {}) => {
   const puppyModels = createPuppyModelMenu();
-  puppyModels.offer({}, { models: ["local/a", "local/b"], selected: "local/a", locked: false, loading: false, note: "", retry: null, ...offer });
+  puppyModels.offer({}, { deviceId: "mac-a", scope: "scope-a", models: ["local/a", "local/b"], selected: "local/a", locked: false, loading: false, note: "", retry: null, ...offer });
   return puppyModels;
 };
 
@@ -310,4 +310,27 @@ it("offers another try when the list could not be read, and forgets a pick on th
   expect(retry).toHaveBeenCalledOnce();
   fireEvent.click(menu.getByRole("option", { name: /Gemini Helium/ }));
   expect(puppyModels.get().picked).toBeNull();
+});
+
+it.each([[null, "Status unknown"], ["unavailable", "Unavailable"]] as const)(
+  "suppresses retained models when the link is %s", async (puppyState, label) => {
+    const puppyModels = linked({ note: "Former Mac" });
+    const { menu, trigger } = await openPicker({ puppyState, puppyModels });
+    expect(menu.getByRole("option", { name: /Puppy One/ })).toHaveTextContent(label);
+    expect(menu.queryByText("local/a")).toBeNull();
+    expect(menu.queryByText("Former Mac")).toBeNull();
+    expect(puppyModels.get().open).toBe(false);
+    expect(trigger).not.toHaveTextContent("Checking");
+  },
+);
+
+it("waits for the current Mac's list after switching devices", async () => {
+  const puppyModels = linked({ note: "Former Mac" });
+  const { menu } = await openPicker({ puppyState: "live", puppyDeviceId: "mac-b", puppyModels });
+  expect(menu.queryByText("local/a")).toBeNull();
+  expect(menu.queryByText("Former Mac")).toBeNull();
+  act(() => puppyModels.offer({}, {
+    ...puppyModels.get().offer!, deviceId: "mac-b", scope: "scope-b", models: ["fresh"], selected: "fresh", note: "",
+  }));
+  expect(menu.getByRole("option", { name: /fresh/ })).toBeVisible();
 });
