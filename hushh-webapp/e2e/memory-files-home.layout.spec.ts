@@ -243,10 +243,14 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       for (const control of [...await filters.getByRole("button").all(), vaultList.getByRole("button", { name: "More website login options" })])
         expect((await control.boundingBox())!.height).toBe(targetHeight);
       const search = page.getByTestId("vault-search-input");
-      const [stripBox, searchBox, addBox] = await Promise.all([
+      const [stripBox, searchBox, addBox, filterBox, listBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
+        filters.boundingBox(), vaultList.getByTestId("vault-tab-panel-all").boundingBox(),
       ]);
       expect(searchBox!.y).toBeGreaterThanOrEqual(stripBox!.y + stripBox!.height);
+      expect(Math.abs(searchBox!.y - addBox!.y)).toBeLessThanOrEqual(2);
+      expect(filterBox!.y).toBeGreaterThanOrEqual(Math.max(searchBox!.y + searchBox!.height, addBox!.y + addBox!.height));
+      expect(listBox!.y).toBeGreaterThanOrEqual(filterBox!.y + filterBox!.height);
       // The strip and the search row share the same left and right edges.
       expect(Math.abs(searchBox!.x - stripBox!.x)).toBeLessThanOrEqual(2);
       expect(Math.abs(addBox!.x + addBox!.width - stripBox!.x - stripBox!.width)).toBeLessThanOrEqual(2);

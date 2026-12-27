@@ -20,6 +20,11 @@ const vault = {
 export const useVault = () => vault;
 const auth = { userId: "synthetic-owner", user: null, loading: false };
 export const useAuth = () => auth;
+export const memorySession = {
+  userId: auth.userId,
+  vaultKey: vault.vaultKey,
+  vaultOwnerToken: vault.vaultOwnerToken,
+};
 export const useMemoryFormat = () => "v2" as const;
 
 const page = (slug: string, folder: MemoryV2Page["folder"], body: string, updated: string): MemoryV2Page =>
