@@ -233,7 +233,8 @@ jobs:
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/release-tools"
           cp scripts/ci/await-prebuilt-image.sh "${RUNNER_TEMP}/release-tools/"
-          cp scripts/ci/verify-predecessor-acceptance.py "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/uat_backend_build_config.py "${RUNNER_TEMP}/release-tools/"
+          cp scripts/ci/verify-predecessor-acceptance.py scripts/ci/image_input_manifest.py "${RUNNER_TEMP}/release-tools/"
           cp scripts/ci/process_group.py "${RUNNER_TEMP}/release-tools/"
           for tool in managed_provider_readiness.py managed_capability_proof.py capture_managed_provider_receipt.py; do
             cp "scripts/ci/$tool" "${RUNNER_TEMP}/release-tools/"
@@ -986,9 +987,19 @@ jobs:
           if [[ "${DEV_TARGET:-shared-dev}" == "scope-commerce-sandbox" ]]; then
             SUBSTITUTIONS="$(printf '%s' "$SUBSTITUTIONS" | "${{ env.PROTOCOL_PYTHON }}" scripts/deploy/commerce-preview-substitutions.py --kind backend)"
           fi
+          # The candidate takes no traffic, so it may warm beside its own model gate.
+          # Any other shape keeps the shared template, which runs them in series.
+          backend_config=deploy/backend.cloudbuild.yaml
+          if [[ "${DEV_TARGET:-shared-dev}" == shared-dev && "##${SUBSTITUTIONS}##" == *"##_CLOUD_RUN_NO_TRAFFIC=true##"* ]] \
+            && "${{ env.PROTOCOL_PYTHON }}" "${RUNNER_TEMP}/release-tools/uat_backend_build_config.py" \
+              --environment dev --output /tmp/dev-backend-parallel.cloudbuild.json; then
+            backend_config=/tmp/dev-backend-parallel.cloudbuild.json
+          else
+            echo "::notice title=Backend deploy::Running the model gate and the candidate in series."
+          fi
           build_id="$(gcloud builds submit \
             --project="${{ env.GCP_PROJECT_ID }}" \
-            --config=deploy/backend.cloudbuild.yaml \
+            --config="$backend_config" \
             --async --suppress-logs --format='value(id)' \
             "--substitutions=^##^${SUBSTITUTIONS}")"
           [[ "$build_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Cloud Build id is invalid" >&2; exit 1; }

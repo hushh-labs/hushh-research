@@ -42,7 +42,9 @@ class SelectionTest(unittest.TestCase):
         self.assertIn("merge queue runs database contracts", reason)
 
     def test_every_other_event_and_destination_runs_database(self):
-        for event in ("merge_group", "workflow_dispatch", "push", ""):
+        for base in ("dev", "uat", "main", "uat-isolated", "integration/pr-train", ""):
+            self.assertSelected(FRONTEND_ONLY, event="merge_group", base=base)
+        for event in ("workflow_dispatch", "push", ""):
             self.assertSelected(FRONTEND_ONLY, event=event)
         for base in ("main", "uat", "uat-isolated", "integration/pr-train", "feature/x", ""):
             self.assertSelected(FRONTEND_ONLY, base=base)
@@ -114,7 +116,7 @@ class SelectionTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("python3 scripts/ci/database_lane_selection.py --event pull_request", workflow)
         self.assertIn("${{ toJSON(steps.filter.outputs.queue_selection_files) }}", workflow)
-        self.assertEqual(len(re.findall(r"outputs\.database != 'false'", workflow)), 4)
+        self.assertEqual(len(re.findall(r"outputs\.database != 'false'", workflow)), 8)
 
 
 if __name__ == "__main__":

@@ -560,6 +560,8 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
                 "tag-last-known-good.sh",
                 "resolve-cloud-run-deploy-revision.py",
                 "resolve-uat-verified-image.py",
+                "image_input_manifest.py",
+                "reuse-uat-pod-image.sh",
                 "verify-predecessor-acceptance.py",
                 "release_acceptance_provenance.py",
                 "resolve-deploy-scope.py",

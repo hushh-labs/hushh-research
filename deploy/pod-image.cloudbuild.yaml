@@ -30,12 +30,14 @@ steps:
         if [[ "${_TRAFFIC_POSTURE}" != stage_dark ]]; then
           extra_tags+=("--tag=${release_repo}:latest")
         fi
+        # The baked name says which source this is, never which environment, so one
+        # digest can serve every ring. The cluster sets the release name at deploy.
         docker buildx build \
           --cache-from="type=registry,ref=${release_repo}:buildcache" \
-          --cache-to="type=registry,ref=${release_repo}:buildcache,mode=max" \
+          --cache-to="type=registry,ref=${release_repo}:buildcache,mode=max,compression=zstd,compression-level=3" \
           "$${extra_tags[@]}" \
           --tag "${release_repo}:${_IMAGE_TAG}" \
-          --build-arg "POD_IMAGE_TAG=${_IMAGE_TAG}" \
+          --build-arg "POD_IMAGE_TAG=src-${_DEPLOY_SHA}" \
           --label "org.opencontainers.image.revision=${_DEPLOY_SHA}" \
           --file consent-protocol/Dockerfile.pod \
           --push \
@@ -82,5 +84,5 @@ substitutions:
 
 timeout: "1800s"
 options:
-  machineType: "E2_HIGHCPU_8"
+  machineType: "E2_HIGHCPU_32"
   logging: "CLOUD_LOGGING_ONLY"

@@ -13,7 +13,7 @@ steps:
           --metadata-file /workspace/personal-backend-image-metadata.json \
           --label "org.opencontainers.image.revision=${_SOURCE_SHA}" \
           --cache-from "type=registry,ref=${_IMAGE}:buildcache" \
-          --cache-to "type=registry,ref=${_IMAGE}:buildcache,mode=max" \
+          --cache-to "type=registry,ref=${_IMAGE}:buildcache,mode=max,compression=zstd,compression-level=3" \
           --tag "${_IMAGE}:${_ATTEMPT}" --push consent-protocol
   - name: python:3.13-slim
     entrypoint: python3
@@ -40,5 +40,5 @@ substitutions:
   _SANDBOX: ankit
 options:
   logging: CLOUD_LOGGING_ONLY
-  machineType: E2_HIGHCPU_8
+  machineType: E2_HIGHCPU_32
 timeout: 1800s

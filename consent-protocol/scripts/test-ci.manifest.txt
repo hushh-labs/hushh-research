@@ -404,6 +404,8 @@ tests/test_gmail_information_request_release_contract.py
 tests/test_uat_deploy_no_traffic_contract.py
 tests/test_uat_text_recovery_controller.py
 tests/test_uat_deploy_parallelism.py
+tests/test_deploy_parallel_image_builds.py
+tests/test_deploy_gated_candidate_schedule.py
 tests/test_uat_frontend_image_handoff.py
 tests/test_feed_stream_capacity_contract.py
 tests/test_verify_env_secrets_parity.py
@@ -584,6 +586,7 @@ tests/test_cloud_run_image_resolution.py
 # of the UAT-verified backend digest into production. Both run the real step
 # bodies with guarded cloud stand-ins.
 tests/test_frontend_prebuilt_image_contract.py
+tests/test_image_input_promotion.py
 tests/test_production_image_promotion_contract.py
 tests/test_uat_backend_image_promotion.py
 tests/test_predecessor_acceptance_contract.py

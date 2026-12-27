@@ -430,15 +430,17 @@ class JobRunner:
         env.update(self.exported)
         env.update(step_env)
         env["PATH"] = ":".join([*self.path_prefix, env.get("PATH", RUNNER_PATH)])
-        # Leave one of the pool's four CPUs for Postgres and lease renewals.
-        # xdist reads this only for -n auto. Keep the manifest and timeouts intact.
+        # Leave headroom for Postgres and lease renewals while scaling cleanly
+        # across 4-vCPU and 16-vCPU workers. xdist reads this only for -n auto.
         if (
             self.job_env.get("CI_PROTOCOL_SHARD")
             and env.get("PROTOCOL_TEST_PARTITION") == "parallel"
-            and os.cpu_count() == 4
-            and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}
         ):
-            env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            cpus = os.cpu_count() or 0
+            if cpus == 4 and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}:
+                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            elif cpus >= 16 and not env.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "12"
         return env
 
     def _prepend_path(self, path: Path) -> None:
