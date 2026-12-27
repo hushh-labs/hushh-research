@@ -138,7 +138,6 @@ export function MessageActionBar({
           onClick={() => onDeleteMessage?.(messageId)}
           className={MESSAGE_DELETE_ICON_BUTTON_CLASSNAME}
           aria-label={DELETE_EXCHANGE_LABEL}
-          aria-description={DELETE_EXCHANGE_TOOLTIP}
           title={DELETE_EXCHANGE_TOOLTIP}
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

@@ -294,7 +294,6 @@ export function MuseBlockActionMenu({
                   <button
                     type="button"
                     aria-label={DELETE_EXCHANGE_LABEL}
-                    aria-description={DELETE_EXCHANGE_TOOLTIP}
                     title={DELETE_EXCHANGE_TOOLTIP}
                     onClick={handleDelete}
                     className="relative flex min-h-11 w-full touch-manipulation items-start gap-2.5 overflow-hidden rounded-[0.5rem] px-3 py-2 text-left text-sm text-destructive transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/60"
@@ -812,7 +811,6 @@ export function MessageLongPressSheet({
                 <button
                   type="button"
                   aria-label={DELETE_EXCHANGE_LABEL}
-                  aria-description={DELETE_EXCHANGE_TOOLTIP}
                   title={DELETE_EXCHANGE_TOOLTIP}
                   onClick={() => {
                     onDelete();
