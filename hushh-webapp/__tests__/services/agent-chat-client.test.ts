@@ -101,7 +101,7 @@ import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
 import * as turnLocation from "@/lib/agent/turn-location";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { PodSendUnconfirmedError, AgentWakeTimeoutError } from "@/lib/agent/owner-pod-wake";
+import { PodSendUnconfirmedError, AgentWakeTimeoutError, WAKE_BUDGET_MS } from "@/lib/agent/owner-pod-wake";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ChatKeyRefusalError, noteChatKeyAccepted } from "@/lib/vault/one-chat-key";
 import {
@@ -4186,6 +4186,139 @@ describe("stream health for the slow-reply notice", () => {
   });
 });
 
+
+describe("restoring chat while the private sandbox wakes", () => {
+  const keys = { vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "fixture" };
+  const listInput = { ...keys, userId: "user-1", limit: 20 };
+  const historyInput = { ...keys, conversationId: "c1", before: "cursor", limit: 10 };
+  const list = vi.mocked(ApiService.listAgentChatConversations);
+  const history = vi.mocked(ApiService.getAgentChatHistory);
+  const waking = () => Response.json({ code: "SANDBOX_WAKING" }, {
+    status: 503, headers: { "x-hussh-pod-state": "waking" },
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    publishValidatedAuthSessionOwner(listInput.userId);
+    list.mockReset();
+    history.mockReset();
+  });
+
+  afterEach(() => {
+    list.mockReset();
+    history.mockReset();
+    publishValidatedAuthSessionOwner(null);
+    vi.useRealTimers();
+  });
+
+  it("waits through repeated wake responses before returning a new owner's empty list", async () => {
+    list.mockResolvedValueOnce(waking())
+      .mockResolvedValueOnce(Response.json({ code: "SANDBOX_WAKING" }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ conversations: [] }));
+    const pending = listAgentChatConversations(listInput);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(pending).resolves.toEqual([]);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenLastCalledWith(listInput);
+  });
+
+  it("retries POD_NOT_READY on the same history page and preserves its cursor", async () => {
+    history.mockResolvedValueOnce(Response.json({ detail: { code: "POD_NOT_READY" } }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({
+        conversation_id: "c1", messages: [], has_more: true, oldest_cursor: "older",
+      }));
+    const pending = getAgentChatHistory(historyInput);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect((await pending)._pageMeta).toEqual({ hasMore: true, oldestCursor: "older" });
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(history).toHaveBeenLastCalledWith(historyInput);
+  });
+
+  it.each([403, 409, 500, 503])("surfaces a non-waking JSON refusal (%s) immediately", async status => {
+    list.mockResolvedValueOnce(Response.json({ code: "READ_REFUSED" }, { status }));
+    await expect(listAgentChatConversations(listInput)).rejects.toThrow();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["SANDBOX_NOT_RUNNING", "SANDBOX_OWNER_BUSY"])(
+    "does not let a waking header override %s", async code => {
+      list.mockResolvedValueOnce(Response.json({ code }, {
+        status: 503, headers: { "x-hussh-pod-state": "waking" },
+      }));
+      await expect(listAgentChatConversations(listInput)).rejects.toMatchObject({ status: 503 });
+      expect(list).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not send a list request for a different owner", async () => {
+    await expect(listAgentChatConversations({ ...listInput, userId: "other" }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late refusal after the owner switches", async () => {
+    history.mockImplementationOnce(async () => {
+      publishValidatedAuthSessionOwner("other");
+      return Response.json({ code: "CHAT_KEY_REQUIRED" }, { status: 403 });
+    });
+    await expect(getAgentChatHistory(historyInput)).rejects.toMatchObject({ name: "AbortError" });
+    expect(history).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for an outstanding history read on abort", async () => {
+    const controller = new AbortController();
+    history.mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const pending = getAgentChatHistory({ ...historyInput, signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(history).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops at the wake budget instead of treating an unavailable list as empty", async () => {
+    list.mockImplementation(async () => waking());
+    const rejected = expect(listAgentChatConversations(listInput)).rejects.toBeInstanceOf(AgentWakeTimeoutError);
+    await vi.advanceTimersByTimeAsync(WAKE_BUDGET_MS);
+    await rejected;
+    expect(list.mock.calls.length).toBeGreaterThan(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["owner", "vault", "abort"])("does not retry after %s changes during backoff", async kind => {
+    const controller = new AbortController();
+    list.mockResolvedValueOnce(waking()).mockResolvedValueOnce(Response.json({ conversations: [] }));
+    const pending = listAgentChatConversations({ ...listInput, signal: controller.signal });
+    const rejected = kind === "abort"
+      ? expect(pending).rejects.toMatchObject({ name: "AbortError" })
+      : expect(pending).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(list).toHaveBeenCalledTimes(1);
+    if (kind === "owner") {
+      publishValidatedAuthSessionOwner(null);
+      publishValidatedAuthSessionOwner(listInput.userId);
+    } else if (kind === "vault") advanceVaultSessionEpoch();
+    else controller.abort();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await rejected;
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a successful history page when the vault changes during decoding", async () => {
+    const page = Response.json({ conversation_id: "c1", messages: [] });
+    const decode = page.json.bind(page);
+    vi.spyOn(page, "json").mockImplementation(async () => {
+      const payload = await decode();
+      advanceVaultSessionEpoch();
+      return payload;
+    });
+    history.mockResolvedValueOnce(page);
+    await expect(getAgentChatHistory(historyInput)).rejects.toThrow();
+    expect(history).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("owner-bound history search", () => {
   it.each(["owner", "vault", "abort"] as const)("rejects a late search response after %s changes", async kind => {

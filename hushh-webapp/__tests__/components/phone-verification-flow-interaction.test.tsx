@@ -166,6 +166,10 @@ describe("PhoneVerificationFlow country selector", () => {
   it.each(["linked", "same-number"])("retains the existing web %s completion without another OTP", async (path) => {
     const continueExisting = vi.fn();
     const handle = renderPhoneVerificationFlow({ mode: path === "linked" ? "link" : "replace", currentPhoneNumber: "+16505550101", onContinueExisting: continueExisting });
+    if (path === "linked") {
+      expect(screen.getByRole("heading", { name: "Phone already linked" })).toBeVisible();
+      expect(screen.getByText(/This account already has a verified phone number/)).toBeVisible();
+    }
     fireEvent.click(screen.getByRole("button", { name: path === "linked" ? "Continue" : "Send verification code" }));
     await waitFor(() => expect(path === "linked" ? continueExisting : handle.onCompleted).toHaveBeenCalledOnce());
     expect(handle.startVerification).not.toHaveBeenCalled();
@@ -783,6 +787,64 @@ describe("the country picker starts on the person's own country", () => {
 
 
 describe("onboarding code presentation", () => {
+  function expectFreshVerification() {
+    expect(screen.getByRole("heading", { name: "Phone verified" })).toBeVisible();
+    expect(screen.queryByText("Phone already linked")).toBeNull();
+    expect(screen.queryByText(/This account already has a verified phone number/)).toBeNull();
+  }
+
+  it.each(["OTP", "automatic"])("keeps fresh %s verification visible through the route handoff", async path => {
+    const user = { uid: "user_1" };
+    const flow = renderPhoneVerificationFlow({
+      codePresentation: "onboarding",
+      startVerification: vi.fn().mockResolvedValue({ autoVerified: path === "automatic", user }),
+    });
+    let finish!: () => void;
+    flow.onCompleted.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    if (path === "OTP") {
+      const code = await reachCodeStep(flow.startVerification);
+      fireEvent.change(code, { target: { value: "123456" } });
+      fireEvent.submit(code.closest("form")!);
+    } else {
+      const phone = screen.getByRole("textbox", { name: "Phone number" });
+      fireEvent.change(phone, { target: { value: "6505550101" } });
+      fireEvent.submit(phone.closest("form")!);
+    }
+
+    await waitFor(() => expect(flow.onCompleted).toHaveBeenCalledWith(user));
+    expectFreshVerification();
+    expect(screen.getByText(/Continuing to One/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    flow.rerenderWithPhone("+16505550101");
+    expectFreshVerification();
+    await act(async () => { finish(); });
+    expectFreshVerification();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(flow.onCompleted).toHaveBeenCalledOnce();
+    expect(flow.confirmVerification).toHaveBeenCalledTimes(path === "OTP" ? 1 : 0);
+  });
+
+  it("retries only the handoff when routing fails after a valid code", async () => {
+    const onContinueExisting = vi.fn();
+    const flow = renderPhoneVerificationFlow({ codePresentation: "onboarding", onContinueExisting });
+    flow.onCompleted.mockRejectedValueOnce(new Error("internal route failure"));
+    const code = await reachCodeStep(flow.startVerification);
+    fireEvent.change(code, { target: { value: "123456" } });
+    fireEvent.submit(code.closest("form")!);
+
+    const retry = await screen.findByRole("button", { name: "Continue" });
+    expectFreshVerification();
+    expect(screen.getByRole("alert")).toHaveTextContent("We couldn’t continue. Please try again.");
+    fireEvent.click(retry);
+    await waitFor(() => expect(flow.onCompleted).toHaveBeenCalledTimes(2));
+    expect(flow.onCompleted).toHaveBeenLastCalledWith({ uid: "user_1" });
+    expectFreshVerification();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(onContinueExisting).not.toHaveBeenCalled();
+    expect(flow.startVerification).toHaveBeenCalledOnce();
+    expect(flow.confirmVerification).toHaveBeenCalledOnce();
+  });
+
   it("keeps resend and change-number actions connected to the existing flow", async () => {
     let stepBack: (() => boolean) | null = null;
     const { startVerification } = renderPhoneVerificationFlow({ codePresentation: "onboarding",
