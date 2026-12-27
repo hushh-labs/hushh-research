@@ -24,7 +24,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Archive, ArchiveRestore, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import { EmptyState } from "@hushh/morphy/ui/surface-primitives";
@@ -150,7 +150,18 @@ const CircleInboxRow = memo(function CircleInboxRow({
           </button>
         </DropdownMenuTrigger>
       </div>
-      <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
+      <DropdownMenuContent
+        align="end"
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        onOpenAutoFocus={(event) => {
+          const firstItem = event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])');
+          if (firstItem) {
+            event.preventDefault();
+            firstItem.focus();
+          }
+        }}
+      >
         {!archived ? (
           <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onTogglePin}>
             {pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
@@ -166,6 +177,7 @@ const CircleInboxRow = memo(function CircleInboxRow({
           {archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
           {archived ? "Unarchive circle" : "Archive circle"}
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
           {isOwner ? <Trash2 className="size-4" aria-hidden="true" /> : <LogOut className="size-4" aria-hidden="true" />}
           {isOwner ? "Delete circle" : "Leave circle"}

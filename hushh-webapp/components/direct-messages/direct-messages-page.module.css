@@ -557,11 +557,11 @@
   margin: 0.5rem 0 0.25rem;
   color: var(--one-chat-meta);
   font-size: 0.6875rem;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1;
   text-align: center;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .messageDateMarker time {
@@ -673,7 +673,8 @@ article[data-message-role="user"] .messageBubble {
 
 .messageBubble > .messageText + .messageBubbleMeta {
   display: inline-flex;
-  margin-inline-start: var(--messages-meta-inset);
+  margin-inline-start: calc(var(--messages-meta-inset) + 2px);
+  opacity: 0.85;
 }
 
 .deletedMessageBubble .messageBubbleMeta {
@@ -1400,20 +1401,21 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 .bottomMarker { flex: 0 0 1px; height: 1px; }
 .latestControl {
   position: absolute;
-  z-index: 1;
-  bottom: 5rem;
-  left: 50%;
-  right: auto;
+  z-index: 2;
+  bottom: 1rem;
+  left: auto;
+  right: 1.25rem;
   width: max-content;
   max-width: calc(100% - 2rem);
   min-height: var(--messages-control-size);
   padding: .5rem 1rem;
-  border: 1px solid color-mix(in oklab, var(--chat-line, var(--one-chat-divider)) 70%, transparent);
+  border: 1px solid color-mix(in oklab, var(--chat-line, var(--one-chat-divider)) 80%, transparent);
   border-radius: 2rem;
-  background: color-mix(in oklab, var(--chat-surface, var(--one-chat-raised)) 70%, var(--chat-incoming, var(--one-chat-raised)));
-  color: var(--chat-muted, var(--muted-foreground));
-  box-shadow: none;
-  transform: translateX(-50%);
+  background: color-mix(in oklab, var(--chat-surface, var(--one-chat-raised)) 88%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--chat-text, var(--foreground));
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.12);
+  transform: none;
 }
 .messageFeedItem { margin-top: .25rem; }
 .messageFeedItem[data-group-start="true"] { margin-top: .75rem; }

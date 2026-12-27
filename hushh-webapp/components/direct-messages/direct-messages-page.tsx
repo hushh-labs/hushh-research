@@ -3246,7 +3246,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     <div className={styles.threadTitle}>
                       <h2 title={selectedLabel}>{selectedLabel}</h2>
-                      <p className={styles.threadStatus}>{isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}</p>
+                      <p
+                        className={styles.threadStatus}
+                        title={isCurrentRead && thread.canSend ? "Connected on One — end-to-end encrypted chat" : undefined}
+                      >
+                        {isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}
+                      </p>
                     </div>
                   </PeerProfileLink>
                   <div className={styles.threadHeaderActions}>
@@ -3724,6 +3729,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     align={message.senderIsViewer ? "end" : "start"}
                                     collisionPadding={{ top: 16, right: 12, bottom: 132, left: 12 }}
                                     className={styles.messageMenu}
+                                    onOpenAutoFocus={(event) => {
+                                      const firstItem = event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])');
+                                      if (firstItem) {
+                                        event.preventDefault();
+                                        firstItem.focus();
+                                      }
+                                    }}
                                     onCloseAutoFocus={(event) => {
                                       // Settle the menu before handing focus to another surface.
                                       if (!opening || opening.generation !== operationGeneration.current ||
@@ -3824,6 +3836,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </DropdownMenuItem> : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
+                                    <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -3858,7 +3871,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     type="button"
                                     className={styles.reactionChip}
                                     data-reacted-by-viewer={reaction.reactedByViewer || undefined}
-                                    aria-label={`${reaction.emoji} reaction, ${reaction.count}`}
+                                    title={reaction.reactedByViewer ? "Click to remove your reaction" : "Click to react"}
+                                    aria-label={`${reaction.emoji} reaction, ${reaction.count}${reaction.reactedByViewer ? ", you reacted — activate to remove" : ""}`}
                                     onClick={() => saveReaction(message, reaction.emoji)}
                                   >
                                     <span className={styles.reactionBadge}>
