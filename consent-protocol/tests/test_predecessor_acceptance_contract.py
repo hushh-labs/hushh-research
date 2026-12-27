@@ -502,6 +502,7 @@ def test_release_status_never_treats_a_missing_classifier_as_healthy(
     environment_variables = os.environ.copy()
     environment_variables.pop("BASH_ENV", None)
     environment_variables["DEV_TARGET"] = "shared-dev"
+    environment_variables["TRAFFIC_POSTURE"] = "live"
     environment_variables["GITHUB_OUTPUT"] = str(tmp_path / "github-output")
     result = subprocess.run(  # noqa: S603 - actual classification shell with fixed synthetic observations
         [_bash(), "-c", script + '\nprintf "%s" "$STATUS"\n'],
@@ -513,6 +514,19 @@ def test_release_status_never_treats_a_missing_classifier_as_healthy(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == ("healthy" if classified else "blocked")
+    if environment == "production" and classified:
+        # Unset TRAFFIC_POSTURE fails closed to stage_dark and blocks without dark-proof success.
+        default_env = {k: v for k, v in environment_variables.items() if k != "TRAFFIC_POSTURE"}
+        dark_result = subprocess.run(  # noqa: S603 - actual classification shell with fixed synthetic observations
+            [_bash(), "-c", script + '\nprintf "%s" "$STATUS"\n'],
+            env=default_env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        assert dark_result.returncode == 0, dark_result.stderr
+        assert dark_result.stdout == "blocked"
 
 
 @pytest.mark.parametrize(
