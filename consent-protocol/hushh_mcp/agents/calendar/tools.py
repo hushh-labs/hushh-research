@@ -4703,6 +4703,47 @@ async def calendar_invitations(
     )
 
 
+_REPLIES = ("accepted", "declined", "tentative")
+_STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
+
+
+def _replies_card(
+    tool_context: ToolContext, review: dict[str, Any], ref: str, decision: str, note: str
+) -> dict[str, Any]:
+    """The one card for every reply asked for in this message, each already chosen.
+
+    Every call in the turn gets the same object. Calls made side by side each write the card
+    and the runtime keeps one of them, so whichever it keeps has every reply.
+    """
+    turn = getattr(tool_context, "invocation_id", None)
+    held = tool_context.state.get(_STATE_REPLIES_CARD)
+    if not turn or not held or held["turn"] != turn:
+        held = {"turn": turn, "asked": {}, "card": {}}
+        tool_context.state[_STATE_REPLIES_CARD] = held
+    asked: dict[str, tuple[str, str]] = held["asked"]
+    asked[ref] = (decision, note.strip()[:500])
+    rows = []
+    for row in review["rows"]:
+        row = {key: value for key, value in row.items() if key != "note"}
+        if row["ref"] in asked:
+            chosen, words = asked[row["ref"]]
+            # A reason One gave belongs to the reply it suggested, not to this one.
+            row["reason"] = row.get("reason", "") if row.get("decision") == chosen else ""
+            row["decision"] = chosen
+            if words:
+                row["note"] = words
+        rows.append(row)
+    shown = [row["ref"] for row in rows if row["ref"] in asked]
+    filled = {**review, "rows": rows, "asked": shown}
+    filled.pop("focus", None)
+    if len(shown) == 1:
+        filled["focus"] = ref  # An app that does not know ``asked`` opens the one invitation.
+    card: dict[str, Any] = held["card"]
+    card.clear()
+    card.update(filled)
+    return card
+
+
 async def open_calendar_invitation(
     tool_context: ToolContext,
     ordinal: int,
@@ -4799,6 +4840,7 @@ async def open_calendar_invitation(
         previous = tool_context.state.get("hussh:pending_directive:calendar_invitations") or {}
         prior = previous.get("payload", {})
         review = prior.get("review")
+        on_card = 1
         if (
             review
             and prior.get("startAt") == start_at
@@ -4806,9 +4848,18 @@ async def open_calendar_invitation(
             and prior.get("accountId") == account_id
             and 1 <= ordinal <= len(review["rows"])
         ):
-            chosen = review["rows"][ordinal - 1]
-            directive["payload"]["review"] = {**review, "focus": chosen["ref"]}
+            ref = review["rows"][ordinal - 1]["ref"]
             directive["payload"]["timeZone"] = prior["timeZone"]
+            if decision in _REPLIES:
+                replies = _replies_card(tool_context, review, ref, decision, organizer_message)
+                on_card = len(replies["asked"])
+                directive["payload"]["review"] = replies
+                if on_card > 1:
+                    for key in ("calendarId", "eventId", "terms"):
+                        directive["payload"].pop(key, None)
+                    directive["payload"]["decision"] = "view"
+            else:
+                directive["payload"]["review"] = {**review, "focus": ref}
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "review_required",
@@ -4820,7 +4871,11 @@ async def open_calendar_invitation(
                     if k not in ("review", "accountEmail") and "@" not in str(v)
                 },
             },
-            "message": "Review this invitation in the current conversation. Nothing has been changed or sent.",
+            "replies_on_card": on_card,
+            "message": "Review this invitation in the current conversation. Nothing has been changed or sent."
+            if on_card == 1
+            else f"One card holds all {on_card} replies, already chosen. One tap sends them. "
+            "Nothing has been changed or sent.",
         }
 
     return await _run_calendar_read(

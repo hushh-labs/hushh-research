@@ -92,7 +92,9 @@ export function CalendarSeriesReview({
   }, []);
   useBackLayer(normalizeStaticExportPathname(usePathname() ?? "/"), focus ? 1 : 0, close);
   const [initial] = useState(() => new Map(events.map((event) => [event.review_ref, event])));
-  const rows = review.rows.flatMap((row) => {
+  const asked = review.asked?.length ? review.rows.filter((row) => review.asked!.includes(row.ref)) : undefined;
+  const listed = asked ?? review.rows;
+  const rows = listed.flatMap((row) => {
     const resolved = results[row.ref];
     const event =
       resolved && Object.hasOwn(past, resolved.status)
@@ -103,7 +105,7 @@ export function CalendarSeriesReview({
     const choice: Choice = edits[row.ref] ?? {
       response: row.decision ?? "tentative",
       scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
-      note: "",
+      note: row.note ?? "",
     };
     const settled = result && Object.hasOwn(past, result.status);
     const valid =
@@ -126,7 +128,7 @@ export function CalendarSeriesReview({
   const batch =
     complete &&
     pending.length > 1 &&
-    rows.length === review.total &&
+    rows.length === (asked?.length ?? review.total) &&
     pending.every((r) => r.canAct && !r.result && (r.decision || edits[r.ref]));
   const revise = (ref: string, choice: Choice) => setEdits((prev) => ({ ...prev, [ref]: choice }));
   function remember(updates: Result[]) {
@@ -185,7 +187,7 @@ export function CalendarSeriesReview({
   return (
     <section className={styles.review} aria-label="Review invitations">
       {error && <p role="alert">{error}</p>}
-      {rows.length !== review.rows.length && (
+      {rows.length !== listed.length && (
         <p role="status">Calendar changed. Refresh this review before replying to missing invitations.</p>
       )}
       {!complete && <p role="status">Some calendars could not be checked. Acceptance is paused.</p>}
