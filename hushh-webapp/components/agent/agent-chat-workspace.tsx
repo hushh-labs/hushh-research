@@ -32,7 +32,7 @@ import {
   type MemoryRemovalNote,
   type MemoryRemovalSpot,
 } from "@/lib/agent/memory-removal-receipt";
-import { ignoreTapBehindOneHeader, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
+import { ignoreTapBehindChatBars, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
@@ -1999,10 +1999,11 @@ export function AgentChatWorkspace({
   // The one bottom occluder for every transcript reveal and "in view" check:
   // the dock (or the embedded composer stack) plus the Jump to latest slot
   // floating above it, so revealed rows and choice chips never land under it.
-  const transcriptOccluder = useMemo(
-    () => transcriptBottomOccluder(() => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)),
+  const messageBar = useCallback(
+    () => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current),
     [agentDockOccluder, isCanonicalChatRoute],
   );
+  const transcriptOccluder = useMemo(() => transcriptBottomOccluder(messageBar), [messageBar]);
   const searchParams = useSearchParams();
   const localCrmEnabled = isLocalCrmBuildEnabled();
   const { user, userId: applicationOwnerId, loading: authLoading, phoneNumber, sessionVerificationRequired } = useAuth();
@@ -19648,7 +19649,7 @@ export function AgentChatWorkspace({
 
             <div
               data-one-transcript-viewport="true"
-              onClickCapture={ignoreTapBehindOneHeader}
+              onClickCapture={(event) => ignoreTapBehindChatBars(event, messageBar())}
               aria-hidden={isPuppySurface || undefined}
               className={cn(
                 "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
@@ -21628,7 +21629,7 @@ export function AgentChatWorkspace({
               ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
-              <div ref={messagesEndRef} className="pointer-events-none h-10 shrink-0" aria-hidden="true" />
+              <div ref={messagesEndRef} className="pointer-events-none h-px shrink-0" aria-hidden="true" />
             </div>
             </div>
           </div>

@@ -1515,6 +1515,7 @@ tests/test_calendar_series_replies_and_whole_days.py
 tests/test_reschedule_task_tool.py
 tests/test_calendar_cancel_live_event.py
 tests/test_calendar_schedule_table_once.py
+tests/test_plain_mail_results.py
 tests/agents/test_calendar_move_guests.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
