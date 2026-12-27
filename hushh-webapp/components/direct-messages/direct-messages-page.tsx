@@ -139,6 +139,7 @@ import {
   SunIcon,
   Plus,
   Image as ImageIcon,
+  FilePenLine,
   FileText,
   Download,
   Trash2,
@@ -3113,14 +3114,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 className={styles.inboxEmptyCard}
                 icon={<MessageCircle className="size-5" aria-hidden="true" />}
                 title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "You're all caught up" : "No favorites yet" : "No chats yet"}
-                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : "Choose a connection to start chatting."}
+                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : undefined}
                 action={isFilteredInbox ? (
                   <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>
                     Show all chats
                   </AppButton>
                 ) : !inboxSearch ? (
-                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={openNewChat}>
-                    Start a new chat
+                  <AppButton size="flow" className={styles.inboxEmptyAction} aria-label="Start a new chat" onClick={openNewChat}>
+                    <FilePenLine className="size-4" aria-hidden="true" />
+                    New chat
                   </AppButton>
                 ) : null}
               />
@@ -3301,10 +3303,45 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             <section className={styles.selectThread} aria-label="Select a conversation">
               <EmptyState
                 className={styles.emptyCard}
-                icon={<MessageCircle className="size-6" aria-hidden="true" />}
-                title="Your messages"
-                description="Select a conversation to see the chat here."
-                action={<AppButton size="flow" onClick={openNewChat}>Start a new chat</AppButton>}
+                icon={
+                  <svg
+                    viewBox="0 0 88 76"
+                    fill="none"
+                    className={styles.emptyCardIllustration}
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="dm-empty-front-bubble" x1="12" y1="6" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="color-mix(in oklab, var(--app-accent) 78%, white)" />
+                        <stop offset="55%" stopColor="var(--app-accent)" />
+                        <stop offset="100%" stopColor="color-mix(in oklab, var(--app-accent) 82%, black)" />
+                      </linearGradient>
+                      <linearGradient id="dm-empty-back-bubble" x1="36" y1="24" x2="80" y2="68" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="color-mix(in oklab, var(--app-accent) 26%, white)" />
+                        <stop offset="100%" stopColor="color-mix(in oklab, var(--app-accent) 44%, white)" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d="M56 26C42.193 26 31 35.178 31 46.5C31 57.822 42.193 67 56 67C60.62 67 64.948 65.972 68.665 64.18L77.5 67.5L74.88 59.86C78.707 56.246 81 51.572 81 46.5C81 35.178 69.807 26 56 26Z"
+                      fill="url(#dm-empty-back-bubble)"
+                      opacity="0.85"
+                    />
+                    <path
+                      d="M36 8C20.536 8 8 18.297 8 31C8 36.733 10.556 41.976 14.782 46.01L11.5 55.5L22.14 51.456C26.322 53.095 31.031 54 36 54C51.464 54 64 43.703 64 31C64 18.297 51.464 8 36 8Z"
+                      fill="url(#dm-empty-front-bubble)"
+                    />
+                    <circle cx="24" cy="31" r="3.4" fill="white" />
+                    <circle cx="36" cy="31" r="3.4" fill="white" />
+                    <circle cx="48" cy="31" r="3.4" fill="white" />
+                  </svg>
+                }
+                title="Start a conversation"
+                action={
+                  <AppButton size="flow" aria-label="Start a new chat" onClick={openNewChat}>
+                    <FilePenLine className="size-4" aria-hidden="true" />
+                    New chat
+                  </AppButton>
+                }
               />
             </section>
           ) : null}
