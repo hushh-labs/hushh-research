@@ -11,7 +11,11 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 
 // Sonner's bottom offset tracks the live shell and safe-area inset.
 const MEMORY_POSITION = "bottom-center";
-const SAVED_TOAST = { id: "memory-saved", position: MEMORY_POSITION } as const;
+// Sonner merges updates by id. Clear any prior Undo and View change controls
+// when the next receipt only reports a status or failure.
+export const SAVED_TOAST = {
+  id: "memory-saved", position: MEMORY_POSITION, action: undefined, cancel: undefined,
+} as const;
 /** A new id each time: a closing toast would take a new one with the same id with it. */
 let questions = 0;
 const MAX_SHOWN = 3;

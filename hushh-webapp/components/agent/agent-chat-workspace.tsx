@@ -12194,10 +12194,14 @@ export function AgentChatWorkspace({
         );
       }
 
-      // Read-Your-Own-Writes (RYOW) barrier: wait for any pending or in-flight
-      // background memory.md save, correction, or forget to commit before
-      // reading private memory for the next turn.
-      await awaitOwnerChatMemorySettled(userId, 12_000);
+      // Join explicit changes before reading either cache. Ordinary chat
+      // consolidation stays in the background.
+      await awaitOwnerChatMemorySettled(userId);
+      if (!isTurnSessionActive() || streamAbortController.signal.aborted ||
+          workspaceOwnerIdRef.current !== userId || !isVaultUnlockGenerationCurrent(vaultUnlock)) {
+        streamAbortController.abort();
+        throw new DOMException("Chat memory session changed.", "AbortError");
+      }
 
       const cachedContext = peekAgentPkmContext({
         userId,
