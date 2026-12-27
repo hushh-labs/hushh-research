@@ -315,9 +315,9 @@ export function CreateCirclePeopleBody({
           >
             Back
           </Button>
-          {!onCommitDraft || selected.length > 0 ? (
+          {!onCommitDraft ? (
             <Button type="button" variant="text" disabled={saving} onClick={() => void finish(false)}>
-              {onCommitDraft ? "Create without people" : "Add people later"}
+              Add people later
             </Button>
           ) : null}
         </div>
