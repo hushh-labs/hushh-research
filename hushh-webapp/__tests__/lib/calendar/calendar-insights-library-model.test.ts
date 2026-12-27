@@ -40,6 +40,15 @@ function files(entries: [InsightEvent, FileKind[]][]) {
 describe("past meetings", () => {
   const rows = buildPastRows([...standup, mentor, mentor2, personal, solo, cancelled, upcoming], { now, zone });
 
+  it("leaves a cancelled meeting out of the past until its time has gone by", () => {
+    const ahead = meeting("c-ahead", "Offsite", new Date(now + 2 * 86_400_000).toISOString(), { status: "cancelled", attendees: manish });
+    const later = (at: number) => buildPastRows([cancelled, ahead], { now: at, zone }).map(row => row.event.id);
+    expect(later(now)).toEqual(["c1"]);
+    expect(later(now + 4 * 86_400_000)).toEqual(["c-ahead", "c1"]);
+    const allDay = { ...ahead, id: "c-day", start: { date: "2026-12-14" }, end: { date: "2026-12-15" } };
+    expect(buildPastRows([allDay], { now, zone })).toHaveLength(1);
+  });
+
   it("lists only meetings that ended or were cancelled, newest first", () => {
     expect(rows.map(row => row.event.id)).toEqual(["s1", "s2", "s3", "c1", "o1", "p1", "m1", "m2"]);
     expect(rows.find(row => row.event.id === "u1")).toBeUndefined();

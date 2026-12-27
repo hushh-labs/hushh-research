@@ -3,6 +3,7 @@
 import { CheckCircle, MapPin, XCircle } from "@/components/icons";
 import { admittedPortraitSource } from "@/lib/profile/provider-avatar";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
+import { repeatLabel } from "@/lib/calendar/invitation-series";
 import { CalendarJoinLink } from "./calendar-join-link";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import type { CalendarHusshPeople, CalendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
@@ -98,7 +99,7 @@ export function CalendarInvitationDetail({ event, zone, people = new Map(), prof
   return <article className={styles.detailCard} aria-label={`Invitation details: ${event.title}`}>
     <div className={styles.detailHeading}>
       <InvitationDate event={event} zone={zone} />
-      <div className={styles.copy}><h2>{event.title}</h2><p className={styles.muted}>{[event.recurrence_summary, event.next_time || eventTime(event, zone)].filter(Boolean).join(" · ")}</p>
+      <div className={styles.copy}><h2>{event.title}</h2><p className={styles.muted}>{[repeatLabel(event.recurrence_summary), event.next_time || eventTime(event, zone)].filter(Boolean).join(" · ")}</p>
         {join ? <div className={styles.meeting}><span className={styles.meetingProvider}><CalendarMeetingIcon provider={provider} /><span>{provider}</span></span><CalendarJoinLink url={join} accountEmail={event.account_email || accountEmail} /></div> : null}
       </div>
     </div>

@@ -182,10 +182,15 @@ export function matchesArchive(event: InsightEvent, query: string, zone: string)
     .some(value => value && normalized(value).includes(normalized(query)));
 }
 
+/** Over by now. A cancelled meeting counts only once its time has gone by: one still ahead is not in the past. */
 export function isArchiveMeeting(event: InsightEvent, now: number, zone: string) {
   if (event.is_focus_block) return false;
-  if (cancelled(event)) return true;
   const allDayEnd = event.end?.date;
   const end = eventInterval(event)?.end ?? (isCivilDate(allDayEnd) ? dayBounds(allDayEnd, zone).start : undefined);
+  if (cancelled(event)) {
+    // Google can name a cancelled occurrence by its original start alone; then its day has to be over.
+    const day = end === undefined ? archiveDay(event, zone) : null;
+    return end !== undefined ? end <= now : day !== null && dayBounds(day, zone).end <= now;
+  }
   return end !== undefined && end <= now && isCountedBoardEvent(event);
 }

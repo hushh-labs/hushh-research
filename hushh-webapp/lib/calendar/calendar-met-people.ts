@@ -3,6 +3,7 @@ import type { CalendarEventSummary } from "@/lib/calendar/calendar-event-types";
 import type { CalendarHusshPeople, CalendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
 import type { MailLane } from "@/lib/mail/private-mail-session";
 import { exactEmail } from "@/lib/profile/verified-address-people";
+import { occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
 import { CacheService } from "@/lib/services/cache-service";
 
 type Remembered = { events?: CalendarEventSummary[]; accounts?: { events?: CalendarEventSummary[] }[] } | CalendarEventSummary[];
@@ -17,6 +18,29 @@ function rememberedMeetings(ownerId: string): CalendarEventSummary[] {
     if (Array.isArray(held.data)) return held.data;
     return held.data.events ?? held.data.accounts?.flatMap(account => account.events ?? []) ?? [];
   });
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * How often the owner meets each person, from the meetings this tab already holds, with the closest weeks
+ * counting most. Only used to order the guest list; nothing is read for it and nothing is kept.
+ */
+export function meetingFamiliarity(ownerId: string, now: number): Map<string, number> {
+  const met = new Map<string, number>();
+  if (!ownerId) return met;
+  const counted = new Set<string>();
+  for (const event of rememberedMeetings(ownerId)) {
+    const key = event.ical_uid ? `${event.ical_uid}\u001f${event.start?.dateTime ?? event.start?.date ?? ""}` : occurrenceKey(event);
+    if (event.status === "cancelled" || counted.has(key)) continue;
+    counted.add(key);
+    const start = Date.parse(event.start?.dateTime ?? event.start?.date ?? "");
+    const weight = Number.isFinite(start) ? 1 / (1 + Math.abs(now - start) / WEEK_MS) : 0;
+    const people = new Set((event.attendees ?? []).filter(guest => !guest.self).map(guest => exactEmail(guest.email)));
+    if (!event.organizer?.self) people.add(exactEmail(event.organizer?.email));
+    for (const email of people) if (email) met.set(email, (met.get(email) ?? 0) + weight);
+  }
+  return met;
 }
 
 /**

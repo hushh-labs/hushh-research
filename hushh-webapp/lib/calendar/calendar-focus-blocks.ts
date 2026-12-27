@@ -21,8 +21,9 @@ export function taskDeadline(task: Pick<ScheduleTask, "dueDate" | "dueTime">, zo
 /** Slots in the given openings that the whole booking fits in, still ahead, and ending by the real deadline. */
 export function candidateSlots(task: ScheduleTask, openings: CalendarOpening[], now: number, zone: string, limit = 6): ScheduleInterval[] {
   const deadline = taskDeadline(task, zone);
-  // A task due tonight may only fit after 6 pm, so its suggestions are not held to weekday hours.
-  return openingSlots(openings, FOCUS_BLOCK_MINUTES, now, zone, true).filter(slot => slot.end <= deadline).slice(0, limit);
+  // A task due tonight may only fit after 6 pm, so its suggestions are not held to weekday hours. It is the
+  // owner's own time, so it needs no warning either.
+  return openingSlots(openings, FOCUS_BLOCK_MINUTES, now, zone, true, 0).filter(slot => slot.end <= deadline).slice(0, limit);
 }
 
 /** The identity an event is recognised by, the same on a shared read and a private one. */

@@ -3,7 +3,8 @@
 .control { position: relative; min-width: 0; }
 /* Many guests scroll inside the box, so the dialog does not keep growing. */
 .box { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; max-height: 158px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 44px 4px 12px; border: 1px solid var(--app-separator); border-radius: 22px; background: var(--app-secondary-surface); cursor: text; }
-.control:focus-within .box { border-color: var(--app-accent); box-shadow: 0 0 0 3px var(--app-focus-ring); }
+/* The accent border only, like the dialog's other fields: the scrolling form would cut a halo off at the sides. */
+.control:focus-within .box { border-color: var(--app-accent); }
 .picker .box input { flex: 1; min-width: 140px; min-height: 34px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--app-label); font-size: 14px; font-weight: 400; text-overflow: ellipsis; }
 .arrow { position: absolute; right: 2px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; color: var(--app-secondary-label); }
 .arrow svg { width: 18px; height: 18px; }
@@ -15,7 +16,8 @@
 .chip button::after { content: ""; position: absolute; inset: -8px; }
 .chip button svg { width: 14px; height: 14px; }
 
-.card { overflow: hidden; border: 1px solid var(--app-separator); border-radius: 18px; background: var(--app-card-surface-default-solid); box-shadow: 0 14px 36px #17243426; }
+/* Bordered, with no shadow: the scrolling form cut a shadow off into a grey block beside and below it. */
+.card { overflow: hidden; border: 1px solid var(--app-separator); border-radius: 18px; background: var(--app-card-surface-default-solid); }
 .card ul { position: relative; max-height: 270px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 6px 0 0; list-style: none; }
 .option { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 60px; padding: 8px 16px; border: 0; background: transparent; color: var(--app-label); text-align: left; }
 .option[aria-selected="true"] { background: color-mix(in srgb, var(--app-accent) 9%, transparent); }
