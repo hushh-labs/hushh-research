@@ -31,6 +31,7 @@ import {
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
+import { resolveProfilePaneUrlState } from "@/lib/navigation/profile-pane";
 import { safeWorldModelInvitationReturnPath } from "@/lib/world-model/invitation-handoff";
 
 const SETUP_REDIRECT_RETRY_MS = 1200;
@@ -133,7 +134,7 @@ export function OnboardingJourneyGuard({
     loading: authLoading,
     sessionVerificationRequired,
   } = hydrating ? pendingSession : auth;
-  const exempt = isOnboardingAdmissionExemptRoute(pathname);
+  const [urlSearchNonce, setUrlSearchNonce] = useState(0);
   const setupSurface = isOneSetupSurfaceRoute(pathname);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState(false);
@@ -143,6 +144,17 @@ export function OnboardingJourneyGuard({
   const redirectWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+
+  // Re-evaluate `/one?profile_pane=1` escape-hatch exemption when the profile
+  // pane opens or closes via History API `popstate` without changing pathname.
+  useEffect(() => {
+    if (typeof window === "undefined" || normalizedGuardPathname !== ROUTES.ONE_HOME) {
+      return;
+    }
+    const onPopState = () => setUrlSearchNonce((value) => value + 1);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [normalizedGuardPathname]);
 
   // Read query/hash from window after commit (inside effects) instead of during
   // render: in Next.js App Router transitions, `usePathname()` can render the
@@ -154,7 +166,22 @@ export function OnboardingJourneyGuard({
     if (typeof window === "undefined") return pathname;
     return `${pathname}${window.location.search}${window.location.hash}`;
   }, [pathname]);
-  const currentHref = useMemo(() => readCurrentHref(), [readCurrentHref]);
+  const currentHref = useMemo(
+    () => (urlSearchNonce >= 0 ? readCurrentHref() : readCurrentHref()),
+    [readCurrentHref, urlSearchNonce],
+  );
+  // `/profile` and `/one/profile` redirect to `/one?profile_pane=1` in web
+  // proxy. Keep that open profile pane exempt after hydration so a failed
+  // setup or bootstrap dependency can never trap a signed-in user away from
+  // sign-out or account deletion.
+  const profilePaneEscape = Boolean(
+    !hydrating &&
+      normalizedGuardPathname === ROUTES.ONE_HOME &&
+      resolveProfilePaneUrlState(
+        new URL(currentHref, "https://one.local").searchParams,
+      ).open,
+  );
+  const exempt = isOnboardingAdmissionExemptRoute(pathname) || profilePaneEscape;
   const cachedState = userId
     ? (PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null)
     : null;

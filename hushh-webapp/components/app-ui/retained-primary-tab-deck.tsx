@@ -33,6 +33,7 @@ import {
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
+import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry";
 import {
   LocationFunnelObserver,
   LocationVaultUnlockedObserver,
@@ -368,6 +369,10 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
 
 // Keep changing chrome state local to the prompt, outside workspace props.
 const NotificationSettings = createContext({ showDialog: false, showBanner: false });
+const ChatEntryContext = createContext<{ ownerId: string | null; returnTo: string | null }>({
+  ownerId: null,
+  returnTo: null,
+});
 
 function RetainedSlotNotification({ pathname }: { pathname: string }) {
   const active = useRetainedTabActive();
@@ -384,19 +389,22 @@ function RetainedSlotNotification({ pathname }: { pathname: string }) {
 }
 
 const RetainedChatSlotBody = memo(function RetainedChatSlotBody() {
+  const { ownerId, returnTo } = useContext(ChatEntryContext);
   return (
     <OnboardingJourneyGuard>
       <RetainedSlotNotification pathname={ROUTES.HOME} />
       <VaultLockGuard>
         <PhoneMandateGuard>
-          <NativeTestBeacon
-            routeId="/"
-            marker="native-route-home"
-            authState="authenticated"
-            dataState="loaded"
-          />
-          <AgentChatWorkspace retainedCanonicalRoot />
-          <SandboxCutoverStatusPill />
+          <ProtectedChatEntry key={ownerId ?? "anon"} returnTo={returnTo}>
+            <NativeTestBeacon
+              routeId="/"
+              marker="native-route-home"
+              authState="authenticated"
+              dataState="loaded"
+            />
+            <AgentChatWorkspace retainedCanonicalRoot />
+            <SandboxCutoverStatusPill />
+          </ProtectedChatEntry>
         </PhoneMandateGuard>
       </VaultLockGuard>
     </OnboardingJourneyGuard>
@@ -451,6 +459,8 @@ const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody() {
 type RetainedPrimaryTabDeckProps = {
   enabled: boolean;
   activeSlot: PrimaryRetainedTabSlot | null;
+  ownerId?: string | null;
+  chatReturnTo?: string | null;
   showFeedNotificationBanner: boolean;
   showNotificationPermissionDialog: boolean;
 };
@@ -468,6 +478,8 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck(
 const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   enabled,
   activeSlot,
+  ownerId = null,
+  chatReturnTo = null,
   showFeedNotificationBanner,
   showNotificationPermissionDialog,
 }: RetainedPrimaryTabDeckProps) {
@@ -660,12 +672,20 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     }),
     [showNotificationPermissionDialog, showFeedNotificationBanner],
   );
+  const chatEntry = useMemo(
+    () => ({
+      ownerId,
+      returnTo: activeSlot === "chat" ? chatReturnTo : null,
+    }),
+    [activeSlot, chatReturnTo, ownerId],
+  );
 
   if (!enabled) return null;
 
   return (
     <NotificationSettings.Provider value={notificationSettings}>
-      <RetainedDeckMain
+      <ChatEntryContext.Provider value={chatEntry}>
+        <RetainedDeckMain
         hidden={activeSlot === null}
         data-retained-tab-deck=""
         className="relative min-h-0 overflow-hidden"
@@ -725,7 +745,8 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             Body={RetainedFeedSlotBody}
           />
         ) : null}
-      </RetainedDeckMain>
+        </RetainedDeckMain>
+      </ChatEntryContext.Provider>
     </NotificationSettings.Provider>
   );
 });
