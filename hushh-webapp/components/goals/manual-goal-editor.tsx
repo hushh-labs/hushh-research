@@ -42,7 +42,7 @@ export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
     {error ? <HelperText role="alert">{error}</HelperText> : null}
     <div className="flex justify-end gap-2">
       <Button type="button" size="action" variant="secondary" disabled={saving} onClick={onCancel}>Cancel</Button>
-      <Button type="submit" size="flow" disabled={saving}>{saving ? "Saving…" : initial.title ? "Save" : "Save goal"}</Button>
+      <Button type="submit" size="flow" disabled={saving || !title.trim()}>{saving ? "Saving…" : initial.title ? "Save" : "Save goal"}</Button>
     </div>
   </form>;
 }

@@ -597,13 +597,25 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   }
 
   function changeStep(task: TodoItem, title?: string) {
+    const nextStatus = task.status === "done" ? "pending" : "done";
+    const expectedTitle = title?.trim();
     return write(async isCurrent => {
       const result = title === undefined
-        ? await TodoListPkmService.setStatus({ ...credentials, task, status: task.status === "done" ? "pending" : "done",
+        ? await TodoListPkmService.setStatus({ ...credentials, task, status: nextStatus,
             expectedRevision: task.revision, isCurrent })
         : await TodoListPkmService.update({ ...credentials, taskId: task.id, update: { title }, expectedRevision: task.revision, isCurrent });
       return result.success;
-    }, () => undefined);
+    }, refreshed => {
+      const updated = refreshed.tasks.find(saved => saved.id === task.id);
+      const verified = title === undefined
+        ? updated?.status === nextStatus
+        : updated?.title === expectedTitle;
+      if (!verified) {
+        setError("Your step change could not be confirmed yet. Refresh before trying again.");
+        return false;
+      }
+      return true;
+    });
   }
 
   const selectedSteps = useMemo(() => selected?.status === "active"
