@@ -1,5 +1,5 @@
 """Actual OAuth/grant, encrypted ADK recovery and proposal SQL; synthetic Google only."""
-# ruff: noqa: S106 -- provider credentials are synthetic fixtures
+# provider credentials are synthetic fixtures
 
 from __future__ import annotations
 

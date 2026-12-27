@@ -287,7 +287,9 @@ def test_bootstrap_responder_remains_inert_and_unavailable():
     worker.start()
     try:
         with pytest.raises(HTTPError) as error:
-            urlopen(f"http://127.0.0.1:{server.server_port}/health", timeout=2)  # noqa: S310 - task-owned loopback server.
+            urlopen(
+                f"http://127.0.0.1:{server.server_port}/health", timeout=2
+            )  # task-owned loopback server.
         assert error.value.code == 503
         assert error.value.headers["Cache-Control"] == "no-store"
         assert json.loads(error.value.read()) == {"status": "provisioning"}

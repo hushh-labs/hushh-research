@@ -19,10 +19,10 @@ import pytest
 os.environ.setdefault("APP_SIGNING_KEY", "test_secret_key_for_ci_only_32chars_min")
 os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 
-from hushh_mcp.services import pod_role  # noqa: E402
-from hushh_mcp.services.pod_role import sync_import_scope  # noqa: E402
-from hushh_mcp.services.pod_standby_sync import StandbySyncService  # noqa: E402
-from tests.standby_sync_pods import (  # noqa: E402
+from hushh_mcp.services import pod_role
+from hushh_mcp.services.pod_role import sync_import_scope
+from hushh_mcp.services.pod_standby_sync import StandbySyncService
+from tests.standby_sync_pods import (
     OWNER_HUSHH_ID,
     PRIMARY_URL,
     STANDBY_URL,

@@ -102,19 +102,19 @@ def capture_ref(ref: str, cases: Path) -> dict[str, Any]:
         archive, tree = Path(folder) / "ref.tar", Path(folder) / "tree"
         repo = ROOT.parent
         paths = subprocess.run(  # noqa: S603
-            ["git", "ls-tree", "--name-only", f"{ref}:consent-protocol"],  # noqa: S607
+            ["git", "ls-tree", "--name-only", f"{ref}:consent-protocol"],
             cwd=repo, capture_output=True, text=True, check=True,
         ).stdout.split()  # fmt: skip
         wanted = [f"consent-protocol/{name}" for name in paths if name not in {"tests", "scripts"}]
         subprocess.run(  # noqa: S603
-            ["git", "archive", "-o", str(archive), ref, "contracts", "config", *wanted],  # noqa: S607
+            ["git", "archive", "-o", str(archive), ref, "contracts", "config", *wanted],
             cwd=repo, check=True,
         )  # fmt: skip
         with tarfile.open(archive) as packed:
             packed.extractall(tree, filter="data")
         protocol, out = tree / "consent-protocol", Path(folder) / "out.json"
         # The harness is always this checkout's, so only the product code differs.
-        subprocess.run(["cp", "-R", str(ROOT / "scripts"), str(protocol)], check=True)  # noqa: S603, S607
+        subprocess.run(["cp", "-R", str(ROOT / "scripts"), str(protocol)], check=True)  # noqa: S603
         script = protocol / "scripts" / Path(__file__).name
         subprocess.run(  # noqa: S603
             [sys.executable, str(script), "--capture", str(out), "--cases", str(cases.resolve())],

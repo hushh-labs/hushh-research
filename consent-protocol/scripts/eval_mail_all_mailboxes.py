@@ -209,7 +209,7 @@ async def ask(port: Any, question: str, gene: Any, reader_factory: Any) -> dict[
     return await run_delegated_mail_read(
         gmail=port,
         user_id="eval-owner",
-        consent_token="eval-token",  # noqa: S106 - made-up authority
+        consent_token="eval-token",
         conversation_id="eval",
         message=question,
         require_access=_allowed,

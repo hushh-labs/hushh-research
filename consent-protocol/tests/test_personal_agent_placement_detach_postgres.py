@@ -108,7 +108,7 @@ def _row(pg: TempPostgres) -> dict:
     ]  # fmt: skip
     values = pg.execute(
         f"SELECT {', '.join(cols)} FROM personal_agent_registry WHERE user_id=%s", (OWNER,)
-    )[0]  # noqa: S608 - fixed column list
+    )[0]  # fixed column list
     return dict(zip(cols, values, strict=True))
 
 

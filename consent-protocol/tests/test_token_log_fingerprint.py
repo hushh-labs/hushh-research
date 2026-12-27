@@ -15,9 +15,9 @@ import logging
 
 from hushh_mcp.services.consent_db import _token_fingerprint
 
-_SAMPLE_TOKEN_STR = "hushh_consent:abc123def456.sig"  # noqa: S105
-_SAMPLE_TOKEN_SECRET = "hushh_consent:realsecretvalue.invalidsig"  # noqa: S105
-_SAMPLE_TOKEN_DELETE = "hushh_consent:secretdeletetoken.fakesig"  # noqa: S105
+_SAMPLE_TOKEN_STR = "hushh_consent:abc123def456.sig"
+_SAMPLE_TOKEN_SECRET = "hushh_consent:realsecretvalue.invalidsig"
+_SAMPLE_TOKEN_DELETE = "hushh_consent:secretdeletetoken.fakesig"
 
 
 class TestTokenLogFingerprint:

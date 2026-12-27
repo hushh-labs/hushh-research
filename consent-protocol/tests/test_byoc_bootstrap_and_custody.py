@@ -18,7 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.byoc_key_custody import (  # noqa: E402
+from hushh_mcp.services.byoc_key_custody import (
     KMS_KEY_ENV,
     WRAPPED_KEY_OBJECT_ENV,
     ByocKeyCustodyError,
@@ -29,9 +29,9 @@ from hushh_mcp.services.byoc_key_custody import (  # noqa: E402
     unwrap_dek,
     wrap_dek,
 )
-from hushh_mcp.services.compute_backend import PodBootFailedError, PodSpec  # noqa: E402
-from hushh_mcp.services.user_gcp_backend import UserGcpBackend  # noqa: E402
-from hushh_mcp.services.user_gcp_bootstrap import (  # noqa: E402
+from hushh_mcp.services.compute_backend import PodBootFailedError, PodSpec
+from hushh_mcp.services.user_gcp_backend import UserGcpBackend
+from hushh_mcp.services.user_gcp_bootstrap import (
     BOOTSTRAP_ROLES,
     REQUIRED_SERVICES,
     BootstrapError,
@@ -48,8 +48,8 @@ KMS_KEY = f"projects/{USER_PROJECT}/locations/us-central1/keyRings/hushh-one/cry
 # Bearer strings for the fakes. Named constants rather than inline literals so the
 # lint that flags hardcoded credentials stays useful instead of being suppressed --
 # a per-line noqa here would train the eye to skip exactly the rule worth reading.
-BORROWED = "fake-bearer-for-tests"  # noqa: S105 - not a credential; there is no service
-HUSHH_OWN = "fake-hushh-identity-bearer"  # noqa: S105 - same
+BORROWED = "fake-bearer-for-tests"  # not a credential; there is no service
+HUSHH_OWN = "fake-hushh-identity-bearer"  # same
 
 
 @pytest.fixture(autouse=True)

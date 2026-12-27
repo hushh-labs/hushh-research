@@ -23,7 +23,7 @@ from tests.test_pod_image_upgrade_path import (
     _service_json,
     _spec,
     copy_log,  # noqa: F401 -- canonical fixture
-)  # noqa: F401 -- canonical fixtures
+)  # canonical fixtures
 
 
 @pytest.mark.parametrize("invalid", ["duplicate", "secret_ref", "foreign", "empty", "private_key"])

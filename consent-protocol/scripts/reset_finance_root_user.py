@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ruff: noqa: E402, I001
+# ruff: noqa: E402
 """User-scoped finance-root reset + reimport validator (does not touch vault key tables)."""
 
 from __future__ import annotations
@@ -30,18 +30,18 @@ load_dotenv(CONSENT_ROOT / ".env")
 
 sys.path.insert(0, str(CONSENT_ROOT))
 
-from db.db_client import get_db  # noqa: E402
-from hushh_mcp.services.domain_contracts import FINANCIAL_INTENT_MAP  # noqa: E402
-from hushh_mcp.services.domain_registry_service import get_domain_registry_service  # noqa: E402
+from db.db_client import get_db
+from hushh_mcp.services.domain_contracts import FINANCIAL_INTENT_MAP
+from hushh_mcp.services.domain_registry_service import get_domain_registry_service
 from hushh_mcp.services.personal_knowledge_model_service import (
-    get_pkm_service,  # noqa: E402
+    get_pkm_service,
 )
-from hushh_mcp.services.portfolio_import_service import (  # noqa: E402
+from hushh_mcp.services.portfolio_import_service import (
     ImportResult,
     get_portfolio_import_service,
 )
-from hushh_mcp.types import EncryptedPayload  # noqa: E402
-from hushh_mcp.vault.encrypt import decrypt_data, encrypt_data  # noqa: E402
+from hushh_mcp.types import EncryptedPayload
+from hushh_mcp.vault.encrypt import decrypt_data, encrypt_data
 
 INVESTMENT_HORIZON_CHOICES = {"short_term", "medium_term", "long_term"}
 DRAWDOWN_RESPONSE_CHOICES = {"reduce", "stay", "buy_more"}

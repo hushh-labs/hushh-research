@@ -229,7 +229,7 @@ def test_owner_oauth_accepts_only_reviewed_stripe_metadata_sources_and_endpoints
             token_endpoint_auth_method="none",  # noqa: S106 -- public-client method
         ),
         storage,
-    )  # noqa: S106 -- public-client method
+    )  # public-client method
     resource, metadata = dict(RESOURCE), dict(METADATA)
     if changed == "resource":
         resource["authorization_servers"] = ["https://wrong.example"]

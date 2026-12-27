@@ -1,6 +1,6 @@
 """Real PostgreSQL fences for the mobile Google One Picker redirect."""
 
-# ruff: noqa: F811, S106 -- imported fixtures and synthetic OAuth values only.
+# ruff: noqa: F811 -- imported fixtures and synthetic OAuth values only.
 
 from __future__ import annotations
 

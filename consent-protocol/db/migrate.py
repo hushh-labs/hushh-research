@@ -1521,7 +1521,7 @@ async def run_init_migration(pool: asyncpg.Pool, *, release_environment: str = "
 async def clear_table(pool: asyncpg.Pool, table_name: str):
     """Clear all entries from a table."""
     print(f"🧹 Clearing {table_name} table...")
-    await pool.execute(f"TRUNCATE {table_name} RESTART IDENTITY")  # noqa: S608
+    await pool.execute(f"TRUNCATE {table_name} RESTART IDENTITY")
     print(f"✅ {table_name} cleared!")
 
 
@@ -1573,7 +1573,7 @@ async def show_status(pool: asyncpg.Pool):
     ]:
         if table in all_tables:
             try:
-                count = await pool.fetchval(f"SELECT COUNT(*) FROM {table}")  # noqa: S608
+                count = await pool.fetchval(f"SELECT COUNT(*) FROM {table}")
                 print(f"   {table}: {count} rows")
             except Exception as e:
                 print(f"   {table}: error counting ({e})")

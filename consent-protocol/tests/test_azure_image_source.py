@@ -26,9 +26,9 @@ from tests.test_user_azure_backend import (  # noqa: F401 - shared fixtures and 
 
 _READER = "one-pod-image-reader@hushh-pda-dev.iam.gserviceaccount.com"
 _HUB_EMAIL = "consent-plane@hushh-pda-dev.iam.gserviceaccount.com"
-_HUB_TOKEN = "hub-runtime-token-must-never-leave"  # noqa: S105 - fake, authenticates nothing
-_READER_TOKEN = "reader-token-900s"  # noqa: S105 - fake, authenticates nothing
-_PERSON_TOKEN = "person-token-for-tests"  # noqa: S105 - fake, authenticates nothing
+_HUB_TOKEN = "hub-runtime-token-must-never-leave"  # fake, authenticates nothing
+_READER_TOKEN = "reader-token-900s"  # fake, authenticates nothing
+_PERSON_TOKEN = "person-token-for-tests"  # fake, authenticates nothing
 _REGISTRY = "us-central1-docker.pkg.dev"
 _REPOSITORY = "hushh-pda-dev/one-pod/consent-protocol-pod"
 _DIGEST = "sha256:" + "b" * 64

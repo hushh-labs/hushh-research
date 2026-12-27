@@ -810,7 +810,7 @@ async def test_missing_age_can_be_omitted_before_a_payable_sex_and_location_answ
 
 
 class TestOwnerIdentityTravelsWithTheWork:
-    async def test_the_device_receives_the_owner_s_name_and_photo(self, answer_engine):  # noqa: F811
+    async def test_the_device_receives_the_owner_s_name_and_photo(self, answer_engine):
         # The answer is written from this person's memory document, which opens
         # with who they are. The requester already sees all of this on the
         # profile they asked from.
@@ -830,7 +830,7 @@ class TestOwnerIdentityTravelsWithTheWork:
         assert identity["email"] == "ankit@hushh.ai"
         assert identity["photoUrl"] == "https://example.test/a.png"
 
-    async def test_a_missing_identity_does_not_strand_the_answer(self, answer_engine):  # noqa: F811
+    async def test_a_missing_identity_does_not_strand_the_answer(self, answer_engine):
         with answer_engine.begin() as connection:
             connection.exec_driver_sql("DELETE FROM actor_identity_cache")
             service, request_id = await _ask(answer_engine, StubResolver(["attr.travel.trips"]))

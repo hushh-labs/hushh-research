@@ -75,7 +75,7 @@ test() {
 }
 """
     result = subprocess.run(  # noqa: S603 - actual workflow script, synthetic apt/sudo.
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + script],  # noqa: S607
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + script],
         env={
             **os.environ,
             "MIRRORS": mirrors.as_posix(),
@@ -308,7 +308,7 @@ def _run_step(step: dict, run: Run, tmp_path: Path) -> subprocess.CompletedProce
     env["GITHUB_STEP_SUMMARY"] = str(summary)
     # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`.
     completed = subprocess.run(  # noqa: S603 - executes the repository's own gate script
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],  # noqa: S607
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
         env={**os.environ, **env},
         capture_output=True,
         text=True,
@@ -514,7 +514,7 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
         )
         (tmp_path / "calls").unlink(missing_ok=True)
         result = subprocess.run(  # noqa: S603 - actual workflow shell with offline gh fixture
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],  # noqa: S607
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
             cwd=tmp_path,
             env={
                 "PATH": f"{tmp_path}:/usr/bin:/bin",

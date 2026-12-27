@@ -272,7 +272,7 @@ def test_private_attr_export_is_retired_before_any_grant(monkeypatch, blocked_sc
     cannot materialize a grant for a retired or non-shareable scope.
     """
     fake_db = _FakeConsentDBService()
-    issued_token = "token_handshake_granted"  # noqa: S105
+    issued_token = "token_handshake_granted"
 
     monkeypatch.setattr(consent, "ConsentDBService", lambda: fake_db)
     monkeypatch.setattr(
@@ -630,7 +630,7 @@ def test_alias_keyed_pending_request_reuses_account_active_token(monkeypatch):
     )
 
     assert resp.status_code == 200
-    assert resp.json()["consent_token"] == "token_existing_uid"  # noqa: S105
+    assert resp.json()["consent_token"] == "token_existing_uid"
 
     granted = [event for event in fake_db.events if event["action"] == "CONSENT_GRANTED"]
     assert [event["user_id"] for event in granted] == [
@@ -872,7 +872,7 @@ def test_revoke_immediately_invalidates_data_access(monkeypatch):
     monkeypatch.setattr(consent, "validate_token_with_db", mock_validate_token_with_db)
     monkeypatch.setattr(consent, "RIAIAMService", _NoOpRIAIAMService)
 
-    token_id = "token_to_revoke"  # noqa: S105
+    token_id = "token_to_revoke"
     fake_db.active[("ria:profile_abc", "attr.financial.*")] = {
         "user_id": "investor_1",
         "agent_id": "ria:profile_abc",

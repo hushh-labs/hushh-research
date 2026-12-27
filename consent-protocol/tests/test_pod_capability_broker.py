@@ -284,7 +284,7 @@ def test_zero_role_pod_auto_mints_and_refreshes_prefix_storage_capability_over_h
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     hub_url = "https://hub-broker.test"
-    broker_secret = "hub_broker_master_secret_for_tests_only_32b"  # noqa: S105
+    broker_secret = "hub_broker_master_secret_for_tests_only_32b"
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
     monkeypatch.setenv("POD_HUB_IDENTITY_AUTH_ENABLED", "1")

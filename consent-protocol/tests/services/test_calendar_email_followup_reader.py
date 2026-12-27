@@ -13,7 +13,7 @@ from hushh_mcp.services.calendar_email_followup_reader import (
     split_complete_body,
 )
 
-_SYNTHETIC_BEARER = "synthetic-access"  # noqa: S105 - local mock transport only
+_SYNTHETIC_BEARER = "synthetic-access"  # local mock transport only
 
 
 def _encoded(text: str) -> str:

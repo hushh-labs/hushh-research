@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.compute_backend import (  # noqa: E402
+from hushh_mcp.services.compute_backend import (
     BACKEND_GCP,
     BACKEND_NULL,
     BACKEND_USER_GCP,
@@ -30,7 +30,7 @@ from hushh_mcp.services.compute_backend import (  # noqa: E402
     resolve_compute_backend,
     resolve_compute_backend_for_spec,
 )
-from hushh_mcp.services.personal_agent_provisioning_service import (  # noqa: E402
+from hushh_mcp.services.personal_agent_provisioning_service import (
     PersonalAgentProvisioningService,
 )
 

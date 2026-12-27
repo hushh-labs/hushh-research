@@ -469,7 +469,7 @@ def test_the_reachability_check_fails_a_rewritten_pin_instead_of_passing(tmp_pat
     assert "no commit" in why
 
     # A detached HEAD, which is how every CI lane checks a sha out, still answers.
-    subprocess.check_call(  # noqa: S603 - synthetic fixture arguments
+    subprocess.check_call(  # synthetic fixture arguments
         ["git", "checkout", "-q", "--detach"], cwd=root
     )
     assert _reachable_from_head(newer, repo_root=root) == (True, "")

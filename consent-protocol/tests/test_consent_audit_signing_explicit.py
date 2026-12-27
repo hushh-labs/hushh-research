@@ -275,7 +275,7 @@ def test_process_startup_actually_runs_the_guard():
         APP_SIGNING_KEY="x" * 40,
         VAULT_DATA_KEY="0" * 64,
     )
-    proc = subprocess.run(  # noqa: S603 - fixed argv, test-local input
+    proc = subprocess.run(  # fixed argv, test-local input
         [sys.executable, "-c", "import hushh_mcp.config"],
         cwd=_ROOT,
         env=env,

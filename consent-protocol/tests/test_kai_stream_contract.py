@@ -132,7 +132,7 @@ def test_portfolio_import_thinking_event_is_optional_telemetry():
 
     assert thinking["event"] == "thinking"
     assert thinking["terminal"] is False
-    assert thinking["payload"]["token_source"] == "thought"  # noqa: S105
+    assert thinking["payload"]["token_source"] == "thought"
     assert thinking["payload"]["progress_pct"] == 0.0
     assert complete["payload"]["progress_pct"] == 100.0
 

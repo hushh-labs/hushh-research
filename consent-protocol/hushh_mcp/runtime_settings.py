@@ -32,7 +32,7 @@ KMS_KEK_RESOURCE_ENV = "KMS_KEK_RESOURCE"
 # Connector-credential encryption password (PBKDF2 input) for the MuleSoft
 # PBKDF2-AES256-CBC scheme. Separate trust domain from VAULT_DATA_KEY (user
 # data). Falls back to VAULT_DATA_KEY until a dedicated key is provisioned.
-CONNECTOR_SECRETS_KEY_ENV = "CONNECTOR_SECRETS_KEY"  # noqa: S105
+CONNECTOR_SECRETS_KEY_ENV = "CONNECTOR_SECRETS_KEY"
 # Constant KDF parameters for the MuleSoft PBKDF2-AES256-CBC connector scheme.
 # These are identical across every MuleSoft-published CRM, so they live in config
 # rather than being repeated on each registry row. A row MAY still override them
@@ -71,8 +71,8 @@ _WALLET_PASS_TYPE_IDENTIFIER_DEFAULT = "pass.com.hushh.app.one"  # noqa: S105
 # certificate. Defaults to ``local`` so an unconfigured deployment keeps the
 # behaviour it already had.
 WALLET_PASS_PROVIDER_ENV = "WALLET_PASS_PROVIDER"  # noqa: S105
-WALLET_API_BASE_URL_ENV = "WALLET_API_BASE_URL"  # noqa: S105
-WALLET_API_KEY_ENV = "WALLET_API_KEY"  # noqa: S105
+WALLET_API_BASE_URL_ENV = "WALLET_API_BASE_URL"
+WALLET_API_KEY_ENV = "WALLET_API_KEY"
 _WALLET_API_BASE_URL_DEFAULT = "https://hushh-wallet-api-fro3hygenq-uc.a.run.app"
 
 BACKEND_RUNTIME_CONFIG_JSON_ENV = "BACKEND_RUNTIME_CONFIG_JSON"

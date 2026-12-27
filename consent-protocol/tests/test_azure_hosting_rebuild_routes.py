@@ -323,7 +323,7 @@ def test_a_rebuild_sign_in_starts_the_rebuild_job_on_the_recorded_agent(world, m
     assert _Jobs.current["stages"] == [{"stage": "rebuilding"}]
     (kwargs,) = world["spawned"]
     spec = kwargs["spec"]
-    assert kwargs["access_token"] == "tok"  # noqa: S105 - the fake redeem's token
+    assert kwargs["access_token"] == "tok"  # the fake redeem's token
     assert spec.user_cloud_subscription_id == _SUB and spec.user_cloud_tenant_id == _TENANT
     assert spec.user_cloud_resource_group == "rg-hussh-one-x"
     assert spec.expected_runtime_principal == _PRINCIPAL

@@ -78,7 +78,7 @@ class TestBYOKKeyDerivation:
 
     def test_key_derivation_produces_256_bit_key(self):
         """Key should be exactly 256 bits (32 bytes)."""
-        passphrase = "my_secure_passphrase_123!"  # noqa: S105
+        passphrase = "my_secure_passphrase_123!"
         salt = os.urandom(16)
 
         key = derive_vault_key(passphrase, salt)
@@ -87,7 +87,7 @@ class TestBYOKKeyDerivation:
 
     def test_same_passphrase_same_salt_produces_same_key(self):
         """Deterministic derivation with same inputs."""
-        passphrase = "test_passphrase"  # noqa: S105
+        passphrase = "test_passphrase"
         salt = b"fixed_salt_1234!"
 
         key1 = derive_vault_key(passphrase, salt)
@@ -106,7 +106,7 @@ class TestBYOKKeyDerivation:
 
     def test_different_salt_produces_different_key(self):
         """Different salt should produce different key."""
-        passphrase = "same_passphrase"  # noqa: S105
+        passphrase = "same_passphrase"
 
         key1 = derive_vault_key(passphrase, b"salt_aaaaaaaaaaa")
         key2 = derive_vault_key(passphrase, b"salt_bbbbbbbbbbb")

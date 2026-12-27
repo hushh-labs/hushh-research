@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from hushh_mcp.services import location_command_effect_receipts as receipts
 from hushh_mcp.services import one_location_agent_service as location
 from hushh_mcp.services.location_public_link_writer import public_link_terms
-from tests.services.test_location_command_postgres import db as db  # noqa: F401
+from tests.services.test_location_command_postgres import db as db
 from tests.services.test_location_command_postgres import ready
 
 

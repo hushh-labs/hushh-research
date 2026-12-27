@@ -12,21 +12,21 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import hushh_mcp.services.ria_iam_service as ria_iam_service_module  # noqa: E402
-from api.middleware import require_firebase_auth  # noqa: E402
-from api.routes import ria as ria_module  # noqa: E402
-from hushh_mcp.services.crd_scrape_proxy_service import (  # noqa: E402
+import hushh_mcp.services.ria_iam_service as ria_iam_service_module
+from api.middleware import require_firebase_auth
+from api.routes import ria as ria_module
+from hushh_mcp.services.crd_scrape_proxy_service import (
     CrdScrapeProviderResponse,
     CrdScrapeProxyService,
 )
-from hushh_mcp.services.ria_iam_service import (  # noqa: E402
+from hushh_mcp.services.ria_iam_service import (
     RIAIAMPolicyError,
     RIAIAMService,
     _brokercheck_branch_location_from_text,
     _firm_location_from_text,
     _official_location_from_text,
 )
-from hushh_mcp.services.ria_verification import (  # noqa: E402
+from hushh_mcp.services.ria_verification import (
     RIAIntelligenceStage1LookupAdapter,
 )
 

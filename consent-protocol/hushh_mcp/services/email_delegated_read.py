@@ -527,7 +527,7 @@ def _validate_extracted_findings(
     rejected_items: list[str] | None = None,
     requested_categories: list[AnalysisCategory],
     rows: list[dict[str, Any]],
-    zone: ZoneInfo = ZoneInfo("UTC"),  # noqa: B008
+    zone: ZoneInfo = ZoneInfo("UTC"),
 ) -> list[dict[str, Any]]:
     """Validate analyzer findings one by one so one malformed item never discards valid ones.
 

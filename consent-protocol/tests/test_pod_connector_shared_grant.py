@@ -10,7 +10,7 @@ call was made.
 
 from __future__ import annotations
 
-# ruff: noqa: S105, S106 -- token strings here are synthetic fixtures, not credentials.
+# ruff: noqa: S106 -- token strings here are synthetic fixtures, not credentials.
 import time
 import uuid
 from dataclasses import replace

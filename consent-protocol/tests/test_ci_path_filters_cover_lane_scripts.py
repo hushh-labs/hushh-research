@@ -222,7 +222,7 @@ def _resolve_path_outputs(
         "OWNER_ROUTE": owner_route,
     }
     completed = subprocess.run(  # noqa: S603 - executes the workflow's real resolver
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         cwd=ROOT,
         env={**os.environ, **env},
         capture_output=True,
@@ -347,8 +347,8 @@ def _governance_plan(paths: tuple[str, ...]) -> dict:
 
 @cache
 def _tracked_files() -> tuple[str, ...]:
-    listing = subprocess.run(  # noqa: S603 - fixed argv, read-only
-        ["git", "ls-files", "-z"],  # noqa: S607
+    listing = subprocess.run(  # fixed argv, read-only
+        ["git", "ls-files", "-z"],
         cwd=ROOT,
         check=True,
         capture_output=True,

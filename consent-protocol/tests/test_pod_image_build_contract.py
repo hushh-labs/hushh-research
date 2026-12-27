@@ -88,7 +88,7 @@ def pod_step(config: dict) -> dict:
 
 def _bash(script: str, cwd: str | None = None) -> str:
     return subprocess.run(  # noqa: S603 - fixed argv, no shell=True, test-local input
-        ["bash", "-c", script],  # noqa: S607 - bash is resolved from PATH by design
+        ["bash", "-c", script],  # bash is resolved from PATH by design
         text=True,
         capture_output=True,
         check=False,

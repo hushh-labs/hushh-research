@@ -16,7 +16,7 @@ from email import policy
 from email.parser import BytesParser
 from types import SimpleNamespace
 
-# ruff: noqa: S106 -- token strings below name test fixtures, not credentials.
+# token strings below name test fixtures, not credentials.
 from typing import Any
 from unittest.mock import AsyncMock
 

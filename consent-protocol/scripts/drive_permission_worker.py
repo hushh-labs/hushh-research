@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mcp_modules.log_redaction import install_sensitive_log_filter  # noqa: E402
+from mcp_modules.log_redaction import install_sensitive_log_filter
 
 install_sensitive_log_filter()
 

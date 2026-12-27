@@ -7,7 +7,7 @@ import pytest
 from api.routes.finance import market_insights
 from hushh_mcp.market_data import india_market
 from hushh_mcp.services.market_insights_cache import MarketInsightsCache
-from tests.helpers.market_public_cache import _FakeStore  # noqa: F401
+from tests.helpers.market_public_cache import _FakeStore
 
 
 def _rows(up: int, down: int) -> list[dict]:

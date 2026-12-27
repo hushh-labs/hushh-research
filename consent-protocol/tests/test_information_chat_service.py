@@ -125,7 +125,7 @@ async def test_query_tool_runs_in_consent_context_and_never_changes_state():
     assert out["stateChanged"] is False
     # The tool executed inside the caller's consent context.
     assert calls[0]["ctx_user"] == "user_123"
-    assert calls[0]["ctx_token"] == "vault-token"  # noqa: S105
+    assert calls[0]["ctx_token"] == "vault-token"
 
 
 async def test_approve_tool_sets_state_changed():

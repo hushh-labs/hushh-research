@@ -172,7 +172,7 @@ def _run_dev_block() -> dict[str, str]:
             + _dev_app_surface_block(script)
             + slice_
             + '\nprintf "%s\\n" "${env_vars[@]}"',
-        ],  # noqa: S607
+        ],
         cwd=_REPO,
         text=True,
         capture_output=True,

@@ -38,7 +38,7 @@ from hushh_mcp.services.fabric_scope_registry import resolve_fields
 
 logger = logging.getLogger(__name__)
 
-FABRIC_GRANT_PREFIX = "HFG"  # noqa: S105 - Hushh Fabric Grant handle prefix, not a secret
+FABRIC_GRANT_PREFIX = "HFG"  # Hushh Fabric Grant handle prefix, not a secret
 _MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000  # one year ceiling
 _DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000  # 30 days
 

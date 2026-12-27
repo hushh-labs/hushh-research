@@ -58,7 +58,7 @@ async def _table_count(conn: asyncpg.Connection, table: str) -> TableCount:
     regclass = await conn.fetchval("SELECT to_regclass($1)", f"public.{table}")
     if regclass is None:
         return TableCount(table=table, exists=False, count=None)
-    count = await conn.fetchval(f"SELECT COUNT(*) FROM {table}")  # noqa: S608
+    count = await conn.fetchval(f"SELECT COUNT(*) FROM {table}")
     return TableCount(table=table, exists=True, count=int(count))
 
 
@@ -113,7 +113,7 @@ async def main() -> None:
                 regclass = await conn.fetchval("SELECT to_regclass($1)", f"public.{table}")
                 if regclass is None:
                     continue
-                await conn.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")  # noqa: S608
+                await conn.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")
 
         after = await _collect_counts(conn)
         _print_counts("After reset:", after)

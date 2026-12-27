@@ -18,7 +18,7 @@ from hushh_mcp.services.azure_setup_applier import AzureSetupRefused
 from hushh_mcp.services.byoc_setup_job_service import JobSuperseded
 from hushh_mcp.services.compute_backend import PodSpec
 
-_TOKEN = "person-delegated-token-for-tests"  # noqa: S105 - no service exists to authenticate to
+_TOKEN = "person-delegated-token-for-tests"  # no service exists to authenticate to
 
 
 @asynccontextmanager

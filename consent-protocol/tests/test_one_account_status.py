@@ -173,7 +173,7 @@ def connector(monkeypatch):
     original = connector_chat_tools.manage_connector
 
     async def admitted(provider, tool_context, **kwargs):
-        tool_context.state["hussh:consent_token"] = "tok"  # noqa: S105 - stand-in
+        tool_context.state["hussh:consent_token"] = "tok"
         tool_context.state["hussh:user_id"] = "owner"
         tool_context.state[connector_chat_tools.WORKSPACE_CHAT_ADMISSION_STATE] = True
         return await original(provider, tool_context, **kwargs)

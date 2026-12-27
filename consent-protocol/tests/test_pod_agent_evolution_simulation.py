@@ -34,17 +34,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.pod_commit_log import (  # noqa: E402
+from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
 )
-from hushh_mcp.services.pod_memory_service import (  # noqa: E402
+from hushh_mcp.services.pod_memory_service import (
     build_pod_memory_service,
 )
 
 pytest.importorskip("google.adk.memory.base_memory_service")
 
-from google.adk.tools import load_memory  # noqa: E402
+from google.adk.tools import load_memory
 
 OWNER = "HA1EVOLVE00001"
 KEY = b"\x37" * 32

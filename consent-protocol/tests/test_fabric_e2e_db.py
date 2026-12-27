@@ -35,16 +35,16 @@ os.environ.setdefault("DB_PORT", "6543")
 os.environ.setdefault("DB_USER", "postgres")
 os.environ.setdefault("DB_NAME", "postgres")
 
-from api.middleware import require_firebase_auth  # noqa: E402
-from api.routes import fabric as fabric_routes  # noqa: E402
-from api.routes import pwm as pwm_routes  # noqa: E402
-from db.connection import get_pool  # noqa: E402
-from hushh_mcp.services import fabric_receipts_service as receipts_mod  # noqa: E402
-from hushh_mcp.services.developer_registry_service import DeveloperPrincipal  # noqa: E402
-from hushh_mcp.services.fabric_grant_service import get_fabric_grant_service  # noqa: E402
-from hushh_mcp.services.fabric_receipts_service import get_fabric_receipts_service  # noqa: E402
-from hushh_mcp.services.fabric_request_service import get_fabric_request_service  # noqa: E402
-from hushh_mcp.services.pwm_service import get_pwm_service  # noqa: E402
+from api.middleware import require_firebase_auth
+from api.routes import fabric as fabric_routes
+from api.routes import pwm as pwm_routes
+from db.connection import get_pool
+from hushh_mcp.services import fabric_receipts_service as receipts_mod
+from hushh_mcp.services.developer_registry_service import DeveloperPrincipal
+from hushh_mcp.services.fabric_grant_service import get_fabric_grant_service
+from hushh_mcp.services.fabric_receipts_service import get_fabric_receipts_service
+from hushh_mcp.services.fabric_request_service import get_fabric_request_service
+from hushh_mcp.services.pwm_service import get_pwm_service
 
 pytestmark = pytest.mark.db
 

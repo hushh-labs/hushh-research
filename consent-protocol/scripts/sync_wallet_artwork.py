@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.wallet_artwork_providers import configured_artwork_providers  # noqa: E402
-from hushh_mcp.services.wallet_artwork_sync import synchronize_artwork  # noqa: E402
+from hushh_mcp.services.wallet_artwork_providers import configured_artwork_providers
+from hushh_mcp.services.wallet_artwork_sync import synchronize_artwork
 
 
 async def run(*, apply: bool, provider_id: str | None) -> tuple[dict, int]:

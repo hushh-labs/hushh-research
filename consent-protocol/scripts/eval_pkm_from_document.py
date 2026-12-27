@@ -40,7 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.domain_contracts import (  # noqa: E402
+from hushh_mcp.services.domain_contracts import (
     DOMAIN_SHARING_POLICY_REGISTRY,
 )
 

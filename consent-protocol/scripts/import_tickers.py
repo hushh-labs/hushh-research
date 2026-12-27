@@ -38,7 +38,7 @@ logger = logging.getLogger("import_tickers")
 logging.basicConfig(level=logging.INFO)
 
 DEFAULT_UA = "Hushh-Research/1.0 (eng@hush1one.com)"
-DEFAULT_CACHE_DIR = "/tmp/sec-bulk"  # noqa: S108
+DEFAULT_CACHE_DIR = "/tmp/sec-bulk"
 SEC_TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 SEC_SUBMISSIONS_ZIP_URL = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip"
 

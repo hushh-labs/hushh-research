@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ops"))
 
-import owner_direct_acceptance as acceptance  # noqa: E402
+import owner_direct_acceptance as acceptance
 
 SCRIPT = Path(acceptance.__file__)
 

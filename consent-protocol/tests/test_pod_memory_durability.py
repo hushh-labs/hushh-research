@@ -23,13 +23,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.pod_commit_log import (  # noqa: E402
+from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
     PodLogFenced,
     PodLogTampered,
 )
-from hushh_mcp.services.pod_memory_service import (  # noqa: E402
+from hushh_mcp.services.pod_memory_service import (
     PodMemoryError,
     PodMemoryStore,
     SealedMemory,

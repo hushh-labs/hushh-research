@@ -1,6 +1,6 @@
 """Real pending-operation/lease state with synthetic Google/Firebase boundaries."""
 
-# ruff: noqa: F811, S106 -- imported pytest fixtures; synthetic provider credential
+# ruff: noqa: F811 -- imported pytest fixtures; synthetic provider credential
 
 import asyncio
 from datetime import UTC, datetime

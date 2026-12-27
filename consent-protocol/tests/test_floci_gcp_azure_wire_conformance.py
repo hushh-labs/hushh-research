@@ -186,7 +186,7 @@ def test_floci_wire_gcp_kms_custody_aad_and_tombstone_over_real_http(
 
         # Explicit additionalAuthenticatedData (AAD) round-trip + tamper refusal over HTTP
         aad_ok = b'{"owner":"u1","pod":"h1"}'
-        emu_tok = "floci-gcp-emulator-token"  # noqa: S105
+        emu_tok = "floci-gcp-emulator-token"
         ct_aad = wrap_dek(
             dek_1,
             kms_key=kms_key,

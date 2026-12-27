@@ -30,7 +30,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
 
-from hushh_mcp.services.gcp_run_client import GcpRunClient  # noqa: E402
+from hushh_mcp.services.gcp_run_client import GcpRunClient
 
 POD_LABEL = "app=hussh-one-pod"
 

@@ -504,7 +504,7 @@ FAKE_SECRETS = {
     "NEXT_PUBLIC_FIREBASE_API_KEY": "fake-test-firebase-api-key",
 }
 FAKE_ID_TOKEN = "idtoken-SECRET-aa11"
-FAKE_VAULT_TOKEN = "fake-test-vault-owner-token"  # noqa: S105
+FAKE_VAULT_TOKEN = "fake-test-vault-owner-token"
 
 
 def _install_fakes(

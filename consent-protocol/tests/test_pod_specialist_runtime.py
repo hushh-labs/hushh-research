@@ -13,8 +13,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.one_adk import text_runtime  # noqa: E402
-from hushh_mcp.services import pod_specialist_runtime  # noqa: E402
+from hushh_mcp.one_adk import text_runtime
+from hushh_mcp.services import pod_specialist_runtime
 
 
 def test_puppy_specialist_call_budget_covers_the_measured_cold_first_token() -> None:

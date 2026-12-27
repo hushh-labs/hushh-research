@@ -10,7 +10,7 @@ from pydantic import PrivateAttr
 
 from hushh_mcp.services.connections_chat_service import ConnectionsChatService
 
-_TOKEN = "tok"  # noqa: S105
+_TOKEN = "tok"
 
 
 @pytest.mark.parametrize(

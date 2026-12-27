@@ -52,7 +52,9 @@ def _json(url: str, *, fields: dict | None = None, headers: dict | None = None) 
         url, data=None if fields is None else urlencode(fields).encode(), headers=headers or {}
     )
     try:
-        with opener.open(request, timeout=15) as response:  # noqa: S310 - fixed provider endpoints above; redirects/proxies disabled
+        with opener.open(
+            request, timeout=15
+        ) as response:  # fixed provider endpoints above; redirects/proxies disabled
             raw = response.read(65537)
         if len(raw) > 65536:
             raise ValueError()

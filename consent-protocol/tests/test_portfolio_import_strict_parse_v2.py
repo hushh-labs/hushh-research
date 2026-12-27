@@ -199,7 +199,7 @@ def test_run_stream_pass_v2_emits_thinking_without_polluting_json_response() -> 
     chunk_events = [event for event in events if event["event"] == "chunk"]
 
     assert len(thinking_events) == 1
-    assert thinking_events[0]["payload"]["token_source"] == "thought"  # noqa: S105
+    assert thinking_events[0]["payload"]["token_source"] == "thought"
     assert len(chunk_events) == 1
     assert chunk_events[0]["payload"]["text"] == '{"a": 1}'
     assert result_store["text"] == '{"a": 1}'

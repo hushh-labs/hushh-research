@@ -13,7 +13,7 @@ def _build_app() -> FastAPI:
     app.include_router(agents.router)
     app.dependency_overrides[agents.require_vault_owner_token] = lambda: {
         "user_id": "user_abc123",
-        "token": "owner-token-for-test",  # noqa: S106
+        "token": "owner-token-for-test",
     }
     return app
 
@@ -29,7 +29,7 @@ _VALID_CHAT_PAYLOAD = {
 }
 
 _LEAKED_ERROR_TEXT = (
-    "projects/my-gcp-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"  # noqa: S105
+    "projects/my-gcp-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"
 )
 
 
@@ -125,7 +125,7 @@ def test_kai_chat_rejects_user_mismatch_before_agent_call():
     app = _build_app()
     app.dependency_overrides[agents.require_vault_owner_token] = lambda: {
         "user_id": "different-user",
-        "token": "owner-token-for-test",  # noqa: S106
+        "token": "owner-token-for-test",
     }
 
     with patch("api.routes.agents.get_kai_agent", return_value=mock_agent):

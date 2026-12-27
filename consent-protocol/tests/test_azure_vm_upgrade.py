@@ -296,7 +296,7 @@ def test_installer_is_deterministic_bounded_and_keeps_normal_image_entrypoint(tm
             )
         }
         archive.extractall(tmp_path, filter="data")
-    imported = subprocess.run(  # noqa: S603 -- fixed stdlib-only import; no external executable/input
+    imported = subprocess.run(  # fixed stdlib-only import; no external executable/input
         [
             sys.executable,
             "-S",

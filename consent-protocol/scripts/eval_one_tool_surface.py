@@ -413,8 +413,8 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
 
 
 def _git_sha() -> str:
-    completed = subprocess.run(  # noqa: S603
-        ["git", "rev-parse", "HEAD"],  # noqa: S607
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
         cwd=CONSENT_PROTOCOL_ROOT,
         capture_output=True,
         text=True,

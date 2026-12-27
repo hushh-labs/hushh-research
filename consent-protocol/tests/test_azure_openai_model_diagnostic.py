@@ -16,7 +16,7 @@ from hushh_mcp.runtime_providers import azure_openai
 from hushh_mcp.runtime_providers.azure_openai import AzureOpenAITopology
 
 # A fake bearer for scripted HTTP; nothing here talks to a real API.
-_TOKEN = "t"  # noqa: S105
+_TOKEN = "t"
 HOST = "hussh-agent-test.openai.azure.com"
 TOPOLOGY = AzureOpenAITopology(endpoint=f"https://{HOST}/", deployment="gpt-5-mini")
 

@@ -18,9 +18,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services import pod_config as mod  # noqa: E402
-from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog  # noqa: E402
-from hushh_mcp.services.pod_config import (  # noqa: E402
+from hushh_mcp.services import pod_config as mod
+from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+from hushh_mcp.services.pod_config import (
     POD_CONFIG_RECORD_KIND,
     PodConfig,
     PodConfigError,
