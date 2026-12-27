@@ -9,12 +9,13 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from functools import wraps
-from typing import Literal, ParamSpec, TypeVar
+from typing import Literal, ParamSpec, TypeVar, get_args
 
 logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
 Operation = Literal["memory_autowriter", "wiki_recall", "core_files_sync"]
+Review = Literal["memory_review", "scheduled_memory_review"]
 
 _OUTCOMES = (
     "prepared",
@@ -45,7 +46,7 @@ def safe_provider(provider: str) -> str:
 
 
 def record_memory_event(
-    event: Literal["memory_review"] | Operation,
+    event: Review | Operation,
     outcome: str,
     ops_count: int,
     elapsed_ms: int,
@@ -53,7 +54,7 @@ def record_memory_event(
     model: str = "",
     provider: str = "",
 ) -> None:
-    if event not in ("memory_review", "memory_autowriter", "wiki_recall", "core_files_sync"):
+    if event not in (*get_args(Review), *get_args(Operation)):
         return
     model_label = "gemini-helium" if model == "gemini-helium" else "other" if model else "unknown"
     # A failing log adapter must never turn a committed write into a retry.
