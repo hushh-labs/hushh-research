@@ -92,7 +92,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   useEffect(() => {
     onTyped?.(text === shown ? null : { text, person: null, filters });
   }, [onTyped, text, shown, filters]);
-  const matched = opened && !typed.person ? people.match(text) : [];
+  const matched = opened && !typed.person ? people.rows(text) : [];
   const query = mailSearchQuery(typed, matched);
   const asking = Boolean(query) || isFiltered(filters);
   const found = useFound(boxes, opened && asking ? JSON.stringify({ query, filters }) : "");
