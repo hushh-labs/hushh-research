@@ -56,7 +56,13 @@ class TelemetryTest(unittest.TestCase):
         self.assertIsNone(api.read_object(POLICY.logs_bucket, "results/abc.json"))
 
     def test_execution_only_and_same_duration_scenarios(self):
-        for machine, cpu, usd in (("e2-standard-4", 6, 0.018), ("n2d-standard-8", 12, 0.045372)):
+        for machine, cpu, usd in (
+            ("e2-standard-4", 6, 0.018),
+            ("n2d-standard-8", 12, 0.045372),
+            ("e2-standard-16", 24, 0.072),
+            ("e2-highcpu-16", 24, 0.048),
+            ("e2-highcpu-32", 48, 0.096),
+        ):
             row = telemetry.attempt(BUILD, "lane", "submit", machine, "us-central1")
             self.assertEqual(row["queue_provision_seconds"], 30.125)
             self.assertEqual(row["execution_seconds"], 90)
@@ -70,6 +76,9 @@ class TelemetryTest(unittest.TestCase):
                     "n2d-standard-8": 0.045372,
                     "n2d-standard-4": 0.022686,
                     "e2-standard-8": 0.036,
+                    "e2-standard-16": 0.072,
+                    "e2-highcpu-16": 0.048,
+                    "e2-highcpu-32": 0.096,
                 },
             )
 
