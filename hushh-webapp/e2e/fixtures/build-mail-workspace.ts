@@ -27,6 +27,12 @@ export async function buildMailWorkspaceFixture(
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
     plugins: [
+      // Vite resolves a relative import before a plain plugin sees it, so this one goes first.
+      ...(followups ? [{ name: "relative-aliases", enforce: "pre" as const, resolveId(source: string, importer?: string) {
+        if (!importer || !source.startsWith(".") || importer.includes("/e2e/")) return;
+        const replaced = options.aliases?.[`@/${path.relative(root, path.resolve(path.dirname(importer), source))}`];
+        return replaced && path.join(root, replaced);
+      } }] : []),
       { name: "relative-boundaries", resolveId(source, importer) {
         if (!importer || !source.startsWith(".")) return;
         const candidate = path.resolve(path.dirname(importer), source).replace(/\.(tsx?|jsx?)$/, "");

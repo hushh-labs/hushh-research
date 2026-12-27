@@ -64,6 +64,7 @@
   line-height: 24px;
   cursor: pointer;
 }
-.problem { margin: 0; padding-block: 8px; color: var(--app-destructive, #c62828); font-size: var(--one-type-caption-size); line-height: 18px; }
+/* Under its own field, before the rule that ends it. */
+.problem { flex: 1 0 100%; margin: 0; padding-block: 0 8px; color: var(--app-destructive, #c62828); font-size: var(--one-type-caption-size); line-height: 18px; }
 :global(.dark) :is(.reveal, .chip) { color: #8cbaff; }
 @media (pointer: coarse) { .chip button { width: 44px; height: 44px; margin-inline-end: -6px; } }

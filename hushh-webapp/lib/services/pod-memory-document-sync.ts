@@ -38,6 +38,15 @@ type Sync = {
 // Only one signed-in owner can save in this browser context.
 let sync: (Sync & { userId: string }) | null = null;
 
+/** Join the existing mirror write. A later copy must not acknowledge a superseded receipt. */
+export async function confirmedMemoryCopy(userId: string, markdown: string, updatedAt: string): Promise<boolean> {
+  const state = sync;
+  if (!state || state.userId !== userId || !state.current()) return false;
+  await state.running;
+  return state === sync && state.current() && !state.wanted && state.confirmed &&
+    state.stored?.markdown === markdown && state.stored.updatedAt === updatedAt;
+}
+
 function isRetryableFailure(response: Response | null): boolean {
   if (!response) return true;
   return response.status === 408 || response.status === 429 || response.status >= 500;

@@ -13,9 +13,9 @@ import { ROUTES } from "@/lib/navigation/routes";
 
 describe("onboarding and hosting setup navigational lock", () => {
   it.each([
-    ["/onboarding", ROUTES.ONE_SETUP],
-    ["/one/onboarding", ROUTES.ONE_SETUP],
-    ["/setup", ROUTES.ONE_SETUP],
+    ["/onboarding", ROUTES.HOME],
+    ["/one/onboarding", ROUTES.HOME],
+    ["/setup", ROUTES.HOME],
     ["/one/setup/hosting", ROUTES.ONE_SETUP_CLOUD],
     ["/one/profile/hosting/setup", ROUTES.ONE_SETUP_CLOUD],
     ["/profile/hosting/setup", ROUTES.ONE_SETUP_CLOUD],

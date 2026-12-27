@@ -24,6 +24,9 @@ function transcript(id: string) {
     { id: "answer-" + id, role: "assistant", status: "complete", conversation_id: id, content: "Saved answer from " + id },
   ] });
 }
+/** The editor is on screen a moment before its words are. */
+const showsKeptWords = () => waitFor(() =>
+  expect(screen.getByTestId("one-email-draft-message")).toHaveTextContent("Kept words"));
 function workspace() {
   return <AgentDockProvider>
     <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
@@ -165,7 +168,7 @@ it("brings an unsent email back when the page loads, for the open chat only", as
   vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async ({ conversationId }) =>
     conversationId === "main" ? { draft, instruction: "Ask Maya", options: {} } : null);
   const view = render(workspace());
-  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  await showsKeptWords();
   view.unmount();
   rememberInAppChat("owner", "side");
   render(workspace());
@@ -213,7 +216,7 @@ it.each(["lock", "lock and unlock at once"])("never shows a draft whose read end
   // The new unlock reads again, so the words are not lost.
   await waitFor(() => expect(finish.length).toBeGreaterThan(0));
   await act(async () => finish.forEach((resolve) => resolve({ draft: unsent, instruction: "", options: {} })));
-  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  await showsKeptWords();
 });
 
 it("reads a kept draft again when a token renewal cut the first read off", async () => {
@@ -226,7 +229,7 @@ it("reads a kept draft again when a token renewal cut the first read off", async
   act(() => advanceVaultSessionEpoch());
   await waitFor(() => expect(finish.length).toBeGreaterThan(reads));
   await act(async () => finish.forEach((resolve) => resolve({ draft: unsent, instruction: "", options: {} })));
-  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  await showsKeptWords();
 });
 
 async function openAndSend() {
@@ -249,7 +252,7 @@ it("keeps an unsent email through a failed sign-in and a reload", async () => {
   signIn.mockRestore();
   view.unmount();
   render(workspace());
-  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  await showsKeptWords();
 });
 
 it("forgets an email once it is sent", async () => {
@@ -281,7 +284,7 @@ it.each([
   render(workspace());
   await screen.findByText("Saved answer from main");
   await waitFor(() => expect(status).toHaveBeenCalled());
-  if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  if (back) await showsKeptWords();
   else expect(card()).toBeNull();
   await waitFor(async () => expect((await readUnsent()) === null).toBe(state === "sent"));
 });
@@ -296,7 +299,7 @@ it.each([
   render(workspace());
   await screen.findByText("Saved answer from main");
   await waitFor(() => expect(status).toHaveBeenCalled());
-  if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  if (back) await showsKeptWords();
   else expect(card()).toBeNull();
   await waitFor(async () => expect((await readUnsent()) === null).toBe(found === "scheduled"));
 });
@@ -359,7 +362,7 @@ it("does not send once the vault locks, and gives the words back after unlock", 
   expect(card()).toBeNull();
   act(() => setLocked(false));
   view.rerender(workspace());
-  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  await showsKeptWords();
 });
 
 it.each([["sent", false], ["failed", true]] as const)(
@@ -380,7 +383,7 @@ it.each([["sent", false], ["failed", true]] as const)(
     expect(card()).toBeNull();
     await act(async () => finish());
     await waitFor(() => expect(send).toHaveBeenCalled());
-    if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+    if (back) await showsKeptWords();
     else {
       await waitFor(async () => expect(await readUnsent()).toBeNull());
       expect(card()).toBeNull();

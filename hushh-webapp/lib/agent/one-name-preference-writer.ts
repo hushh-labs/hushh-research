@@ -16,6 +16,7 @@ export async function saveOneName({
   name,
   surface,
   isCurrent,
+  firstChoice,
 }: {
   userId: string;
   vaultKey: string | null;
@@ -23,6 +24,7 @@ export async function saveOneName({
   name: string;
   surface: "chat" | "web";
   isCurrent: () => boolean;
+  firstChoice?: boolean;
 }): Promise<boolean> {
   const normalized = normalizeOneName(name);
   if (!normalized) return false;
@@ -41,8 +43,15 @@ export async function saveOneName({
     build: ({ currentDomainData }) => {
       const domainData = { ...currentDomainData };
       if (oneNameFromIdentity(domainData) === displayName) return { domainData, summary: {}, unchanged: true };
-      if (displayName === null) delete domainData[ONE_NAME_BRANCH];
-      else domainData[ONE_NAME_BRANCH] = { display_name: displayName };
+      // A stale greeting cannot overwrite a newer rename on another device.
+      if (firstChoice && oneNameFromIdentity(domainData)) throw new Error("Name already chosen");
+      const current = domainData[ONE_NAME_BRANCH];
+      const preferences: Record<string, unknown> =
+        current && typeof current === "object" ? { ...current } : {};
+      if (displayName === null) delete preferences.display_name;
+      else preferences.display_name = displayName;
+      if (Object.keys(preferences).length) domainData[ONE_NAME_BRANCH] = preferences;
+      else delete domainData[ONE_NAME_BRANCH];
       return {
         domainData,
         summary: {},

@@ -337,6 +337,24 @@ def test_what_cannot_be_edited_safely_opens_read_only(gmail, drafts, client, raw
     assert list(drafts.held) == [draft_id]
 
 
+def test_a_draft_from_the_owners_default_address_stays_writable(gmail, drafts, client, monkeypatch):
+    others = drafts.answer
+    usual = {"sendAsEmail": "Desk@example.test", "isDefault": True}
+    monkeypatch.setattr(
+        gmail,
+        "_answer",
+        lambda request, path: (
+            ({"sendAs": [{"sendAsEmail": "b@example.test"}, usual]}, 200)
+            if path == "/settings/sendAs"
+            else others(request, path)
+        ),
+    )
+    drafts.put(_written(From="Desk <desk@example.test>"))
+    assert _opened(client, _source("dm1"))["read_only"] is None
+    drafts.put(_written(From="Other <other@example.test>"))
+    assert _opened(client, _source("dm2"))["read_only"] == "sender"
+
+
 def test_an_unfinished_reply_is_saved_in_its_thread_and_opens_again(gmail, drafts, client):
     gmail.add(
         "t", _message("Ada <ada@example.test>", "Which hall?", Message_ID="<one@example.test>")
@@ -372,6 +390,63 @@ def test_a_new_draft_whose_answer_was_lost_is_not_made_twice(gmail, drafts, clie
     assert len(drafts.held) == 2
     assert "A whole thought" in drafts.read("r-2").as_string()
     assert "Another draft" in drafts.read("r-1").as_string()
+
+
+def _two_conversations(gmail) -> None:
+    for thread in ("one", "two"):
+        words = _message(
+            "Ada <ada@example.test>", "Which hall?", Message_ID=f"<{thread}@example.test>"
+        )
+        gmail.add(thread, words)
+
+
+SAME = {"to": "ada@example.test", "subject": "Re: Venue", "body": "The small one."}
+
+
+def test_a_save_names_exactly_the_draft_it_made(gmail, drafts, client):
+    _two_conversations(gmail)
+    for message, draft_id in (("onem1", "r-1"), ("twom1", "r-2")):
+        prepared = _propose(client, "save_draft", None, reply=_source(message), **SAME)
+        answer = _confirm(client, prepared)
+        assert answer.status_code == 200, answer.text
+        named = answer.json()["result"]["saved"]
+        terms = {"account": ACCOUNT, "connection": GRANT, **named}
+        opened = client.post(OPEN, headers=SESSION, json=terms).json()
+        assert {key: opened[key] for key in named} == named
+        assert opened["answers"] == _source(message)
+        assert named["source"] == _source(drafts.held[draft_id]["id"])
+
+
+def test_a_lost_reply_never_takes_over_the_same_words_in_another_conversation(
+    gmail, drafts, client
+):
+    _two_conversations(gmail)
+    first = _propose(client, "save_draft", None, reply=_source("onem1"), **SAME)
+    assert _confirm(client, first).status_code == 200
+    # The second save never reached Gmail. The words are the same, so their digest is too.
+    tried = _propose(client, "save_draft", None, reply=_source("twom1"), **SAME).json()["content"]
+    again = _propose(client, "save_draft", None, reply=_source("twom1"), tried=tried, **SAME)
+    assert _confirm(client, again).status_code == 200
+    assert [held["threadId"] for held in drafts.held.values()] == ["one", "two"]
+    assert drafts.read("r-1")["In-Reply-To"] == "<one@example.test>"
+    # Tried once more, it is found in its own conversation and not made again.
+    again = _propose(client, "save_draft", None, reply=_source("twom1"), tried=tried, **SAME)
+    assert _confirm(client, again).status_code == 200
+    # A new email with these words is not that reply either.
+    fresh = _propose(client, "save_draft", None, tried=tried, **SAME)
+    assert _confirm(client, fresh).status_code == 200
+    assert len(drafts.held) == 3
+
+
+def test_two_drafts_that_could_both_be_the_lost_one_are_left_alone(gmail, drafts, client):
+    for _ in range(2):
+        prepared = _propose(client, "save_draft", None, **SAME)
+        assert _confirm(client, prepared).status_code == 200
+    tried = prepared.json()["content"]
+    again = _propose(client, "save_draft", None, tried=tried, **{**SAME, "body": "Longer."})
+    assert _confirm(client, again).status_code == 200
+    bodies = [drafts.read(key).get_content().strip() for key in drafts.held]
+    assert bodies == ["The small one.", "The small one.", "Longer."]
 
 
 def test_a_draft_that_was_deleted_or_sent_elsewhere_says_so(gmail, drafts, client):

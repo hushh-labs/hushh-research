@@ -19,14 +19,16 @@ Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]
 Text = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Window = tuple[datetime, datetime]
-# Guests may book any time of day until the owner chooses hours: the whole civil day, stored as 00:00 to 23:59
-# because `Clock` (and pods running an older build) does not accept 24:00. That exact range is read as the full
-# day, so the closing minute is bookable and a 23 or 25 hour daylight-saving day is still one whole day.
-BOOKING_OPENS = "00:00"
-BOOKING_CLOSES = "23:59"
-# The default stored before guests could book around the clock. Treated as "never configured" and widened.
-LEGACY_BOOKING_OPENS = "08:00"
-LEGACY_BOOKING_CLOSES = "22:00"
+# Until the owner chooses hours, guests may book Monday to Friday, 09:00 to 18:00 in the owner's zone.
+BOOKING_DAYS = range(5)
+BOOKING_OPENS = "09:00"
+BOOKING_CLOSES = "18:00"
+# The whole civil day, stored as 00:00 to 23:59 because `Clock` (and pods running an older build) does not accept
+# 24:00. That exact range is read as the full day, so the closing minute is bookable and a 23 or 25 hour
+# daylight-saving day is still one whole day.
+WHOLE_DAY = ("00:00", "23:59")
+# Every-day guest hours stored on the owner's behalf by earlier builds. Read as "never configured".
+RETIRED_BOOKING_HOURS = (WHOLE_DAY, ("08:00", "22:00"))
 
 
 class Model(BaseModel):
@@ -82,59 +84,48 @@ class AvailabilitySchedule(Model):
 
     @classmethod
     def booking_default(cls, tz: str):
-        """Hours guests may book when the owner has set none: every day, all 24 hours, local."""
+        """Hours guests may book when the owner has set none: weekdays, 09:00 to 18:00, local."""
         return cls(
             time_zone=tz,
-            weekly={day: [Shift(start=BOOKING_OPENS, end=BOOKING_CLOSES)] for day in range(7)},
+            weekly={day: [Shift(start=BOOKING_OPENS, end=BOOKING_CLOSES)] for day in BOOKING_DAYS},
         )
 
     @classmethod
-    def legacy_booking_default(cls, tz: str):
-        """The 08:00 to 22:00 guest hours stored before the default became the whole day."""
-        return cls(
-            time_zone=tz,
-            weekly={
-                day: [Shift(start=LEGACY_BOOKING_OPENS, end=LEGACY_BOOKING_CLOSES)]
-                for day in range(7)
-            },
+    def retired_booking_defaults(cls, tz: str):
+        """The every-day guest hours earlier builds stored for owners who chose none."""
+        return tuple(
+            cls(
+                time_zone=tz,
+                weekly={day: [Shift(start=opens, end=closes)] for day in range(7)},
+            )
+            for opens, closes in RETIRED_BOOKING_HOURS
         )
 
+    def is_retired_booking_default(self) -> bool:
+        """True only for an exact earlier default; any other hours, name or override are the owner's choice.
+
+        These wide hours were never the owner's working hours, so Insights focus time and
+        suggested openings must not read them.
+        """
+        return self in type(self).retired_booking_defaults(self.time_zone)
+
     @classmethod
-    def is_legacy_booking_default(cls, saved: dict) -> bool:
-        """True only for the exact 08:00 to 22:00 daily default; any other hours are the owner's choice."""
+    def never_chosen(cls, saved: dict) -> bool:
+        """The same question for a stored row. A row that cannot be read is left alone."""
         try:
-            schedule = cls.model_validate(saved)
+            return cls.model_validate(saved).is_retired_booking_default()
         except ValueError:
             return False
-        return schedule == cls.legacy_booking_default(schedule.time_zone)
 
-    @classmethod
-    def is_first_provisioned(cls, saved: dict) -> bool:
-        """True for the weekday 09:00 to 17:00 schedule first stored on the owner's behalf.
-
-        Only that exact value counts as never configured. Any other hours, an override or
-        another name or id is the owner's own choice and is never rewritten.
-        """
-        try:
-            schedule = cls.model_validate(saved)
-        except ValueError:
-            return False
-        return schedule == cls.standard(schedule.time_zone)
-
-    def is_booking_default(self) -> bool:
-        """True for the wide guest hours stored when the owner never chose any.
-
-        Booking links need them so guests can book evenings and weekends. They are not the
-        owner's working hours, so Insights focus time and suggested openings must not read them.
-        """
-        return self in (
-            type(self).booking_default(self.time_zone),
-            type(self).legacy_booking_default(self.time_zone),
-        )
+    def as_chosen(self):
+        """Hours the owner asked for. A choice that matches an earlier default is named, so it is never replaced."""
+        if not self.is_retired_booking_default():
+            return self
+        return self.model_copy(update={"name": "Chosen Hours"})
 
     def ranges(self, day: date):
         for shift in self.overrides.get(day, self.weekly.get(day.weekday(), [])):
-            if (shift.start, shift.end) == (BOOKING_OPENS, BOOKING_CLOSES):
+            if (shift.start, shift.end) == WHOLE_DAY:
                 try:
                     yield local_day_window(day.isoformat(), self.time_zone)
                 except GoogleConnectionError:

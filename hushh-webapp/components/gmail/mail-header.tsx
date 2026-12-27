@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 
 import { SHELL_PILL_TRIGGER_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { ChevronDown, Plus } from "@/components/icons";
+import { ChevronDown, Plus, SlidersHorizontal } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -26,9 +26,13 @@ export type MailHeaderProps = {
   accounts: readonly MailHeaderAccount[];
   /** The mailboxes switched on. All of Mail shows these together. */
   shown: readonly string[];
+  /** Mailboxes the owner chose that cannot be read right now. */
+  unavailable?: readonly string[];
   onShow?: (ids: readonly string[]) => void;
   /** Add account sits under the mailboxes, and only while another one still fits. */
   onAddAccount?: () => void;
+  /** Opens the list of connected mailboxes, where each is signed in or disconnected by name. */
+  onManage?: () => void;
   /** Choosing a listed mailbox whose permission lapsed signs it in again, with no extra step. */
   onReconnectAccount?: (id: string) => void;
   /** How many mailboxes the owner may connect. Add account disappears at this many. */
@@ -72,12 +76,14 @@ export function useMailboxMenu(unread?: MailboxUnread): {
 } | null {
   const props = useContext(MailboxContext);
   if (!props?.accounts.length) return null;
-  const { busy = false, accounts, shown, onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
+  const { busy = false, accounts, shown, unavailable = [], onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
   const usable = accounts.filter((account) => !account.needsReconnect);
   const lapsed = accounts.filter((account) => account.needsReconnect);
   const narrowed = usable.some(({ id }) => !shown.includes(id));
-  const label = accounts.length === 1 ? accounts[0]!.email : !shown.length ? "Choose a mailbox" : !narrowed && shown.length > 1 ? "All mailboxes"
-    : shown.length > 1 ? `${shown.length} mailboxes` : usable.find(({ id }) => id === shown[0])?.email ?? "Choose a mailbox";
+  // With nothing readable on, the menu still names the mailbox the owner chose.
+  const named = shown.length ? shown : unavailable;
+  const label = accounts.length === 1 ? accounts[0]!.email : !named.length ? "Choose a mailbox" : !narrowed && shown.length > 1 && !unavailable.length ? "All mailboxes"
+    : named.length > 1 ? `${named.length} mailboxes` : accounts.find(({ id }) => id === named[0])?.email ?? "Choose a mailbox";
   const note = (id: string) => {
     const count = unread ? unread[id] : counts?.[id];
     return !count ? null : unread ? `${count.toLocaleString()} unread` : count === 1 ? "1 needs you" : `${count.toLocaleString()} need you`;
@@ -110,10 +116,9 @@ export function useMailboxMenu(unread?: MailboxUnread): {
         onSelect={() => onReconnectAccount?.(account.id)}
         data-testid="mail-account-lapsed"
       >
-        <MailAddress email={account.email} />
+        <span className={styles.mailboxName}><MailAddress email={account.email} /><small>Needs sign-in</small></span>
         <span className={styles.accountMeta}>
           <span className={styles.lapsedDot} aria-hidden="true" />
-          <span className="sr-only">Sign-in needed</span>
         </span>
       </DropdownMenuItem>
     ))}
@@ -137,10 +142,12 @@ export function useMailboxMenu(unread?: MailboxUnread): {
 
 /**
  * Whose mail this is, beside the profile picture on every Mail tab, where Calendar has its account. Its menu has a switch for
- * each mailbox, then Add account while there is room. Each is disconnected by name from Manage mailboxes.
+ * each mailbox, then Add account while there is room, then Manage mailboxes, where each is disconnected by name.
  */
 export function MailboxSwitch() {
   const mailboxes = useMailboxMenu();
+  const onManage = useContext(MailboxContext)?.onManage;
+  const managing = useRef(false);
   if (!mailboxes) return null;
   return (
     <TopBarRouteAccessory>
@@ -153,8 +160,17 @@ export function MailboxSwitch() {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent data-one-type-scale="16-14-12" aria-labelledby={undefined} aria-label="Mailboxes" align="end" sideOffset={10} collisionPadding={16}
-          className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}>
+          className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}
+          // The menu gives focus back to its button first, so closing the list later returns there too.
+          onCloseAutoFocus={() => { if (managing.current) { managing.current = false; window.setTimeout(() => onManage?.(), 0); } }}>
           {mailboxes.items}
+          {onManage ? (
+            <DropdownMenuItem className={`${styles.accountRow} ${styles.addRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`}
+              onSelect={() => { managing.current = true; }} data-testid="mail-manage-mailboxes">
+              <span className={styles.addIcon} aria-hidden="true"><SlidersHorizontal className="size-4" /></span>
+              <span>Manage mailboxes</span>
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </TopBarRouteAccessory>

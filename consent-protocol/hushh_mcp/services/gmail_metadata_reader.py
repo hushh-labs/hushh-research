@@ -255,15 +255,23 @@ MAIL_READ_ERROR_CODES = frozenset(
 _SETTABLE_SYSTEM_LABELS = frozenset({"STARRED", "IMPORTANT", "INBOX", "SPAM"})
 
 
+def _is_picture_in_text(kind: str, parent_kind: str) -> bool:
+    """Whether a part is a picture placed inside the text, such as a signature logo."""
+    return parent_kind.lower() == "multipart/related" and kind.lower().startswith("image/")
+
+
 def _extract_attachment_details(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Collect attachment metadata (filename, mime_type, size_bytes, attachment_id)."""
+    """Collect attachment metadata (filename, mime_type, size_bytes, attachment_id).
+
+    ``in_text`` is there, and true, only for a picture placed inside the text.
+    """
     if not isinstance(payload, dict):
         return []
     found: list[dict[str, Any]] = []
-    stack: list[dict[str, Any]] = [payload]
+    stack: list[tuple[dict[str, Any], str]] = [(payload, "")]
     visited = 0
     while stack and visited < 128 and len(found) < 25:
-        part = stack.pop()
+        part, parent_kind = stack.pop()
         visited += 1
         if not isinstance(part, dict):
             continue
@@ -280,29 +288,34 @@ def _extract_attachment_details(payload: dict[str, Any] | None) -> list[dict[str
                     "mime_type": mime_type[:120],
                     "size_bytes": int(size) if isinstance(size, int) and size >= 0 else None,
                     "attachment_id": str(att_id) if isinstance(att_id, str) else None,
+                    **({"in_text": True} if _is_picture_in_text(mime_type, parent_kind) else {}),
                 }
             )
         parts = part.get("parts")
         if isinstance(parts, list):
             for child in reversed(parts):
                 if isinstance(child, dict):
-                    stack.append(child)
+                    stack.append((child, mime_type))
     return found
 
 
 def _carries_a_file(payload: dict[str, Any]) -> bool:
     """Whether a message has a file to open. A picture placed inside the text is not one."""
-    stack: list[tuple[dict[str, Any], bool]] = [(payload, False)]
+    stack: list[tuple[dict[str, Any], str]] = [(payload, "")]
     while stack:
-        part, embedded = stack.pop()
-        kind = str(part.get("mimeType") or "").lower()
-        if str(part.get("filename") or "").strip() and not (embedded and kind.startswith("image/")):
+        part, parent_kind = stack.pop()
+        kind = str(part.get("mimeType") or "")
+        if str(part.get("filename") or "").strip() and not _is_picture_in_text(kind, parent_kind):
             return True
         children = part.get("parts")
         if isinstance(children, list):
-            inside = kind == "multipart/related"
-            stack.extend((child, inside) for child in children if isinstance(child, dict))
+            stack.extend((child, kind) for child in children if isinstance(child, dict))
     return False
+
+
+def attached_files(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The files on an email that was read, without the pictures placed inside its text."""
+    return [file for file in row.get("attachment_details") or [] if not file.get("in_text")]
 
 
 def _public_attachment_details(details: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -313,6 +326,7 @@ def _public_attachment_details(details: Sequence[dict[str, Any]]) -> list[dict[s
             "filename": item["filename"],
             "mime_type": item["mime_type"],
             "size_bytes": item["size_bytes"],
+            **({"in_text": True} if item.get("in_text") else {}),
         }
         for item in details
     ]

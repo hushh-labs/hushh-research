@@ -51,6 +51,11 @@ function whenLine(start: string, end: string, zone: string) {
   const range = from.period === to.period ? `${from.time}–${to.time} ${to.period}` : `${from.time} ${from.period}–${to.time} ${to.period}`;
   return `${dayPart("weekday")}, ${dayPart("day")} ${dayPart("month")} ${dayPart("year")} · ${range}`;
 }
+/** The guest's zone in words ("India Standard Time"), so a time is never read in the host's zone. */
+function zoneName(zone: string) {
+  return new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "longGeneric" })
+    .formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value ?? zone.replaceAll("_", " ");
+}
 function calendarUrl(r: Receipt) {
   const stamp = (s: string) =>
     new Date(s).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
@@ -425,6 +430,7 @@ export function CalendarBooker() {
               {page.event.requires_owner_confirmation && (
                 <p className="text-[14px] leading-5">Each request needs host approval.</p>
               )}
+              <p data-booking-zone={zone} className="text-[12px] leading-4 text-muted-foreground">Times shown in {zoneName(zone)}</p>
             </header>
             <div className="grid gap-5 sm:grid-cols-[1fr_11rem]">
               <section>

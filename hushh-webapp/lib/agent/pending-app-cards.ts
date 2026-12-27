@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 
+import { memoryShareProposal, type ShareSelection } from "@/lib/agent/memory-share";
 import type { AgentActionRuntimeResult } from "@/lib/agent/agent-action-runtime";
 import { directMessageProposal } from "@/lib/agent/action-directive-summary";
-import { connectPersonCard, type CardOrigin } from "@/lib/agent/connect-person-card";
+import { connectPersonCard, type CardOrigin, type ConnectCardPerson } from "@/lib/agent/connect-person-card";
 import { cardRecipient } from "@/lib/agent/waiting-card";
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
@@ -16,11 +17,11 @@ export type PendingAppCard = {
   event: AgentChatToolEvent;
   details?: { label: string; value: string }[];
   cancel?: () => Promise<void>;
-  execute: () => Promise<AgentActionRuntimeResult>;
+  execute: (selection?: ShareSelection) => Promise<AgentActionRuntimeResult>;
   /** Where the card was made. Its answers belong there, whatever is on screen by then. */
   origin: CardOrigin;
-  /** A connection card kept only until its request in flight finishes. */
-  finishing?: boolean;
+  /** Only these rows are in flight. Keep the directive intact for stable receipt positions. */
+  finishing?: ConnectCardPerson[];
   /** The reply prepared other cards too, so what happens to this one is said by name. */
   oneOfSeveral?: boolean;
   /** The turn and time it appeared, so a much later yes is not read as an answer to it. */
@@ -76,7 +77,7 @@ export function cardsKeptBeside<Card extends { event: Prepared }>(
  */
 export function restorableAppCard(actionId: string, slots: Record<string, unknown>): boolean {
   return Boolean(connectPersonCard(actionId, slots) ||
-    (actionId === "messages.send_direct" && directMessageProposal(slots)));
+    (actionId === "messages.send_direct" && (directMessageProposal(slots) || memoryShareProposal(slots))));
 }
 
 /** What the chat says once the owner cancels a card. */

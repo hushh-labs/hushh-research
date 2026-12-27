@@ -288,21 +288,39 @@ export function rangeLabel(start: number, end: number, zone: string): string {
   return first.period === last.period ? `${first.time}–${last.time} ${last.period}` : `${first.time} ${first.period}–${last.time} ${last.period}`;
 }
 
-/** Slots of `minutes` inside free openings: the exact opening edge, then half-hour marks. */
-export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string): ScheduleInterval[] {
-  const length = minutes * 60_000, step = 30 * 60_000;
-  const result: ScheduleInterval[] = [];
-  const offset = (instant: number) => {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(instant));
-    const read = (type: string) => Number(parts.find(item => item.type === type)?.value ?? 0);
-    return (read("minute") % 30) * 60_000 + read("second") * 1000;
+/** The hours free time is offered in until someone asks for the rest of the day: weekdays, 9 am to 6 pm. */
+const WORKDAY_OPENS = 9 * 60, WORKDAY_CLOSES = 18 * 60;
+
+/**
+ * Slots of `minutes` inside free openings: the first quarter hour, then half-hour marks, so a start is
+ * never an odd minute such as 6:29. Weekday working hours only, unless `allHours` is asked for.
+ */
+export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string, allHours = false): ScheduleInterval[] {
+  const minute = 60_000, length = minutes * minute, quarter = 15 * minute, half = 30 * minute;
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const wall = (instant: number) => {
+    const parts = format.formatToParts(new Date(instant));
+    const read = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+    return { weekday: read("weekday"), minutes: Number(read("hour")) * 60 + Number(read("minute")), seconds: Number(read("second")) };
   };
+  /** The first instant at or after this one whose wall clock sits on the step. */
+  const align = (instant: number, step: number) => {
+    const at = wall(instant);
+    return instant + ((step - ((at.minutes * minute + at.seconds * 1000) % step)) % step);
+  };
+  const offered = (start: number) => {
+    if (allHours) return true;
+    const at = wall(start);
+    return at.weekday !== "Sat" && at.weekday !== "Sun" && at.minutes >= WORKDAY_OPENS && at.minutes + minutes <= WORKDAY_CLOSES;
+  };
+  const result: ScheduleInterval[] = [];
   for (const opening of openings) {
-    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / 60_000) * 60_000), to = Date.parse(opening.end_at);
+    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / minute) * minute), to = Date.parse(opening.end_at);
     if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
-    const aligned = from + ((step - offset(from)) % step);
-    if (aligned > from && from + length <= to) result.push({ start: from, end: from + length });
-    for (let start = aligned; start + length <= to; start += step) result.push({ start, end: start + length });
+    const first = align(from, quarter), marks = align(from, half);
+    const add = (start: number) => { if (start + length <= to && offered(start)) result.push({ start, end: start + length }); };
+    if (first < marks) add(first);
+    for (let start = marks; start + length <= to; start += half) add(start);
   }
   return result;
 }

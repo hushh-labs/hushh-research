@@ -4,6 +4,7 @@
  * Neither holds up the conversation.
  */
 import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
+import { singleMemoryItem, undoMemoryItem } from "./memory-item-undo";
 import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -21,7 +22,16 @@ const statementsOf = (markdown: string): string[] => {
   return parsed.ok ? parsed.pages.flatMap((page) => pageStatements(page.body)) : [];
 };
 
-function changeLines(previousMarkdown: string, markdown: string): string[] {
+function changeLines(previousMarkdown: string, markdown: string, correctionBudget?: number): string[] {
+  const item = singleMemoryItem(previousMarkdown, markdown);
+  if (item?.before && item.after) {
+    const text = (line: string) => line.replace(/^[-*+]\s+/, "").trim();
+    const [from, to] = [text(item.before), text(item.after)];
+    if (!correctionBudget) return [`${from} → ${to}`];
+    const room = correctionBudget - " → ".length;
+    const left = clipAtWord(from, Math.max(Math.floor(room / 2), room - to.length));
+    return [`${left} → ${clipAtWord(to, room - left.length)}`];
+  }
   const [before, after] = [statementsOf(previousMarkdown), statementsOf(markdown)];
   const keys = (facts: readonly string[]) => new Set(facts.map(factKeyOf));
   const [had, has] = [keys(before), keys(after)];
@@ -56,13 +66,13 @@ export function memoryToastTitle(
 ): string {
   // No personal facts in an unsolicited notification. The opt-in review still shows the proposed edit.
   if (mode === "saved") return "Saved to Wiki";
-  const lines = changeLines(previousMarkdown, markdown)
+  const prefix = "Save to memory? ";
+  const lines = changeLines(previousMarkdown, markdown, TITLE_BUDGET - prefix.length)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (!lines.length) {
     return "Save wording update to memory?";
   }
-  const prefix = "Save to memory? ";
   const suffixFor = (rest: number) => (rest > 0 ? ` (+${rest} more)` : "");
   const firstSuffix = suffixFor(lines.length - 1);
   const picked = [clipAtWord(lines[0]!, TITLE_BUDGET - prefix.length - firstSuffix.length)];
@@ -104,42 +114,69 @@ export function askToSaveMemory(change: {
   };
 }
 
-export function showMemorySaved(params: {
-  getSession: () => ChatMemorySession | null; previousMarkdown: string; markdown: string;
-}): void {
+type Receipt = {
+  getSession: () => ChatMemorySession | null;
+  previousMarkdown: string;
+  markdown: string;
+};
+
+export function memoryUndoAction(params: Receipt, onUndone?: () => void) {
   const epoch = snapshotVaultSessionEpoch();
+  const owner = params.getSession()?.userId;
+  const undo = async () => {
+    const session = params.getSession();
+    const current = () => isVaultSessionEpochCurrent(epoch) && !!owner &&
+      params.getSession()?.userId === owner && (session?.isCurrent?.() ?? true);
+    const undone = session && current() && await undoMemorySave({
+      ...session, isCurrent: current, previousMarkdown: params.previousMarkdown, markdown: params.markdown,
+    }).catch(() => false);
+    const toast = await toaster();
+    if (undone && current()) {
+      onUndone?.();
+      toast.success("Memory change undone.", SAVED_TOAST);
+    } else {
+      toast.error("Couldn’t undo this change. Check History in your Personal wiki.", SAVED_TOAST);
+    }
+  };
+  return { label: "Undo", onClick: () => { void undo(); } };
+}
+
+export function showMemorySaved(params: Receipt): void {
+  const epoch = snapshotVaultSessionEpoch();
+  const action = memoryUndoAction(params);
+  const owner = params.getSession()?.userId;
+  const current = () => !!owner && isVaultSessionEpochCurrent(epoch) && params.getSession()?.userId === owner;
   void toaster().then((toast) => {
-    if (!isVaultSessionEpochCurrent(epoch)) return;
-    toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {
-      ...SAVED_TOAST,
-      action: { label: "Undo", onClick: () => { void undo(); } },
-    });
-    const undo = async () => {
-      const session = params.getSession();
-      const undone = session && isVaultSessionEpochCurrent(epoch)
-        ? await undoMemorySave({ ...session, previousMarkdown: params.previousMarkdown, markdown: params.markdown }).catch(() => false)
-        : false;
-      if (undone) toast.success("Undone. That isn't in your memory.", SAVED_TOAST);
-      else toast.error("Your memory has changed since. Open History in your Personal wiki to go back.", SAVED_TOAST);
-    };
+    if (!current()) return;
+    const item = singleMemoryItem(params.previousMarkdown, params.markdown);
+    const view = item?.before && item.after ? { label: "View change", onClick: () => {
+      if (!current()) return;
+      toast(memoryChangeSummary(params.previousMarkdown, params.markdown), { position: MEMORY_POSITION, action });
+    } } : undefined;
+    toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), { ...SAVED_TOAST, action, cancel: view });
   });
 }
 
-/** Put back the memory from before one save, only while nothing else has changed it. */
 export async function undoMemorySave(params: ChatMemorySession & { previousMarkdown: string; markdown: string }): Promise<boolean> {
   const { userId, vaultKey, vaultOwnerToken } = params;
   const epoch = snapshotVaultSessionEpoch();
-  const [{ replaceMarkdownMemoryDocument }, { clearCoreAgentMarkdownCache, syncStyleFromMemoryV2 }, { clearAgentPkmContext }] =
+  const current = () => isVaultSessionEpochCurrent(epoch) && (params.isCurrent?.() ?? true);
+  const [{ loadMarkdownMemory, replaceMarkdownMemoryDocument }, { clearCoreAgentMarkdownCache, syncStyleFromMemoryV2 }, { clearAgentPkmContext }] =
     await Promise.all([import("@/lib/pkm/markdown-memory"), import("@/lib/pkm/agent-core-markdown-files"), import("./agent-pkm-memory")]);
+  if (!current()) return false;
+  const latest = await loadMarkdownMemory({ userId, vaultKey, vaultOwnerToken, forceRefresh: true });
+  if (!current() || !latest?.persisted || (latest.syncStatus && latest.syncStatus !== "synced")) return false;
+  const markdown = undoMemoryItem(params.previousMarkdown, params.markdown, latest.markdown);
+  if (markdown === null || markdown === latest.markdown) return false;
   const saved = await replaceMarkdownMemoryDocument({ userId, vaultKey, vaultOwnerToken,
-    markdown: params.previousMarkdown, expectedMarkdown: params.markdown, expectedPersisted: true, revisionReason: "undo",
+    markdown, expectedMarkdown: latest.markdown, expectedPersisted: true, revisionReason: "undo",
     beforeEffect: async () => {
-      if (!isVaultSessionEpochCurrent(epoch)) throw new DOMException("Vault locked before undo", "AbortError");
+      if (!current()) throw new DOMException("Memory session changed before undo", "AbortError");
     } });
-  if (!saved.success) return false;
+  if (!saved.success || !current()) return false;
   clearCoreAgentMarkdownCache(userId);
   clearAgentPkmContext(userId, { preserveMarkdown: true });
-  await syncStyleFromMemoryV2({ userId, vaultKey, vaultOwnerToken, previousMarkdown: params.markdown,
-    markdown: params.previousMarkdown, changedPages: ["identity", "soul", "style"] });
+  await syncStyleFromMemoryV2({ userId, vaultKey, vaultOwnerToken, previousMarkdown: latest.markdown,
+    markdown: saved.markdown ?? markdown, changedPages: ["identity", "soul", "style"] });
   return true;
 }

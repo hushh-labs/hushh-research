@@ -6911,8 +6911,8 @@ final class AppUITests: XCTestCase {
             RouteCase(
                 name: "one-setup",
                 initialRoute: "/login?redirect=%2Fone%2Fsetup",
-                expectedMarker: "native-route-one-setup",
-                expectedRoute: "/one/setup",
+                expectedMarker: "native-route-home",
+                expectedRoute: "/",
                 expectedRoutePrefix: nil,
                 autoReviewerLogin: true,
                 expectedAuth: "authenticated",
