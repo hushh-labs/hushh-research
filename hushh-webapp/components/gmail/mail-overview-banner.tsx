@@ -99,11 +99,11 @@ export function MailOverviewBanner({
       <MailHero
         variant="overview"
         keep
-        action={
-          <button type="button" disabled={!reviewable} onClick={review}>
+        action={reviewable ? (
+          <button type="button" onClick={review}>
             Review emails <ChevronRight aria-hidden="true" className="size-4" />
           </button>
-        }
+        ) : undefined}
         chip={
           <button
             type="button"
