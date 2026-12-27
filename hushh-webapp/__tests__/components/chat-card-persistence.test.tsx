@@ -195,10 +195,12 @@ async function ask(text: string, reply: string | RegExp) {
   await quiet();
 }
 const tap = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
-const deleteMessage = (say: string) => {
+const deleteMessage = async (say: string) => {
   let row: HTMLElement | null = screen.getByText(say);
   while (row && !within(row).queryAllByRole("button", { name: "Delete exchange" }).length) row = row.parentElement;
-  return tap(within(row!).getAllByRole("button", { name: "Delete exchange" })[0]!);
+  await tap(within(row!).getAllByRole("button", { name: "Delete exchange" })[0]!);
+  const dialog = await screen.findByRole("alertdialog");
+  await tap(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
 };
 /** Closes the app: nothing this page kept in memory survives. */
 async function reload(view: ReturnType<typeof render>) {
@@ -875,6 +877,8 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     await ask("what is the weather", "It is sunny.");
     load.mockResolvedValue(oneMatch);
     fireEvent.click(screen.getAllByRole("button", { name: "Delete exchange" }).at(-1)!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^(Delete exchange|Remove from view)$/ }));
     await waitFor(() => {
       expect(screen.queryByText("It is sunny.")).toBeNull();
       expect(screen.queryByText("what is the weather")).toBeNull();
