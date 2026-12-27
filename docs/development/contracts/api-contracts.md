@@ -499,8 +499,11 @@ file or One schedule then carries `approval_needed`; a waiting email must be rev
 `POST /api/one/pod/tasks/control` requires `confirmed` and the owner's current app session. It
 keeps the work, title, times and end date, never adds access, and offers the next regular run
 without making up missed ones. A one-time schedule whose time has passed runs about a minute
-after approval. It is refused when the file, the goal or the chosen AI changed, when a run is
-unfinished or its outcome is unknown, and after the end date.
+after approval. While approval is needed, the schedule also carries `approval_model`, the name of
+the model it will run on. Every run reads the linked goal as it stands at that moment, so an edited
+goal is not a reason to refuse. Approving again is refused when the linked goal is no longer active,
+when the file, the AI provider or an AI the owner set up changed, when a run is unfinished or its
+outcome is unknown, and after the end date.
 Session-only lockdown pauses a due offline occurrence before its claim. An
 interrupted active claim requires review. The owner can explicitly resume a
 paused schedule after turning off lockdown.
