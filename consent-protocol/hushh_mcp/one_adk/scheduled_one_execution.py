@@ -191,6 +191,10 @@ class _Owner:
 
 
 class _Segment:
+    _access_plugin: _AccessPlugin | None = None
+    _resolved_provider: str = ""
+    _resolved_model: str = ""
+
     def __init__(self, capability: ScheduledOneTask, lease: ScheduledExecutionLease):
         self.capability, self.lease = capability, lease
         self.invocation = capability.grants.invocation(lease)
@@ -478,11 +482,14 @@ class _Segment:
             await self.check()
             return await self.outcome()
         finally:
-            self.lease.last_telemetry = {
-                "provider": self._resolved_provider,
-                "model": self._resolved_model,
-                "llm_calls_used": self._access_plugin.llm_calls if self._access_plugin else 0,
-            }
+            lease = getattr(self, "lease", None)
+            if lease is not None:
+                access_plugin = getattr(self, "_access_plugin", None)
+                lease.last_telemetry = {
+                    "provider": getattr(self, "_resolved_provider", ""),
+                    "model": getattr(self, "_resolved_model", ""),
+                    "llm_calls_used": access_plugin.llm_calls if access_plugin else 0,
+                }
             for ref in ephemeral_refs:
                 consume_request_secret(ref)
 
