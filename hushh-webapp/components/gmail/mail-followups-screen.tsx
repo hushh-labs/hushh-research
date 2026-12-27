@@ -403,9 +403,10 @@ function MailboxFollowups({
       if (saved && current()) setItems(saved.tasks);
     };
     let back = task;
-    dismissWithUndo(change === "Done" ? "Marked done." : change === "Dismiss" ? "Dismissed. One stopped tracking this."
-      : change instanceof Date ? `Snoozed until ${whenLabel(change)}.`
-      : change === "To Do" ? "Moved to needs you." : "Moved to in progress.", {
+    const said = change === "Done" ? "Marked done" : change === "Dismiss" ? "Dismissed"
+      : change instanceof Date ? `Snoozed until ${whenLabel(change)}`
+      : change === "To Do" ? "Moved to needs you" : "Moved to in progress";
+    dismissWithUndo(`${said}: ${task.title}`, {
       hide: () => put(task, ahead),
       show: () => put(ahead, back),
       remove: () => save(() => change === "Done" ? tasks.setStatus({ ...session, task, status: "done", isCurrent: current })

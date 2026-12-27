@@ -14,7 +14,9 @@ vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: vi.fn() },
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
-vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
+vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: Object.assign(mail.toast, {
+  noticeText: (text: string, options: object, tone?: string) => (tone === "error" ? mail.toast.error : mail.toast)(text, options),
+}) }));
 
 const box = { account: "account-work", connection: "grant-work", address: "work@example.test" };
 const mailOf = (name: string, message = 1): MailInboxRow => ({

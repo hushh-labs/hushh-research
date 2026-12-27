@@ -4,13 +4,12 @@ import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Receipt, RefreshCw, Search, Send, ShieldAlert, Star, Trash2 } from "@/components/icons";
+import { ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Receipt, Search, Send, ShieldAlert, Star, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { inboxMenu, mailTab, tabsAt, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import brief from "./mail-brief.module.css";
 import { MailAddress, MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
-import { useMailBanner } from "./mail-hero";
 import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
 import workspace from "./mail-workspace.module.css";
@@ -40,7 +39,7 @@ export function MailTabs({ value, onChange }: { value: MailPlace; onChange?: (pl
 export type MailCompact = { on: boolean; onChange: (on: boolean) => void };
 
 /** Which list is open, as its icon, and the others by name; then whose mail it is and how the list looks. The banner above says the name of the open one. */
-function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, onCheck }: {
+function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact }: {
   /** Null while a search over all mail is open, which belongs to no list. */
   value: MailSection | null;
   onChange?: (place: MailSection) => void;
@@ -48,10 +47,7 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
   unreadIn: MailboxUnread;
   snoozed?: { count: number; onOpen: () => void };
   compact?: MailCompact;
-  /** Offered here once the banner that has it is dismissed. */
-  onCheck?: () => void;
 }) {
-  const [banner] = useMailBanner();
   const all = useMailboxMenu(unreadIn);
   const mailboxes = all?.several ? all : null;
   const only = mailboxes?.narrowed ? mailboxes.label : null;
@@ -96,13 +92,7 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
           </>
         ) : null}
         {mailboxes ? <><DropdownMenuSeparator className={brief.menuRule} />{mailboxes.items}</> : null}
-        {compact || (onCheck && !banner) ? <DropdownMenuSeparator className={brief.menuRule} /> : null}
-        {onCheck && !banner ? (
-          <DropdownMenuItem onSelect={onCheck} className={ROW}>
-            <RefreshCw aria-hidden="true" className="size-[18px]" />
-            <span className={`${brief.accountEmail} flex-1`}>Check for new mail</span>
-          </DropdownMenuItem>
-        ) : null}
+        {compact ? <DropdownMenuSeparator className={brief.menuRule} /> : null}
         {compact ? (
           <DropdownMenuCheckboxItem checked={compact.on} onSelect={(event) => event.preventDefault()} onCheckedChange={compact.onChange} className={`${ROW} pl-3 [&>span:first-child]:hidden`}>
             <ArrowsInLineVertical aria-hidden="true" className="size-[18px]" />
@@ -116,10 +106,10 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
 }
 
 /**
- * The one row of controls under the Inbox's banner: which list and whose mail, search, what the list offers, Compose. On a phone
+ * The one row of controls under a list's title: which list and whose mail, search, what the list offers, Compose. On a phone
  * Compose floats near the thumb. Choosing emails takes the row over until it is done.
  */
-export function MailControls({ value, onChange, counts, unreadIn = {}, snoozed, compact, onCheck, compose, tools, choosing, children }: {
+export function MailControls({ value, onChange, counts, unreadIn = {}, snoozed, compact, compose, tools, choosing, children }: {
   /** Null while the results of a search are open. */
   value: MailSection | null;
   onChange?: (place: MailPlace) => void;
@@ -128,7 +118,6 @@ export function MailControls({ value, onChange, counts, unreadIn = {}, snoozed, 
   unreadIn?: MailboxUnread;
   snoozed?: { count: number; onOpen: () => void };
   compact?: MailCompact;
-  onCheck?: () => void;
   compose?: ReactNode;
   tools?: ReactNode;
   choosing?: ReactNode;
@@ -139,7 +128,7 @@ export function MailControls({ value, onChange, counts, unreadIn = {}, snoozed, 
     <div className={styles.controls}>
       {/* Kept while choosing, so the search holds what was typed. */}
       <div className={styles.row} hidden={Boolean(choosing)}>
-        <InboxMenu value={value} onChange={onChange} counts={counts} unreadIn={unreadIn} snoozed={snoozed} compact={compact} onCheck={onCheck} />
+        <InboxMenu value={value} onChange={onChange} counts={counts} unreadIn={unreadIn} snoozed={snoozed} compact={compact} />
         <div className={styles.search}>{children}</div>
         {tools}
         {compose ? <div className={styles.compose}>{compose}</div> : null}

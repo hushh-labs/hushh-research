@@ -43,6 +43,7 @@ import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
+import { MAIL_NOTICE, failedNotice, undoNotice } from "./mail-undo";
 import { useDraftCount } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
@@ -298,25 +299,25 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
 
   const change = useCallback((action: MailInboxAction, items: readonly InboxItem[], quiet = false) => {
     if (!items.length) return;
-    const id = `mail-change-${crypto.randomUUID()}`;
+    let id: string | undefined;
     const report = (made: MailInboxAction, outcome: ChangeOutcome) => {
       if (!outcome.why) return;
       if (outcome.why === "permission") {
         // The notice in the list says why and holds the one button that fixes it.
-        toast.dismiss(id);
+        if (id) toast.dismiss(id);
         setBlocked(outcome.failed[0]?.box ?? null);
         return;
       }
       // Gmail did not say which of them changed, so the list is read again rather than guessed at.
       if (outcome.why === "unknown") void list.reload();
-      if (!quiet) toast.error(changeFailureCopy(made, outcome.why, outcome.failed.length), { id, action: undefined });
+      if (!quiet) failedNotice(changeFailureCopy(made, outcome.why, outcome.failed.length), id);
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
     const said = quiet ? null : changeCopy(action, items.length);
-    if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
+    if (said) id = undoNotice(said, () => {
       void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action === "untrash" ? "trash" : action, outcome));
-    } } });
+    });
   }, [changes, list]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
@@ -324,7 +325,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     // The Inbox is where it hides, so it is tied to the message the Inbox shows, wherever it was snoozed.
     const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
-    const id = `mail-snooze-${key}`;
+    let id: string | undefined;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
       const next = new Map(old);
       if (value === undefined) next.delete(key);
@@ -339,14 +340,14 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         return true;
       } catch {
         put(undefined);
-        toast.error(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", { id, action: undefined });
+        failedNotice(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", id);
         return false;
       }
     };
     const saving = save(until);
     // Undo waits for the save it takes back.
-    if (until) toast(`Snoozed until ${whenLabel(until)}`, { id, action: { label: "Undo", onClick: () => { void saving.then((saved) => saved && save(null)); } } });
-    else toast("Back in your inbox", { id, action: undefined });
+    if (until) id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => { void saving.then((saved) => saved && save(null)); });
+    else toast("Back in your inbox", MAIL_NOTICE);
   }, [onSnooze]);
   // A new message ends a snooze early, so its Task must not remind the owner later as well.
   const woken = useRef(new Set<string>());
@@ -507,11 +508,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : kind === "trash" ? (
-              <button type="button" className={styles.link} onClick={() => { change("untrash", [openedNow]); close(); }}>Restore from Trash</button>
-            ) : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
-              if (kind === "trash" && action === "trash") return void toast("Already in Trash");
               change(action, [openedNow]);
               if (action === "archive" || action === "trash" || action === "untrash") close();
             }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
@@ -526,7 +524,6 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           unreadIn={section === "inbox" && !search ? unreadIn : undefined}
           snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
-          onCheck={state.status === "loading" ? undefined : () => void refresh()}
           compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
           tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length} onClick={() => setChosen(new Set())} />}
           choosing={chosen ? <>

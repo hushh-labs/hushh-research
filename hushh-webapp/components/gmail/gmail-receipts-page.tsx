@@ -1566,7 +1566,7 @@ function MailPageContent({
                 ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
                 : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >
-              {mailSession?.resolving ? <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+              {mailSession?.resolving ? <MailHero><h2>Your mail</h2></MailHero>
                 : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} view={view}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState)
                 : isConnected ? <MailBriefPanel {...briefProps} banner={{name:user?.displayName, changeHistory:mailBrief.changeHistory}} onCompose={handleComposeMail}/>
@@ -1575,7 +1575,7 @@ function MailPageContent({
             </MailboxProvider>
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && manageableMailboxes.length > 0 ? (
-            <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null}
+            <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null} bannerHere={workspace === "overview"}
               mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
               onSignIn={(id) => reconnectPrivateMailbox(mailSession?.accounts.find(row => row.accountId === id))}
               onAdd={privateMail && manageableMailboxes.length < MAX_MAIL_ACCOUNTS ? addPrivateMailbox : undefined} />

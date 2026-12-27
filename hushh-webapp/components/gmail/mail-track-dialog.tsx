@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { z } from "zod";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
@@ -24,6 +23,7 @@ import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MailFollowupFacts } from "./mail-followup-facts";
 import { MailThread } from "./mail-thread";
 import styles from "./mail-track-dialog.module.css";
+import { failedNotice, undoNotice } from "./mail-undo";
 import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
@@ -233,18 +233,12 @@ export function MailTrackDialog({
         onClose();
         const task = saved.tasks.find(matches);
         if (known || !task) return;
-        toast(`Tracking “${finding.title}”.`, {
-          id: "mail-dismiss",
-          action: {
-            label: "Undo",
-            onClick: () => void tasks.remove({ ...session, task, isCurrent: () => isVaultSessionEpochCurrent(at) })
-              .then(async ({ success }) => {
-                if (!success) throw new Error("Not saved.");
-                onTracked(await tasks.load(session));
-              })
-              .catch(() => toast.error("It is still tracked. Try again from its menu.")),
-          },
-        });
+        const notice = undoNotice(`Tracking “${finding.title}”.`, () => void tasks.remove({ ...session, task, isCurrent: () => isVaultSessionEpochCurrent(at) })
+          .then(async ({ success }) => {
+            if (!success) throw new Error("Not saved.");
+            onTracked(await tasks.load(session));
+          })
+          .catch(() => failedNotice("It is still tracked. Try again from its menu.", notice)));
       },
     );
   }

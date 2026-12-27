@@ -41,7 +41,7 @@ export function GmailWorkspaceSkeleton({
         <AppPageContentRegion>
           <div className={mailStyles.places} inert>
             <MailInboxLoading place="overview" onPlace={() => undefined} />
-            <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+            <MailHero><h2>Your mail</h2></MailHero>
           </div>
         </AppPageContentRegion>
       </AppPageShell>

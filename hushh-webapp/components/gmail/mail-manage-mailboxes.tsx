@@ -28,6 +28,7 @@ export function MailManageMailboxes({
   open,
   onOpenChange,
   inMenu = false,
+  bannerHere = true,
   mailboxes,
   busy,
   onDisconnect,
@@ -38,6 +39,8 @@ export function MailManageMailboxes({
   onOpenChange: (open: boolean) => void;
   /** The mailbox menu opens this. Without that menu, a button here does. */
   inMenu?: boolean;
+  /** Only the Overview has a banner to bring back. */
+  bannerHere?: boolean;
   mailboxes: readonly ManagedMailbox[];
   busy: boolean;
   /** Resolves true once that one mailbox is disconnected. */
@@ -47,7 +50,8 @@ export function MailManageMailboxes({
   /** Connects another mailbox. Absent when no more fit. */
   onAdd?: () => void;
 }) {
-  const [banner, showBanner] = useMailBanner();
+  const [bannerOn, showBanner] = useMailBanner();
+  const banner = bannerOn || !bannerHere;
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const disconnectTrigger = useRef<HTMLButtonElement | null>(null);

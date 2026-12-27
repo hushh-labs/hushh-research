@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => {
     user: { getIdToken: async () => "synthetic-id-token" },
     connected: true,
     list: vi.fn(),
-    toast: vi.fn(),
+    toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }),
   };
 });
 

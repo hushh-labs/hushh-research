@@ -97,7 +97,6 @@ export function MailOverviewBanner({
   return (
     <>
       <MailHero
-        variant="overview"
         keep
         action={reviewable ? (
           <button type="button" onClick={review}>
@@ -138,7 +137,7 @@ export function MailOverviewBanner({
           mobilePresentation="sheet"
           desktopMaxWidthClassName="sm:!max-w-[480px]"
         >
-          <div className="grid gap-3 p-4 text-xs">
+          <div className="grid gap-3 text-xs">
             {canChoose && (
               <>
                 <h3 className={styles.historyPrompt}>How far back should One look for updates?</h3>

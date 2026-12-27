@@ -57,9 +57,10 @@ export class MailPeople {
     }
   }
 
-  /** Each address whose name or address has a word starting with every word typed. Gmail itself only matches whole words. */
-  match(text: string): MailPerson[] {
-    return [...this.found(text)].slice(0, MAX_PEOPLE);
+  /** Each address whose name or address has a word starting with every word typed. Gmail itself only matches whole words.
+   *  `writable` leaves out addresses no one reads. */
+  match(text: string, writable = false): MailPerson[] {
+    return [...this.found(text, writable)].slice(0, MAX_PEOPLE);
   }
 
   /** The same people, one row for each name. `writable` leaves out addresses no one reads. */
