@@ -33,7 +33,7 @@ export function CalendarJoinLink({ url, accountEmail, label = "Join meeting", de
   const href = calendarJoinHref(url, accountEmail);
   if (!href) return null;
   return (
-    <Button asChild size="standard" className="[@media(pointer:coarse)]:min-h-11" variant={declined ? "outline" : "default"}>
+    <Button asChild size="action" variant={declined ? "outline" : "default"}>
       <a href={href} target={sameTab ? undefined : "_blank"} rel="noopener noreferrer" aria-label={label} title={label}>
         <MeetingVideoIcon />
         <span>Join</span>
