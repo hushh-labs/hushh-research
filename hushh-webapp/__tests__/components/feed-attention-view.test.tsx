@@ -464,8 +464,13 @@ it("only marks explicitly settled actions Done, surfaces OwnerFacingConsentError
   // Single-child review_connections renders requester identity, not "1 request needs you".
   expect(await screen.findByText("Priya Sharma")).toBeInTheDocument();
   expect(screen.queryByText("1 request needs you")).not.toBeInTheDocument();
+
+  // Expand both categories in the waterfall card to inspect inline action buttons.
+  fireEvent.click(within(screen.getByTestId("feed-attention-category-group-drive")).getByRole("button", { name: /Drive/i }));
   // Resolved card (needs_you === false) renders ZERO inline mutation buttons.
   expect(screen.queryByRole("button", { name: /Approve/i })).not.toBeInTheDocument();
+
+  fireEvent.click(within(screen.getByTestId("feed-attention-category-group-connections")).getByRole("button", { name: /Connect/i }));
 
   // Void, navigated, and cancelled actions never show inline "Done" status or trigger refresh.
   fireEvent.click(screen.getByRole("button", { name: "Check" }));
@@ -947,7 +952,7 @@ it("preserves expanded server cards past 50 across 15s polling while capping eac
   }
 });
 
-it("pins urgent actions above categorized groups, filters cleanly via category pills, and supports minimized-by-default tap-to-expand rows", async () => {
+it("pins urgent actions above a collapsed-by-default waterfall Today card, expands categories with per-category Show more past 5 items, and supports minimized-by-default tap-to-expand rows", async () => {
   const urgentDoc = {
     id: "u".repeat(64), material_version: "1".repeat(64), intent: "information_request",
     agent: "drive", state: "pending", why: "Urgent price approval due in 2h", child_count: 1,
@@ -961,15 +966,15 @@ it("pins urgent actions above categorized groups, filters cleanly via category p
     needs_you: true, is_urgent: false, at: "2026-12-27T08:00:00Z",
     children: [{ source_id: "l1", operation_key: "location:l1", state: "pending" }],
   };
-  const connectCard = {
-    id: "c".repeat(64), material_version: "3".repeat(64), intent: "review_connections",
-    agent: "connections", state: "pending", why: "Connection request from Priya", child_count: 1,
+  const connectCards = Array.from({ length: 6 }, (_, idx) => ({
+    id: String(idx + 1).padStart(64, "c"), material_version: "3".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: `Connection request #${idx + 1}`, child_count: 1,
     needs_you: true, is_urgent: false, at: "2026-12-27T07:00:00Z",
-    children: [{ source_id: "c1", operation_key: "connection:c1", state: "pending" }],
-  };
+    children: [{ source_id: `c${idx + 1}`, operation_key: `connection:c${idx + 1}`, state: "pending" }],
+  }));
   mocks.attentionPage.mockResolvedValue({
-    items: [urgentDoc, locationCard, connectCard], live: [], next_cursor: null, remaining_count: 0,
-    covered_operation_keys: ["document:d1", "location:l1", "connection:c1"],
+    items: [urgentDoc, locationCard, ...connectCards], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: ["document:d1", "location:l1", ...connectCards.map(c => c.children[0]!.operation_key)],
     view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
   });
 
@@ -978,30 +983,30 @@ it("pins urgent actions above categorized groups, filters cleanly via category p
       isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
   );
 
-  // Urgent section pinned at top above categorized non-urgent groups.
+  // Urgent section pinned on top without dropdown.
   expect(await screen.findByTestId("feed-attention-urgent-section")).toBeInTheDocument();
-  expect(screen.getByText("Pinned · Action needed")).toBeInTheDocument();
-  expect(screen.getByTestId("feed-attention-category-group-location")).toBeInTheDocument();
-  expect(screen.getByTestId("feed-attention-category-group-connections")).toBeInTheDocument();
-
-  // Category filter pills appear with live counts and filter cleanly.
-  const catBar = screen.getByTestId("feed-attention-category-bar");
-  expect(catBar).toHaveTextContent("All · 3");
-  fireEvent.click(within(catBar).getByRole("button", { name: /Location · 1/i }));
-  expect(screen.getByText("Location request from Neelesh")).toBeInTheDocument();
-  expect(screen.queryByText("Connection request from Priya")).not.toBeInTheDocument();
-  expect(screen.queryByText("Urgent price approval due in 2h")).not.toBeInTheDocument();
-
-  // Back to All restores all rows.
-  fireEvent.click(within(catBar).getByRole("button", { name: /All · 3/i }));
   expect(screen.getByText("Urgent price approval due in 2h")).toBeInTheDocument();
 
-  // Collapsing a category group hides its rows and clicking again expands them.
+  // Today waterfall card has Location and Connect collapsed by default.
+  expect(screen.getByText("Today")).toBeInTheDocument();
   const locGroup = screen.getByTestId("feed-attention-category-group-location");
-  fireEvent.click(within(locGroup).getByRole("button", { name: /Location · 1/i }));
-  expect(screen.queryByText("Location request from Neelesh")).not.toBeInTheDocument();
-  fireEvent.click(within(locGroup).getByRole("button", { name: /Location · 1/i }));
-  expect(screen.getByText("Location request from Neelesh")).toBeInTheDocument();
+  const connectGroup = screen.getByTestId("feed-attention-category-group-connections");
+  expect(locGroup).toHaveAttribute("data-open", "false");
+  expect(connectGroup).toHaveAttribute("data-open", "false");
+  expect(screen.queryByTestId("feed-attention-category-body-location")).not.toBeInTheDocument();
+
+  // Tapping Connect opens the waterfall showing first 5 items + "Show more · 1 more".
+  fireEvent.click(within(connectGroup).getByRole("button", { name: /Connect/i }));
+  expect(connectGroup).toHaveAttribute("data-open", "true");
+  expect(screen.getByTestId("feed-attention-category-body-connections")).toBeInTheDocument();
+  expect(screen.getByText("Connection request #5")).toBeInTheDocument();
+  expect(screen.queryByText("Connection request #6")).not.toBeInTheDocument();
+
+  const showMoreBtn = screen.getByTestId("feed-attention-category-show-more-connections");
+  expect(showMoreBtn).toHaveTextContent("Show more · 1 more");
+  fireEvent.click(showMoreBtn);
+  expect(screen.getByText("Connection request #6")).toBeInTheDocument();
+  expect(showMoreBtn).toHaveTextContent("Show less");
 
   // Rows start minimized; tapping Expand details opens the inline details panel without firing detail fetch.
   const rows = screen.getAllByTestId("feed-attention-row");
