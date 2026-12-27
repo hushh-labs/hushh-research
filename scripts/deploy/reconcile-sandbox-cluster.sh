@@ -18,7 +18,8 @@ DARK_EDGE_TAG="${DARK_EDGE_TAG:-}"
 if [[ -n "$SANDBOX_HUB_TAG$DARK_EDGE_TAG" ]]; then
   [[ "$PROJECT_ID:$REGION:$SANDBOX_HUB_TAG" == hushh-pda:us-central1:stage &&
      "$EDGE_SERVICE:$BACKEND_SERVICE" == sandbox-edge-gateway:consent-protocol &&
-     "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 && -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
+     ( "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 || "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 1 ) &&
+     -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
      "${HUSSH_EXPECTED_POD_TAG:-}" =~ ^prod-([a-f0-9]{40})-([1-9][0-9]*)-([1-9][0-9]*)$ &&
      "$DARK_EDGE_TAG" == "dark-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}" &&
      -n "${PUBLIC_EDGE_REVISION:-}" ]] || {

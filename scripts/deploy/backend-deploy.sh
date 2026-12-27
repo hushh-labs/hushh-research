@@ -605,6 +605,8 @@ if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]; then
   append_optional_env "PLAID_ENV" sandbox
 elif [[ "${_DEPLOY_ENV}" == uat ]]; then
   append_optional_env "PLAID_ENV" sandbox
+elif [[ "${_DEPLOY_ENV}" == production && "${PROJECT_ID}" == hushh-pda ]]; then
+  append_optional_env "PLAID_ENV" production
 fi
 # Ported from main (2026-09): the Gmail personal-information-request monitor's scheduler identity.
 append_optional_env "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED" "${_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED}"

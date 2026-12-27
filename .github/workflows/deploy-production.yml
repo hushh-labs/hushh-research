@@ -131,7 +131,7 @@ on:
         default: "all"
         type: string
       traffic_posture:
-        description: "Traffic target: live (100% public traffic) or stage_dark (0% public traffic tagged stage, cold sandbox pool)"
+        description: "Traffic target: live (100% public traffic) or stage_dark (0% public traffic tagged stage, 1 warm standby sandbox pod by default)"
         required: true
         default: "live"
         type: choice
@@ -2117,6 +2117,7 @@ jobs:
         shell: bash
         env:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          STAGE_DARK_WARM_REPLICAS: ${{ vars.HUSSH_STAGE_DARK_WARM_REPLICAS || '1' }}
           TARGET_SHA: ${{ github.event.inputs.sha }}
         run: |
           set -euo pipefail
@@ -2141,7 +2142,7 @@ jobs:
             "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
-              HUSSH_SANDBOX_WARM_REPLICAS=0 SANDBOX_HUB_TAG=stage \
+              HUSSH_SANDBOX_WARM_REPLICAS="${STAGE_DARK_WARM_REPLICAS:-1}" SANDBOX_HUB_TAG=stage \
               DARK_EDGE_TAG="${{ steps.sandbox-baseline.outputs.tag }}" \
               PUBLIC_EDGE_REVISION="${{ steps.sandbox-baseline.outputs.public }}" \
               bash scripts/deploy/reconcile-sandbox-cluster.sh
@@ -2218,7 +2219,7 @@ jobs:
           if grep -q '^[[:space:]]*_DRIVE_WORK_DRAIN_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_DRIVE_WORK_DRAIN_ENABLED=${drive_work_enabled}"
           fi
-          DRIVE_SUBSTITUTIONS+=",_ONE_EMAIL_ADDRESS=one@hushh.ai,_ONE_EMAIL_DELEGATED_USER=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
+          DRIVE_SUBSTITUTIONS+=",_ONE_EMAIL_ADDRESS=one@hushh.ai,_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE,_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER,_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
           if grep -Fq '_ONE_LIFECYCLE_REMINDERS_ENABLED:' deploy/backend.cloudbuild.yaml; then
             DRIVE_SUBSTITUTIONS+=",_ONE_LIFECYCLE_REMINDERS_ENABLED=${{ vars.ONE_LIFECYCLE_REMINDERS_PROD_ENABLED || 'false' }}"
           fi
@@ -3483,7 +3484,7 @@ jobs:
         run: |
           set -euo pipefail
           # Runs only after the new stage is proven, so a failed deploy leaves the old one intact.
-          python3 scripts/deploy/dark_sandbox_route.py --retire-superseded \
+          python3 scripts/deploy/dark_sandbox_route.py --retire-superseded --retire-pools \
             --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
             --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
 
