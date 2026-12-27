@@ -8,6 +8,8 @@ import { ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { inboxMenu, mailTab, tabsAt, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
+import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import brief from "./mail-brief.module.css";
 import { MailAddress, MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
 import styles from "./mail-sections.module.css";
@@ -90,6 +92,13 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact }:
               <span className={brief.accountMeta}>{snoozed.count ? <b>{snoozed.count.toLocaleString()}</b> : null}</span>
             </DropdownMenuItem>
           </>
+        ) : null}
+        {areScheduledTasksAvailable() && !snoozed ? <DropdownMenuSeparator className={brief.menuRule} /> : null}
+        {areScheduledTasksAvailable() ? (
+          <DropdownMenuItem onSelect={() => requestInternalAppNavigation({ href: ROUTES.ONE_TASKS, source: "tap" })} className={ROW}>
+            <Send aria-hidden="true" className="size-[18px]" />
+            <span className={`${brief.accountEmail} flex-1`}>Scheduled emails</span>
+          </DropdownMenuItem>
         ) : null}
         {mailboxes ? <><DropdownMenuSeparator className={brief.menuRule} />{mailboxes.items}</> : null}
         {compact ? <DropdownMenuSeparator className={brief.menuRule} /> : null}
