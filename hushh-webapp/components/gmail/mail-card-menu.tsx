@@ -102,7 +102,7 @@ export function MailCardMenu({
             <MenuItem label="Remind me about the due date" note={card.due.label} onSelect={() => setMode("remind")} testId="card-remind" />
           ) : null}
           <MenuItem label="View conversation" onSelect={() => { done(); actions.openEmail(card); }} testId="card-open-email" />
-          {actions.why ? <MenuItem label="Why this?" onSelect={() => { done(); actions.why?.(card); }} /> : null}
+          {actions.why ? <MenuItem label="Why am I seeing this?" onSelect={() => { done(); actions.why?.(card); }} /> : null}
           {actions.track ? <MenuItem label="Track" onSelect={() => { done(); actions.track?.(card); }} /> : null}
           {actions.deleteEmail ? <MenuItem label="Delete email" danger onSelect={() => { done(); actions.deleteEmail?.(card); }} /> : null}
           <MenuItem label="Dismiss" note="Hide it. This does not mark it done." danger disabled={busy} onSelect={() => void run(() => actions.dismiss(card))} testId="card-dismiss" />

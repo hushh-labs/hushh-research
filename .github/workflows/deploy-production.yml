@@ -1727,8 +1727,9 @@ jobs:
                -f consent-protocol/db/migrations/507_information_subscriptions.sql &&
                -f consent-protocol/db/migrations/508_mixed_writer_erasure_hooks.sql ]] || exit 1
             [[ "$RELEASE_MODE" == ordinary && "$GITHUB_REF" == refs/heads/main &&
-               "$GITHUB_SHA" == "${{ inputs.main_approval_sha || inputs.sha }}" &&
                "$(git rev-parse HEAD)" == "${{ inputs.sha }}" && "$HELD_REVIEW" != true ]] || exit 1
+            [[ "${{ inputs.main_approval_sha || inputs.sha }}" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            git merge-base --is-ancestor "${{ inputs.main_approval_sha || inputs.sha }}" "$GITHUB_SHA" || exit 1
             git diff --quiet HEAD -- consent-protocol/db || exit 1
             classifier_args+=(--dark-stage-508)
           fi

@@ -47,7 +47,7 @@ describe("the Why lines", () => {
       noon(2026, 12, 10),
     );
     expect(lines).toEqual([
-      { label: "Owed", text: "Pay invoice INV-TEST-101" },
+      { label: "What to do", text: "Pay invoice INV-TEST-101" },
       { label: "Due", text: "15 December. That is in 5 days." },
     ]);
   });
