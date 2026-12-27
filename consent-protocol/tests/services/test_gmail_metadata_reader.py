@@ -18,6 +18,7 @@ import hushh_mcp.services.gmail_metadata_reader as metadata_reader_module
 from hushh_mcp.services.gmail_message_text import message_html
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
+from hushh_mcp.services.mail_rules import machine_kind
 from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
 
 
@@ -2051,3 +2052,34 @@ async def test_an_unsent_draft_is_not_an_answer_and_a_request_names_who_was_aske
     others = {"promotions", "social", "updates", "forums"}
     assert all(f"-category:{tab}" in search for search in searches for tab in others)
     assert "category:primary" not in searches[-1] or sorted_into_tabs
+
+
+async def test_recent_mail_from_people_leaves_out_machines_and_still_fills_the_page():
+    read = []
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            assert request.url.params["maxResults"] == "36"
+            return _response(
+                {"messages": [{"id": f"m-{n}", "threadId": f"t-{n}"} for n in range(36)]}
+            )
+        number = int(request.url.path.rsplit("-", 1)[1])
+        read.append(number)
+        message = {**_message(f"m-{number}"), "threadId": f"t-{number}"}
+        # Eight of the first twelve were sent by a machine, from addresses like a person's.
+        if number < 8:
+            message["payload"]["headers"] += [
+                {"name": "List-Unsubscribe", "value": "<https://example.com/stop>"}
+            ]
+        # A discussion list has the same header, and people write to it.
+        if number in {7, 8}:
+            message["payload"]["headers"] += [
+                {"name": "List-Post", "value": "<mailto:group@example.com>"}
+            ]
+        return _response(message)
+
+    reader = _reader(_Gmail(), respond)
+    page = await reader.recent_from_people("in:inbox", automated=machine_kind)
+    assert reader.offered_message_ids() == tuple(f"m-{n}" for n in range(7, 19))
+    assert len(page["untrusted_external_content"]) == 12
+    assert len(read) == 24  # Bounded, and it stops once the page is full.

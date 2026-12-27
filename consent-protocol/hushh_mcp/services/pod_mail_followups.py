@@ -37,6 +37,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
 )
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
+from hushh_mcp.services.mail_rules import machine_kind
 from hushh_mcp.services.mail_source_identity import (
     SOURCE_ID_PATTERN,
     open_page_cursor,
@@ -809,6 +810,8 @@ async def run_mail(
         return cached[1].settlement_of(key)
 
     if operation == "brief" and isinstance(selection, BriefSelection):
+        if (selection.history_days == 1) != (selection.history_zone is not None):
+            raise _refuse(422, "INVALID_MAIL_RANGE")
         if selection.history_days is not None or selection.history_since is not None:
             if (
                 not progressive
@@ -817,8 +820,6 @@ async def run_mail(
                 or selection.scan_window_days is not None
                 or (selection.history_days is not None and selection.history_since is not None)
                 or (selection.history_since is not None and selection.history_since >= time.time())
-        if (selection.history_days == 1) != (selection.history_zone is not None):
-            raise _refuse(422, "INVALID_MAIL_RANGE")
             ):
                 raise _refuse(422, "INVALID_MAIL_RANGE")
 
@@ -896,6 +897,7 @@ async def run_mail(
             extend_since=getattr(selection, "extend_since", None),
             history_days=getattr(selection, "history_days", None),
             history_since=getattr(selection, "history_since", None),
+            history_zone=getattr(selection, "history_zone", None),
             notification_slot=(held.account_id, held.credential_id),
             read_now=selection.read_now,
             background=selection.background,
@@ -904,7 +906,6 @@ async def run_mail(
         return mail_meeting_settlement.settle_frames(
             frames, mail_meeting_settlement.calendar_lookup(owner, held.account_email)
         )
-            history_zone=getattr(selection, "history_zone", None),
 
     result = await assess_mail(
         operation,
@@ -1508,10 +1509,9 @@ async def assess_mail(
         }
 
     if operation == "recent":
-        # What can be tracked: mail from people, as "needs a reply" reads it. A search finds the rest.
-        page = await reader.read(
-            "search_inbox", {"query": _FROM_PEOPLE, "mailbox": "inbox", "limit": 12}
-        )
+        # What can be tracked: mail from people, as "needs a reply" reads it, without what a machine
+        # sent from an ordinary address. A search finds the rest.
+        page = await reader.recent_from_people(_FROM_PEOPLE, automated=machine_kind)
     elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
