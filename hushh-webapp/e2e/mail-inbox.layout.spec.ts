@@ -418,7 +418,7 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [12
     // A phone keeps room beside the menu to tap it away.
     const menu = (await page.getByRole("menu").boundingBox())!;
     expect(menu.width).toBeLessThanOrEqual(288);
-    expect(menu.height).toBeLessThanOrEqual(400);
+    expect(menu.y + menu.height, "every entry is on screen").toBeLessThanOrEqual(page.viewportSize()!.height);
     const home = page.getByRole("menuitemcheckbox", { name: /neha\.home@example\.com/ });
     await home.click({ force: true });
     await expect(home).toHaveAttribute("aria-checked", "true");
