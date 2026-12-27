@@ -8,7 +8,14 @@ vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, re
 vi.mock("@/lib/pkm/agent-core-markdown-files", () => ({ clearCoreAgentMarkdownCache: vi.fn(), syncStyleFromMemoryV2: mocks.sync }));
 vi.mock("@/lib/agent/agent-pkm-memory", () => ({ clearAgentPkmContext: vi.fn() }));
 
-import { askToSaveMemory, memoryChangeSummary, memoryToastTitle, showMemorySaved } from "../memory-save-receipt";
+import {
+  askToSaveMemory,
+  memoryChangeSummary,
+  memoryToastTitle,
+  memoryUndoneToastTitle,
+  showMemorySaved,
+} from "../memory-save-receipt";
+import { INTERNAL_APP_NAVIGATION_REQUEST_EVENT } from "@/lib/utils/browser-navigation";
 import { emptyMemoryV2 } from "@/lib/pkm/memory-v2";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -136,4 +143,40 @@ it("shows a single correction in order only during opt-in review", () => {
   const title = memoryToastTitle("ask", long, corrected);
   expect(title).toContain(" → Lives in Austin");
   expect(title.length).toBeLessThanOrEqual(72);
+});
+
+it("confirms the specific reverted item on explicit Undo and routes View Wiki to Personal Wiki", async () => {
+  const corrected = before.replace("Pune", "Austin");
+  expect(memoryUndoneToastTitle(before, corrected)).toBe("Undone: back to Lives in Pune.");
+  const added = before.replace("- Lives in Pune", "- Lives in Pune\n- Prefers window seat");
+  expect(memoryUndoneToastTitle(before, added)).toBe("Undone: removed Prefers window seat.");
+  expect(memoryUndoneToastTitle(added, before)).toBe("Undone: restored Prefers window seat.");
+  expect(memoryUndoneToastTitle(before, after)).toBe("Memory change undone.");
+
+  mocks.load.mockResolvedValue({ markdown: corrected, persisted: true });
+  showMemorySaved({ getSession: () => session, previousMarkdown: before, markdown: corrected });
+  const [, correctionOptions] = await shown();
+  correctionOptions.action.onClick();
+  await vi.waitFor(() =>
+    expect(mocks.toast.success).toHaveBeenCalledWith(
+      "Undone: back to Lives in Pune.",
+      { id: "memory-saved", position: "bottom-center" },
+    ),
+  );
+
+  vi.clearAllMocks();
+  const navEvents: string[] = [];
+  const onNav = (event: Event) => {
+    navEvents.push((event as CustomEvent<{ href: string }>).detail.href);
+  };
+  window.addEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onNav);
+  try {
+    saved();
+    const [, multiOptions] = await shown();
+    expect(multiOptions.cancel.label).toBe("View Wiki");
+    multiOptions.cancel.onClick();
+    expect(navEvents).toEqual(["/one/files?folder=personal-wiki"]);
+  } finally {
+    window.removeEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onNav);
+  }
 });

@@ -74,6 +74,24 @@ describe("the reply window", () => {
     expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toMatchObject({ source: sid("w"), blank: true });
   });
 
+  it("carries everyone else an email of the owner's own went to", async () => {
+    pod.mockImplementation(async () => Response.json({ to: "desk@example.test", subject: "Re: Venue", body: "Hi", cc: ["kay@example.test"], reply_all_cc: ["kay@example.test"] }));
+    await expect(MailFollowupsService.blankReply(fresh(), sid("w"), signal())).resolves.toMatchObject({ cc: ["kay@example.test"] });
+    const draft = await MailFollowupsService.draft(fresh(), sid("w"), "Reply", signal());
+    expect(draft).toMatchObject({ to: "desk@example.test", cc: ["kay@example.test"] });
+    expect(draft).not.toHaveProperty("replyAll");
+  });
+
+  it("asks for recent people, and takes an older agent for one that cannot say", async () => {
+    pod.mockResolvedValueOnce(Response.json({ people: [{ name: "Kay", address: "kay@example.test" }] }));
+    await expect(MailFollowupsService.recentPeople(fresh(), signal())).resolves.toEqual([{ name: "Kay", address: "kay@example.test" }]);
+    expect(pod.mock.calls[0]![0]).toBe("gmail/followups/people");
+    pod.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+    await expect(MailFollowupsService.recentPeople(fresh(), signal())).resolves.toBeNull();
+    pod.mockResolvedValue(Response.json({}, { status: 503 }));
+    await expect(MailFollowupsService.recentPeople(fresh(), signal())).rejects.toThrow();
+  });
+
   it("never asks an older pod for a draft in place of the empty window", async () => {
     pod.mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 }));
     await expect(MailFollowupsService.blankReply(fresh(), sid("w"), signal())).rejects.toThrow();

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { announceMailAccounts } from "../mail-accounts-read";
 import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
@@ -232,4 +233,19 @@ it("knows the names when every mailbox needs sign-in", async () => {
   }
   render(<PrivateMailSessionProvider><Name /></PrivateMailSessionProvider>);
   await screen.findByText("name:Studio ready:false");
+});
+
+it("hears what Connected accounts read as soon as its own list is on screen", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  mocks.list.mockReset().mockResolvedValueOnce([box("A"), box("B")]).mockResolvedValue([box("A"), lapsed("B")]);
+  // Announces right after the list is drawn, before anything React leaves for later.
+  function Announcer() {
+    const listed = usePrivateMailSession()!.accounts.length > 0;
+    useLayoutEffect(() => {
+      if (listed) queueMicrotask(() => announceMailAccounts([box("A"), lapsed("B")] as unknown as Parameters<typeof announceMailAccounts>[0]));
+    }, [listed]);
+    return null;
+  }
+  render(<PrivateMailSessionProvider><Probe /><Announcer /></PrivateMailSessionProvider>);
+  await screen.findByText("unavailable:B");
 });

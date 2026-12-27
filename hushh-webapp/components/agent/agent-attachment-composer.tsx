@@ -25,6 +25,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Plus,
+  SearchIcon as Search,
   X,
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -191,6 +192,7 @@ export function AgentAttachmentLeadingControls({
   const [oneFilesEntries, setOneFilesEntries] = useState<FileEntry[]>([]);
   const [oneFilesError, setOneFilesError] = useState<string | null>(null);
   const [wikiView, setWikiView] = useState(false);
+  const [wikiSearch, setWikiSearch] = useState("");
   const [wikiLoading, setWikiLoading] = useState(false);
   const [wikiPages, setWikiPages] = useState<WikiSummaryPage[]>([]);
   const memoryFormat = useMemoryFormat(ownerId, Boolean(vaultKey && vaultOwnerToken));
@@ -235,6 +237,7 @@ export function AgentAttachmentLeadingControls({
     const controller = new AbortController();
     oneFilesAbortRef.current = controller;
     setWikiView(false);
+    setWikiSearch("");
     setOneFilesView(true);
     setSubmenuHistoryCount((count) => count + 1);
     setOneFilesError(null);
@@ -388,6 +391,7 @@ export function AgentAttachmentLeadingControls({
     wikiAbortRef.current = controller;
     setOneFilesView(false);
     setWikiView(true);
+    setWikiSearch("");
     setSubmenuHistoryCount((count) => count + 1);
     setWikiError(null);
     if (memoryFormat === "v2") {
@@ -707,6 +711,7 @@ export function AgentAttachmentLeadingControls({
       setOneFilesView(false);
       setOneFilesError(null);
       setWikiView(false);
+      setWikiSearch("");
       setWikiError(null);
       setSubmenuHistoryCount(0);
     }, 200);
@@ -796,6 +801,24 @@ export function AgentAttachmentLeadingControls({
 
   const inSubmenu = oneFilesView || wikiView || wikiOnly;
 
+  const normalizedWikiSearch = wikiSearch.trim().toLowerCase();
+  const filteredCoreWikiIds = normalizedWikiSearch
+    ? CORE_AGENT_MARKDOWN_IDS.filter((docId) => {
+        const meta = CORE_AGENT_MARKDOWN_META[docId];
+        return (
+          meta.label.toLowerCase().includes(normalizedWikiSearch) ||
+          meta.subtitle.toLowerCase().includes(normalizedWikiSearch)
+        );
+      })
+    : CORE_AGENT_MARKDOWN_IDS;
+  const filteredShownWikiPages = normalizedWikiSearch
+    ? shownWikiPages.filter(
+        (page) =>
+          page.title.toLowerCase().includes(normalizedWikiSearch) ||
+          wikiFolderLabel(page.folder).toLowerCase().includes(normalizedWikiSearch),
+      )
+    : shownWikiPages;
+
   const menuBody = (wikiView || wikiOnly) ? (
     <div className="space-y-2.5 transform-gpu animate-in fade-in-0 slide-in-from-right-2 duration-150 ease-(--motion-curve-enter) motion-reduce:animate-none">
       <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
@@ -804,6 +827,7 @@ export function AgentAttachmentLeadingControls({
             type="button"
             onClick={() => {
               setWikiView(false);
+              setWikiSearch("");
               setSubmenuHistoryCount((count) => count + 1);
             }}
             className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
@@ -818,16 +842,48 @@ export function AgentAttachmentLeadingControls({
             Attach from Personal Wiki
           </div>
           <div className="truncate text-[12px] leading-4 text-muted-foreground">
-            Core memory files and structured wiki notes
+            Memory and wiki notes
           </div>
         </div>
+      </div>
+
+      <div className="relative flex items-center">
+        <Search
+          className="pointer-events-none absolute left-3 size-3.5 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <input
+          type="search"
+          data-testid="attach-wiki-search-input"
+          aria-label="Search Personal Wiki"
+          placeholder="Search wiki..."
+          value={wikiSearch}
+          onChange={(event) => setWikiSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && wikiSearch) {
+              event.stopPropagation();
+              setWikiSearch("");
+            }
+          }}
+          className="h-9 w-full rounded-[12px] border border-[color:var(--app-glass-border)] bg-background/70 pl-8 pr-8 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[color:var(--app-accent)]/40 dark:bg-white/[0.05]"
+        />
+        {wikiSearch ? (
+          <button
+            type="button"
+            aria-label="Clear wiki search"
+            onClick={() => setWikiSearch("")}
+            className="absolute right-2 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
       <div
         data-ui-role="grouped-card"
         className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
       >
-        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+        {filteredCoreWikiIds.map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const busy = wikiAttachingId === docId;
           return (
@@ -875,8 +931,19 @@ export function AgentAttachmentLeadingControls({
               Retry
             </button>
           </div>
+        ) : filteredCoreWikiIds.length === 0 && filteredShownWikiPages.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-3 py-5 text-center text-xs text-muted-foreground">
+            <span>{`No wiki notes match “${wikiSearch.trim()}”.`}</span>
+            <button
+              type="button"
+              onClick={() => setWikiSearch("")}
+              className="rounded-full bg-foreground/[0.07] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.12]"
+            >
+              Clear search
+            </button>
+          </div>
         ) : (
-          shownWikiPages.map((page) => {
+          filteredShownWikiPages.map((page) => {
             const busy = wikiAttachingId === page.pageId;
             return (
               <button
@@ -952,9 +1019,21 @@ export function AgentAttachmentLeadingControls({
           </button>
         </div>
       ) : oneFilesEntries.length === 0 ? (
-        <p className="rounded-[14px] bg-foreground/[0.04] px-3 py-6 text-center text-xs text-muted-foreground">
-          No ready files in your One Files root yet.
-        </p>
+        <div className="flex flex-col items-center gap-3 rounded-[14px] bg-foreground/[0.04] px-3 py-5 text-center text-xs text-muted-foreground">
+          <p>No ready files in One Files yet.</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="attach-one-files-upload-cta"
+            disabled={atLimit}
+            onClick={() => void trackOperation(triggerDeviceFiles())}
+            className="h-9 gap-1.5 rounded-full px-3.5 text-xs font-medium text-foreground"
+          >
+            <FileUp className="size-3.5" aria-hidden="true" />
+            <span>Upload from device</span>
+          </Button>
+        </div>
       ) : (
         <div
           data-ui-role="grouped-card"
@@ -1015,7 +1094,7 @@ export function AgentAttachmentLeadingControls({
           testId="attach-source-camera"
           icon={<Camera className="size-[18px]" aria-hidden="true" />}
           title="Camera"
-          subtitle="Capture a document, whiteboard, or photo"
+          subtitle="Take a photo or scan"
           disabled={atLimit}
           onClick={() => void trackOperation(triggerCamera())}
         />
@@ -1025,7 +1104,7 @@ export function AgentAttachmentLeadingControls({
           testId="attach-source-photos"
           icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
           title="Photos"
-          subtitle="Choose images from your library"
+          subtitle="Pick from photo library"
           disabled={atLimit}
           onClick={() => void trackOperation(triggerPhotos())}
         />
@@ -1036,8 +1115,8 @@ export function AgentAttachmentLeadingControls({
         title={isNative ? "Files" : "Photos & files"}
         subtitle={
           isNative
-            ? "PDF, audio, CSV, Excel, Markdown, code, or ZIP"
-            : "Images, PDF, audio, CSV, Excel, Markdown, code, or ZIP"
+            ? "PDF, docs, sheets, or audio"
+            : "Images, PDF, docs, or audio"
         }
         disabled={atLimit}
         onClick={() => void trackOperation(triggerDeviceFiles())}
@@ -1046,7 +1125,7 @@ export function AgentAttachmentLeadingControls({
         testId="attach-source-one-files"
         icon={<FolderLock className="size-[18px]" aria-hidden="true" />}
         title="One Files"
-        subtitle="Attach from your encrypted Files library"
+        subtitle="Your encrypted Files library"
         disabled={atLimit}
         hasSubmenu
         onClick={() => void openOneFilesBrowser()}
@@ -1055,7 +1134,7 @@ export function AgentAttachmentLeadingControls({
         testId="attach-source-personal-wiki"
         icon={<BookOpen className="size-[18px]" aria-hidden="true" />}
         title="Personal Wiki"
-        subtitle="Attach core memory or encrypted wiki notes"
+        subtitle="Memory and wiki notes"
         disabled={atLimit}
         hasSubmenu
         onClick={() => void openPersonalWikiBrowser()}
@@ -1064,7 +1143,7 @@ export function AgentAttachmentLeadingControls({
         testId="open-chat-tasks"
         icon={<MessageCircle className="size-[18px]" aria-hidden="true" />}
         title="Chat tasks"
-        subtitle="Ask another chat for help or check its progress"
+        subtitle="Delegate or check chat tasks"
         disabled={Boolean(disabled)}
         hasSubmenu
         onClick={() => {
