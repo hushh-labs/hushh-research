@@ -57,6 +57,7 @@ from hushh_mcp.services.gmail_delivery_service import (
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.gmail_scheduled_drain import drain_scheduled_mail
+from tests.helpers.scoped_httpx import ScopedHttpx
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "db" / "migrations"
@@ -221,13 +222,7 @@ class _GmailHttp:
 def gmail_http(monkeypatch) -> _GmailHttp:
     """Route execute()'s own httpx.AsyncClient to the fake endpoint."""
     fake = _GmailHttp()
-    real_client = httpx.AsyncClient
-
-    def _client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(fake)
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(gmail_delivery_service.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(gmail_delivery_service, "httpx", ScopedHttpx(httpx.MockTransport(fake)))
     return fake
 
 

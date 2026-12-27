@@ -323,14 +323,19 @@
       "protocol-database-check-two",
       "protocol-database-check-three",
       "protocol-database-check-four",
+      "protocol-database-check-five",
+      "protocol-database-check-six",
+      "protocol-database-check-seven",
+      "protocol-database-check-eight",
       "mcp-package-check",
       "integration-check"
     ],
     "auto": {
-      "queued_jobs_threshold": 8,
-      "oldest_queued_seconds_threshold": 120,
-      "xcode_queued_jobs_threshold": 24,
-      "xcode_oldest_queued_seconds_threshold": 720,
+      "queued_jobs_threshold": 4,
+      "oldest_queued_seconds_threshold": 30,
+      "xcode_queued_jobs_threshold": 6,
+      "xcode_oldest_queued_seconds_threshold": 60,
+      "merge_group_lanes_threshold": 4,
       "runner_label_prefix": "ubuntu",
       "max_runs_inspected": 30
     },

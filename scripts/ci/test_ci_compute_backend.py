@@ -72,10 +72,21 @@ def needs(outputs: dict, matrix: str = DEFAULT_MATRIX) -> dict:
     return {"preflight-gate": dict(outputs), "ui-contracts": {"unit_matrix": matrix}}
 
 
-def job_runs(job_id: str, outputs: dict, compute: str, inputs: dict | None = None) -> bool:
+def job_runs(
+    job_id: str,
+    outputs: dict,
+    compute: str,
+    inputs: dict | None = None,
+    mirrored_lanes: str | None = None,
+) -> bool:
+    if mirrored_lanes is None:
+        mirrored_lanes = "," + ",".join(POLICY.lanes) + "," if compute == "cloudbuild" else ""
     ctx = {
         "needs": {
-            "preflight-gate": {"result": "success", "outputs": {**outputs, "compute": compute}},
+            "preflight-gate": {
+                "result": "success",
+                "outputs": {**outputs, "compute": compute, "mirrored_lanes": mirrored_lanes},
+            },
             "ui-contracts": {"result": "success", "outputs": {}},
         },
         "inputs": inputs or {},
@@ -186,6 +197,10 @@ class LaneSelectionParity(unittest.TestCase):
             "protocol-database-check-two",
             "protocol-database-check-three",
             "protocol-database-check-four",
+            "protocol-database-check-five",
+            "protocol-database-check-six",
+            "protocol-database-check-seven",
+            "protocol-database-check-eight",
             "mcp-package-check",
             "integration-check",
         ]
@@ -231,12 +246,40 @@ class DefaultGraphUnchanged(unittest.TestCase):
     def test_lane_conditions_only_gain_the_offload_conjunct(self):
         for job in POLICY.lanes:
             condition = " ".join(str(WORKFLOW["jobs"][job]["if"]).split())
-            self.assertTrue(condition.endswith("&& " + SUFFIX), job)
+            bootstrap_suffix = (
+                "!(needs['preflight-gate'].outputs.compute == 'cloudbuild' && "
+                f"contains(needs['preflight-gate'].outputs.mirrored_lanes, ',{job},'))"
+            )
+            self.assertTrue(
+                condition.endswith("&& " + SUFFIX) or condition.endswith("&& " + bootstrap_suffix),
+                job,
+            )
             self.assertEqual(condition.count("compute"), 1, job)
+
+    def test_new_mirrored_lanes_bootstrap_on_github_when_base_lacks_them(self):
+        outputs = preflight(backend="true")
+        new_shards = (
+            "protocol-database-check-five",
+            "protocol-database-check-six",
+            "protocol-database-check-seven",
+            "protocol-database-check-eight",
+        )
+        # Older base branch (empty mirrored_lanes): newly added shards stay on GitHub
+        # while existing mirrored shards offload to Cloud Build.
+        for job in new_shards:
+            self.assertTrue(job_runs(job, outputs, "cloudbuild", mirrored_lanes=""), job)
+            self.assertFalse(job_runs(job, outputs, "cloudbuild"), job)
+        self.assertFalse(
+            job_runs("protocol-database-check", outputs, "cloudbuild", mirrored_lanes="")
+        )
 
     def test_compute_output_comes_only_from_opt_in_steps(self):
         gate = WORKFLOW["jobs"]["preflight-gate"]
         self.assertEqual(gate["outputs"]["compute"], "${{ steps.compute-plan.outputs.compute }}")
+        self.assertEqual(
+            gate["outputs"]["mirrored_lanes"],
+            "${{ steps.compute-plan.outputs.mirrored_lanes }}",
+        )
         planner = [
             s
             for s in gate["steps"]
@@ -442,7 +485,7 @@ class BackendDecision(unittest.TestCase):
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
 
     def test_auto_requires_real_ubuntu_pressure_with_separate_xcode_thresholds(self):
-        for ios, jobs, age in [(False, 8, 120), (True, 24, 720)]:
+        for ios, jobs, age in [(False, 4, 30), (True, 6, 60)]:
             for n, seconds, expected in [
                 (jobs - 1, age - 1, "github"),
                 (jobs, 0, "cloudbuild"),
@@ -453,6 +496,40 @@ class BackendDecision(unittest.TestCase):
                         self.decide("auto", xcode_active=ios, queue=cb.QueueStats(n, seconds, 100)),
                         expected,
                     )
+
+    def test_auto_merge_group_bursts_immediately_at_four_lanes_with_all_guardrails(self):
+        self.assertEqual(POLICY.merge_group_lanes_threshold, 4)
+        # Merge-queue batches across dev/uat/main selecting >=4 Linux lanes burst
+        # immediately even when GitHub has zero queued jobs or queue stats are absent.
+        for queue in (cb.QueueStats(0, 0), None):
+            self.assertEqual(
+                self.decide("auto", event="merge_group", lanes_needed=4, queue=queue),
+                "cloudbuild",
+            )
+            self.assertEqual(
+                self.decide("auto", event="merge_group", lanes_needed=17, queue=queue),
+                "cloudbuild",
+            )
+        # Small merge-queue batches (<4 Linux lanes) still wait for queue pressure.
+        self.assertEqual(
+            self.decide("auto", event="merge_group", lanes_needed=3, queue=cb.QueueStats(0, 0)),
+            "github",
+        )
+        self.assertEqual(
+            self.decide("auto", event="merge_group", lanes_needed=3, queue=cb.QueueStats(4, 0)),
+            "cloudbuild",
+        )
+        # Negative controls: capacity ceiling, auth failure, and missing inventory fail closed.
+        for override in (
+            dict(auth_ok=False),
+            dict(ongoing_builds=None),
+            dict(ongoing_builds=POLICY.max_ongoing_builds - 3, lanes_needed=4),
+        ):
+            self.assertEqual(
+                self.decide("auto", event="merge_group", queue=cb.QueueStats(0, 0), **override),
+                "github",
+                override,
+            )
 
     def test_several_full_runs_fit_on_cloud_build_together(self):
         # 24 December 2026: 21 ongoing builds sent this 14 lane run back to a full GitHub queue.
@@ -559,7 +636,15 @@ class BackendDecision(unittest.TestCase):
                     output, _ = self.plan(
                         None, inventory={"builds": builds}, CI_COMPUTE_BACKEND="cloudbuild"
                     )
-                    self.assertEqual(output, f"compute={expected}")
+                    lines = output.splitlines()
+                    self.assertIn(f"compute={expected}", lines)
+                    if expected == "cloudbuild":
+                        self.assertIn(
+                            "mirrored_lanes=," + ",".join(policy.lanes) + ",",
+                            lines,
+                        )
+                    else:
+                        self.assertEqual(lines, ["compute=github"])
 
     def test_primary_rejects_incomplete_active_inventory(self):
         for page in ({"builds": [], "nextPageToken": "more"}, {"builds": {}}):
@@ -585,9 +670,15 @@ class BackendDecision(unittest.TestCase):
             POLICY.raw["cache_seeder_service_account"],
             "hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com",
         )
-        with patch.object(cb, "read_queue", return_value=cb.QueueStats(8, 121)):
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(4, 31)):
             self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
-            self.assertEqual(self.plan(None, ios="false", cost=199.99)[0], "compute=cloudbuild")
+            self.assertIn(
+                "compute=cloudbuild", self.plan(None, ios="false", cost=199.99)[0].splitlines()
+            )
+            self.assertIn(
+                "mirrored_lanes=," + ",".join(POLICY.lanes) + ",",
+                self.plan(None, ios="false", cost=199.99)[0].splitlines(),
+            )
             for mode in ("cloudbuild", "shadow", "auto"):
                 for cost, reason in [
                     (200.0, "daily_spend_cap_exceeded"),
@@ -608,6 +699,25 @@ class BackendDecision(unittest.TestCase):
                         self.assertIn("admission_report=true", output.splitlines())
                         self.assertEqual(json.loads(path.read_text())["fallback_reason"], reason)
                         self.assertIn("fallback_reason: " + reason, summary.read_text())
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(6, 61)):
+            self.assertIn(
+                "compute=cloudbuild", self.plan(None, ios="true", cost=199.99)[0].splitlines()
+            )
+        # merge_group in auto mode bursts immediately across all bases without sampling GitHub
+        # queue depth, while still enforcing the rolling 24h spend cap.
+        with patch.object(cb, "read_queue", side_effect=AssertionError("should not sample queue")):
+            self.assertIn(
+                "compute=cloudbuild",
+                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=199.99)[0].splitlines(),
+            )
+            self.assertEqual(
+                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=200.0)[0],
+                "compute=github",
+            )
+            self.assertEqual(
+                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=None)[0],
+                "compute=github",
+            )
 
     def test_auto_does_not_probe_queue_when_offload_is_forbidden(self):
         for override in (

@@ -22,7 +22,7 @@ names and pass or fail rules.
 4. **Same lane selection and shards.** Lanes are chosen by evaluating the same
    `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
-   database runs four shards with a pgvector service.
+   database runs eight shards with a pgvector service.
 5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
@@ -44,8 +44,9 @@ names and pass or fail rules.
 1. Run the affected checks on your machine first.
 2. Under normal load, let the free GitHub runners do the work. The organization
    has 20 Linux slots.
-3. Use Cloud Build when jobs are really waiting: eight queued, or one waiting
-   two minutes. Running jobs and lanes about to start are not a reason.
+3. Use Cloud Build when jobs are waiting (four queued, or one waiting 30
+   seconds) or when a merge-queue batch selects four or more Linux lanes.
+   Running jobs alone on an ordinary pull request are not a reason.
 4. Do not run `--lane all` as a routine step on an ordinary pull request. Name
    the one lane you need.
 
@@ -67,11 +68,14 @@ read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
-Use the trusted base policy. With iOS Native selected, auto requires at
-least 24 queued Ubuntu jobs or an oldest wait of 720 seconds. Otherwise
-eight queued Ubuntu jobs or a 120-second wait qualifies. Running and projected
-jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
-retain their queue overrides.
+Use the trusted base policy. Across `dev`, `uat`, and `main`, merge-queue
+(`merge_group`) batches selecting at least four Linux lanes burst immediately
+to Cloud Build when ongoing build quota and daily spend allow, keeping GitHub's
+20 Linux runners free for preflight and control jobs. For pull requests with
+iOS Native selected, auto requires at least 6 queued Ubuntu jobs or an oldest
+wait of 60 seconds; otherwise four queued Ubuntu jobs or a 30-second wait
+qualifies. Running pull request jobs alone cannot trigger a burst. Explicit
+shadow and cloudbuild modes retain their queue overrides.
 
 Before paid admission, all three modes check rolling regional execution
 over the preceding 24 hours. At or above the configured USD 200 estimate,
@@ -407,9 +411,13 @@ Its cost and speed have not been measured, and it cannot run most lanes yet.
 
 ## Known gaps
 
-- In `cloudbuild` mode the queue cannot reuse a large pull request's receipt,
-  because `queue_combined_result.py` expects the lane jobs to have run on
-  GitHub. It reruns combined checks instead (safe, slower).
+- In `cloudbuild` mode, `queue_combined_result.py` reuses a large
+  (>= 3,000-file) pull request receipt only when every non-mirrored GitHub job
+  and `Cloud Build Lanes` succeeded AND the attempt-bound
+  `cloudbuild-telemetry` artifact proves all 17 mirrored Linux lanes (including
+  all 8 database shards and unit shards) succeeded for the exact base and event;
+  missing, expired, shadow-mode, or incomplete verdicts fail closed and rerun
+  combined checks.
 - GitHub Actions caches still miss on Cloud Build. `dependency_cache_bucket`
   is configured (`hussh-ci-dependency-cache`) and fails open to clean installs
   until seeded by `deploy/ci-dependency-cache-seed.cloudbuild.yaml` using the

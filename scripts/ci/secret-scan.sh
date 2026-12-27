@@ -96,6 +96,28 @@ if [ -n "$RANGE_COMMITS" ]; then
     exit 1
   fi
 fi
+# On partial clones (filter=blob:none), prefetch every blob touched by the
+# scan range in one packfile request instead of letting gitleaks trigger N+1
+# serial promisor fetches during git log -p.
+if [ "$(git config --get remote.origin.promisor 2>/dev/null || true)" = "true" ]; then
+  # Word splitting is intentional: LOG_OPTS is a git argument list, not one argument.
+  # shellcheck disable=SC2086
+  MISSING_BLOBS="$(
+    git log --format= --raw --no-abbrev --no-renames -m $LOG_OPTS 2>/dev/null \
+      | awk '/^:/{print $3; print $4}' \
+      | grep -v '^0000000000000000000000000000000000000000$' \
+      | sort -u \
+      | git rev-list --objects --missing=print --no-walk --stdin 2>/dev/null \
+      | awk '/^\?/{print substr($0,2)}' || true
+  )"
+  if [ -n "$MISSING_BLOBS" ]; then
+    MISSING_BLOB_COUNT="$(printf '%s\n' "$MISSING_BLOBS" | wc -l | tr -d ' ')"
+    echo "Prefetching ${MISSING_BLOB_COUNT} partial-clone blob(s) in one batch for secret scan..."
+    printf '%s\n' "$MISSING_BLOBS" \
+      | git -c protocol.version=2 fetch --no-tags --quiet origin --stdin || true
+  fi
+fi
+
 # Three independent checks below each record their failure into EXIT_CODE and keep
 # going, so the run reports everything wrong rather than only the first thing. The
 # cost is that the LAST thing printed is whichever check ran last -- which made an

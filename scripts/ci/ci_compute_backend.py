@@ -86,6 +86,7 @@ class Policy:
     oldest_queued_seconds_threshold: int
     xcode_queued_jobs_threshold: int
     xcode_oldest_queued_seconds_threshold: int
+    merge_group_lanes_threshold: int
     daily_spend_cap_usd: float
     runner_label_prefix: str
     max_runs_inspected: int
@@ -105,6 +106,9 @@ class Policy:
         lanes = tuple(raw["lanes"])
         if not lanes or len(set(lanes)) != len(lanes):
             raise ValueError("ci_compute_backend.lanes must be unique and non-empty")
+        merge_group_lanes_threshold = int(auto.get("merge_group_lanes_threshold", 4))
+        if merge_group_lanes_threshold < 1:
+            raise ValueError("Invalid merge_group_lanes_threshold")
         return cls(
             raw=raw,
             project=raw["project"],
@@ -125,6 +129,7 @@ class Policy:
             xcode_oldest_queued_seconds_threshold=int(
                 auto["xcode_oldest_queued_seconds_threshold"]
             ),
+            merge_group_lanes_threshold=merge_group_lanes_threshold,
             daily_spend_cap_usd=cap,
             runner_label_prefix=auto["runner_label_prefix"],
             max_runs_inspected=int(auto["max_runs_inspected"]),
@@ -386,6 +391,12 @@ def decide_backend(
         return Decision("shadow", "shadow: GitHub verdict, Cloud Build compared")
     if mode == "cloudbuild":
         return Decision("cloudbuild", "switch is cloudbuild")
+    if event == "merge_group" and lanes_needed >= policy.merge_group_lanes_threshold:
+        return Decision(
+            "cloudbuild",
+            f"auto: merge_group with {lanes_needed}/{policy.merge_group_lanes_threshold} "
+            "Linux lanes bursts immediately",
+        )
     if queue is None:
         return Decision("github", "auto: GitHub queue depth unavailable")
     jobs = policy.xcode_queued_jobs_threshold if xcode_active else policy.queued_jobs_threshold
@@ -1144,6 +1155,7 @@ def cmd_plan(_: argparse.Namespace) -> int:
     """GitHub step: decide github | cloudbuild | shadow. Never fails the job."""
     env = os.environ
     queue = None
+    policy = None
     try:
         policy = load_policy()
         workflow = tested_workflow()
@@ -1173,6 +1185,9 @@ def cmd_plan(_: argparse.Namespace) -> int:
             mode == "auto"
             and ongoing is not None
             and ongoing + len(lanes) <= policy.max_ongoing_builds
+            and not (
+                facts.event == "merge_group" and len(lanes) >= policy.merge_group_lanes_threshold
+            )
         ):
             queue = read_queue(env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""), policy)
         decision = decide_backend(
@@ -1217,6 +1232,8 @@ def cmd_plan(_: argparse.Namespace) -> int:
     except Exception as error:  # noqa: BLE001 - every planner doubt keeps GitHub compute
         decision = Decision("github", f"planner error: {type(error).__name__}: {error}")
     _set_output("compute", decision.backend)
+    if decision.backend == "cloudbuild" and policy is not None:
+        _set_output("mirrored_lanes", "," + ",".join(policy.lanes) + ",")
     _append(
         "GITHUB_STEP_SUMMARY",
         f"### Linux lane compute\n\n**{decision.backend}**: {decision.reason}\n",
@@ -1279,14 +1296,26 @@ def cmd_run(args: argparse.Namespace) -> int:
         "\n".join([f"### Cloud Build lanes ({mode})", "", *summary_rows(runs, policy), ""]) + "\n",
     )
     print(json.dumps({"mode": mode, "jobs": jobs}, sort_keys=True))
+    data = None
     try:
         data = telemetry.report(runs, policy, machine, api.read_object)
-        output = {"mode": mode, "jobs": jobs, "telemetry": data}
         _append("GITHUB_STEP_SUMMARY", telemetry.summary(data))
-        if path := env.get("CI_COMPUTE_TELEMETRY_FILE"):
-            Path(path).write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
     except Exception as error:
         print(f"Cloud Build telemetry incomplete ({type(error).__name__}).", file=sys.stderr)
+    if path := env.get("CI_COMPUTE_TELEMETRY_FILE"):
+        output = {
+            "mode": mode,
+            "event": facts.event,
+            "sha": facts.sha,
+            "base_sha": facts.base_sha,
+            "jobs": jobs,
+            "lanes": results,
+            "telemetry": data,
+        }
+        try:
+            Path(path).write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"Cloud Build telemetry write failed ({type(error).__name__}).", file=sys.stderr)
     failed = [job for job, result in jobs.items() if result != "success"]
     return 1 if (mode == "cloudbuild" and failed) else 0
 
