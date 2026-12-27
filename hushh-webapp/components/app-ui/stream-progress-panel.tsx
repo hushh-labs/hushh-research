@@ -454,7 +454,7 @@ export function AppStreamSection({
         className={cn(
           "group relative inline-flex max-w-full cursor-pointer touch-manipulation items-center gap-1.5 overflow-hidden text-left text-one-caption font-medium leading-4 text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
-            ? "min-h-7 rounded-[8px] bg-transparent px-2.5 py-1.5 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
+            ? "min-h-7 [@media(pointer:coarse)]:min-h-11 rounded-[8px] bg-transparent px-2.5 py-1.5 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
             : "w-full justify-between rounded-[12px] px-3 py-2",
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}

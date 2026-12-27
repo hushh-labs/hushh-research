@@ -510,7 +510,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private sessionId = "";
   private activeModel = "";
   private conversationId = "";
-  private turnSeq = 0;
+  /** The turn named below. The next turn must get a new number, or it looks already finished. */
+  private turnSeq = 1;
   private traceSeq = 0;
   private activeTurnId = "pod_turn_1";
   private turnStarted = false;
@@ -521,6 +522,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private activeUiDirectives = new Map<string, TrackedPodDirective>();
   private readonly onset = new SpeechOnsetDetector();
   private onsetHeard = false;
+  /** An older agent drops the open card on this message, so only one that asks for it gets it. */
+  private onsetWanted = false;
   /** When the audio already sent would finish, if spoken in real time. */
   private sentAudioUntil = 0;
   private goAwayAt: number | null = null;
@@ -925,7 +928,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private reportOnset(): void {
     if (!this.onsetHeard) return;
     this.onsetHeard = false;
-    this.sendRaw({ type: "voice_activity_start" });
+    if (this.onsetWanted) this.sendRaw({ type: "voice_activity_start" });
   }
 
   private get podKey(): string | null {
@@ -1041,6 +1044,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
 
     if ("setupComplete" in msg) {
       this.ready = true;
+      this.onsetWanted =
+        (msg.setupComplete as { voiceActivityHint?: unknown } | null)?.voiceActivityHint === true;
       this.clearConnectTimer();
       const resumed = Boolean(
         this.options.resume &&

@@ -38,7 +38,7 @@ export function FounderProfileView() {
       <AppPageHeaderRegion>
         <Link
           href={ROUTES.HOME}
-          className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-sky-700 dark:hover:text-sky-300"
+          className="mb-3 inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-sky-700 dark:hover:text-sky-300"
         >
           <ArrowLeft className="h-4 w-4" />
           Hussh
@@ -47,7 +47,7 @@ export function FounderProfileView() {
         <PageHeader
           eyebrow="Founder & CEO"
           title="Manish Sainani"
-          description="Building personal agent infrastructure people own — Hussh One and the open consent protocol PCHP."
+          description="Building personal agent infrastructure people own: Hussh One and the open consent protocol PCHP."
           descriptionFullWidth
           accent="default"
           leading={
@@ -84,7 +84,7 @@ export function FounderProfileView() {
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
             Manish Sainani is the Founder & CEO of Hussh, building personal
             agent infrastructure people own: Hussh One, and the open consent
-            protocol PCHP — a public standard for scoped, auditable consent
+            protocol PCHP, a public standard for scoped, auditable consent
             between people and agents.
           </p>
         </div>
@@ -96,13 +96,13 @@ export function FounderProfileView() {
               <li key={post.slug}>
                 <Link
                   href={`/blog/${post.slug}`}
-                  className="text-sm font-medium text-[color:var(--app-accent-deep)] hover:underline"
+                  className="group block py-1 text-sm font-medium text-[color:var(--app-accent-deep)]"
                 >
-                  {post.title}
+                  <span className="group-hover:underline">{post.title}</span>
+                  <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                    {formatBlogDate(post.date)}
+                  </span>
                 </Link>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {formatBlogDate(post.date)}
-                </p>
               </li>
             ))}
           </ul>
@@ -110,14 +110,14 @@ export function FounderProfileView() {
 
         <div className="mt-8 border-t border-border/60 pt-6">
           <h2 className="text-lg font-semibold text-foreground">Elsewhere</h2>
-          <ul className="mt-3 flex flex-col gap-2">
+          <ul className="mt-1 flex flex-col">
             {FOUNDER_LINKS.map(({ label, href, icon: Icon }) => (
               <li key={href}>
                 <a
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[color:var(--app-accent-deep)] hover:underline"
+                  className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-[color:var(--app-accent-deep)] hover:underline"
                 >
                   <Icon className="h-4 w-4" />
                   {label}
