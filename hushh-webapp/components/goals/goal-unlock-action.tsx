@@ -17,11 +17,27 @@ export function GoalUnlockAction({
 } = {}) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  return <div className="space-y-3">
-    <HelperText as="p" data-profile-role="description">{message}</HelperText>
-    <Button disabled={!user} onClick={() => setOpen(true)}>Unlock vault</Button>
-    {user && open ? <VaultUnlockDialog user={user} open onOpenChange={setOpen}
-      title="Unlock vault" description={description}
-      onSuccess={() => setOpen(false)} /> : null}
-  </div>;
+  return (
+    <div data-one-type-scale="16-14-12" className="space-y-4">
+      <div className="space-y-1.5">
+        <p data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
+          Unlock your vault to open Goals
+        </p>
+        <HelperText as="p" data-profile-role="description">{message}</HelperText>
+      </div>
+      <ul className="space-y-1.5 text-one-body text-[color:var(--app-secondary-label)]">
+        <li>• Review active goals, progress, and your next step.</li>
+        <li>• Create a new goal with a target date, outcome, and steps.</li>
+        <li>• Keep every goal step synced with your Tasks list.</li>
+      </ul>
+      <div>
+        <Button className="min-h-11 rounded-full px-5" disabled={!user} onClick={() => setOpen(true)}>
+          Unlock vault
+        </Button>
+      </div>
+      {user && open ? <VaultUnlockDialog user={user} open onOpenChange={setOpen}
+        title="Unlock vault" description={description}
+        onSuccess={() => setOpen(false)} /> : null}
+    </div>
+  );
 }
