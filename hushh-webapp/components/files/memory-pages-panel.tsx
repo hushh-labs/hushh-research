@@ -365,7 +365,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       </div>
 
       {historyOpen ? (
-        <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border">
+        <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border [&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]">
           <p className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground">Version history · last 20</p>
           {revisions === null ? (
             <p role="status" className="px-3 py-3 text-xs text-muted-foreground">Opening versions…</p>
@@ -374,8 +374,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           ) : revisions.map((revision, index) => {
             const count = memoryPages(revision.markdown).length;
             return (
-              <div key={`${revision.saved_at}:${index}`} className="flex items-start justify-between gap-3 px-3 py-2">
-                <details className="min-w-0 flex-1 text-xs">
+              <div key={`${revision.saved_at}:${index}`} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-3 py-2">
+                <details className="min-w-0 flex-1 basis-40 break-words text-xs">
                   <summary className="cursor-pointer">
                     <span className="font-medium">{formatSavedAt(revision.saved_at)}</span>
                     <span className="text-muted-foreground"> · {revisionLabel(revision.reason)} · {count} {count === 1 ? "page" : "pages"}</span>
@@ -392,8 +392,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
               </div>
             );
           })}
-          <div className="flex items-center justify-between gap-3 px-3 py-2">
-            <p className="text-xs text-muted-foreground">Notes from before your memory became pages are still stored.</p>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-3 py-2">
+            <p className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">Notes from before your memory became pages are still stored.</p>
             <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={lookForOlderNotes}>
               Find older notes
             </Button>

@@ -240,6 +240,8 @@ _TYPED_SHARE_FLOW = (
     "Use share_public for an explicit public link (pass task_label for a link name like 'Home' "
     "and intended_audience if the user mentions who they plan to send it to, leaving people and "
     "circles empty). Use share_options when asked what sharing options exist. "
+    "For a general question about what Location can do, use share_options with "
+    "show_shortcuts=true and terms_check='as_requested', without targets or settings. "
 )
 
 _LOCATION_ACTIONS = (
@@ -839,6 +841,7 @@ class LocationChatProposal(LocationChatIntent):
     type: Literal["location.chat_action"] = PROPOSAL_TYPE
     id: str
     conversation: Literal[True] | None = None
+    show_shortcuts: Literal[True] | None = Field(default=None, alias="showShortcuts")
     auto_execute: Literal[True] | None = Field(default=None, alias="autoExecute")
 
     @field_validator("id")
@@ -1032,6 +1035,7 @@ def propose_location_action(
     tool_context: Any = None,
     terms_check: LocationTerms | None = None,
     complete_turn: bool = False,
+    show_shortcuts: bool = False,
 ) -> dict[str, Any]:
     """Prepare an inline Location review only when LOCATION IN CHAT is active.
 
@@ -1064,6 +1068,8 @@ def propose_location_action(
     Use never_share_history=True on manage_settings to block location history sharing.
     terms_check classifies all requested limits, including those from earlier turns.
     as_requested means every term is expressible. explicit_replacement requires explicitly revised terms.
+    For general Location capability questions only, use share_options with show_shortcuts=true,
+    terms_check='as_requested' and no targets or settings. The owner chooses how to proceed.
     complete_turn is true only if the device review fully handles this turn's request.
     The app verifies the audience and handles consent. This tool never executes a share.
     """
@@ -1317,23 +1323,31 @@ def propose_location_action(
         )
         return {"status": "invalid_proposal", "message": hint}
     proposal = make_location_chat_proposal(intent)
+    if show_shortcuts:
+        if intent.model_dump(exclude_defaults=True) != {"action": "share_options"}:
+            return {"status": "invalid_proposal", "message": "Choose one untargeted Location menu."}
+        proposal.show_shortcuts = True
     if conversational:
         proposal.conversation = True
-        if location_runs_when_asked(
-            tool_context,
-            action,
-            stop_all=stop_all is True,
-            circle_op=circle_member_op,
-            place_op=place_op,
-            precision=precision,
-            sharing_off=sharing_state == "off",
-            has_people=bool(people),
-            keeps_history=never_share_history is not True,
-        ) or (
-            action == "ask"
-            and len(intent.people) == 1
-            and not intent.circles
-            and always_allowed(tool_context, "location.send_request")
+        if (
+            not show_shortcuts
+            and location_runs_when_asked(
+                tool_context,
+                action,
+                stop_all=stop_all is True,
+                circle_op=circle_member_op,
+                place_op=place_op,
+                precision=precision,
+                sharing_off=sharing_state == "off",
+                has_people=bool(people),
+                keeps_history=never_share_history is not True,
+            )
+            or (
+                action == "ask"
+                and len(intent.people) == 1
+                and not intent.circles
+                and always_allowed(tool_context, "location.send_request")
+            )
         ):
             proposal.auto_execute = True
         if action in _REVIEWED_TERMS and (

@@ -79,26 +79,30 @@ function storedCoreText(
 
 export const CORE_AGENT_MARKDOWN_META: Record<
   CoreAgentMarkdownId,
-  { id: CoreAgentMarkdownId; title: string; subtitle: string }
+  { id: CoreAgentMarkdownId; title: string; /** The file in plain words, for pickers. */ label: string; subtitle: string }
 > = {
   "memory.md": {
     id: "memory.md",
     title: "memory.md",
+    label: "Memory",
     subtitle: "Facts, preferences, and durable commitments.",
   },
   "identity.md": {
     id: "identity.md",
     title: "identity.md",
+    label: "Identity",
     subtitle: "Your profile, preferences, and ongoing context.",
   },
   "soul.md": {
     id: "soul.md",
     title: "soul.md",
+    label: "Soul",
     subtitle: "Agent persona and operating principles.",
   },
   "style.md": {
     id: "style.md",
     title: "style.md",
+    label: "Style",
     subtitle: "How One formats and writes chat replies.",
   },
 };

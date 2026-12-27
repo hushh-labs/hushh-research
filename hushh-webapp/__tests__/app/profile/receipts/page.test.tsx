@@ -1794,8 +1794,8 @@ describe("ProfileReceiptsPage", () => {
 
     // 1. The card says who, what and when. It waits on Maya, so it is a follow-up.
     const followups = within(screen.getByTestId("mail-followups"));
-    expect(followups.getByText("IIT KGP · Follow-up")).toBeVisible();
-    expect(followups.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
+    expect(followups.getByText("Maya Rao · IIT KGP")).toBeVisible();
+    expect(followups.getByTestId("attention-meta")).toHaveTextContent("Promised Nov 20");
 
     // 2. Why this? opens the exact message the card rests on, with the quoted words marked.
     fireEvent.click(followups.getByTestId("attention-open"));

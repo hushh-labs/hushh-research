@@ -93,6 +93,7 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
         "scripts/ops/passkey_domain_policy.py",
         "scripts/ops/upsert_gcp_secret.py",
         "scripts/ops/dark_stage_schema.py",
+        "consent-protocol/db/mixed_writer_erasure_adoption.py",
         *(f"deploy/{name}/bind_secrets.sh" for name in ("email-auth", "plg")),
         "scripts/ci/verify-prod-places-readiness.py",
         "scripts/ci/verify_release_cycle_guard.py",

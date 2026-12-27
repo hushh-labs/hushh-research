@@ -3515,6 +3515,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_connected: bool = False,
+        require_unique_identity: bool = False,
         rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search visible people; name resolvers opt out of contact-only matches."""
@@ -3558,7 +3559,8 @@ class ConnectionsService:
                 rotation_seed=rotation_seed,
             )
             people = directory_page.get("items") or []
-            has_more = bool(directory_page.get("hasMore"))
+            more = directory_page.get("hasMore")
+            has_more = more is not False if require_unique_identity else bool(more)
             if audience_applied:
                 audience_pending = False
             if exclude_applied:
@@ -3716,6 +3718,11 @@ class ConnectionsService:
             people = self._filter_people_by_audience(people, audience)
         if exclude_pending and excluded_connected_set:
             people = [p for p in people if str(p.get("userId") or "") not in excluded_connected_set]
+
+        # A display group can span multiple accounts. Only a complete, single
+        # candidate page can identify a recipient for a fresh chat review.
+        if require_unique_identity and (page != 1 or has_more or len(people) != 1):
+            return {"items": [], "page": page, "hasMore": has_more, "audience": audience}
 
         # Annotate only the returned page. Reading the caller's entire pending
         # and connected graph here made a 20-row directory page scale with all

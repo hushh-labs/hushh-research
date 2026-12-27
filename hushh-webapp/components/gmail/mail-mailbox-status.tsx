@@ -2,6 +2,33 @@
 
 import styles from "./mail-mailbox-status.module.css";
 
+/**
+ * Mailboxes the owner chose that cannot be read, named above the mail that is shown. Mail never switches to
+ * another mailbox in their place without a word.
+ */
+export function MailboxesUnavailable({ mailboxes, busy, onSignIn }: {
+  mailboxes: readonly { id: string; address: string }[];
+  busy: boolean;
+  onSignIn: (id: string) => void;
+}) {
+  if (!mailboxes.length) return null;
+  return (
+    <ul className={styles.list} aria-label="Mailboxes not shown" data-testid="mailboxes-unavailable">
+      {mailboxes.map(({ id, address }) => (
+        <li key={id} className={styles.item}>
+          <div className={styles.row}>
+            <span className={styles.address}>{address}</span>
+            <span className={styles.meta}>Needs sign-in. Its mail is not shown.</span>
+          </div>
+          <button type="button" className={styles.retry} disabled={busy} onClick={() => onSignIn(id)} aria-label={`Sign in to ${address}`}>
+            Sign in
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export type MailboxStatus = {
   id: string;
   address: string;

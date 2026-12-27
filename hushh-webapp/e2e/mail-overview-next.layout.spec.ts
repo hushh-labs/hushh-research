@@ -92,24 +92,22 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
       await expect(page.getByTestId("attention-obligations")).toHaveCount(0);
       await expect(page.getByTestId("update-badge")).toHaveCount(0);
 
-      // Reminders: two lines each, nearest first, with only Dismiss in sight. Add reminder brings up the calendar and the bell.
+      // Reminders: two lines each, nearest first, with the bell and Dismiss in sight. The calendar opens with the row.
       const rows = page.getByTestId("reminder-row");
       await expect(rows).toHaveCount(5);
       await expect(rows.first().locator("[data-slot=title]")).toHaveText("Parcel from Cedar Kits arrives");
       await expect(rows.first().getByTestId("reminder-kicker")).toContainText("Delivery");
-      await expect(page.getByTestId("reminder-remind")).toHaveCount(0);
-      await page.getByTestId("add-reminder").click();
       await expect(rows.first().getByRole("button", { name: "Remind me about Parcel from Cedar Kits arrives" })).toBeVisible();
-      for (const box of [...await boxes(page, "reminder-calendar"), ...await boxes(page, "reminder-remind"), ...await boxes(page, "reminder-dismiss")]) {
+      for (const box of [...await boxes(page, "reminder-remind"), ...await boxes(page, "reminder-dismiss")]) {
         expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
         expect(box.right).toBeLessThanOrEqual(width);
       }
       for (const box of await boxes(page, "reminder-row")) expect(box.height).toBeLessThanOrEqual(58);
-      await page.getByTestId("add-reminder").click();
       await expect(page.getByTestId("reminder-calendar")).toHaveCount(0);
       await rows.first().getByTestId("reminder-open").click();
       await expect(rows.first().getByTestId("reminder-suggested-time")).toContainText("Suggested reminder");
       await expect(rows.first().getByTestId("reminder-view-email")).toBeVisible();
+      await expect(rows.first().getByTestId("reminder-calendar")).toBeVisible();
       await rows.first().getByTestId("reminder-open").click();
       await page.getByRole("button", { name: "Show all 6" }).click();
       await expect(rows).toHaveCount(6);
@@ -154,7 +152,7 @@ for (const width of [375, 1280]) {
     const trigger = card.getByTestId("attention-open");
     const sender = card.getByTestId("attention-sender").locator("span").first();
     const heading = card.getByTestId("attention-title");
-    await expect(card.getByTestId("attention-meta")).toHaveText("2 tasks · overdue");
+    await expect(card.getByTestId("attention-meta")).toContainText("2 tasks · overdue");
     await expect(sender).toHaveCSS("text-overflow", "ellipsis");
     // The row shortens a sender it has no room for; the detail never does.
     expect(await sender.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(width < 768);
@@ -258,7 +256,6 @@ for (const width of [360, 1024]) {
       await expect(page.getByTestId("reminder-row").filter({ hasText: "Reply to the offer letter" }).getByTestId("reminder-time")).toBeVisible();
 
       // The bell on a suggestion: the row now shows when.
-      await page.getByTestId("add-reminder").click();
       const offer = page.getByTestId("reminder-row").filter({ hasText: "Offer reply deadline" });
       await offer.getByTestId("reminder-remind").click();
       await page.getByTestId("when-suggested").click();
@@ -266,7 +263,7 @@ for (const width of [360, 1024]) {
       await expect(offer.getByTestId("reminder-time")).toBeVisible();
 
       // Add a reminder of one's own.
-      await page.getByTestId("write-reminder").click();
+      await page.getByTestId("add-reminder").click();
       await page.getByTestId("add-reminder-title").fill("Call the bank");
       const later = new Date(now.getTime() + 5 * 86_400_000);
       const date = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
@@ -623,6 +620,7 @@ for (const width of [360, 390, 768, 1280]) {
       await page.screenshot({ path: info.outputPath(`updates-open-${width}-${theme}.png`) });
       await rows.nth(1).getByTestId("update-open").click({ position: { x: 5, y: 5 } });
       await page.getByTestId("updates-clear").click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Clear all" }).click();
       await expect(page.getByTestId("update-row")).toHaveCount(0);
       await page.getByRole("button", { name: "Undo" }).click();
       await expect(rows).toHaveCount(5);
@@ -636,23 +634,22 @@ for (const width of [360, 390, 768, 1280]) {
     test(`Reminders and Recent updates are the same size, row for row, at ${width}px (${theme})`, async ({ page }, info) => {
       const errors = await open(page, width, theme, "busy");
       await expect(page.getByTestId("updates-pager")).toHaveText(/^Showing 5 of /);
-      await expect(page.getByTestId("reminders-pager")).toHaveText(/^Showing 5 of 6/);
+      await expect(page.getByTestId("reminders-show-all")).toHaveText("Show all 6");
       const measure = (list: string) => page.getByTestId(list).evaluate((node) => {
         const round = (value: number) => Math.round(value * 10) / 10;
         const card = node.parentElement!;
         const box = card.getBoundingClientRect();
         const type = (element: Element) => { const own = getComputedStyle(element); return [own.fontSize, own.lineHeight, own.fontWeight, own.color].join(" "); };
         const at = (element: Element) => { const own = element.getBoundingClientRect(); return [round(own.left - box.left), round(own.width), round(own.height)]; };
-        const [title, note, footer, own] = [node.querySelector("[data-slot=title]")!, node.querySelector("[data-slot=note]")!, card.lastElementChild!, getComputedStyle(card)];
+        const [title, note, own] = [node.querySelector("[data-slot=title]")!, node.querySelector("[data-slot=note]")!, getComputedStyle(card)];
         return {
-          card: [box.left, box.width, box.height].map(round), corner: own.borderRadius, edge: own.border, fill: own.backgroundColor, shadow: own.boxShadow,
+          card: [box.left, box.width].map(round), corner: own.borderRadius, edge: own.border, fill: own.backgroundColor, shadow: own.boxShadow,
           rows: [...node.children].map((row) => round(row.getBoundingClientRect().height)),
           icon: at(node.querySelector("[data-tone]")!),
           title: [round(title.getBoundingClientRect().left - box.left), type(title)],
           note: type(note),
           padding: getComputedStyle(node.querySelector("button")!).padding,
           dismiss: at(node.querySelector("[data-testid$=dismiss]")!),
-          footer: [at(footer), type(footer.firstElementChild!), round(footer.lastElementChild!.getBoundingClientRect().right - box.left)],
         };
       });
       const [reminders, updates] = [await measure("reminders-list"), await measure("updates-list")];
@@ -718,13 +715,13 @@ for (const width of [360, 390, 768, 1280]) {
   }
 }
 
-// Mail that One has listed and not read is counted under the cards, with one press to have it read.
+// Mail that One has listed and not read is counted under the cards, with one press to have it checked.
 for (const width of [390, 1280]) {
   test(`Mail that waits is counted at ${width}px, with a button big enough to touch`, async ({ page }, testInfo) => {
     const errors = await open(page, width, "light", "waiting");
-    const notice = page.getByRole("status").filter({ hasText: "29 emails not read yet" });
+    const notice = page.getByRole("status").filter({ hasText: "29 emails not checked by One yet" });
     await expect(notice).toBeVisible();
-    const button = notice.getByRole("button", { name: "Read now" });
+    const button = page.getByRole("button", { name: "Check 29 emails now" });
     expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await notice.evaluate((element) => element.scrollIntoView({ block: "center" }));

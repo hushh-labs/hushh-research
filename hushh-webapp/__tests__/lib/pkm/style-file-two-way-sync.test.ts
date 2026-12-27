@@ -27,7 +27,6 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => {
   return { PkmWriteCoordinator: { savePreparedDomain: save, saveMergedDomain: save } };
 });
 
-import { saveChatOnboardingPreferences } from "@/lib/agent/chat-onboarding/chat-onboarding-preferences";
 import type { OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import { saveOwnerStyleSettings } from "@/lib/agent/owner-style-settings-writer";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -86,10 +85,10 @@ describe("style.md and Settings stay the same", () => {
     expect(page("style").body).toContain("- Tone: Casual");
   });
 
-  it("keeps a note written by hand when chat onboarding picks its own", async () => {
+  it("keeps a note written by hand when the owner changes tone", async () => {
     store.domains.one_memory = { markdown: "", _memory_v2: { markdown:
       spliceMemoryV2Page(emptyMemoryV2(), "style", "# Style\n\n- Standing note: Always give me the source", {}) } };
-    expect(await saveChatOnboardingPreferences({ ...session, tone: "short_direct" })).toBe(true);
+    await saveSettings({ tone: "direct", owner_style_note: "Always give me the source" });
     await settled();
     expect(page("style").body).toContain("- Standing note: Always give me the source");
     expect(page("style").body).toContain("- Tone: Direct");

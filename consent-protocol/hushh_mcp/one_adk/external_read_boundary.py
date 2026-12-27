@@ -25,6 +25,8 @@ STATE_CHAT_TARGETS = "temp:one_chat_discovery_targets"
 STATE_CHAT_INSPECTION = "temp:one_chat_inspection_invocation"
 STATE_EXTERNAL_READ = "temp:one_external_read_invocation"
 STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
+# Set when an OUTSIDE_TEXT_TOOLS answer entered this turn. It keeps the card and blocks nothing.
+STATE_OUTSIDE_TEXT = "temp:one_outside_text_invocation"
 STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
 STATE_PROBE_UNTRUSTED = "temp:one_probe_untrusted_invocation"
 STATE_CHAINED_READ_COUNT = "temp:one_chained_read_count"
@@ -204,11 +206,17 @@ READ_TOOLS = {
     # model turn may act on it; the tool also raises the barrier itself.
     "wait_for_browser_task": None,
 }
-# Text other people wrote inside One. It sets the same barrier as a connector read, but
-# keeps its own chat history rules, so it is not in READ_TOOLS.
+# Text other people wrote inside One. It sets the same barrier as a connector read and is
+# redacted from saved chat the same way (external_read_projection.py). It is not in
+# READ_TOOLS, which also carries connector flags and history labels these tools do not have.
 MESSAGE_READ_TOOLS = frozenset(
     {"list_recent_messages", "read_message_thread", "list_circle_messages"}
 )
+# Tools whose answer can hold text the owner did not write: a file someone sent them, a web
+# page or a news headline. The rest of the request may still run ("read this, then make a
+# task"), so these do not end the turn's tools. They only end the turn's right to act with
+# no card. Saved chat redacts their results too.
+OUTSIDE_TEXT_TOOLS = frozenset({"files", "google_search", "finance", "get_ticker_news"})
 
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
@@ -323,9 +331,10 @@ def owner_typed_turn_untainted(context: Any) -> bool:
     This is the signal that a reversible in-app step (open a screen, switch or
     start a chat) is the person's request. The invocation was started by the
     authenticated owner's typed message, and nothing in it has yet returned
-    text the owner did not write: mail, documents, calendar fields, other
-    chats, a connector probe or a receipt hand-back. Voice, scheduled runs and
-    an unidentifiable invocation never qualify, so they keep the tap card.
+    text the owner did not write: mail, documents, files, web pages, news,
+    calendar fields, other chats, a connector probe or a receipt hand-back. Voice,
+    scheduled runs and an unidentifiable invocation never qualify, so they keep
+    the tap card.
     """
     invocation = getattr(context, "invocation_id", None)
     if not isinstance(invocation, str) or not invocation:
@@ -335,6 +344,7 @@ def owner_typed_turn_untainted(context: Any) -> bool:
         state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
         and not external_read_active(context)
         and not calendar_untrusted_read(context)
+        and state.get(STATE_OUTSIDE_TEXT) != invocation
         and state.get(STATE_PROBE_UNTRUSTED) != invocation
         and state.get(STATE_CHAT_INSPECTION) != invocation
         and state.get(STATE_RECEIPT_HANDBACK) != invocation
@@ -918,6 +928,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
 
     if scheduled_finish_tool(tool, tool_context):
         return None
+    if getattr(tool, "name", "") in OUTSIDE_TEXT_TOOLS:
+        # Before dispatch, so a call made beside it cannot act first.
+        tool_context.state[STATE_OUTSIDE_TEXT] = getattr(tool_context, "invocation_id", None)
     if (
         is_one_skill_tool(tool)
         or is_morphy_a2ui_presenter_tool(tool)

@@ -38,7 +38,6 @@ _PHASE_ACTIONS = {
         "phone_mandate.submit_code",
     },
     "setup_hub": {
-        "setup.hub_master_ack",
         "setup.open_gmail",
         "setup.open_location",
         "setup.open_email",

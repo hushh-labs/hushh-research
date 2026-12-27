@@ -133,6 +133,7 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
     portfolio_context_parameters,
     portfolio_context_version,
 )
+from hushh_mcp.one_adk.prompt_kernel import FIRST_CHAT_QUESTION, STATE_FIRST_CHAT_QUESTION
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
@@ -495,6 +496,10 @@ def _trusted_turn_state(
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
         STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
         STATE_MAIL_CHOICES: admit_mail_choices(forwarded),
+        STATE_FIRST_CHAT_QUESTION: bool(
+            isinstance(screen_context, dict)
+            and screen_context.get("first_chat_question") == FIRST_CHAT_QUESTION
+        ),
         STATE_WAITING_CARD: admit_waiting_card(forwarded),
     }
     return state, options

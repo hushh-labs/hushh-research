@@ -715,3 +715,56 @@ def test_calendar_history_restores_read_locator_without_executable_review():
         safe.events, "chat", 5, project_event=lambda e: (e.content.parts[0].text or "", None)
     )
     assert history["messages"][-1]["metadata"]["calendarReplyLookup"] == {**locator, "card": card}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "list_recent_messages",
+        "read_message_thread",
+        "list_circle_messages",
+        "files",
+        "google_search",
+        "finance",
+        "get_ticker_news",
+    ],
+)
+def test_text_the_owner_did_not_write_is_not_kept_for_later_turns(name):
+    """The limits on a read end with the turn, so the text it covered must not come back."""
+    session = Session(
+        id="thread",
+        app_name="one",
+        user_id="owner",
+        events=[
+            _event([types.Part(text="Any new messages?")], author="user"),
+            _event(
+                [
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id="call", name=name, args={"thread_id_or_person": "PRIVATE_NAME"}
+                        )
+                    )
+                ]
+            ),
+            _event(
+                [
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="call",
+                            name=name,
+                            response={"status": "ok", "messages": [{"content": "PRIVATE_TEXT"}]},
+                        )
+                    )
+                ]
+            ),
+            _event([types.Part(text="Sam said hello.")]),
+        ],
+    )
+    saved = durable_external_read_projection(session)
+    assert "PRIVATE_" not in saved.model_dump_json()
+    result = saved.events[2].content.parts[0].function_response
+    assert (result.id, result.name) == ("call", name)
+    assert result.response["status"] == "ok" and result.response["content_redacted"] is True
+    assert saved.events[3].content.parts[0].text == "Sam said hello."
+    # Only the saved copy changes. The turn that read the messages still answers from them.
+    assert "PRIVATE_TEXT" in session.model_dump_json()

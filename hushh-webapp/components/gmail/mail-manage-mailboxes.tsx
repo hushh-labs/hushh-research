@@ -10,7 +10,13 @@ import { useMailBanner } from "./mail-hero";
 import styles from "./mail-manage-mailboxes.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
-export type ManagedMailbox = { id: string; email: string };
+export type ManagedMailbox = {
+  id: string;
+  email: string;
+  /** Whether it is connected, whether it is the primary one, and what One may do with it. */
+  detail: string;
+  needsSignIn?: boolean;
+};
 
 /**
  * Where a mailbox is disconnected. The mailbox menu cannot hold this: with several
@@ -19,29 +25,38 @@ export type ManagedMailbox = { id: string; email: string };
  * names the address again before anything is deleted.
  */
 export function MailManageMailboxes({
+  open,
+  onOpenChange,
+  inMenu = false,
   mailboxes,
   busy,
   onDisconnect,
+  onSignIn,
   onAdd,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The mailbox menu opens this. Without that menu, a button here does. */
+  inMenu?: boolean;
   mailboxes: readonly ManagedMailbox[];
   busy: boolean;
   /** Resolves true once that one mailbox is disconnected. */
   onDisconnect: (id: string) => Promise<boolean>;
+  /** Signs in again to a mailbox that cannot be read. */
+  onSignIn?: (id: string) => void;
   /** Connects another mailbox. Absent when no more fit. */
   onAdd?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [banner, showBanner] = useMailBanner();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const disconnectTrigger = useRef<HTMLButtonElement | null>(null);
-  const managerTrigger = useRef<HTMLButtonElement | null>(null);
+  const list = useRef<HTMLUListElement | null>(null);
   const pending = mailboxes.find((box) => box.id === pendingId) ?? null;
 
   const close = () => {
     if (working) return;
-    setOpen(false);
+    onOpenChange(false);
     setPendingId(null);
   };
   const confirm = async () => {
@@ -52,7 +67,7 @@ export function MailManageMailboxes({
       if (done) {
         setPendingId(null);
         // The last mailbox is gone: there is nothing left to manage.
-        if (mailboxes.length <= 1) setOpen(false);
+        if (mailboxes.length <= 1) onOpenChange(false);
       }
     } finally {
       setWorking(false);
@@ -61,12 +76,12 @@ export function MailManageMailboxes({
 
   return (
     <>
-      <div className={styles.footer}>
-        <button ref={managerTrigger} type="button" className={styles.trigger} onClick={() => setOpen(true)} data-testid="mail-manage-mailboxes">
-          Manage mailboxes
-        </button>
-        {banner ? null : <button type="button" className={styles.trigger} onClick={() => showBanner(true)}>Show banner</button>}
-      </div>
+      {inMenu && banner ? null : (
+        <div className={styles.footer}>
+          {inMenu ? null : <button type="button" className={styles.trigger} onClick={() => onOpenChange(true)}>Manage mailboxes</button>}
+          {banner ? null : <button type="button" className={styles.trigger} onClick={() => showBanner(true)}>Show banner</button>}
+        </div>
+      )}
       <AdaptiveDetailSurface
         open={open}
         onOpenChange={(next) => {
@@ -78,10 +93,19 @@ export function MailManageMailboxes({
         surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
         bodyClassName={styles.body}
       >
-          <ul className={styles.list}>
+          <ul ref={list} className={styles.list}>
             {mailboxes.map((box) => (
               <li key={box.id} className={styles.row}>
-                <span className={styles.address}>{box.email}</span>
+                <span className={styles.mailbox}>
+                  <span className={styles.address}>{box.email}</span>
+                  <span className={styles.detail}>{box.detail}</span>
+                </span>
+                {box.needsSignIn && onSignIn ? (
+                  <button type="button" className={styles.signIn} disabled={busy} aria-label={`Sign in to ${box.email}`}
+                    onClick={() => { close(); onSignIn(box.id); }}>
+                    Sign in
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={styles.disconnect}
@@ -109,11 +133,11 @@ export function MailManageMailboxes({
           className={`${mailStyles.typography} ${mailStyles.portal}`}
           onCloseAutoFocus={event => {
             event.preventDefault();
-            // The last mailbox may have removed the manager and its row.
+            // The row is gone once its mailbox is disconnected.
             requestAnimationFrame(() => {
               const row = disconnectTrigger.current;
               if (row?.isConnected) row.focus();
-              else managerTrigger.current?.focus();
+              else list.current?.querySelector("button")?.focus();
               disconnectTrigger.current = null;
             });
           }}

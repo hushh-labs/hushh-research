@@ -774,42 +774,43 @@ export function useOneAgentRosterModel({
         label: normalized === 1 ? "action" : "actions",
       };
     }
+    const checking = { value: "—", label: "checking" };
+    // Which mailboxes are connected is still being read, so there is no number yet.
+    if (privateMail?.owner && privateMail.resolving && ["completed", "in-progress"].includes(capabilityStatusById.gmail?.state ?? ""))
+      return checking;
     if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
+    // The mailboxes Mail shows. With none it can read, Mail asks for sign-in, or for another choice when the
+    // chosen one was removed.
+    const shownMailboxes = connectedPrivateMailboxes.filter((account) => privateMail.shown.includes(account.accountId));
+    if (shownMailboxes.length === 0) return { value: "—", label: privateMail.reconnectMailbox ? "sign in" : "choose mailbox" };
     // The number is the one Mail shows on its own header. Follow-ups are already in hand and have their own
     // count there, so they are named, and only when nothing needs the owner.
     const openFollowups = privateMail.mailItems.filter(
       (item) =>
         item.mailFollowup &&
         item.status === "pending" &&
-        connectedPrivateMailboxes.some(
+        shownMailboxes.some(
           (account) =>
             account.accountId === item.mailFollowup?.account &&
             account.credentialId === item.mailFollowup?.connection,
         ),
     ).length;
-    const countedMailboxes = connectedPrivateMailboxes.filter((account) =>
-      Object.prototype.hasOwnProperty.call(privateMail.attentionCounts, account.accountId),
-    );
-    if (countedMailboxes.length > 0) {
-      const overviewCount = countedMailboxes.reduce(
-        (sum, account) => sum + (privateMail.attentionCounts[account.accountId] ?? 0),
-        0,
-      );
-      if (overviewCount > 0 || openFollowups === 0) {
-        return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
-      }
+    // A sum without one of them would be too low, so there is no number until each has its own.
+    const uncounted = shownMailboxes.filter((account) => privateMail.attentionCounts[account.accountId] === undefined);
+    if (uncounted.length > 0) {
+      const failed = privateMail.decisionsFailed || uncounted.some((account) => privateMail.readableLanes.some((lane) =>
+        lane.mailbox.accountId === account.accountId && lane.error && !lane.brief));
+      return failed ? { value: "—", label: "not checked" } : checking;
     }
-    if (openFollowups > 0) {
+    const overviewCount = shownMailboxes.reduce((sum, account) => sum + privateMail.attentionCounts[account.accountId]!, 0);
+    if (overviewCount === 0 && openFollowups > 0) {
       return {
         value: String(openFollowups),
         label: openFollowups === 1 ? "follow-up" : "follow-ups",
       };
     }
-    if (privateMail.briefUpdating) {
-      return { value: "—", label: "checking" };
-    }
-    return { value: "0", label: "actions" };
-  }, [connectedPrivateMailboxes, mailAttentionCount, privateMail]);
+    return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
+  }, [capabilityStatusById.gmail?.state, connectedPrivateMailboxes, mailAttentionCount, privateMail]);
   const effectiveStatusById = useMemo(() => {
     if (connectedPrivateMailboxes.length === 0) return capabilityStatusById;
     const currentGmail = capabilityStatusById.gmail;

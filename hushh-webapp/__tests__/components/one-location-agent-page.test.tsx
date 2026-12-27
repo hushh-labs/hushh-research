@@ -1106,6 +1106,35 @@ async function openTemporaryLinkFlow() {
 }
 
 describe("OneLocationAgentPage", () => {
+  it("link review cancellation leaves location and clipboard alone", async () => {
+    mockGetState.mockResolvedValue({...locationState(),ownerGrants:[]});
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await openTemporaryLinkFlow();
+    const reads=mockCaptureCurrentPosition.mock.calls.length;
+    fireEvent.click(screen.getByRole("button",{name:"Create link"}));
+    const dialog=await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button",{name:"Cancel"}));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(reads);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+  });
+  it("link header revokes a restored public invite, unsupported share never copies", async () => {
+    const invite = activePublicInvite();
+    mockGetState.mockResolvedValue({...locationState(), publicInvites:[invite]});
+    mockRevokePublicInvite.mockResolvedValue({status:"revoked"});
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await screen.findByRole("button",{name:/Stop public link/});
+    fireEvent.click(screen.getByRole("button",{name:"Links"}));
+    fireEvent.click(await screen.findByRole("button",{name:"Share"}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Copy link")));
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:/Stop public link/}));
+    await waitFor(()=>expect(mockRevokePublicInvite).toHaveBeenCalledWith(expect.objectContaining({inviteId:invite.id})));
+  });
+
   afterEach(() => {
     // Restore clocks and injected browser globals even when a test fails.
     cleanup();
@@ -6838,6 +6867,12 @@ describe("OneLocationAgentPage", () => {
     await openTemporaryLinkFlow();
     fireEvent.click(screen.getByRole("button", { name: /^Create link$/i }));
 
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
+
     await waitFor(() =>
       expect(mockCreatePublicInvite).toHaveBeenCalledTimes(1),
     );
@@ -6856,11 +6891,12 @@ describe("OneLocationAgentPage", () => {
         route_id: "one_location",
         result: "success",
         duration_bucket: "1h",
-        copied_to_clipboard: true,
+        copied_to_clipboard: false,
         active_invite_count: 1,
       }),
     );
     const liveUrlLink = screen.getByTestId("one-location-links-live-url");
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
     expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
     expect(liveUrlLink).toHaveTextContent(
       "https://uat.one.hushh.ai/one/location/view/aQluqHFAdg..",
@@ -8768,6 +8804,12 @@ describe("OneLocationAgentPage", () => {
       fireEvent.click(createLink);
     });
 
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
+
     await waitFor(() =>
       expect(mockCreatePublicInvite).toHaveBeenCalledTimes(1),
     );
@@ -10382,17 +10424,16 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Links" }));
 
     expect(await screen.findByText("Public location link")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Share/i }));
-
-    // jsdom has no navigator.share and is not a native platform, so the
-    // ladder lands on the clipboard — which is where the whole composed
-    // message (copy + URL) is observable.
-    await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalled());
-    const shared = String(
-      mockCopyToClipboard.mock.calls[
-        mockCopyToClipboard.mock.calls.length - 1
-      ][0],
-    );
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", {value: share, configurable:true});
+    try {
+      fireEvent.click(screen.getByRole("button", {name:/^Share$/}));
+      await waitFor(()=>expect(share).toHaveBeenCalledOnce());
+      expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator,"share");
+    }
+    const shared = JSON.stringify(share.mock.calls[0]);
     expect(shared).toContain("View my live location on One");
     expect(shared).not.toContain("Join my Location circle");
     expect(shared).toContain("/one/location/view/derived-token-abc");
@@ -10576,6 +10617,12 @@ describe("OneLocationAgentPage", () => {
     await openTemporaryLinkFlow();
     phase = "active";
     fireEvent.click(screen.getByRole("button", { name: /^Create link$/i }));
+
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
     expect(await screen.findByRole("button", { name: /Copy link/i })).toBeTruthy();
     await waitFor(() => expect(mockGetState.mock.calls.length).toBeGreaterThan(1));
 

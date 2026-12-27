@@ -1,5 +1,6 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -23,6 +24,26 @@ export function changeMailAddress(change: (address: URLSearchParams) => void) {
   if (normalizeStaticExportPathname(url.pathname) !== ROUTES.GMAIL) return;
   change(url.searchParams);
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+}
+
+type PageHistory = { currentEntry: { index: number } | null; entries: () => { sameDocument: boolean }[] };
+
+/**
+ * After a reload the history before this place belongs to the page that is gone, so Back would leave Mail. The
+ * Overview goes in between, as it was before the reload. Only where Back is caught before the address changes
+ * (see web-history-back.ts): elsewhere it would open this place again.
+ */
+function keepBackInMail() {
+  const history = (window as Window & { navigation?: PageHistory }).navigation;
+  if (!history || Capacitor.isNativePlatform() || !/(?:Chrome|Chromium)\//.test(navigator.userAgent)) return;
+  const before = history.entries()[(history.currentEntry?.index ?? 0) - 1];
+  if (!before || before.sameDocument) return;
+  const here = window.location.href;
+  changeMailAddress((address) => address.delete("workspace"));
+  if (window.location.href === here) return;
+  window.history.pushState(window.history.state, "", here);
+  // The app's own Back reads which entry it is on from this. Nothing is navigated.
+  window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
 }
 
 /**
@@ -70,7 +91,9 @@ export function useMailWorkspacePlace(
     return () => cancelAnimationFrame(frame);
   }, [enabled, workspace]);
   useEffect(() => {
-    if (enabled) changeMailAddress((address) => (workspace === "overview" ? address.delete("workspace") : address.set("workspace", workspace)));
+    if (!enabled) return;
+    changeMailAddress((address) => (workspace === "overview" ? address.delete("workspace") : address.set("workspace", workspace)));
+    if (workspace !== "overview") keepBackInMail();
   }, [enabled, workspace]);
 
   useBackLayer(ROUTES.GMAIL, enabled && workspace !== "overview" ? 1 : 0, () => {

@@ -166,12 +166,12 @@ async def saved_schedule(user_id: str):
 async def internal_schedule(calendar, user_id):
     """The owner's own working hours, or None to fall back to weekday 09:00 to 17:00.
 
-    The stored default also holds the wide guest hours booking links start with. Those are
+    Earlier builds stored wide every-day guest hours for owners who chose none. Those are
     never the owner's working hours, so this reader treats them as no choice at all, which
     keeps Insights focus time and suggested openings off weekends and late evenings.
     """
     schedule = await _stored_default_schedule(calendar, user_id)
-    return None if schedule is not None and schedule.is_booking_default() else schedule
+    return None if schedule is not None and schedule.is_retired_booking_default() else schedule
 
 
 async def _stored_default_schedule(calendar, user_id):

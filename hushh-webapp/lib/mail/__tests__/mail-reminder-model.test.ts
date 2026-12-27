@@ -447,7 +447,7 @@ describe("Follow-ups and the Overview hold the same open requests", () => {
 
   it("lists each request once: as its card, or as the follow-up when only that holds the file or the draft", () => {
     const split = (cards: AttentionItem[], ...tasks: TodoItem[]) => {
-      const { mine, owed, waiting, moving } = splitAttention(cards, tasks, mailboxTasks(tasks, [mailbox], undefined, NOW));
+      const { mine, owed, waiting, moving } = splitAttention(cards, tasks, mailboxTasks(tasks, [mailbox], undefined, NOW), [mailbox]);
       return [mine.map(({ id }) => id), owed.map(({ task }) => task.id), waiting.map(({ id }) => id), moving.map(({ task }) => task.id)];
     };
     const waits = card("w", { kind: "follow_up", obligations: [{ ...ask("w"), kind: "follow_up" }] as never });
@@ -456,6 +456,9 @@ describe("Follow-ups and the Overview hold the same open requests", () => {
     expect(split([a], auto("a", {}, { draft: { subject: "Re", body: "Hello", to: "x@example.test" } }))).toEqual([[], [task.id], [], []]);
     expect(split([a], auto("a", {}, { arrived: { source: sid("file"), filename: "a.pdf" } }))).toEqual([[], [task.id], [], []]);
     expect(split([waits], auto("w", {}, { waiting_on: "participant" }))).toEqual([[], [], [], [auto("w").id]]);
+    // Tracked before the mailbox was connected again: the board has no row for it, so the card stays.
+    expect(split([waits], auto("w", {}, { waiting_on: "participant", connection: "earlier" }))).toEqual([[], [], [waits.id], []]);
+    expect(split([a], auto("a", {}, { connection: "earlier" }))).toEqual([[a.id], [], [], []]);
     // A send that is approved is on its way.
     expect(split([], auto("a", {}, { scheduleId: `schedule_${"a".repeat(32)}` }))).toEqual([[], [], [], [task.id]]);
   });

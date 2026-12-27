@@ -2137,6 +2137,14 @@ def _same_words(request: str, said: Any) -> bool:
     return bool(words) and words == re.findall(r"\w+", asked.casefold())
 
 
+# The specialist reads mail text and never counts these. One must not read their absence as none.
+_MAIL_READ_NOT_COUNTED = (
+    "This read did not count attachments, receipts or invoices. If the owner asked for one and "
+    "the text does not give it, check it with its own tool or say it was not checked. Never say "
+    "zero or none."
+)
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2146,6 +2154,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
     Put at most four questions in one request.
+    Not for how many are unread: this reads a few emails and cannot count. Call load_tools
+    with gmail_insights first, then gmail_mailbox_insights(mode="counts").
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
@@ -2226,6 +2236,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         and _sole_search(invocation, "ask_email_agent")
     ):
         tool_context.actions.skip_summarization = True
+    if result.get("status") == "ok":
+        result["not_counted"] = _MAIL_READ_NOT_COUNTED
     return result
 
 

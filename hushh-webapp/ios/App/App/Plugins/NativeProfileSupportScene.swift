@@ -194,7 +194,7 @@ enum NativeChatHelp {
         ]),
         Topic(id: "mailboxes", title: "Switching email accounts", body: [
             "If you see an address at the top right of Mail, tap it to switch accounts or add one. You can connect up to three.",
-            "To disconnect an account, tap “Manage mailboxes” at the end of the page.",
+            "To disconnect an account, tap “Manage mailboxes” under that address. If there is no address, it is at the end of the page.",
         ]),
     ]
 }

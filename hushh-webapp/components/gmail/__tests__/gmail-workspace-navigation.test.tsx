@@ -104,6 +104,35 @@ describe("Where the owner is in Mail", () => {
     expect(hasBackLayer("/one/gmail")).toBe(false);
   });
 
+  it("keeps Back inside Mail after a reload, once, and stays on the same place", () => {
+    window.history.replaceState({ kept: true }, "", "/one/gmail?workspace=sent");
+    const before = window.history.length;
+    // The browser's own list: the page before the reload, then this one.
+    const list = [{ sameDocument: false }, { sameDocument: true }];
+    const push = vi.spyOn(window.history, "pushState").mockImplementation(function (this: History, ...args) {
+      expect(window.location.search).toBe("");
+      list.push({ sameDocument: true });
+      window.history.replaceState(...args);
+    });
+    vi.stubGlobal("navigation", { entries: () => list, get currentEntry() { return { index: list.length - 1 }; } });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0");
+    try {
+      render(<Mail start="sent" />);
+      at("sent");
+      expect(window.location.search).toBe("?workspace=sent");
+      expect(window.history.state).toEqual({ kept: true });
+      press("Go inbox");
+      expect(push).toHaveBeenCalledOnce();
+      back();
+      at("overview");
+      expect(window.location.search).toBe("");
+      expect(window.history.length).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("goes back to the Overview, and its place, when a button there opened Follow-ups", () => {
     render(<Mail start="overview" />);
     root().scrollTop = 60;

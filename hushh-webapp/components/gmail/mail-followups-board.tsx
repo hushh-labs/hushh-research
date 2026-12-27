@@ -248,7 +248,7 @@ export function MailFollowupsBoard({
         ready,
         note,
         split: (found) => {
-          const { mine, owed, waiting, moving } = splitAttention(found, tasks, cards);
+          const { mine, owed, waiting, moving } = splitAttention(found, tasks, cards, mailboxes);
           return { mine, waiting, owed: drawn(owed), moving: drawn(moving) };
         },
         finish: (card) => {

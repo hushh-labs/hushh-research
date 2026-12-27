@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  dayBounds, dedupeOccurrences, longestOpening, meetingPhase, monthGrid, nextOverlap, overlappingEvents,
+  dayBounds, dedupeOccurrences, longestOpening, meetingPhase, monthGrid, nextOverlap, openingSlots, overlappingEvents,
   shiftMonth, summarizeDay, timeSensitiveMeetings, weekDays, bookedLabel,
 } from "@/lib/calendar/calendar-schedule-model";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -108,5 +108,30 @@ describe("Periods and free windows", () => {
     const right = meeting("b", "2026-11-25T09:00:00Z", "2026-11-25T10:00:00Z", { ical_uid: "uid-1", account_id: "work" });
     const other = meeting("c", "2026-11-26T09:00:00Z", "2026-11-26T10:00:00Z", { ical_uid: "uid-1", account_id: "work" });
     expect(dedupeOccurrences([left, right, other]).map(event => event.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("free time slots", () => {
+  const starts = (from: string, to: string, options: { minutes?: number; now?: string; zone?: string; all?: boolean } = {}) =>
+    openingSlots([{ start_at: from, end_at: to }], options.minutes ?? 30, Date.parse(options.now ?? "2026-11-20T00:00:00Z"), options.zone ?? "UTC", options.all)
+      .map(slot => new Date(slot.start).toISOString().slice(0, 16));
+
+  it("never starts at an odd minute, and keeps a quarter hour", () => {
+    expect(starts("2026-11-25T15:29:00Z", "2026-11-25T16:35:00Z")).toEqual(["2026-11-25T15:30", "2026-11-25T16:00"]);
+    expect(starts("2026-11-25T12:15:00Z", "2026-11-25T13:00:00Z")).toEqual(["2026-11-25T12:15", "2026-11-25T12:30"]);
+    expect(starts("2026-11-25T14:00:00Z", "2026-11-25T15:30:00Z", { now: "2026-11-25T14:20:31Z" })).toEqual(["2026-11-25T14:30", "2026-11-25T15:00"]);
+  });
+
+  it("offers weekdays, 9 am to 6 pm, in the owner's zone", () => {
+    const day = starts("2026-11-24T18:30:00Z", "2026-11-25T18:30:00Z", { zone: "Asia/Kolkata" });
+    expect(day[0]).toBe("2026-11-25T03:30");
+    expect(day.at(-1)).toBe("2026-11-25T12:00");
+    expect(day).toHaveLength(18);
+    expect(starts("2026-11-28T00:00:00Z", "2026-11-29T23:59:00Z")).toEqual([]);
+  });
+
+  it("offers the rest of the day, and weekends, only when asked", () => {
+    expect(starts("2026-11-25T00:00:00Z", "2026-11-26T00:00:00Z", { all: true })).toHaveLength(48);
+    expect(starts("2026-11-28T10:00:00Z", "2026-11-28T11:00:00Z", { all: true })).toEqual(["2026-11-28T10:00", "2026-11-28T10:30"]);
   });
 });

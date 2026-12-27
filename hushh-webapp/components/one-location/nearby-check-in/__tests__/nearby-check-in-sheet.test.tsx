@@ -91,6 +91,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
+    info: vi.fn(),
     success: vi.fn(),
   },
 }));
@@ -993,6 +994,7 @@ describe("NearbyCheckInSheet", () => {
     // One line, not two. The list refreshes on its timer whether or not that
     // is advertised.
     expect(screen.getByText("Nobody nearby yet")).toBeInTheDocument();
+    expect(active).toHaveTextContent("Check back later or end your check-in when you leave.");
     expect(
       screen.queryByText(/refresh automatically/i),
     ).not.toBeInTheDocument();
@@ -1466,11 +1468,14 @@ describe("NearbyCheckInSheet", () => {
     ).toBeInTheDocument();
   });
 
-  it("falls back to the last known point instead of emptying the picker", async () => {
-    const capture = vi
-      .fn()
-      .mockResolvedValueOnce(point)
-      .mockRejectedValueOnce(new Error("receiver hiccup"));
+  it("retries an empty area and replaces the labelled fallback with a current measurement", async () => {
+    const previous = { ...point, latitude: 37.41 };
+    locationMemory.readLastKnownFix.mockResolvedValue(previous);
+    const capture = vi.fn()
+      .mockRejectedValueOnce(new Error("receiver hiccup"))
+      .mockResolvedValueOnce(point);
+    const onSearchAreaChange = vi.fn();
+    service.nearbyPlaces.mockResolvedValueOnce([]);
 
     render(
       <NearbyCheckInSheet
@@ -1478,36 +1483,76 @@ describe("NearbyCheckInSheet", () => {
         ownerId="user-1"
         vaultOwnerToken="owner-token"
         captureCurrentPosition={capture}
+        onSearchAreaChange={onSearchAreaChange}
         onOpenChange={vi.fn()}
       />,
     );
 
-    fireEvent.click(
-      await screen.findByRole("radio", { name: /Stanford University/ }),
-    );
-    service.nearbyPlaces.mockClear();
+    expect(await screen.findByText(/No places found within 500 m/)).toBeInTheDocument();
+    expect(screen.getByTestId("nearby-last-known-notice")).toBeInTheDocument();
+    expect(onSearchAreaChange).toHaveBeenLastCalledWith(previous);
+    expect(screen.getByRole("button", { name: "Check in" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry nearby places" }));
 
-    fireEvent.click(screen.getByPlaceholderText("Search places"));
-    const allPlaces = await screen.findByRole("button", { name: "All" });
-    await act(async () => {
-      // A failed refresh must degrade the drawer, not blank it.
-      fireEvent.click(allPlaces);
-    });
-
-    // Force the failing refresh through the recovery button.
-    const active = screen.queryByRole("button", { name: /Try again/ });
-    if (active) {
-      await act(async () => {
-        fireEvent.click(active);
-      });
+    await screen.findByRole("radio", { name: /Stanford University/ });
+    expect(capture).toHaveBeenCalledTimes(2);
+    for (const [options] of capture.mock.calls) {
+      expect(options).toMatchObject({ fresh: true, requireMeasurement: true });
     }
+    expect(onSearchAreaChange).toHaveBeenLastCalledWith(point);
+    expect(service.nearbyPlaces).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lat: point.latitude, lng: point.longitude }),
+    );
+    expect(screen.queryByTestId("nearby-last-known-notice")).toBeNull();
+    expect(service.checkInNearby).not.toHaveBeenCalled();
+  });
 
-    expect(
-      screen.queryByText(/we can't see what's around you/i),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: /Stanford University/ }),
-    ).toBeInTheDocument();
+  it("keeps edits on Escape and lets an empty search return to the same nearby list", async () => {
+    service.placesAutocomplete.mockResolvedValue([]);
+    const onOpenChange = vi.fn();
+    render(
+      <NearbyCheckInSheet
+        open
+        ownerId="user-1"
+        vaultOwnerToken="owner-token"
+        captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    await screen.findByRole("radio", { name: /Stanford University/ });
+    const input = screen.getByPlaceholderText("Search places");
+    fireEvent.change(input, { target: { value: "Missing cafe" } });
+    expect(await screen.findByText(/Try another name or clear your search/)).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Missing cafe");
+
+    fireEvent.change(input, { target: { value: "" } });
+    const venue = screen.getByRole("radio", { name: /Stanford University/ });
+    fireEvent.click(venue);
+    fireEvent.keyDown(venue, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(venue).toHaveAttribute("aria-checked", "true");
+    expect(service.nearbyPlaces).toHaveBeenCalledTimes(1);
+    expect(service.checkInNearby).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("still dismisses an untouched sheet on Escape", async () => {
+    const onOpenChange = vi.fn();
+    render(
+      <NearbyCheckInSheet
+        open
+        ownerId="user-1"
+        vaultOwnerToken="owner-token"
+        captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+        onOpenChange={onOpenChange}
+      />,
+    );
+    fireEvent.keyDown(await screen.findByRole("radio", { name: /Stanford University/ }), { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("keeps Respond enabled and routes incoming requests to Consent Center", async () => {
@@ -2857,13 +2902,16 @@ describe("NearbyCheckInSheet", () => {
       // on ours.
       service.ratePlace.mockResolvedValue({ id: "r1", rating: 4 });
       visitNotes.recordVisitNote.mockResolvedValue([]);
-      await renderAndCheckOutRateable();
+      const onOpenChange = await renderAndCheckOutRateable();
 
       fireEvent.click(await screen.findByRole("radio", { name: "4 stars" }));
       fireEvent.change(
         screen.getByPlaceholderText("Anything worth remembering"),
         { target: { value: "  Quick and friendly.  " } },
       );
+      fireEvent.keyDown(screen.getByPlaceholderText("Anything worth remembering"), { key: "Escape" });
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(service.ratePlace).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
