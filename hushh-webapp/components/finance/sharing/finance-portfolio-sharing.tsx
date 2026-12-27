@@ -10,6 +10,8 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { FinanceSharingService } from "@/lib/services/finance-sharing-service";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { FinanceShareFlow } from "./finance-share-flow";
 import { FinanceSharingHistoryAction } from "./finance-sharing-history-action";
@@ -23,13 +25,19 @@ export function FinancePortfolioSharing({
   model,
   source,
   presentation,
+  hideWhenNoShares = false,
 }: {
   model?: DashboardViewModel;
   source?: FinanceSource;
   presentation?: FinancePortfolioPresentation;
+  hideWhenNoShares?: boolean;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
   const hasPortfolio = Boolean(model && source);
+  const { capture, ready: shareContextReady, session: shareSession } = useFinanceShareContext();
+  const [hasExistingShares, setHasExistingShares] = useState<boolean | null>(
+    hideWhenNoShares && !hasPortfolio ? null : true,
+  );
   const open = presentation
     ? presentation.view === "share" || presentation.view === "advisor"
     : localOpen;
@@ -45,7 +53,35 @@ export function FinancePortfolioSharing({
   useEffect(() => {
     if (!active && open) setOpen(false);
   }, [active, open, setOpen]);
+  useEffect(() => {
+    if (!hideWhenNoShares || hasPortfolio) {
+      setHasExistingShares(true);
+      return;
+    }
+    if (!active || !shareContextReady) {
+      setHasExistingShares(false);
+      return;
+    }
+    const ctx = capture();
+    if (!ctx) {
+      setHasExistingShares(false);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      FinanceSharingService.history(ctx, "received").catch(() => ({ items: [] })),
+      FinanceSharingService.history(ctx, "outgoing").catch(() => ({ items: [] })),
+    ]).then(([received, outgoing]) => {
+      if (cancelled || !ctx.isCurrent()) return;
+      const total = (received?.items?.length ?? 0) + (outgoing?.items?.length ?? 0);
+      setHasExistingShares(total > 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, capture, hasPortfolio, hideWhenNoShares, shareContextReady, shareSession]);
   if (!active) return null;
+  if (hideWhenNoShares && !hasPortfolio && !hasExistingShares) return null;
   return (
     <SurfaceCard data-testid="portfolio-sharing-card" className={`${styles.portfolioSharingCard} app-type-compact`}>
       <SurfaceCardContent className={styles.portfolioSharingBody}>

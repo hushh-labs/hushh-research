@@ -30,7 +30,8 @@ from hushh_mcp.runtime_settings import pod_mode
 logger = logging.getLogger(__name__)
 
 LIVE_QUOTE_TIMEOUT_SECONDS = 4.0
-MAX_LIVE_SYMBOLS = 50
+MAX_LIVE_SYMBOLS = 100
+_LIVE_QUOTE_CHUNK_SIZE = 50
 _QUOTE_TTL_SECONDS = 60.0
 _QUOTES: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -92,21 +93,23 @@ async def live_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     missing = missing[:MAX_LIVE_SYMBOLS]
     if not missing:
         return found
-    try:
-        payload = await asyncio.wait_for(
-            _fetch_quote_payload(missing), timeout=LIVE_QUOTE_TIMEOUT_SECONDS
-        )
-    except Exception as exc:  # noqa: BLE001 - statement figures stand without quotes
-        logger.info("finance.live_quotes_unavailable reason=%s", type(exc).__name__)
-        return found
-    if not isinstance(payload, dict):
-        return found
-    for symbol in missing:
-        row = market._quote_row(symbol, payload.get(symbol))
-        if row is not None:
-            _QUOTES[symbol] = (now, row)
-            market.remember_turn_quote_snapshot(symbol, row)
-            found[symbol] = row
+    for offset in range(0, len(missing), _LIVE_QUOTE_CHUNK_SIZE):
+        chunk = missing[offset : offset + _LIVE_QUOTE_CHUNK_SIZE]
+        try:
+            payload = await asyncio.wait_for(
+                _fetch_quote_payload(chunk), timeout=LIVE_QUOTE_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - statement figures stand without quotes
+            logger.info("finance.live_quotes_unavailable reason=%s", type(exc).__name__)
+            continue
+        if not isinstance(payload, dict):
+            continue
+        for symbol in chunk:
+            row = market._quote_row(symbol, payload.get(symbol))
+            if row is not None:
+                _QUOTES[symbol] = (now, row)
+                market.remember_turn_quote_snapshot(symbol, row)
+                found[symbol] = row
     return found
 
 
@@ -228,7 +231,7 @@ async def _price_rows(
     fallback_currency: str | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     already_live_count = 0
-    eligible: list[str] = []
+    eligible_pairs: list[tuple[float, str]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -239,7 +242,10 @@ async def _price_rows(
             already_live_count += 1
             continue
         if (_number(row.get("quantity")) or 0) > 0:
-            eligible.append(sym)
+            mv_rank = _number(row.get("market_value")) or 0.0
+            eligible_pairs.append((mv_rank, sym))
+    eligible_pairs.sort(key=lambda item: item[0], reverse=True)
+    eligible = [sym for _, sym in eligible_pairs]
     quotes = await live_quotes(eligible) if eligible else {}
     priced_rows: list[Any] = []
     value_change = 0.0
@@ -331,6 +337,15 @@ async def mark_mirror_live(mirror: dict[str, Any]) -> dict[str, Any]:
         pct_key="unrealized_gain_loss_pct",
         fallback_currency=_normalize_currency(mirror.get("currency")),
     )
+    rows.sort(
+        key=lambda item: (
+            1
+            if isinstance(item, dict)
+            and _is_cash_equivalent_row(item, str(item.get("symbol") or "").strip().upper())
+            else 0,
+            -(_number(item.get("market_value")) or 0.0) if isinstance(item, dict) else 0.0,
+        )
+    )
     return {
         **mirror,
         "holdings": rows,
@@ -363,6 +378,17 @@ async def mark_portfolio_read_live(result: dict[str, Any]) -> dict[str, Any]:
             _normalize_currency(result.get("currency"))
             or _normalize_currency(holdings.get("currency"))
         ),
+    )
+    rows.sort(
+        key=lambda item: (
+            1
+            if isinstance(item, dict)
+            and _is_cash_equivalent_row(
+                item, str(item.get("ticker") or item.get("symbol") or "").strip().upper()
+            )
+            else 0,
+            -(_number(item.get("market_value")) or 0.0) if isinstance(item, dict) else 0.0,
+        )
     )
     return {
         **result,

@@ -1354,6 +1354,7 @@ function ProfilePageContent({
     enabled: presentation === "native-page" && nativeMenuOpen && activePanel === "preferences" && !activeDetail && isVaultUnlocked,
     retainDraft: presentation === "native-page" && nativeMenuOpen && activePanel === "preferences" && isVaultUnlocked,
     userId: applicationOwnerId ?? null, vaultKey, vaultOwnerToken,
+    onFinance: () => updateProfileView({ panel: "preferences", detail: "kai-preferences" }, "push"),
     onGemini: () => updateProfileView({ panel: "preferences", detail: "gemini" }, "push"),
     onVoice: () => updateProfileView({ panel: "preferences", detail: "voice" }, "push"),
     onCoreFiles: () => router.push(MEMORY_PAGES_HREF),
@@ -3888,6 +3889,12 @@ function ProfilePageContent({
         <ProfileAppearancePreferences
           accent={appAccent}
           onAccentChange={writeAccent}
+          onFinanceClick={() =>
+            updateProfileView(
+              { panel: "preferences", detail: "kai-preferences" },
+              "push",
+            )
+          }
           onGeminiClick={() =>
             updateProfileView(
               { panel: "preferences", detail: "gemini" },
@@ -3903,6 +3910,20 @@ function ProfilePageContent({
       <>
       {appearanceControls}
       <SettingsGroup>
+        <SettingsRow
+          icon={PROFILE_ICONS.payouts}
+          iconTone="capability"
+          title="Finance & Investing"
+          description="Risk profile, horizon, and loss comfort."
+          chevron
+          testId="profile-preferences-finance-row"
+          onClick={() =>
+            updateProfileView(
+              { panel: "preferences", detail: "kai-preferences" },
+              "push",
+            )
+          }
+        />
         <SettingsRow
           icon={PROFILE_ICONS.aiConnection}
           iconTone="capability"

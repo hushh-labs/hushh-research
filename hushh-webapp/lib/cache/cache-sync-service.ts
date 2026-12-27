@@ -427,6 +427,10 @@ export class CacheSyncService {
       }
     }
     cache.invalidate(`pkm_domain_resource_${userId}_available_scopes`);
+    // Synchronously evict in-memory PkmDomainResource entries BEFORE emitting
+    // domain-stored events so listeners (e.g. usePortfolioReview) never peek
+    // stale pre-save preferences while the async dynamic import resolves.
+    cache.invalidatePattern(`pkm_domain_resource_${userId}_${domain}_`);
     void import("@/lib/pkm/pkm-domain-resource")
       .then(({ PkmDomainResourceService }) => {
         PkmDomainResourceService.invalidateDomain(userId, domain, {

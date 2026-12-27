@@ -21,7 +21,7 @@ function validArticleUrl(value: string): string | null {
 function formatHeadlinePublished(value: string | null | undefined): string | null {
   if (!value) return null;
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 2000) return null;
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
   const sameDay =
@@ -38,9 +38,26 @@ function formatHeadlinePublished(value: string | null | undefined): string | nul
   return date.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
+    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+function publisherFallbackInitials(sourceName: string | null | undefined, symbol?: string | null): string {
+  const clean = String(sourceName || "").trim();
+  if (clean && clean.toLowerCase() !== "market news") {
+    const words = clean.split(/[\s/&.-]+/).filter(Boolean);
+    if (words.length >= 2) {
+      return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
+    }
+    return clean.slice(0, 2).toUpperCase();
+  }
+  const sym = normalizeMarketSymbol(symbol);
+  if (sym && sym !== "MARKET" && sym !== "GENERAL" && sym !== "NEWS" && sym !== "MACRO") {
+    return sym.slice(0, 3);
+  }
+  return "MN";
 }
 
 const NEWS_SYMBOL_ALIASES: Record<string, readonly string[]> = {
@@ -148,13 +165,15 @@ export function OneMarketNewsCover({ row, className, thumbnail = false }: { row:
           className={isLogo ? "h-12 w-12 object-contain" : "h-full w-full object-cover"}
           onError={() => setFailedUrls((current) => [...current, source])} />
       ) : (
-        <svg data-news-fallback aria-hidden="true" viewBox="0 0 64 64" className="h-full w-full" preserveAspectRatio="xMidYMid slice">
-          <rect width="64" height="64" fill="var(--muted)" />
-          <rect x="12" y="14" width="40" height="36" rx="5" fill="var(--background)" />
-          <rect x="17" y="19" width="30" height="4" rx="2" fill="var(--muted-foreground)" opacity=".65" />
-          <rect x="17" y="27" width="13" height="15" rx="2" fill="var(--muted-foreground)" opacity=".25" />
-          <path d="M34 28h13M34 33h13M34 38h10M17 46h30" stroke="var(--muted-foreground)" strokeWidth="2.5" strokeLinecap="round" opacity=".45" />
-        </svg>
+        <div
+          data-news-fallback="true"
+          aria-hidden="true"
+          className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-muted to-muted/70 px-1.5 text-center"
+        >
+          <span className="text-sm font-semibold tracking-tight text-foreground/80">
+            {publisherFallbackInitials(row.source_name, row.symbol)}
+          </span>
+        </div>
       )}
     </div>
   );
@@ -203,13 +222,13 @@ export function OneMarketNewsRow({ row, showSummary = false, className, activeSy
 }
 
 export function OneMarketNewsBriefing({ rows, loading = false }: { rows: KaiHomeNewsItem[]; loading?: boolean }) {
-  const stories = rows
-    .slice(0, 4)
+  const stories = [...rows]
     .sort((a, b) => {
       const ta = a.published_at ? Date.parse(a.published_at) : 0;
       const tb = b.published_at ? Date.parse(b.published_at) : 0;
       return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
-    });
+    })
+    .slice(0, 4);
   const showSummaries = stories.some((story) => Boolean(story.summary));
   if (!stories.length && loading) return (
     <div className={cn(marketBriefingStyles.typography, "grid sm:grid-cols-2 sm:gap-x-6")} role="status" aria-label="Loading market news" aria-busy="true">

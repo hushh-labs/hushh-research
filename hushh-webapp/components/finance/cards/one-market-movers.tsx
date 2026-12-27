@@ -11,6 +11,7 @@ import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/finance/market-
 import { historyRowIntent, useVisibleHistoryPreview, type StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import type { TickFlashDirection } from "@/lib/finance/use-live-market-quotes";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { buildKaiMarketRoute } from "@/lib/navigation/routes";
 import { openExternalUrl, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
@@ -188,44 +189,20 @@ export function OneMarketMovers({
     <div>
       {hasActiveTab ? (
         <div
-          role="tablist"
-          aria-label="Mover category"
           data-no-route-swipe="true"
-          className="mb-2 flex items-center gap-1.5 px-1"
+          className="mb-2 flex items-center px-1"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveMode === "directional"}
-            data-state={effectiveMode === "directional" ? "active" : "inactive"}
-            onClick={() => setViewMode("directional")}
-            className={cn(
-              marketBriefingStyles.moverTab,
-              "rounded-full px-3 py-1 text-xs font-semibold",
-              effectiveMode === "directional"
-                ? "bg-foreground text-background"
-                : "bg-muted/70 text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Gainers &amp; Losers
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveMode === "active"}
-            data-state={effectiveMode === "active" ? "active" : "inactive"}
-            onClick={() => setViewMode("active")}
-            className={cn(
-              marketBriefingStyles.moverTab,
-              "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold",
-              effectiveMode === "active"
-                ? "bg-foreground text-background"
-                : "bg-muted/70 text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Activity className="size-3" aria-hidden="true" />
-            Most Active
-          </button>
+          <SegmentedTabs
+            value={effectiveMode}
+            onValueChange={(value) => setViewMode(value === "active" ? "active" : "directional")}
+            ariaLabel="Mover category"
+            variant="filter"
+            className="w-auto"
+            options={[
+              { value: "directional", label: "Gainers & Losers" },
+              { value: "active", label: "Most Active" },
+            ]}
+          />
         </div>
       ) : null}
 

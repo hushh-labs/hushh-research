@@ -772,7 +772,7 @@ describe("Goals workspace", () => {
     await screen.findByText("No goals yet");
     expect(screen.queryByRole("button", { name: /guided/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
-    expect(screen.queryByLabelText("Category (optional)")).toBeNull();
+    expect(screen.getByLabelText("Category (optional)")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
     fireEvent.submit(screen.getByRole("form", { name: "New goal" }));
@@ -1177,7 +1177,8 @@ describe("Goals workspace", () => {
         ),
       ).toBeVisible();
       expect(mocks.loadWorkspace).not.toHaveBeenCalled();
-      expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "New goal" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Unlock vault" })).toBeVisible();
 
       fireEvent.click(card);
       expect(await screen.findByText("1 of 1 steps done")).toBeVisible();
