@@ -1133,6 +1133,177 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
         )
 
 
+def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails_closed():
+    state, validation, receipt = receipt_fixture()
+    truncated = {**receipt, "selection_exact": False}
+    large_paths = [f"hushh-webapp/feature-{index}.tsx" for index in range(3005)]
+
+    cb_jobs_inventory = []
+    for name in sorted(queue.FULL_PR_MATRIX_JOBS):
+        conclusion = "skipped" if name in queue.CLOUDBUILD_MIRRORED_JOB_IDS else "success"
+        cb_jobs_inventory.append(
+            {"name": name, "status": "completed", "conclusion": conclusion, "steps": []}
+        )
+    cb_jobs_inventory.append(
+        {"name": queue.CLOUDBUILD_COORDINATOR_JOB, "status": "completed", "conclusion": "success", "steps": []}
+    )
+    for shard in (1, 2, 3):
+        cb_jobs_inventory.append(
+            {"name": f"Web Unit Contracts ({shard}/3)", "status": "completed", "conclusion": "skipped"}
+        )
+
+    artifact_name = f"cloudbuild-telemetry-{validation['run']}-{validation['attempt']}"
+    valid_artifacts = [{"name": artifact_name, "expired": False, "id": 999}]
+    valid_cb_jobs = {job_id: "success" for job_id in sorted(queue.CLOUDBUILD_FULL_MATRIX_JOB_IDS)}
+    valid_cb_lanes = {
+        job_id: "success"
+        for job_id in sorted(queue.CLOUDBUILD_FULL_MATRIX_JOB_IDS)
+        if job_id != "web-full-suite-check"
+    }
+    for shard in ("1/3", "2/3", "3/3"):
+        valid_cb_lanes[f"web-full-suite-check@{shard}"] = "success"
+    valid_payload = {
+        "mode": "cloudbuild",
+        "event": "pull_request",
+        "sha": HEAD1,
+        "base_sha": state["base"],
+        "jobs": valid_cb_jobs,
+        "lanes": valid_cb_lanes,
+        "telemetry": None,
+    }
+
+    def fake_read(jobs, artifacts=None):
+        rows = valid_artifacts if artifacts is None else artifacts
+
+        def _reader(path):
+            if "/jobs?" in path:
+                return {"total_count": len(jobs), "jobs": jobs}
+            if "/artifacts?" in path:
+                return {"total_count": len(rows), "artifacts": rows}
+            return {}
+
+        return _reader
+
+    def fake_artifact(payload):
+        raw = json.dumps(payload).encode("utf-8")
+        return lambda _repo, _row: raw
+
+    with patch.object(queue, "git", return_value="\0".join(large_paths)):
+        # Positive control: verified Cloud Build full-matrix verdict artifact allows reuse.
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+        # Negative control 1: missing or expired telemetry artifact refuses reuse.
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory, artifacts=[]),
+            read_artifact=fake_artifact(valid_payload),
+        )
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory, artifacts=[{**valid_artifacts[0], "expired": True}]),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+        # Negative control 2: shadow mode, wrong event, or mismatched base_sha refuses reuse.
+        for mutated in (
+            {**valid_payload, "mode": "shadow"},
+            {**valid_payload, "event": "merge_group"},
+            {**valid_payload, "base_sha": SECOND},
+        ):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(cb_jobs_inventory),
+                read_artifact=fake_artifact(mutated),
+            )
+
+        # Negative control 3: missing or failed mirrored Cloud Build job or unit shard refuses reuse.
+        missing_db8 = {
+            **valid_payload,
+            "jobs": {k: v for k, v in valid_cb_jobs.items() if k != "protocol-database-check-eight"},
+        }
+        failed_shard = {
+            **valid_payload,
+            "lanes": {**valid_cb_lanes, "web-full-suite-check@2/3": "failure"},
+        }
+        missing_unit_lanes = {
+            **valid_payload,
+            "lanes": {k: v for k, v in valid_cb_lanes.items() if not k.startswith("web-full-suite-check")},
+        }
+        for mutated in (missing_db8, failed_shard, missing_unit_lanes):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(cb_jobs_inventory),
+                read_artifact=fake_artifact(mutated),
+            )
+
+        # Negative control 4: failed Cloud Build coordinator, skipped iOS, or failed mirrored GitHub job refuses reuse.
+        for job_name, bad_conclusion in (
+            (queue.CLOUDBUILD_COORDINATOR_JOB, "failure"),
+            (queue.CLOUDBUILD_COORDINATOR_JOB, "skipped"),
+            ("iOS Native (Xcode)", "skipped"),
+            ("Web Core (Next.js)", "failure"),
+        ):
+            bad_jobs = [
+                {**job, "conclusion": bad_conclusion} if job["name"] == job_name else job
+                for job in cb_jobs_inventory
+            ]
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(bad_jobs),
+                read_artifact=fake_artifact(valid_payload),
+            )
+
+    # Negative control 5: auth-health path impact still requires Governance auth-health step.
+    with_auth_health = large_paths + ["deploy/observability/auth_health_job.py"]
+    with patch.object(queue, "git", return_value="\0".join(with_auth_health)):
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
+        )
+        cb_with_auth_step = [
+            {**job, "steps": [{"name": "Run exact auth-health contracts", "conclusion": "success"}]}
+            if job["name"] == "Governance"
+            else job
+            for job in cb_jobs_inventory
+        ]
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_with_auth_step),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+    # Negative control 6: ordinary (<3,000-file) PRs never bypass exact selection even with Cloud Build.
+    with patch.object(queue, "git", return_value="hushh-webapp/only-one.tsx\0"):
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+
 def test_fork_validation_run_matches_only_unique_exact_server_verified_pr():
     repo = "hushh-labs/hushh-research"
     fork_repo = "BryanZaneee/hushh-research"

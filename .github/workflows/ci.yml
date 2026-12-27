@@ -1265,6 +1265,7 @@ jobs:
       unit_selection: ${{ needs.paths.outputs.unit_selection }}
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
+      mirrored_lanes: ${{ steps.compute-plan.outputs.mirrored_lanes }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -2362,7 +2363,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
-      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-five,'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -2380,7 +2381,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
-      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-six,'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -2398,7 +2399,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
-      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-seven,'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -2416,7 +2417,7 @@ jobs:
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
       needs['preflight-gate'].outputs.backend_tests != 'affected' &&
-      needs['preflight-gate'].outputs.compute != 'cloudbuild'
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',protocol-database-check-eight,'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
