@@ -64,6 +64,19 @@ describe("MailUnreadNotice", () => {
     expect(says()).toBe("That check did not get to them. Try again in a few minutes. 1 email not checked by One yet.");
   });
 
+  it("says that a check has not finished with the emails it left, until another check starts", () => {
+    const at = (busy: boolean, count: number) => <MailUnreadNotice busy={busy} onReadNow={() => {}} pending={[waiting(count)]} />;
+    const { rerender } = render(at(false, 22));
+    fireEvent.click(screen.getByRole("button", { name: "Check 22 emails now" }));
+    rerender(at(true, 22));
+    rerender(at(false, 19));
+    expect(says()).toBe("One checked 3 emails. Nothing new needs you. One has not finished with 19 emails. Check again to finish.");
+    expect(screen.getByRole("button", { name: "Check 19 emails now" })).toBeVisible();
+    rerender(at(true, 19));
+    rerender(at(false, 1));
+    expect(says()).toContain("1 email not checked by One yet.");
+  });
+
   it("says when the check read an email and could not be sure about it", () => {
     const at = (busy: boolean, count: number, unsure: number) => <MailUnreadNotice busy={busy} onReadNow={() => {}} unsure={unsure} pending={[waiting(count)]} />;
     const { rerender } = render(at(false, 1, 2));

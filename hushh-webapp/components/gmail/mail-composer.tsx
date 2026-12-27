@@ -13,6 +13,7 @@ import { draftAge } from "@/lib/mail/mail-card-record";
 import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
+import { useUnsavedWork } from "@/lib/navigation/back-layers";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, greetingDoubt, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
@@ -340,6 +341,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
+  useUnsavedWork(open && typed);
   const change = (next: Partial<Words>) => { setWords((now) => ({ ...now, ...next })); setAsked(""); };
 
   function close() {

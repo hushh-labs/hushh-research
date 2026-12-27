@@ -52,7 +52,7 @@ function meta(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   if (item.draftPlan) return `Draft ${formatLocalDateTime(item.draftPlan.dueAt)}`;
   const due = item.due_date && formatLocalDateTime(
     `${item.due_date}T${item.due_time ?? "12:00"}:00`,
-    item.due_time ? { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
+    item.due_time ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
       : { month: "short", day: "numeric" },
   );
   const reminder = task.personalReminder?.state === "pending" && formatLocalDateTime(task.personalReminder.dueAt);

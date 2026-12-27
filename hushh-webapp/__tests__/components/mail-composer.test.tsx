@@ -290,7 +290,8 @@ describe("the 30 seconds before an email goes out", () => {
 
   it("asks before the page closes while an email waits, and not after", async () => {
     const leave = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-    await onItsWay();
+    const { view } = await onItsWay();
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
     expect(leave()).toBe(true);
     await act(async () => hold.over!());
     expect(leave()).toBe(false);
@@ -938,6 +939,17 @@ describe("a new email", () => {
 });
 
 describe("closing", () => {
+  it("asks before the page is left while words are not saved, and not without any", async () => {
+    const leave = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const view = show();
+    await ready();
+    expect(leave()).toBe(false);
+    type("Message", "Half an answer");
+    expect(leave()).toBe(true);
+    view.unmount();
+    expect(leave()).toBe(false);
+  });
+
 
   it("closes at once when nothing was typed", async () => {
     show();
