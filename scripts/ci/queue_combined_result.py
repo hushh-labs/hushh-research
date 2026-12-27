@@ -709,6 +709,8 @@ CLOUDBUILD_FULL_MATRIX_JOB_IDS = frozenset(CLOUDBUILD_MIRRORED_JOB_IDS.values())
 SPLIT_PREFLIGHT_JOBS = frozenset({
     "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
 })
+PREFLIGHT_CHECKS_JOB = "Preflight Checks"
+PREFLIGHT_CHECKS_STEPS = ("Require every authority check", "Require every UI contract step")
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -892,9 +894,23 @@ def _api_truncated_full_matrix_reusable(
     }
     required = FULL_PR_MATRIX_JOBS
     present = {str(job.get("name", "")) for job in jobs}
-    if "Preflight Checks" in present:
+    if PREFLIGHT_CHECKS_JOB in present:
+        preflight_jobs = [job for job in jobs if job.get("name") == PREFLIGHT_CHECKS_JOB]
+        if len(preflight_jobs) != 1:
+            return False
+        preflight_steps = preflight_jobs[0].get("steps")
+        if not isinstance(preflight_steps, list):
+            return False
+        for step_name in PREFLIGHT_CHECKS_STEPS:
+            matched = [
+                step
+                for step in preflight_steps
+                if isinstance(step, dict) and step.get("name") == step_name
+            ]
+            if len(matched) != 1 or matched[0].get("conclusion") != "success":
+                return False
         # Any split job that still ran must also have passed.
-        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {PREFLIGHT_CHECKS_JOB}
     database = [job["name"] for job in jobs if str(job.get("name", "")).startswith("Protocol Database (")]
     if sorted(database) != sorted(name for name in required if name.startswith("Protocol Database (")):
         return False

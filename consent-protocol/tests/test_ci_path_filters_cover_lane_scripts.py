@@ -140,10 +140,10 @@ def _workflow() -> dict:
 
 
 def _paths_filter_step() -> dict:
-    for step in _workflow()["jobs"]["paths"]["steps"]:
+    for step in _workflow()["jobs"]["preflight-checks"]["steps"]:
         if str(step.get("uses") or "").startswith("dorny/paths-filter"):
             return step
-    raise AssertionError("The paths job no longer uses dorny/paths-filter")
+    raise AssertionError("The preflight-checks job no longer uses dorny/paths-filter")
 
 
 def _filter_patterns() -> dict[str, list[str]]:
@@ -158,7 +158,10 @@ def _filters(patterns: dict[str, list[str]] | None = None) -> dict[str, _Filter]
 
 def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
     jobs = _workflow()["jobs"]
-    assert jobs["paths"]["outputs"]["dependencies"] == "${{ steps.filter.outputs.dependencies }}"
+    assert (
+        jobs["preflight-checks"]["outputs"]["dependencies"]
+        == "${{ steps.filter.outputs.dependencies }}"
+    )
     selected = _filters()["dependencies"].match_file
     for path in (
         "hushh-webapp/package-lock.json",
@@ -190,7 +193,9 @@ def _resolve_path_outputs(
 ) -> dict[str, str]:
     """Run the workflow's real resolver with bounded synthetic filter outputs."""
     step = next(
-        item for item in _workflow()["jobs"]["paths"]["steps"] if item.get("id") == "resolve"
+        item
+        for item in _workflow()["jobs"]["preflight-checks"]["steps"]
+        if item.get("id") == "resolve"
     )
     override_outputs = {
         "frontend": "true",
@@ -536,13 +541,14 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
         dispatch[lane] == "true" for lane in ("frontend", "backend", "ios", "android", "editor")
     )
     jobs = _workflow()["jobs"]
-    pr_base = jobs["pr-base-policy"]
+    preflight = jobs["preflight-checks"]
     protected_step = next(
-        step for step in pr_base["steps"] if step.get("name") == "Verify protected pipeline edits"
+        step for step in preflight["steps"] if step.get("name") == "Verify protected pipeline edits"
     )
     assert protected_step["if"] == "github.event_name == 'pull_request'"
     assert protected_step["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "python3 scripts/ci/verify-protected-pipeline-edits.py" in protected_step["run"]
+    assert "id-token" not in (preflight.get("permissions") or {})
     governance = jobs["repo-governance"]
     assert governance["needs"] == ["preflight-gate"]
     # Run after preflight passes and allow self-bootstrapping Cloud Build offload without secrets.
@@ -563,9 +569,10 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
     assert set(focused["run"].split()[4:]) == {
         path.removeprefix("consent-protocol/") for path in AUTH_HEALTH_TESTS
     }
-    assert jobs["paths"]["outputs"]["auth_health"] == "${{ steps.filter.outputs.auth_health }}"
+    assert preflight["outputs"]["auth_health"] == "${{ steps.filter.outputs.auth_health }}"
     assert (
-        jobs["preflight-gate"]["outputs"]["auth_health"] == "${{ needs.paths.outputs.auth_health }}"
+        jobs["preflight-gate"]["outputs"]["auth_health"]
+        == "${{ needs['preflight-checks'].outputs.auth_health }}"
     )
 
     # A CI edit must not hide the observer owner or select unrelated DB suites.
@@ -593,8 +600,8 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
     assert schema["auth_health_only"] == "false"
 
     backend_output = jobs["preflight-gate"]["outputs"]["backend"]
-    assert backend_output == "${{ needs.paths.outputs.backend_required }}"
-    required = jobs["paths"]["outputs"]["backend_required"]
+    assert backend_output == "${{ needs['preflight-checks'].outputs.backend_required }}"
+    required = preflight["outputs"]["backend_required"]
     assert (
         required
         == "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || steps.resolve.outputs.auth_health_only == 'true') && 'false' || steps.resolve.outputs.backend }}"
@@ -610,13 +617,7 @@ def test_auth_health_focus_runs_through_required_governance(tmp_path: Path) -> N
     )
     assert governance_step["env"]["CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT"] == "1"
     assert "GH_TOKEN" not in governance_step["env"]
-    assert jobs["preflight-gate"]["needs"] == [
-        "ui-contracts",
-        "secret-scan",
-        "dco-check",
-        "pr-base-policy",
-        "paths",
-    ]
+    assert jobs["preflight-gate"]["needs"] == ["preflight-checks"]
 
 
 def test_browser_prose_does_not_hide_backend_contract_changes() -> None:

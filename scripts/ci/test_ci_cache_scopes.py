@@ -232,25 +232,22 @@ def test_uv_cache_retains_wheels_and_saves_only_on_main() -> None:
 
 def test_ci_checkouts_eliminate_unfiltered_full_clones() -> None:
     ci = _read(CI)
-    for job_name in ("secret-scan", "dco-check", "repo-governance"):
+    for job_name in ("preflight-checks", "repo-governance"):
         job = _job(ci, job_name)
         assert "--unshallow" in job and "--filter=blob:none" in job, (
             f"{job_name} must use bounded shallow checkout + targeted unshallow blob:none fetch"
         )
-    secret_job = _job(ci, "secret-scan")
-    assert "/.gitleaks.toml" in secret_job and "sparse-checkout-cone-mode: false" in secret_job
 
     db_job = _job(ci, "protocol-database-check")
     assert "fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}" in db_job
 
     for job_name in (
-        "pr-base-policy",
+        "preflight-checks",
         "web-core-check",
         "web-targeted-check",
         "web-full-suite-check",
         "protocol-check",
         "integration-check",
-        "merge-fidelity-gate",
     ):
         job = _job(ci, job_name)
         assert "blob:none" in job, (
@@ -265,11 +262,21 @@ def test_ci_checkouts_eliminate_unfiltered_full_clones() -> None:
 
 def test_draft_fidelity_is_advisory_only() -> None:
     ci = _read(CI)
-    advisory = _job(ci, "merge-fidelity-gate")
-    condition = re.search(r"^    if: (.*)$", advisory, re.M)
-    assert condition, "advisory merge-fidelity job must retain its event/base guard"
+    preflight = _job(ci, "preflight-checks")
+    authority_pos = preflight.index("name: Require every authority check")
+    ui_pos = preflight.index("name: Require every UI contract step")
+    fidelity_pos = preflight.index("name: Merge Fidelity Gate (advisory)")
+    assert authority_pos < ui_pos < fidelity_pos, (
+        "advisory merge-fidelity step must run strictly after required preflight verdicts"
+    )
+    advisory = preflight[fidelity_pos:]
+    condition = re.search(r"^\s+if: (.*)$", advisory, re.M)
+    assert condition, "advisory merge-fidelity step must retain its event/base guard"
     assert "github.event.pull_request.draft != true" in condition.group(1), (
-        "draft PRs should not spend a runner on this non-required advisory"
+        "draft PRs should not spend runner time on this non-required advisory"
+    )
+    assert "continue-on-error: true" in advisory, (
+        "merge-fidelity must remain non-blocking advisory"
     )
     assert "merge-fidelity-gate" not in _job(ci, "ci-status"), (
         "merge-fidelity must remain outside the required aggregate"

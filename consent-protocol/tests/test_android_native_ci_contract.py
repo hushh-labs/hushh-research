@@ -16,7 +16,7 @@ def test_android_filter_covers_native_contract_and_fixture_changes():
     jobs = _jobs()
     step = next(
         step
-        for step in jobs["paths"]["steps"]
+        for step in jobs["preflight-checks"]["steps"]
         if str(step.get("uses", "")).startswith("dorny/paths-filter")
     )
     patterns = yaml.safe_load(step["with"]["filters"])["android"]
@@ -37,8 +37,10 @@ def test_android_filter_covers_native_contract_and_fixture_changes():
         assert (ROOT / path).is_file()
         assert spec.match_file(path), path
     assert not spec.match_file("docs/unrelated.md")
-    assert "steps.resolve.outputs.android" in jobs["paths"]["outputs"]["android"]
-    assert "needs.paths.outputs.android" in jobs["preflight-gate"]["outputs"]["android"]
+    assert "steps.resolve.outputs.android" in jobs["preflight-checks"]["outputs"]["android"]
+    assert (
+        "needs['preflight-checks'].outputs.android" in jobs["preflight-gate"]["outputs"]["android"]
+    )
     assert "outputs.android" in jobs["android-native-check"]["if"]
 
 

@@ -77,20 +77,51 @@ env:
   GITLEAKS_VERSION: "8.24.2"
 
 jobs:
-  secret-scan:
-    name: "Secret Scan"
+  preflight-checks:
+    name: "Preflight Checks"
     permissions:
       contents: read
+      pull-requests: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      frontend: ${{ steps.resolve.outputs.frontend }}
+      backend: ${{ steps.resolve.outputs.backend }}
+      backend_required: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || steps.resolve.outputs.auth_health_only == 'true') && 'false' || steps.resolve.outputs.backend }}
+      ios: ${{ steps.resolve.outputs.ios }}
+      android: ${{ steps.resolve.outputs.android }}
+      editor: ${{ steps.resolve.outputs.editor }}
+      document: ${{ steps.resolve.outputs.document }}
+      auth_health_only: ${{ steps.resolve.outputs.auth_health_only }}
+      auth_health: ${{ steps.filter.outputs.auth_health }}
+      dependencies: ${{ steps.filter.outputs.dependencies }}
+      queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
+      # Only a pull request to dev that touches no database input may defer
+      # the Protocol Database shards; the merge queue always runs them.
+      database: ${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
+      # `affected` only on a pull request to dev: one job per kind runs the
+      # named files. The merge queue, uat, main and dispatch always run `all`.
+      backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
+      backend_test_files: ${{ steps.backend-tests.outputs.backend_test_files }}
+      database_reason: ${{ steps.database.outputs.database_reason }}
+      # `false` only on a pull request to dev that changes none of the lane's
+      # own inputs. The merge queue, uat, main and dispatch always run both.
+      integration_lane: ${{ steps.resolve.outputs.integration_lane }}
+      mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
+      # `true` when a pull request to dev touches a protected pipeline path. Those
+      # land through the owner route (admin-merge), which never runs a merge-queue
+      # pass, so the pull request itself runs every lane and its receipt is exact.
+      owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}
+      unit_selection: ${{ steps.owner-route.outputs.unit_selection || 'wide' }}
+      unit_matrix: ${{ steps.unit-plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha || github.event_name == 'workflow_dispatch') && '0' || '1' }}
-          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && '/scripts/ci/' || '' }}
+          # Check out HEAD in one depth-1 pack (or depth-0 blob:none on UAT/dispatch),
+          # then unshallow only the bounded refs needed for authority checks and diffs.
+          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha || github.event_name == 'workflow_dispatch' || github.base_ref == 'uat') && '0' || '1' }}
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && (github.event_name == 'workflow_dispatch' || github.base_ref == 'uat') && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - &prepare_isolated
         name: Prepare isolated UAT source
@@ -113,8 +144,9 @@ jobs:
           test "$REQUESTED_SCOPE" = all
           test -z "$UAT_CI_CANDIDATE"
           python3 scripts/ci/production_recovery_ci.py "$PRODUCTION_RECOVERY_SHA" "$UAT_CI_BASE" "$EXPECTED_TREE"
-      - name: Fetch bounded scan history
-        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+      - name: Fetch bounded preflight history
+        id: fetch-history
+        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -129,24 +161,16 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          # Materialize only the policy and source-aware test files needed by
-          # secret-scan.sh instead of checking out the entire repository tree.
-          git sparse-checkout set --no-cone \
-            /scripts/ci/ \
-            /.gitleaks.toml \
-            /.gitleaksignore \
-            /.github/workflows/ci.yml \
-            /consent-protocol/tests/test_secrets_area.py \
-            /consent-protocol/hushh_mcp/one_voice/session.py
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            exit 0
-          fi
-          # Unshallow only the exact branch/PR refs needed for the scan range
-          # instead of pulling all remote heads and tags via fetch-depth: 0.
-          REFSPECS=("+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}")
+          # Unshallow only the canonical release branches and exact PR/queue refs
+          # with blob:none instead of downloading all remote heads and tags.
+          REFSPECS=(
+            "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+            "+refs/heads/dev:refs/remotes/origin/dev"
+            "+refs/heads/uat:refs/remotes/origin/uat"
+          )
           REQUIRED_SHAS=()
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ -n "$PR_BASE_REF" ] && [ "$PR_BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            if [ -n "$PR_BASE_REF" ] && [ "$PR_BASE_REF" != "$DEFAULT_BRANCH" ] && [ "$PR_BASE_REF" != "dev" ] && [ "$PR_BASE_REF" != "uat" ]; then
               REFSPECS+=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
             fi
             if [ -n "$PR_NUMBER" ]; then
@@ -157,7 +181,7 @@ jobs:
             [ -n "$PR_HEAD_SHA" ] && REQUIRED_SHAS+=("$PR_HEAD_SHA")
           elif [ "$EVENT_NAME" = "merge_group" ]; then
             mg_branch="${MG_BASE_REF#refs/heads/}"
-            if [ -n "$mg_branch" ] && [ "$mg_branch" != "$DEFAULT_BRANCH" ]; then
+            if [ -n "$mg_branch" ] && [ "$mg_branch" != "$DEFAULT_BRANCH" ] && [ "$mg_branch" != "dev" ] && [ "$mg_branch" != "uat" ]; then
               REFSPECS+=("+refs/heads/${mg_branch}:refs/remotes/origin/${mg_branch}")
             fi
             if [ -n "${GITHUB_REF:-}" ]; then
@@ -181,7 +205,10 @@ jobs:
               git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
             fi
           done
+
+      # ---- Authority Check 1: Secret Scan ----
       - name: Install gitleaks OSS CLI (license-free)
+        id: install-gitleaks
         run: |
           # Keep CI independent from licensed action wrappers by using the OSS binary directly.
           curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
@@ -227,13 +254,6 @@ jobs:
           elif [ "${{ github.event_name }}" = "push" ]; then
             LOG_OPTS="$(resolve_from_default_branch)"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            # A manually dispatched run validates a BRANCH, so it scans that
-            # branch's own commits — the same range a push resolves. It used to
-            # fall through to the bare-SHA case below, which walks all history
-            # (~3400 commits) and fails on findings that predate the branch by
-            # years. That made the manual lane useless exactly when it is
-            # needed most: when the pull_request event does not fire and this
-            # is the only way to validate a change.
             LOG_OPTS="$(resolve_from_default_branch)"
           else
             LOG_OPTS="${{ github.sha }}"
@@ -243,14 +263,15 @@ jobs:
           fi
           echo "log_opts=$LOG_OPTS" >> "$GITHUB_OUTPUT"
       - name: Run gitleaks scan (no license secret required)
+        id: secret-scan
         if: inputs.production_recovery_sha == ''
         run: bash scripts/ci/orchestrate.sh secret
         env:
           GITLEAKS_LOG_OPTS: ${{ steps.scan-range.outputs.log_opts }}
           GH_TOKEN: ${{ github.token }}
           CI_SECURITY_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.event.pull_request.head.sha || github.sha }}
-
       - name: Scan exact recovery changes with Main secret policy
+        id: secret-scan-recovery
         if: inputs.production_recovery_sha != ''
         shell: bash
         env:
@@ -261,79 +282,10 @@ jobs:
           gitleaks git --redact --no-banner --exit-code 1 --config "$RUNNER_TEMP/recovery-gitleaks.toml" \
             --log-opts="--diff-merges=first-parent $UAT_CI_BASE..$PRODUCTION_RECOVERY_SHA"
 
-  dco-check:
-    name: "DCO"
-    # Dispatched runs too: their Branch Validation Gate lands on the branch head, so
-    # the gate requires DCO on both events. Without a PR range,
-    # check-dco-signoff.sh checks merge-base(origin/<default branch>)..HEAD,
-    # the branch's own commits.
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha || github.event_name == 'workflow_dispatch') && '0' || '1' }}
-          # Signoff checks require complete commit history for the reviewed
-          # refs, not historical file contents, unrelated branches/tags, or the
-          # full working tree on ordinary PR runs.
-          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && '/scripts/ci/' || '' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
-      - *prepare_isolated
-      - *prepare_recovery
-
-      - name: Fetch bounded DCO history
-        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name != 'workflow_dispatch'
-        shell: bash
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MG_BASE_REF: ${{ github.event.merge_group.base_ref }}
-          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          REFSPECS=("+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}")
-          REQUIRED_SHAS=()
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ -n "$PR_BASE_REF" ] && [ "$PR_BASE_REF" != "$DEFAULT_BRANCH" ]; then
-              REFSPECS+=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
-            fi
-            if [ -n "$PR_NUMBER" ]; then
-              REFSPECS+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pull/${PR_NUMBER}/head")
-              REFSPECS+=("+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pull/${PR_NUMBER}/merge")
-            fi
-            [ -n "$PR_BASE_SHA" ] && REQUIRED_SHAS+=("$PR_BASE_SHA")
-            [ -n "$PR_HEAD_SHA" ] && REQUIRED_SHAS+=("$PR_HEAD_SHA")
-          elif [ "$EVENT_NAME" = "merge_group" ]; then
-            mg_branch="${MG_BASE_REF#refs/heads/}"
-            if [ -n "$mg_branch" ] && [ "$mg_branch" != "$DEFAULT_BRANCH" ]; then
-              REFSPECS+=("+refs/heads/${mg_branch}:refs/remotes/origin/${mg_branch}")
-            fi
-            if [ -n "${GITHUB_REF:-}" ]; then
-              REFSPECS+=("+${GITHUB_REF}:refs/remotes/origin/ci-merge-group")
-            fi
-            [ -n "$MG_BASE_SHA" ] && REQUIRED_SHAS+=("$MG_BASE_SHA")
-            [ -n "$MG_HEAD_SHA" ] && REQUIRED_SHAS+=("$MG_HEAD_SHA")
-          fi
-          UNSHALLOW_FLAG=()
-          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            UNSHALLOW_FLAG=(--unshallow)
-          fi
-          git -c protocol.version=2 fetch --no-tags --filter=blob:none "${UNSHALLOW_FLAG[@]}" origin "${REFSPECS[@]}"
-          for required_sha in "${REQUIRED_SHAS[@]}"; do
-            if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
-              git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
-            fi
-          done
-
+      # ---- Authority Check 2: DCO ----
       - name: Validate DCO signoff
+        id: dco-check
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
           GITHUB_BASE_SHA: ${{ inputs.uat_base_sha || github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
@@ -357,25 +309,11 @@ jobs:
             bash scripts/ci/check-dco-signoff.sh
           fi
 
-  pr-base-policy:
-    name: "PR Base Policy"
-    if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.uat_candidate_sha != '')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          # A UAT promotion is compared with Dev, so it needs every branch's history.
-          fetch-depth: ${{ (inputs.uat_candidate_sha || github.base_ref == 'uat') && '0' || '1' }}
-          filter: ${{ inputs.uat_candidate_sha == '' && github.base_ref == 'uat' && 'blob:none' || '' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' }}
-      - *prepare_isolated
-
+      # ---- Authority Check 3: PR Base Policy & Protected Pipeline Edits ----
       # Through env, not inline: a head ref is chosen by whoever opens the PR,
       # and an inline expression is pasted into the script before bash parses it.
       - name: Verify PR target branch policy
+        id: pr-base-policy
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -385,6 +323,14 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          set -euo pipefail
+          TESTED_HEAD="$(git rev-parse HEAD)"
+          cleanup_head() {
+            if [ "$(git rev-parse HEAD)" != "$TESTED_HEAD" ]; then
+              git switch --detach "$TESTED_HEAD"
+            fi
+          }
+          trap cleanup_head EXIT
           # Check out the trusted UAT policy after fetching the PR merge and both
           # parents. Keep evaluating the exact submitted head, including fork PRs.
           if [[ "$PR_BASE_REF" == uat ]]; then
@@ -397,24 +343,14 @@ jobs:
             --actor "$PR_AUTHOR"
 
       - name: Verify protected pipeline edits
+        id: protected-pipeline-edits
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # Restore the tested PR merge checkout if UAT base policy detached HEAD.
-          git switch --detach "$GITHUB_SHA" 2>/dev/null || true
-          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            REFSPECS=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
-            if [ -n "$PR_NUMBER" ]; then
-              REFSPECS+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pull/${PR_NUMBER}/head")
-            fi
-            git -c protocol.version=2 fetch --no-tags --filter=blob:none --unshallow origin "${REFSPECS[@]}"
-          fi
           for required_sha in "$PR_BASE_SHA" "$PR_HEAD_SHA"; do
             if [ -n "$required_sha" ] && ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
               git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
@@ -422,209 +358,7 @@ jobs:
           done
           python3 scripts/ci/verify-protected-pipeline-edits.py
 
-  repo-governance:
-    name: "Governance"
-    needs: [preflight-gate]
-    # Keep independent failure collection, but release superseded/cancelled work
-    # and allow Linux compute offload to Cloud Build when selected.
-    if: >-
-      !cancelled() && needs['preflight-gate'].result == 'success' &&
-      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',repo-governance,'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          # Check out HEAD's working tree in one depth-1 pack, then unshallow
-          # only the canonical release branches and PR/queue refs with
-          # blob:none instead of downloading all ~6,000 remote heads and tags.
-          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha || github.event_name == 'workflow_dispatch') && '0' || '1' }}
-          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name == 'workflow_dispatch' && 'blob:none' || '' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
-      - *prepare_isolated
-
-      - name: Fetch bounded governance history
-        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name != 'workflow_dispatch'
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MG_BASE_REF: ${{ github.event.merge_group.base_ref }}
-          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          REFSPECS=(
-            "+refs/heads/main:refs/remotes/origin/main"
-            "+refs/heads/dev:refs/remotes/origin/dev"
-            "+refs/heads/uat:refs/remotes/origin/uat"
-          )
-          REQUIRED_SHAS=()
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ -n "$PR_BASE_REF" ] && [ "$PR_BASE_REF" != "main" ] && [ "$PR_BASE_REF" != "dev" ] && [ "$PR_BASE_REF" != "uat" ]; then
-              REFSPECS+=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
-            fi
-            if [ -n "$PR_NUMBER" ]; then
-              REFSPECS+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pull/${PR_NUMBER}/head")
-              REFSPECS+=("+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pull/${PR_NUMBER}/merge")
-            fi
-            [ -n "$PR_BASE_SHA" ] && REQUIRED_SHAS+=("$PR_BASE_SHA")
-            [ -n "$PR_HEAD_SHA" ] && REQUIRED_SHAS+=("$PR_HEAD_SHA")
-          elif [ "$EVENT_NAME" = "merge_group" ]; then
-            mg_branch="${MG_BASE_REF#refs/heads/}"
-            if [ -n "$mg_branch" ] && [ "$mg_branch" != "main" ] && [ "$mg_branch" != "dev" ] && [ "$mg_branch" != "uat" ]; then
-              REFSPECS+=("+refs/heads/${mg_branch}:refs/remotes/origin/${mg_branch}")
-            fi
-            if [ -n "${GITHUB_REF:-}" ]; then
-              REFSPECS+=("+${GITHUB_REF}:refs/remotes/origin/ci-merge-group")
-            fi
-            [ -n "$MG_BASE_SHA" ] && REQUIRED_SHAS+=("$MG_BASE_SHA")
-            [ -n "$MG_HEAD_SHA" ] && REQUIRED_SHAS+=("$MG_HEAD_SHA")
-          fi
-          UNSHALLOW_FLAG=()
-          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            UNSHALLOW_FLAG=(--unshallow)
-          else
-            all_present=true
-            for ref in refs/remotes/origin/main refs/remotes/origin/dev refs/remotes/origin/uat; do
-              if ! git rev-parse --verify --quiet "$ref" >/dev/null; then
-                all_present=false
-                break
-              fi
-            done
-            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_REF" ]; then
-              if ! git rev-parse --verify --quiet "refs/remotes/origin/${PR_BASE_REF}" >/dev/null; then
-                all_present=false
-              fi
-            fi
-            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "merge_group" ] && [ -n "${mg_branch:-}" ]; then
-              if ! git rev-parse --verify --quiet "refs/remotes/origin/${mg_branch}" >/dev/null; then
-                all_present=false
-              fi
-            fi
-            if [ "$all_present" = true ]; then
-              for required_sha in "${REQUIRED_SHAS[@]}"; do
-                if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
-                  all_present=false
-                  break
-                fi
-              done
-            fi
-            if [ "$all_present" = true ]; then
-              echo "Governance history refs and required commits already present; skipping redundant fetch."
-              exit 0
-            fi
-          fi
-          git -c protocol.version=2 fetch --no-tags --filter=blob:none "${UNSHALLOW_FLAG[@]}" origin "${REFSPECS[@]}"
-          for required_sha in "${REQUIRED_SHAS[@]}"; do
-            if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
-              git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
-            fi
-          done
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
-
-      - name: Install UI contract parser for governance
-        working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
-        run: npm ci --ignore-scripts --no-audit --progress=false
-
-      - uses: ./consent-protocol/.github/actions/setup-python-uv
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          protocol-dir: ./consent-protocol
-
-      - &ci_impact
-        name: Resolve exact changed contract input
-        if: inputs.production_recovery_sha == ''
-        env:
-          CI_IMPACT_BASE_SHA: ${{ github.event.merge_group.base_sha || inputs.uat_base_sha || github.event.pull_request.base.sha }}
-          CI_IMPACT_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.sha }}
-        run: bash scripts/ci/resolve-ci-changed-files.sh
-
-      # Governance runs Main tooling, but its impact is the admitted application delta.
-      - name: Resolve exact recovery change inventory
-        if: inputs.production_recovery_sha != ''
-        env:
-          CI_IMPACT_BASE_SHA: ${{ inputs.uat_base_sha }}
-          CI_IMPACT_HEAD_SHA: *recovery_sha
-        run: bash scripts/ci/resolve-ci-changed-files.sh
-
-      - name: Run repo governance checks
-        run: bash scripts/ci/orchestrate.sh governance
-        env:
-          PRODUCTION_RECOVERY_SHA: *recovery_sha
-          CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}
-          CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
-          # Protected pipeline edit classification already ran in the GitHub
-          # PR Base Policy preflight job with pull-requests: read, keeping
-          # Governance secret-free so it can mirror cleanly onto Cloud Build.
-          CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT: "1"
-
-      - name: Run exact auth-health contracts
-        if: needs['preflight-gate'].outputs.auth_health == 'true'
-        working-directory: consent-protocol
-        run: >-
-          .venv/bin/python -m pytest -q
-          tests/test_auth_health_deployment.py
-          tests/test_auth_health_inventory.py
-          tests/test_auth_health_lease_rest.py
-          tests/test_auth_health_uat_activation.py
-          tests/test_auth_health_uat_installation.py
-          tests/test_auth_health_wif_scopes.py
-          tests/test_phone_list_health.py
-
-  # ============================================================================
-  # Path filters: run platform jobs only when their paths change (or manual scope)
-  # ============================================================================
-  paths:
-    name: "Path filters"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      frontend: ${{ steps.resolve.outputs.frontend }}
-      backend: ${{ steps.resolve.outputs.backend }}
-      backend_required: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft || steps.resolve.outputs.auth_health_only == 'true') && 'false' || steps.resolve.outputs.backend }}
-      ios: ${{ steps.resolve.outputs.ios }}
-      android: ${{ steps.resolve.outputs.android }}
-      editor: ${{ steps.resolve.outputs.editor }}
-      document: ${{ steps.resolve.outputs.document }}
-      auth_health_only: ${{ steps.resolve.outputs.auth_health_only }}
-      auth_health: ${{ steps.filter.outputs.auth_health }}
-      dependencies: ${{ steps.filter.outputs.dependencies }}
-      queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
-      # Only a pull request to dev that touches no database input may defer
-      # the Protocol Database shards; the merge queue always runs them.
-      database: ${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
-      # `affected` only on a pull request to dev: one job per kind runs the
-      # named files. The merge queue, uat, main and dispatch always run `all`.
-      backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
-      backend_test_files: ${{ steps.backend-tests.outputs.backend_test_files }}
-      database_reason: ${{ steps.database.outputs.database_reason }}
-      # `false` only on a pull request to dev that changes none of the lane's
-      # own inputs. The merge queue, uat, main and dispatch always run both.
-      integration_lane: ${{ steps.resolve.outputs.integration_lane }}
-      mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
-      # `true` when a pull request to dev touches a protected pipeline path. Those
-      # land through the owner route (admin-merge), which never runs a merge-queue
-      # pass, so the pull request itself runs every lane and its receipt is exact.
-      owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}
-      unit_selection: ${{ steps.owner-route.outputs.unit_selection || 'wide' }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
-      - *prepare_isolated
-      - *prepare_recovery
-
+      # ---- Authority Check 4: Path Filters & Lane Selection ----
       # A dispatch with scope `auto` runs these same filters. paths-filter v4
       # has no pull request to ask the API about then, so it diffs `ref`
       # against its merge-base with `base` (git three-dot), deepening the
@@ -1172,7 +906,6 @@ jobs:
           fi
           echo "integration_lane=$integration_lane" >> "$GITHUB_OUTPUT"
           echo "mcp_lane=$mcp_lane" >> "$GITHUB_OUTPUT"
-        if: always()
 
       # Guarded by scripts/ci/test_database_lane_selection.py.
       - name: Select database contracts for this pull request
@@ -1209,22 +942,63 @@ jobs:
             --changed-files "$CHANGED_FILES" --base-manifest "$BASE_MANIFEST" \
             --database-lane "$DATABASE_LANE" >> "$GITHUB_OUTPUT"
 
-  ui-contracts:
-    name: "UI Contracts"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      unit_matrix: ${{ steps.unit-plan.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          # UI contract checks diff against the checked-out merge base; skip
-          # downloading historical blobs from unrelated commits.
-          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
-          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
-      - *prepare_isolated
-      - *prepare_recovery
+      # Fail closed: a step skipped inside one job does not fail the job on its
+      # own, so this verdict explicitly verifies every required authority step.
+      - name: Require every authority check
+        id: authority-verdict
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PRODUCTION_RECOVERY_SHA: *recovery_sha
+          SCAN_RANGE_OUTCOME: ${{ steps.scan-range.outcome }}
+          SECRET_SCAN_OUTCOME: ${{ steps.secret-scan.outcome }}
+          SECRET_RECOVERY_OUTCOME: ${{ steps.secret-scan-recovery.outcome }}
+          DCO_OUTCOME: ${{ steps.dco-check.outcome }}
+          PR_BASE_POLICY_OUTCOME: ${{ steps.pr-base-policy.outcome }}
+          PROTECTED_PIPELINE_OUTCOME: ${{ steps.protected-pipeline-edits.outcome }}
+          PATHS_RESOLVE_OUTCOME: ${{ steps.resolve.outcome }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
+            if [ "$SCAN_RANGE_OUTCOME" != "success" ] || [ "$SECRET_SCAN_OUTCOME" != "success" ]; then
+              echo "Secret Scan steps must succeed (scan-range=$SCAN_RANGE_OUTCOME, secret-scan=$SECRET_SCAN_OUTCOME)."
+              fail=1
+            fi
+          elif [ "$SECRET_RECOVERY_OUTCOME" != "success" ]; then
+            echo "Recovery Secret Scan must succeed (secret-scan-recovery=$SECRET_RECOVERY_OUTCOME)."
+            fail=1
+          fi
+          case "$EVENT_NAME" in
+            pull_request|workflow_dispatch|merge_group)
+              if [ "$DCO_OUTCOME" != "success" ]; then
+                echo "DCO signoff check must succeed (dco-check=$DCO_OUTCOME)."
+                fail=1
+              fi
+              ;;
+            *)
+              echo "Unsupported event '$EVENT_NAME' fails closed in authority check."
+              fail=1
+              ;;
+          esac
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_BASE_POLICY_OUTCOME" != "success" ]; then
+              echo "PR Base Policy must succeed on pull requests (pr-base-policy=$PR_BASE_POLICY_OUTCOME)."
+              fail=1
+            fi
+            if [ "$PROTECTED_PIPELINE_OUTCOME" != "success" ]; then
+              echo "Protected pipeline edit verification must succeed on pull requests (protected-pipeline-edits=$PROTECTED_PIPELINE_OUTCOME)."
+              fail=1
+            fi
+          fi
+          if [ "$PATHS_RESOLVE_OUTCOME" != "success" ]; then
+            echo "Path filter resolution must succeed (resolve=$PATHS_RESOLVE_OUTCOME)."
+            fail=1
+          fi
+          test "$fail" -eq 0
+          echo "All authority checks verified."
+
+      # ---- Authority Check 5: UI Contracts & Unit Concurrency Planning ----
       - name: Resolve UI review base from the checked-out merge
         id: ui-base
         env:
@@ -1242,21 +1016,28 @@ jobs:
           cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
           package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
           cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --progress=false
+      - id: ui-tools-install
+        run: npm ci --ignore-scripts --no-audit --progress=false
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
-      - run: npm run verify:ui-back-contracts
+      - id: ui-back-contracts
+        run: npm run verify:ui-back-contracts
         working-directory: hushh-webapp
         env:
           UI_CONTRACT_BASE_SHA: ${{ steps.ui-base.outputs.sha }}
 
-      - *ci_impact
+      - &ci_impact
+        id: ci-impact
+        name: Resolve exact changed contract input
+        if: inputs.production_recovery_sha == ''
+        env:
+          CI_IMPACT_BASE_SHA: ${{ github.event.merge_group.base_sha || inputs.uat_base_sha || github.event.pull_request.base.sha }}
+          CI_IMPACT_HEAD_SHA: ${{ inputs.uat_candidate_sha || github.sha }}
+        run: bash scripts/ci/resolve-ci-changed-files.sh
 
-      # Same owner-route decision as the Path filters job, from the tested merge,
+      # Same owner-route decision as the Path filters step, from the tested merge,
       # so the shard plan matches the selection Web Unit Contracts runs.
-      - name: Select the owner route for protected pipeline changes
+      - name: Select the owner route for protected pipeline changes (unit plan)
         id: unit-owner-route
-        # No step condition: UI Contracts always runs. Non-pull-request events
-        # resolve to the wide selection inside the selector.
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -1287,14 +1068,84 @@ jobs:
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
+      - name: Require every UI contract step
+        id: ui-verdict
+        shell: bash
+        env:
+          PRODUCTION_RECOVERY_SHA: *recovery_sha
+          UI_BASE_OUTCOME: ${{ steps.ui-base.outcome }}
+          UI_TOOLS_OUTCOME: ${{ steps.ui-tools-install.outcome }}
+          UI_CONTRACTS_OUTCOME: ${{ steps.ui-back-contracts.outcome }}
+          CI_IMPACT_OUTCOME: ${{ steps.ci-impact.outcome }}
+          UNIT_OWNER_OUTCOME: ${{ steps.unit-owner-route.outcome }}
+          UNIT_PLAN_OUTCOME: ${{ steps.unit-plan.outcome }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for check in \
+            "ui-base=$UI_BASE_OUTCOME" \
+            "ui-tools-install=$UI_TOOLS_OUTCOME" \
+            "ui-back-contracts=$UI_CONTRACTS_OUTCOME" \
+            "unit-owner-route=$UNIT_OWNER_OUTCOME" \
+            "unit-plan=$UNIT_PLAN_OUTCOME"; do
+            if [ "${check#*=}" != "success" ]; then
+              echo "UI contract step ${check%%=*} must succeed (reported ${check#*=})."
+              fail=1
+            fi
+          done
+          if [ -z "$PRODUCTION_RECOVERY_SHA" ] && [ "$CI_IMPACT_OUTCOME" != "success" ]; then
+            echo "UI contract impact step must succeed (ci-impact=$CI_IMPACT_OUTCOME)."
+            fail=1
+          fi
+          test "$fail" -eq 0
+          echo "All UI contract steps verified."
+
+      # ---- Advisory Checks (non-blocking; strictly after required verdicts) ----
+      - name: Destination sync guidance (advisory)
+        if: github.event_name == 'pull_request' && github.base_ref != 'dev'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DESTINATION: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify --quiet "refs/remotes/origin/${DESTINATION}" >/dev/null; then
+            git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$DESTINATION"
+          fi
+          behind="$(git rev-list --count "${PR_HEAD_SHA}..origin/${DESTINATION}")"
+          {
+            echo "### Destination sync"
+            echo "This branch is $behind commit(s) behind its destination."
+            echo 'Reconcile relevant stable fixes during development. The merge queue verifies the actual combined result.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Merge Fidelity Gate (advisory)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' && startsWith(github.head_ref, 'ops/') || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          MERGE_REGRESSION_MODE: warn
+          MERGE_FIDELITY_BASE_REF: "origin/${{ github.base_ref }}"
+          MERGE_FIDELITY_PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_FIDELITY_PASS_TIMEOUT: "90"
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TESTED_HEAD="$(git rev-parse HEAD)"
+          cleanup_head() {
+            if [ "$(git rev-parse HEAD)" != "$TESTED_HEAD" ]; then
+              git switch --detach "$TESTED_HEAD" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_head EXIT
+          git switch --detach "$PR_HEAD_SHA"
+          bash scripts/ci/check-merge-fidelity.sh
+
   preflight-gate:
     name: "Preflight Gate"
     needs:
-      - ui-contracts
-      - secret-scan
-      - dco-check
-      - pr-base-policy
-      - paths
+      - preflight-checks
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1307,20 +1158,21 @@ jobs:
       actions: read
       id-token: write
     outputs:
-      frontend: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.frontend }}
-      backend: ${{ needs.paths.outputs.backend_required }}
-      ios: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.ios }}
-      android: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.android }}
-      editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.editor }}
-      document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.document }}
-      database: ${{ needs.paths.outputs.database }}
-      backend_tests: ${{ needs.paths.outputs.backend_tests }}
-      backend_test_files: ${{ needs.paths.outputs.backend_test_files }}
-      integration_lane: ${{ needs.paths.outputs.integration_lane }}
-      mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
-      owner_route: ${{ needs.paths.outputs.owner_route }}
-      unit_selection: ${{ needs.paths.outputs.unit_selection }}
-      auth_health: ${{ needs.paths.outputs.auth_health }}
+      frontend: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.frontend }}
+      backend: ${{ needs['preflight-checks'].outputs.backend_required }}
+      ios: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.ios }}
+      android: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.android }}
+      editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.editor }}
+      document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs['preflight-checks'].outputs.document }}
+      database: ${{ needs['preflight-checks'].outputs.database }}
+      backend_tests: ${{ needs['preflight-checks'].outputs.backend_tests }}
+      backend_test_files: ${{ needs['preflight-checks'].outputs.backend_test_files }}
+      integration_lane: ${{ needs['preflight-checks'].outputs.integration_lane }}
+      mcp_lane: ${{ needs['preflight-checks'].outputs.mcp_lane }}
+      owner_route: ${{ needs['preflight-checks'].outputs.owner_route }}
+      unit_selection: ${{ needs['preflight-checks'].outputs.unit_selection }}
+      auth_health: ${{ needs['preflight-checks'].outputs.auth_health }}
+      unit_matrix: ${{ needs['preflight-checks'].outputs.unit_matrix }}
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
       mirrored_lanes: ${{ steps.compute-plan.outputs.mirrored_lanes }}
@@ -1328,39 +1180,23 @@ jobs:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
         run: |
-          SECRET_SCAN="${{ needs['secret-scan'].result }}"
-          DCO="${{ needs['dco-check'].result }}"
-          PR_BASE_POLICY="${{ needs['pr-base-policy'].result }}"
-          PATHS="${{ needs.paths.result }}"
-
-          printf 'secret-scan=%s\n' "$SECRET_SCAN"
-          printf 'dco-check=%s\n' "$DCO"
-          printf 'pr-base-policy=%s\n' "$PR_BASE_POLICY"
-          printf 'paths=%s\n' "$PATHS"
+          PREFLIGHT_CHECKS="${{ needs['preflight-checks'].result }}"
+          printf 'preflight-checks=%s\n' "$PREFLIGHT_CHECKS"
 
           fail=0
-          if [ "${{ needs['ui-contracts'].result }}" != "success" ]; then
-            echo "UI contracts (Back and Search) must pass; skipped checks cannot approve a PR."
-            fail=1
-          fi
           # Missing/abandoned prerequisites are infrastructure interruption,
           # never permission to launch the expensive dependent lanes.
-          for check in "secret-scan=$SECRET_SCAN" "dco-check=$DCO" "paths=$PATHS"; do
-            if [ "${check#*=}" != success ]; then
-              echo "Required prerequisite ${check%%=*}: ${check#*=}."
+          case "$PREFLIGHT_CHECKS" in
+            success) ;;
+            abandoned|"")
+              echo "GitHub infrastructure interruption: a prerequisite job is ${PREFLIGHT_CHECKS:-missing}; no dependent checks can be certified."
               fail=1
-            fi
-          done
-          if [ "${{ github.event_name }}" = pull_request ] && [ "$PR_BASE_POLICY" != success ]; then
-            fail=1
-          fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$PATHS" "${{ needs['ui-contracts'].result }}"; do
-            case "$result" in
-              abandoned|"") echo "GitHub infrastructure interruption: a prerequisite job is ${result:-missing}; no dependent checks can be certified."; fail=1 ;;
-              failure|cancelled|timed_out) fail=1 ;;
-            esac
-          done
-
+              ;;
+            *)
+              echo "Required prerequisite preflight-checks: $PREFLIGHT_CHECKS."
+              fail=1
+              ;;
+          esac
 
           if [ "$fail" -ne 0 ]; then
             echo "Preflight failed; skipping expensive web/protocol/integration lanes."
@@ -1374,7 +1210,7 @@ jobs:
       - name: Review changed dependencies
         if: >-
           (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-          (needs.paths.outputs.dependencies != 'false' ||
+          (needs['preflight-checks'].outputs.dependencies != 'false' ||
            (github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000))
         timeout-minutes: 1
         shell: bash
@@ -1505,6 +1341,159 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  repo-governance:
+    name: "Governance"
+    needs: [preflight-gate]
+    # Keep independent failure collection, but release superseded/cancelled work
+    # and allow Linux compute offload to Cloud Build when selected.
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      !(needs['preflight-gate'].outputs.compute == 'cloudbuild' && contains(needs['preflight-gate'].outputs.mirrored_lanes, ',repo-governance,'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Check out HEAD's working tree in one depth-1 pack, then unshallow
+          # only the canonical release branches and PR/queue refs with
+          # blob:none instead of downloading all ~6,000 remote heads and tags.
+          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha || github.event_name == 'workflow_dispatch') && '0' || '1' }}
+          filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name == 'workflow_dispatch' && 'blob:none' || '' }}
+          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+      - *prepare_isolated
+
+      - name: Fetch bounded governance history
+        if: inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.event_name != 'workflow_dispatch'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MG_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          REFSPECS=(
+            "+refs/heads/main:refs/remotes/origin/main"
+            "+refs/heads/dev:refs/remotes/origin/dev"
+            "+refs/heads/uat:refs/remotes/origin/uat"
+          )
+          REQUIRED_SHAS=()
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_BASE_REF" ] && [ "$PR_BASE_REF" != "main" ] && [ "$PR_BASE_REF" != "dev" ] && [ "$PR_BASE_REF" != "uat" ]; then
+              REFSPECS+=("+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}")
+            fi
+            if [ -n "$PR_NUMBER" ]; then
+              REFSPECS+=("+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pull/${PR_NUMBER}/head")
+              REFSPECS+=("+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pull/${PR_NUMBER}/merge")
+            fi
+            [ -n "$PR_BASE_SHA" ] && REQUIRED_SHAS+=("$PR_BASE_SHA")
+            [ -n "$PR_HEAD_SHA" ] && REQUIRED_SHAS+=("$PR_HEAD_SHA")
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            mg_branch="${MG_BASE_REF#refs/heads/}"
+            if [ -n "$mg_branch" ] && [ "$mg_branch" != "main" ] && [ "$mg_branch" != "dev" ] && [ "$mg_branch" != "uat" ]; then
+              REFSPECS+=("+refs/heads/${mg_branch}:refs/remotes/origin/${mg_branch}")
+            fi
+            if [ -n "${GITHUB_REF:-}" ]; then
+              REFSPECS+=("+${GITHUB_REF}:refs/remotes/origin/ci-merge-group")
+            fi
+            [ -n "$MG_BASE_SHA" ] && REQUIRED_SHAS+=("$MG_BASE_SHA")
+            [ -n "$MG_HEAD_SHA" ] && REQUIRED_SHAS+=("$MG_HEAD_SHA")
+          fi
+          UNSHALLOW_FLAG=()
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            UNSHALLOW_FLAG=(--unshallow)
+          else
+            all_present=true
+            for ref in refs/remotes/origin/main refs/remotes/origin/dev refs/remotes/origin/uat; do
+              if ! git rev-parse --verify --quiet "$ref" >/dev/null; then
+                all_present=false
+                break
+              fi
+            done
+            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_REF" ]; then
+              if ! git rev-parse --verify --quiet "refs/remotes/origin/${PR_BASE_REF}" >/dev/null; then
+                all_present=false
+              fi
+            fi
+            if [ "$all_present" = true ] && [ "$EVENT_NAME" = "merge_group" ] && [ -n "${mg_branch:-}" ]; then
+              if ! git rev-parse --verify --quiet "refs/remotes/origin/${mg_branch}" >/dev/null; then
+                all_present=false
+              fi
+            fi
+            if [ "$all_present" = true ]; then
+              for required_sha in "${REQUIRED_SHAS[@]}"; do
+                if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
+                  all_present=false
+                  break
+                fi
+              done
+            fi
+            if [ "$all_present" = true ]; then
+              echo "Governance history refs and required commits already present; skipping redundant fetch."
+              exit 0
+            fi
+          fi
+          git -c protocol.version=2 fetch --no-tags --filter=blob:none "${UNSHALLOW_FLAG[@]}" origin "${REFSPECS[@]}"
+          for required_sha in "${REQUIRED_SHAS[@]}"; do
+            if ! git cat-file -e "${required_sha}^{commit}" 2>/dev/null; then
+              git -c protocol.version=2 fetch --no-tags --filter=blob:none origin "$required_sha"
+            fi
+          done
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
+          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
+
+      - name: Install UI contract parser for governance
+        working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
+        run: npm ci --ignore-scripts --no-audit --progress=false
+
+      - uses: ./consent-protocol/.github/actions/setup-python-uv
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          protocol-dir: ./consent-protocol
+
+      - *ci_impact
+
+      # Governance runs Main tooling, but its impact is the admitted application delta.
+      - name: Resolve exact recovery change inventory
+        if: inputs.production_recovery_sha != ''
+        env:
+          CI_IMPACT_BASE_SHA: ${{ inputs.uat_base_sha }}
+          CI_IMPACT_HEAD_SHA: *recovery_sha
+        run: bash scripts/ci/resolve-ci-changed-files.sh
+
+      - name: Run repo governance checks
+        run: bash scripts/ci/orchestrate.sh governance
+        env:
+          PRODUCTION_RECOVERY_SHA: *recovery_sha
+          CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}
+          CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
+          # Protected pipeline edit classification already ran in the GitHub
+          # PR Base Policy preflight job with pull-requests: read, keeping
+          # Governance secret-free so it can mirror cleanly onto Cloud Build.
+          CI_PROTECTED_PIPELINE_CHECKED_IN_PREFLIGHT: "1"
+
+      - name: Run exact auth-health contracts
+        if: needs['preflight-gate'].outputs.auth_health == 'true'
+        working-directory: consent-protocol
+        run: >-
+          .venv/bin/python -m pytest -q
+          tests/test_auth_health_deployment.py
+          tests/test_auth_health_inventory.py
+          tests/test_auth_health_lease_rest.py
+          tests/test_auth_health_uat_activation.py
+          tests/test_auth_health_uat_installation.py
+          tests/test_auth_health_wif_scopes.py
+          tests/test_phone_list_health.py
+
   web-core-check:
     name: "Web Core (Next.js)"
     needs: [preflight-gate]
@@ -1621,7 +1610,7 @@ jobs:
 
   web-full-suite-check:
     name: "Web Unit Contracts"
-    needs: [preflight-gate, ui-contracts]
+    needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.frontend == 'true') &&
@@ -1632,7 +1621,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 3
-      matrix: ${{ fromJSON(needs.ui-contracts.outputs.unit_matrix || '{"shard":["1/3","2/3","3/3"]}') }}
+      matrix: ${{ fromJSON(needs['preflight-gate'].outputs.unit_matrix || '{"shard":["1/3","2/3","3/3"]}') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -2614,71 +2603,6 @@ jobs:
           path: ${{ runner.temp }}/ci-verification-plan.json
           if-no-files-found: error
 
-  main-freshness-gate:
-    name: "Destination sync guidance"
-    # Nothing reads it on a pull request to dev: the queue tests the combined result.
-    if: github.event_name == 'pull_request' && github.base_ref != 'dev'
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /config/ci-governance.json
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Summarize destination drift without rejecting branch age
-        env:
-          DESTINATION: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$DESTINATION"
-          behind="$(git rev-list --count HEAD..FETCH_HEAD)"
-          {
-            echo "### Destination sync"
-            echo "This branch is $behind commit(s) behind its destination."
-            echo 'Reconcile relevant stable fixes during development. The merge queue verifies the actual combined result.'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # Advisory, not required: in block mode Base Freshness Gate proves a PR
-  # CONTAINS main's commits as ancestors (bounded mode on PRs into main proves
-  # only a recent, non-overlapping tested merge); it says nothing about
-  # whether the PR's content still HAS what those commits landed. Three ways
-  # to lose landed work, three passes (see scripts/ci/check-merge-fidelity.sh):
-  #   A  a conflict resolution that kept the stale side (2026-08-19 incident)
-  #   B  a clean revert inside the PR — no conflict, so pass A is blind to it
-  #   C  a revert committed straight onto the base tip, which neither A nor B
-  #      can see (2026-08-20 mass revert a60c51dfc), caught by widening the
-  #      base to "main N days ago" over the files this PR touches
-  # It is a text heuristic with a real false-positive rate on large files with
-  # repeated boilerplate and on a branch's own early, later-corrected sync
-  # commits — read the output, don't just watch the check mark. Deliberately
-  # kept out of ci-status's `needs` and run with continue-on-error so it can
-  # never block a merge. Deliberate reverts clear it with the
-  # `intentional-revert` label plus a `Merge-Regression-Ack:` line.
-  # Into dev it runs only for `ops/` sync branches, where landed work gets lost.
-  merge-fidelity-gate:
-    name: "Merge Fidelity Gate (advisory)"
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' && startsWith(github.head_ref, 'ops/') || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          ref: ${{ github.event.pull_request.head.sha }}
-
-      - name: Check this PR still has what the base already landed
-        env:
-          MERGE_REGRESSION_MODE: warn
-          MERGE_FIDELITY_BASE_REF: "origin/${{ github.base_ref }}"
-          MERGE_FIDELITY_PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/ci/check-merge-fidelity.sh
-
   # A Main-owned release verifier can admit this exact UAT checkout only after
   # checking the immutable workflow authority, full run and security receipt.
   # This job alone never authorizes a release or replaces the aggregate gate.
@@ -2740,7 +2664,7 @@ jobs:
   # ============================================================================
   cloudbuild-lanes:
     name: "Cloud Build Lanes"
-    needs: [preflight-gate, ui-contracts]
+    needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.compute == 'cloudbuild' || needs['preflight-gate'].outputs.compute == 'shadow')
@@ -2816,12 +2740,8 @@ jobs:
       contents: read
       actions: read
     needs:
-      - ui-contracts
-      - secret-scan
-      - dco-check
-      - pr-base-policy
+      - preflight-checks
       - repo-governance
-      - paths
       - preflight-gate
       - web-core-check
       - web-targeted-check
@@ -2854,14 +2774,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           SCOPE: ${{ inputs.scope }}
-          DATABASE_REASON: ${{ needs.paths.outputs.database_reason }}
+          DATABASE_REASON: ${{ needs['preflight-checks'].outputs.database_reason }}
         run: |
-          UI_CONTRACTS="${{ needs['ui-contracts'].result }}"
-          SECRET_SCAN="${{ needs['secret-scan'].result }}"
-          DCO="${{ needs['dco-check'].result }}"
-          PR_BASE_POLICY="${{ needs['pr-base-policy'].result }}"
+          PREFLIGHT_CHECKS="${{ needs['preflight-checks'].result }}"
           REPO_GOVERNANCE="${{ needs['repo-governance'].result }}"
-          PATHS="${{ needs.paths.result }}"
           PREFLIGHT="${{ needs['preflight-gate'].result }}"
           WEB_CORE="${{ needs['web-core-check'].result }}"
           WEB_TARGETED="${{ needs['web-targeted-check'].result }}"
@@ -2883,7 +2799,7 @@ jobs:
           MCP_PACKAGE="${{ needs['mcp-package-check'].result }}"
           INTEGRATION="${{ needs['integration-check'].result }}"
           DOCUMENT_SELECTED="${{ needs['preflight-gate'].outputs.document }}"
-          AUTH_HEALTH_ONLY="${{ needs.paths.outputs.auth_health_only }}"
+          AUTH_HEALTH_ONLY="${{ needs['preflight-checks'].outputs.auth_health_only }}"
           FRONTEND_SELECTED="${{ needs['preflight-gate'].outputs.frontend }}"
           BACKEND_SELECTED="${{ needs['preflight-gate'].outputs.backend }}"
           IOS_SELECTED="${{ needs['preflight-gate'].outputs.ios }}"
@@ -2945,11 +2861,8 @@ jobs:
             INTEGRATION_REQUIRED=true
           fi
 
-          printf 'secret-scan=%s\n' "$SECRET_SCAN"
-          printf 'dco-check=%s\n' "$DCO"
-          printf 'pr-base-policy=%s\n' "$PR_BASE_POLICY"
+          printf 'preflight-checks=%s\n' "$PREFLIGHT_CHECKS"
           printf 'repo-governance=%s\n' "$REPO_GOVERNANCE"
-          printf 'paths=%s\n' "$PATHS"
           printf 'preflight-gate=%s\n' "$PREFLIGHT"
           printf 'web-core-check=%s\n' "$WEB_CORE"
           printf 'web-targeted-check=%s\n' "$WEB_TARGETED"
@@ -2976,8 +2889,8 @@ jobs:
             echo "Linux lanes ran on Cloud Build; Cloud Build Lanes reported ${CLOUDBUILD_LANES:-missing}."
             fail=1
           fi
-          if [ "$UI_CONTRACTS" != "success" ]; then
-            echo "UI contracts (Back and Search) must pass; skipped checks cannot approve a PR."
+          if [ "$PREFLIGHT_CHECKS" != "success" ]; then
+            echo "Preflight Checks (Secret Scan, DCO, PR Base Policy, Path filters, UI Contracts) must pass; skipped checks cannot approve a PR."
             fail=1
           fi
           if [ "${{ needs['preflight-gate'].outputs.frontend }}" = "true" ] && [ "$WEB_CORE" != "success" ]; then
@@ -3068,18 +2981,13 @@ jobs:
           # These run on every event with no path filter, so skipped is never
           # legitimate. DCO runs on dispatch too: a dispatched gate lands on a
           # branch head just as a pull request's does.
-          for check in "secret-scan=$SECRET_SCAN" "repo-governance=$REPO_GOVERNANCE" "paths=$PATHS" "preflight-gate=$PREFLIGHT" "dco-check=$DCO"; do
+          for check in "preflight-checks=$PREFLIGHT_CHECKS" "repo-governance=$REPO_GOVERNANCE" "preflight-gate=$PREFLIGHT"; do
             if [ "${check#*=}" != "success" ]; then
               echo "${check%%=*} must succeed on every run; it reported ${check#*=}."
               fail=1
             fi
           done
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ "$PR_BASE_POLICY" != "success" ]; then
-              echo "A pull request requires a successful PR Base Policy check."
-              fail=1
-            fi
-          elif [ "$EVENT_NAME" != "workflow_dispatch" ] && [ "$EVENT_NAME" != "merge_group" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "workflow_dispatch" ] && [ "$EVENT_NAME" != "merge_group" ]; then
             echo "This gate knows pull_request, workflow_dispatch and merge_group; ${EVENT_NAME} fails closed."
             fail=1
           fi
@@ -3097,7 +3005,7 @@ jobs:
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
           fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$PROTOCOL_DATABASE_FIVE" "$PROTOCOL_DATABASE_SIX" "$PROTOCOL_DATABASE_SEVEN" "$PROTOCOL_DATABASE_EIGHT" "$MCP_PACKAGE" "$INTEGRATION"; do
+          for result in "$PREFLIGHT_CHECKS" "$REPO_GOVERNANCE" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$PROTOCOL_DATABASE_FIVE" "$PROTOCOL_DATABASE_SIX" "$PROTOCOL_DATABASE_SEVEN" "$PROTOCOL_DATABASE_EIGHT" "$MCP_PACKAGE" "$INTEGRATION"; do
             case "$result" in
               failure|cancelled|timed_out|abandoned|"") fail=1 ;;
             esac
@@ -3130,14 +3038,8 @@ jobs:
               *) printf 'blocked (unknown selection)' ;;
             esac
           }
-          record_failure "UI Contracts" "$UI_CONTRACTS" true
-          record_failure "Secret Scan" "$SECRET_SCAN" true
-          record_failure "DCO" "$DCO" true
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            record_failure "PR Base Policy" "$PR_BASE_POLICY" true
-          fi
+          record_failure "Preflight Checks" "$PREFLIGHT_CHECKS" true
           record_failure "Governance" "$REPO_GOVERNANCE" true
-          record_failure "Path filters" "$PATHS" true
           record_failure "Preflight Gate" "$PREFLIGHT" true
           record_failure "Web Core" "$WEB_CORE" "$FRONTEND_SELECTED"
           record_failure "Web Targeted" "$WEB_TARGETED" "$FRONTEND_SELECTED"
@@ -3221,7 +3123,7 @@ jobs:
             echo "| Detailed presentation | local development | explicit Safari/performance commands |"
             echo "| Auth-health focus | $(selection_state "$AUTH_HEALTH_ONLY") | focused tests run through Governance=$REPO_GOVERNANCE |"
             echo ""
-            echo "Authority results: UI=$UI_CONTRACTS; secrets=$SECRET_SCAN; Governance=$REPO_GOVERNANCE; paths=$PATHS; preflight=$PREFLIGHT; DCO=$DCO (PR/dispatch); PR base=$PR_BASE_POLICY (PR only); destination drift is advisory; combined-result verification is required in the queue."
+            echo "Authority results: Preflight Checks=$PREFLIGHT_CHECKS; Governance=$REPO_GOVERNANCE; Preflight Gate=$PREFLIGHT; destination drift and merge fidelity are advisory; combined-result verification is required in the queue."
             echo ""
             echo "First failure: **$first_failure**."
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -3303,7 +3205,7 @@ jobs:
       - name: Record tested merge inputs
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
-          QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
+          QUEUE_AUTH_HEALTH_ONLY: ${{ needs['preflight-checks'].outputs.auth_health_only }}
           # Fail closed: a lane is complete only when it ran or nothing selected it.
           # Frontend unit tests are narrowed on every pull request to dev unless
           # it takes the owner route, which runs the wide selection.
@@ -3321,7 +3223,7 @@ jobs:
         # one large environment value (Linux limits each value to about 128 KiB).
         run: |
           cat > "$QUEUE_SELECTION_FILE" <<'HUSSH_QUEUE_SELECTION_JSON'
-          ${{ toJSON(needs.paths.outputs.queue_selection_files) }}
+          ${{ toJSON(needs['preflight-checks'].outputs.queue_selection_files) }}
           HUSSH_QUEUE_SELECTION_JSON
           python3 scripts/ci/queue_combined_result.py record --receipt "$RUNNER_TEMP/ci-combined-inputs.json"
       - uses: actions/upload-artifact@v7

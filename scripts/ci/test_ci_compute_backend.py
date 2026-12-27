@@ -69,7 +69,7 @@ def preflight(
 
 
 def needs(outputs: dict, matrix: str = DEFAULT_MATRIX) -> dict:
-    return {"preflight-gate": dict(outputs), "ui-contracts": {"unit_matrix": matrix}}
+    return {"preflight-gate": {**outputs, "unit_matrix": matrix}}
 
 
 def job_runs(
@@ -85,9 +85,13 @@ def job_runs(
         "needs": {
             "preflight-gate": {
                 "result": "success",
-                "outputs": {**outputs, "compute": compute, "mirrored_lanes": mirrored_lanes},
+                "outputs": {
+                    **outputs,
+                    "unit_matrix": DEFAULT_MATRIX,
+                    "compute": compute,
+                    "mirrored_lanes": mirrored_lanes,
+                },
             },
-            "ui-contracts": {"result": "success", "outputs": {}},
         },
         "inputs": inputs or {},
         "github": {"event_name": "pull_request"},

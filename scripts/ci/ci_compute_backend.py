@@ -1104,7 +1104,7 @@ def needs_outputs(
         out["preflight-gate"] = {
             name: gha.render(expression, ctx)
             for name, expression in workflow["jobs"]["preflight-gate"]["outputs"].items()
-            if name != "compute"
+            if name not in {"compute", "mirrored_lanes"}
         }
     return out
 
