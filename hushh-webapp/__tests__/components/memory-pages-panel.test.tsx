@@ -204,7 +204,7 @@ describe("MemoryPagesPanel", () => {
     expect(readMemoryV2Page(memory.markdown, "career-goals")).not.toBeNull();
   });
 
-  it("restores an earlier version only after confirmation", async () => {
+  it("restores an earlier version only after confirmation and shows what changed in history", async () => {
     const earlier = emptyMemoryV2().replace("## Facts", "## Facts\n\n- Earlier fact");
     memory.revisions = [{ markdown: earlier, saved_at: "2026-12-17T10:00:00Z", reason: "owner_import" }];
     panel();
@@ -212,6 +212,9 @@ describe("MemoryPagesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const history = await screen.findByRole("region", { name: "Version history" });
     await waitFor(() => expect(history).toHaveTextContent("Before an upload · 4 pages"));
+    expect(within(history).getByTestId("memory-revision-summary")).toHaveTextContent("Wants to build AI tools");
+    expect(within(history).getByTestId("memory-revision-diff")).toHaveTextContent("What changed");
+    expect(within(history).getByTestId("memory-revision-diff")).toHaveTextContent("Removes: Earlier fact");
     fireEvent.click(within(history).getByRole("button", { name: /^Restore version/ }));
     expect(replace).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
