@@ -16,7 +16,10 @@ it("opens the unlinked score detail without starting a bank connection", () => {
   fireEvent.click(screen.getByRole("button", { name: "Net Worth Score" }));
   expect(screen.queryByRole("button", { name: "Net Worth Score" })).toBeNull();
   expect(connect).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Connect bank" }));
+  const connectButton = screen.getByRole("button", { name: "Connect bank" });
+  expect(connectButton).toHaveClass("rounded-full");
+  expect(connectButton).not.toHaveClass("rounded-[9px]");
+  fireEvent.click(connectButton);
   expect(connect).toHaveBeenCalledOnce();
 });
 
