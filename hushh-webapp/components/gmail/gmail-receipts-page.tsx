@@ -1325,7 +1325,7 @@ function MailPageContent({
   } : null;
   const privateMailState = privateMail && mailSession ? (
     <PrivateMailState
-      onShowAll={() => mailSession.choose("all")}
+      onShowAll={mailSession.accounts.some(row => row.capabilities.read) ? () => mailSession.choose("all") : undefined}
       cause={mailSession.custodyUpgradeRequired ? "upgrade"
         : mailSession.inventoryFailed ? "failed"
         : mailSession.resolving ? "checking"

@@ -779,9 +779,10 @@ export function useOneAgentRosterModel({
     if (privateMail?.owner && privateMail.resolving && ["completed", "in-progress"].includes(capabilityStatusById.gmail?.state ?? ""))
       return checking;
     if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
-    // The mailboxes Mail shows. With none it can read, Mail asks for sign-in.
+    // The mailboxes Mail shows. With none it can read, Mail asks for sign-in, or for another choice when the
+    // chosen one was removed.
     const shownMailboxes = connectedPrivateMailboxes.filter((account) => privateMail.shown.includes(account.accountId));
-    if (shownMailboxes.length === 0) return { value: "—", label: "sign in" };
+    if (shownMailboxes.length === 0) return { value: "—", label: privateMail.reconnectMailbox ? "sign in" : "choose mailbox" };
     // The number is the one Mail shows on its own header. Follow-ups are already in hand and have their own
     // count there, so they are named, and only when nothing needs the owner.
     const openFollowups = privateMail.mailItems.filter(
