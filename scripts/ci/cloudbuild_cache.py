@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -269,16 +270,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["seed"])
     parser.add_argument("--trusted-base", required=True)
+    parser.add_argument("--bucket", default="", help="Optional validated GCS cache bucket override")
     parser.add_argument("kind", choices=INPUTS)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     policy = json.loads((repo / "config/ci-governance.json").read_text())["ci_compute_backend"]
+    if args.bucket:
+        policy = dict(policy, dependency_cache_bucket=args.bucket)
     bucket = bucket_for(policy)
-    if not bucket or os.getenv("GITHUB_EVENT_NAME") in {
+    if os.getenv("GITHUB_EVENT_NAME") in {
         "pull_request",
         "merge_group",
         "pull_request_target",
     }:
+        print("Refusing cache seed from untrusted GitHub event.", file=sys.stderr)
+        return 1
+    if not bucket:
+        print(
+            "Cache seed requires a valid dependency_cache_bucket in config/ci-governance.json "
+            "(or a valid --bucket override distinct from logs_bucket).",
+            file=sys.stderr,
+        )
         return 1
     # The pinned SHA comes from the protected seed job. IAM, not event strings,
     # prevents the mirror worker from publishing objects.
@@ -298,6 +310,10 @@ def main():
             cwd=repo,
         ).returncode
     ):
+        print(
+            "Refusing cache seed: HEAD does not match --trusted-base or cache inputs are dirty.",
+            file=sys.stderr,
+        )
         return 1
     key = object_name(args.kind, repo, runtime(args.kind, os.environ))
     with tempfile.TemporaryDirectory() as tmp:
