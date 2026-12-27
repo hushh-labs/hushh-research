@@ -120,6 +120,7 @@ UAT_PRIVILEGED_PATHS = (
     "consent-protocol/scripts/ops/reconcile_google_drive_uat_connector.py",
     "scripts/ops/db_migration_release_guard.py", "scripts/ops/email_auth_uat_release.py",
     "consent-protocol/db/private_agent_adoption.py",
+    "consent-protocol/db/mixed_writer_erasure_adoption.py",
     "consent-protocol/db/hosted_custody_adoption.py",
     "consent-protocol/db/attempt_email_adoption.py",
     "consent-protocol/db/hosted_custody_qualification.py",
