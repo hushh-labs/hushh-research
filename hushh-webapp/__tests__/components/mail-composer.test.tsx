@@ -1043,6 +1043,9 @@ describe("a reply asked for on a card", () => {
     await ready();
     fireEvent.click(button("Confirm and send"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    // The window closes before the email goes out. The drafts are read again once more when that send is over.
+    await waitFor(() => expect(onDrafts).toHaveBeenCalledTimes(2));
+    expect(sent).toHaveBeenCalledTimes(1);
     first.unmount();
     mail.settleSend.mockResolvedValue({ state: "sent", source: null });
     sent.mockResolvedValue(true);
