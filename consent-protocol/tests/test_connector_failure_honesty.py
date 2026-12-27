@@ -136,7 +136,10 @@ def mail(monkeypatch: pytest.MonkeyPatch):
             return None
 
         async def mailbox_counts(self) -> dict[str, Any]:
-            return self._answer({"status": "ok", "inbox_unread": 0, "inbox_total": 0})
+            zero = ("inbox_unread_threads", "inbox_unread_messages", "total_unread_threads")
+            zero += ("total_unread_messages", "today_unread_count")
+            exact = {"today_unread_exact": True, "timezone": "UTC"}
+            return self._answer({"status": "ok", **dict.fromkeys(zero, 0), **exact})
 
     monkeypatch.setattr(chat_tools, "GmailMetadataReader", _Reader)
     state = {
@@ -197,6 +200,29 @@ async def test_mailbox_numbers_say_which_mailbox_they_leave_out(mail: Any, mode:
     result = await _mail_read(mode, mail.ctx)
     assert result["accounts_needing_reconnect"][0]["account_email"] == MAIN
     assert "reconnected" in result["account_auth_note"]
+
+
+async def test_numbers_from_one_mailbox_name_the_ones_never_asked(mail: Any) -> None:
+    result = await _mail_read("counts", mail.ctx)
+    assert f"This covers {MAIN} only. Not checked: {SECOND}." in result["other_mailboxes_note"]
+
+    mail.outcomes[MAIN] = GmailMetadataError("retryable")
+    assert "other_mailboxes_note" not in await _mail_read("counts", mail.ctx)
+
+
+async def test_a_mailbox_without_a_known_address_is_never_blank_or_an_id(
+    mail: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_tools, "_primary_gmail_account_info", lambda _uid: (None, "connected"))
+    for code, key in (
+        ("retryable", "accounts_not_checked"),
+        ("reconnect_required", "accounts_needing_reconnect"),
+    ):
+        mail.outcomes[MAIN] = GmailMetadataError(code)
+        result = await _mail_read("counts", mail.ctx)
+        assert [row["account_email"] for row in result[key]] == ["your main mailbox"]
+        assert "your main mailbox" in result["account_auth_note"]
+        assert "default" not in result["account_auth_note"]
 
 
 @pytest.mark.parametrize("tool", ["search", "receipts", "needs_reply", "counts"])
