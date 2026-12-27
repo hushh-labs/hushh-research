@@ -36,6 +36,7 @@ import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-sched
 import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
+import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
 import styles from "./calendar-meeting-dialog.module.css";
 
@@ -364,7 +365,6 @@ export function CalendarMeetingInspector({
             : clashes.length ? { tone: "clash", text: <ul>{clashes.slice(0, 2).map((clash, index) => <li key={index}>Overlaps {clash.title}{clash.accountEmail ? ` · ${clash.accountEmail}` : ""}</li>)}{clashes.length > 2 ? <li>and {clashes.length - 2} more</li> : null}</ul> }
               : !source || !source.complete ? { tone: "plain", text: "Not every calendar could be checked for that day. Review checks them again before anything changes." }
                 : unchanged ? null : { tone: "clear", text: "Free on every connected calendar" };
-  const reasonOk = reason.trim().length > 0 && !/[\r\n]/.test(reason);
 
   const headingText = resolving ? "Resolve overlapping meetings" : (event.title?.trim() || "Untitled meeting");
   const when = interval ? fullDateTimeLine(interval, zone) : "All day";
@@ -718,24 +718,25 @@ export function CalendarMeetingInspector({
           <form className={styles.form} aria-label="Cancel meeting" onSubmit={submit => {
             submit.preventDefault();
             const submitter = (submit.nativeEvent as SubmitEvent).submitter;
-            if (reasonOk && submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim(), submitter);
+            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter);
           }}>
             <label className={styles.field} htmlFor={`${ids}-reason`}>
-              Reason for cancelling
+              Reason (optional)
               <input
                 id={`${ids}-reason`}
                 type="text"
                 value={reason}
                 maxLength={240}
-                required
                 autoFocus
-                placeholder="One line, shown in Insights"
+                aria-describedby={`${ids}-cancel-note`}
+                placeholder="For you, shown in Insights"
                 onChange={change => setReason(change.target.value)}
               />
             </label>
+            <p id={`${ids}-cancel-note`} className={styles.muted}>{CANCEL_GUEST_NOTE}</p>
             <div className={styles.formActions}>
               <button type="button" className={styles.pillSoft} onClick={() => setMode("view")}>Keep meeting</button>
-              <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled || !reasonOk}>
+              <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled}>
                 Cancel meeting
               </button>
             </div>

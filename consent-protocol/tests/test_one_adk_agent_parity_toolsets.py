@@ -617,7 +617,7 @@ async def test_tasks_and_feed_toolset_crud_confirmation_and_feed_dismiss(
     monkeypatch.setattr(tasks_feed_tools, "pod_mode", lambda: True)
     assert (
         len(await toolset.get_tools(SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})))
-        == 6
+        == 7
     )
 
     store = tasks_feed_tools.InMemoryPodTasksStore()
@@ -831,6 +831,7 @@ def test_pod_root_roster_wires_all_new_toolsets_and_15_clean_skills(
         "list_tasks",
         "create_task",
         "complete_task",
+        "reschedule_task",
         "propose_remove_task",
         "list_feed_activity",
         "dismiss_feed_item",

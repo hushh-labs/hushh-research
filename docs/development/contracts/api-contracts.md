@@ -932,8 +932,8 @@ version also fences Move and Cancel.
 
 Insights uses Calendar-only overview and history reads. History pages search a
 90-day window across each selected account, including available deleted events.
-Confirmed cancellations retain the person's one-line reason and minimal meeting
-details in the owner-scoped cancellation history. The private agent reads these
+Confirmed cancellations retain the person's one-line reason, when they gave one,
+and minimal meeting details in the owner-scoped cancellation history. The private agent reads these
 receipts from its sealed action log. The Hub keeps the minimized receipt encrypted
 in the existing sealed Calendar review-receipt store and expires the executable plan.
 Reconnecting the same Google identity preserves access to its receipts. Switching

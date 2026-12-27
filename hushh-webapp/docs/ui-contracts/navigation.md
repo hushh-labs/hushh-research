@@ -27,7 +27,7 @@ flowchart TD
 | Chat | Canonical `/` route. |
 | One | `/one`. |
 | Connect | `/one/connect`. |
-| Feed | `/one/feed`. Attention dot when pending requests or unread Feed activity is positive. |
+| Feed | `/one/feed`. Shows a count when requests or unread Feed activity is positive. |
 | Open Profile | Rightmost signed-in top-bar action. Opens Profile pane over current route, retaining opener for focus restoration. Signed-in photo/generic fallback; 32px image within 44px control. |
 | Back | Resolves overlay, active feature layer, then authored route parent. Shell, iOS edge gesture and Android Back share the same hierarchy. |
 | Breadcrumb parent | Clickable authored ancestor; final current label is noninteractive. |
@@ -88,7 +88,7 @@ Navbar/top bar, [Back dispatcher](../../lib/navigation/top-shell-back.ts),
 | Chat / One / Connect / Feed | Always displayed keys chat/dashboard/connect/feed; current route+accepted intent select active | Resolve ordinary keys with scope `one`, contextual navigation `scroll:false` to `/`, `/one`, `/one/connect`, `/one/feed`; native same handler. No domain mutation. Same selected key suppresses selection haptic; still runs portfolio guards and dispatches canonical route, potentially clearing nested query. Prefetch can use current scope even though click resolves ordinary scope. |
 | Portfolio saving | `busyOperations.portfolio_save` | Blocks tab navigation; `Saving to vault. Please wait until encryption completes.` No nav/API. |
 | Portfolio unsaved review | `portfolio_review_active && portfolio_review_dirty` | Browser confirm `You have unsaved portfolio changes. Leaving now will discard them.` Negative stays; affirmative navigates, not a save. Browser owns button captions; do not invent Yes/No labels. |
-| Feed dot | Positive pending-consent count **OR** positive unread count | Dot, not summed count. Tapping tab does not mark read; Feed owns acknowledgement. |
+| Feed count | Larger of pending requests and unread | Never the sum: some items are in both. Over 99 shows `99+`. An unknown count adds nothing. The spoken name lists each part. The native bar keeps a dot. Tapping tab does not mark read; Feed owns acknowledgement. |
 | Profile avatar | Effective current-owner cached identity photo, fallback Firebase photo | Local pane-open event source tap with opener/focus restoration; no save API. |
 | Unlock vault | Signed in, known hasVault true, locked; unknown hides CTA | Existing unlock Dialog; Cancel stays locked. `Unlock vault` / `Unlock your vault to use secure memory and background activity.` |
 | Role pill | Interactive center title only `/one/finance` family; active role | Local dropdown open/close no call. Eligible alternate role POST below; setup routes only. No role confirmation dialog. |
@@ -112,7 +112,7 @@ are current-owner hints, not permission authority.
 | Setup Advisor | No switch POST | Routes RIA setup; labels `Investor`, `Advisor`, `Set up Advisor`, `Switching to Investor`, `Switching to Advisor`. Optional onboarding-status GET belongs to RIA owner. |
 | Vault presence | Memory→session→bootstrap; cold F GET `/api/vault/check?userId=<uid>`→`{hasVault}` | [Web proxy](../../app/api/vault/check/route.ts) POSTs `/db/vault/check`, `{userId}`; backend owner match/read-only ensure_entryfalse. Cache60s/dedupe, retry timeout/5xx once. Native HushhVault.hasVault→exists. Error unknown; cached presence is not unlocked authority. |
 | Pending dot | F GET `/api/consent/center/summary?mode=consents`; actor=ria only `/ria`+active RIA | `user_id,actor,mode,counts:{pending,active,previous}`; dot counts.pending. Hot30s/stale5min/timeout20s; mutation refresh bypasses stale hot state. Current-owner retained summary/error null initially. Eligibility-combined summary, not raw event count. |
-| Unread dot | F GET `/api/one/feed/unread-count`, no query/body→`{unread_count}` | SHORT cache/invalidation epoch; failures retain last count. Starts null; successful missing field currently normalizes0. Shared Feed events/recounts can retire older fetches. Hook does not POST `/feed/read`. |
+| Unread count | F GET `/api/one/feed/unread-count`, no query/body→`{unread_count}` | SHORT cache/invalidation epoch; failures retain last count. Starts null; successful missing field currently normalizes0. Shared Feed events/recounts can retire older fetches. Hook does not POST `/feed/read`. |
 
 Attention owners: [pending hook](../../lib/consent/use-consent-pending-summary-count.ts),
 [summary service](../../lib/services/consent-center-service.ts),

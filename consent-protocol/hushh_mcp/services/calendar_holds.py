@@ -126,6 +126,34 @@ def public_hold(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def holds_all_day_event(event: dict[str, Any], start_at: datetime, end_at: datetime) -> bool:
+    """Whether an all-day event falls on exactly the civil day a hold covers.
+
+    An all-day event carries dates and no zone, and a hold carries instants. The offset between
+    the date and the held midnight must be a real one, and the same at both ends within a clock
+    change, so the day before or after is never taken for the held day.
+    """
+    first = str((event.get("start") or {}).get("date") or "")
+    last = str((event.get("end") or {}).get("date") or "")
+    if not first or not last or not timedelta(hours=23) <= end_at - start_at <= timedelta(hours=25):
+        return False
+    before = datetime.fromisoformat(first).replace(tzinfo=UTC) - start_at
+    after = datetime.fromisoformat(last).replace(tzinfo=UTC) - end_at
+    return timedelta(hours=-10) <= before < timedelta(hours=14) and abs(
+        before - after
+    ) <= timedelta(hours=1)
+
+
+def at_held_time(event: dict[str, Any], start_at: datetime, end_at: datetime) -> bool:
+    """The event is at exactly the held time, or is the all-day event of a held day."""
+    if (event.get("start") or {}).get("date"):
+        return holds_all_day_event(event, start_at, end_at)
+    return bool(
+        instant(str((event.get("start") or {}).get("dateTime"))) == start_at
+        and instant(str((event.get("end") or {}).get("dateTime"))) == end_at
+    )
+
+
 class CalendarHoldService:
     def __init__(
         self,
@@ -548,9 +576,7 @@ class CalendarHoldService:
                 and organizer_digest(organizer) == row["organizer_hash"]
                 and own is not None
                 and own.get("response_status") == "accepted"
-                and instant(str((event.get("start") or {}).get("dateTime")))
-                == _when(row["start_at"])
-                and instant(str((event.get("end") or {}).get("dateTime"))) == _when(row["end_at"])
+                and at_held_time(event, _when(row["start_at"]), _when(row["end_at"]))
             )
         except (TypeError, ValueError):
             return False

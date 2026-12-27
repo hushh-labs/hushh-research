@@ -137,7 +137,7 @@ export type CalendarInvitation = CalendarEventSummary & {
   review_ref?: string; review_revision?: string; series_available?: boolean; daily_block?: boolean;
   attendees_omitted?: boolean;
  id: string; calendar_id: string; response_status: "needsAction" | "accepted" | "declined" | "tentative"; can_respond: boolean; conflicts: CalendarEventSummary[] };
-export type CalendarInvitationsResponse = { receipts?:import("@/lib/calendar/invitation-review").Result[]; account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };
+export type CalendarInvitationsResponse = { /** Signed rows for whole-series replies. Absent from an older agent, which answers one date at a time. */ review?: unknown; receipts?:import("@/lib/calendar/invitation-review").Result[]; account_email?: string; events: CalendarInvitation[]; people?: Record<string, { userId: string; displayName: string | null; photoUrl: string | null }>; pending_count: number; time_zone: string; start_at: string; end_at: string; complete: boolean; unreadable_calendars: CalendarSource[] };
 export type CalendarInvitationAvailability = {
   /** `free` only when every connected account and calendar was read; otherwise `unknown`, never free. */
   state: "free" | "busy" | "unknown"; complete: boolean; checked_at: string;
@@ -610,8 +610,9 @@ export class GoogleCalendarService {
     return scheduleRequest("attendance/workspace/review", null, this.attendanceReviewBody(params), params);
   }
 
-  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; allowChange?: boolean; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
+  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; allowChange?: boolean; declineReason?: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
     return scheduleRequest("attendance/rsvp/review", null, {
+      ...(params.declineReason ? { decline_reason: params.declineReason } : {}),
       ...(params.allowChange ? { allow_change: true } : {}),
       event_id: params.eventId, calendar_id: params.calendarId,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),

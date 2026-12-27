@@ -190,6 +190,15 @@ describe("task directives in chat", { timeout: 15_000 }, () => {
     });
   });
 
+  it("says a reminder moved only when the saved one did", async () => {
+    const success = vi.spyOn(morphyToast, "success");
+    const failure = vi.spyOn(morphyToast, "error");
+    // Nothing saved matches here, so there is nothing to move.
+    await sendTask({ actionId: "tasks.reschedule", type: "tasks.rescheduled", taskId: "task_1", title: "Prepare notes", dueAt: "2030-01-02T09:00:00+00:00" });
+    await waitFor(() => expect(failure).toHaveBeenCalledWith("I couldn’t move this reminder. Try again from Tasks."));
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ actionId: "tasks.create", type: "tasks.created", task: { title: "Prepare notes" } }, "Task saved."],
     [{ actionId: "tasks.complete", type: "tasks.completed", taskId: "task_1", completed: true }, "Task updated."],

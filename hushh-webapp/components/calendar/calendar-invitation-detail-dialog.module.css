@@ -109,6 +109,10 @@
   outline: none;
 }
 
+/* The series choice is also shown outside the decline dialog, so it brings its own two colours. */
+.scope { --id-card: #ffffff; --id-ink: #0f172a; }
+:global(.dark) .scope { --id-card: var(--card, #111827); --id-ink: var(--foreground, #f8fafc); }
+
 .quickPills {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

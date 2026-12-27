@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from email.utils import getaddresses
+from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable, Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -71,6 +71,7 @@ from hushh_mcp.services.google_calendar_service import (
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_time import resolve_calendar_time
+from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
 
@@ -2560,26 +2561,55 @@ async def _current_guests(
     tool_context: ToolContext,
     event: dict[str, Any],
     target: str | None,
-    attendees: list[str] | None,
-) -> frozenset[str]:
-    """The addresses already on the event, read only when a whole new list repeats some."""
-    if not target or not any("@" in str(item) for item in attendees or ()):
-        return frozenset()
+    named: list[str],
+) -> dict[str, str]:
+    """Each address already on the event and its name, read only when a call names guests."""
+    if target == "" or not named:
+        return {}
+    from hushh_mcp.one_adk.pod_connector_tools import (
+        calendar_reads_via_door,
+        calendar_turn_refusal,
+    )
+
     try:
+        if calendar_reads_via_door() or await calendar_turn_refusal(tool_context):
+            return {}
         user_id = _user_id(tool_context)
         exact = dict(event)
         service, binding = await _resolve_event(tool_context, user_id, exact)
         read = await service.get_event(
             user_id=user_id,
             calendar_id=exact["calendar_id"],
-            event_id=target,
+            event_id=target or exact["event_id"],
             expected_binding=binding,
         )
-        guests = read["event"].get("attendees") or ()
-        return frozenset(str(guest["email"]).casefold() for guest in guests if guest.get("email"))
+        return {
+            _guest_address(guest["email"]): str(guest.get("display_name") or "").strip()
+            for guest in read["event"].get("attendees") or ()
+            if guest.get("email")
+        }
     except Exception as exc:  # noqa: BLE001 - unknown guests are asked about, never assumed
         logger.info("calendar.current_guests outcome=unavailable error=%s", type(exc).__name__)
-        return frozenset()
+        return {}
+
+
+def _guest_address(guest: object) -> str:
+    """The address in "a@b.co" or "Name <a@b.co>", in the one form addresses are compared in."""
+    return parseaddr(str(guest))[1].strip().casefold()
+
+
+def _addressed(named: list[str] | None, current: dict[str, str]) -> list[str] | None:
+    """The same guests, with the event's own address for anyone given by their full name on it."""
+    if not named or not current:
+        return named
+    on_event: dict[str, list[str]] = {}
+    for address, name in current.items():
+        if name and not set(name) & set('<>@,;"'):
+            on_event.setdefault(normalize_spoken_name(name), []).append(f"{name} <{address}>")
+    return [
+        found[0] if len(found := on_event.get(normalize_spoken_name(str(one)), [])) == 1 else one
+        for one in named
+    ]
 
 
 async def _checked_guests(
@@ -2904,24 +2934,33 @@ async def propose_calendar_reschedule(
             "attendee_names, add_attendees or contact_ordinals. Only when the owner wants a "
             "different whole list, put everyone in attendees and leave the others out.",
         }
+    listed = attendees if attendees is not None else add_attendees
+    # Someone already on the event keeps their place: only a new guest is ever asked about.
+    current = await _current_guests(
+        tool_context, payload, target, [*(listed or ()), *(attendee_names or ())]
+    )
     check = await _checked_guests(
         tool_context,
         action="reschedule",
         target=target,
-        attendees=attendees if attendees is not None else add_attendees,
-        attendee_names=attendee_names,
+        attendees=_addressed(listed, current),
+        attendee_names=_addressed(attendee_names, current),
         removed_guests=removed_guests,
         contact_ordinals=contact_ordinals,
         replaces_list=attendees is not None,
-        already_invited=await _current_guests(tool_context, payload, target, attendees),
+        already_invited=frozenset(current),
     )
     if check.question is not None:
         return check.question
+    emails = [
+        address if (address := _guest_address(email)) in current else email
+        for email in check.emails
+    ]
     # A change that adds nobody and replaces nobody carries no guest field at all.
     if check.replaces:
-        attendees, add_attendees = check.emails, None
+        attendees, add_attendees = emails, None
     else:
-        attendees, add_attendees = None, check.emails or None
+        attendees, add_attendees = None, [e for e in emails if e not in current] or None
     changes = {
         "title": title,
         "attendees": attendees,
@@ -2952,9 +2991,12 @@ async def propose_calendar_cancellation(
     recent_booking: bool = False,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """Prepare cancellation of the selected event with the owner's one-line reason.
+    """Prepare cancellation of the selected event. It stays until the owner confirms.
 
-    Ask for the reason when the owner has not supplied one. Preserve their wording.
+    The result's ``event_now`` is the event's title, date and time on the calendar at this
+    moment. Use those in your reply, never a title or time from earlier in the chat: the event
+    may have moved since. ``reason`` is optional. Pass the owner's own words when they gave
+    one. Otherwise leave it out and do not ask for it.
     """
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -2973,7 +3015,7 @@ async def propose_calendar_cancellation(
             "event_ordinal": event_ordinal,
             "recent_booking": recent_booking,
             "send_updates": send_updates,
-            "cancel_reason": reason,
+            "cancel_reason": (reason or "").strip() or None,
         },
         tool_context=tool_context,
     )
@@ -3270,14 +3312,6 @@ async def _propose(
                     reason_code="calendar_event_offer_required",
                 )
         inventory = getattr(getattr(service, "connections", None), "calendar_accounts_status", None)
-        if action == "cancel" and callable(inventory):
-            reason = payload.get("cancel_reason")
-            if not isinstance(reason, str) or not reason.strip():
-                return {
-                    "status": "input_required",
-                    "reason_code": "calendar_cancel_reason_required",
-                    "message": "What one-line reason should I save for cancelling this meeting?",
-                }
         if (
             action in {"create", "reschedule"}
             and payload.get("start_at")
@@ -3709,7 +3743,8 @@ async def _propose(
     else:
         confirmation_message = (
             "The app is showing the cancellation details for owner confirmation. "
-            f'Tap "{confirm_label}" to remove the event.'
+            f'Tap "{confirm_label}" to remove the event. Name the title, date and time in '
+            "event_now: earlier chat may hold an old time."
         )
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
@@ -3720,6 +3755,11 @@ async def _propose(
         "status": "confirmation_required",
         "proposal_id": proposal_id,
         "plan": public_plan,
+        **(
+            {"event_now": _event_now(event_fields, display_time_zone=display_zone)}
+            if action == "cancel"
+            else {}
+        ),
         "conflicts": conflicts,
         "directive": directive,
         # One label for the card button and One's reply ("Schedule anyway" on
@@ -4227,6 +4267,23 @@ def _local_proposal_display(
     else:
         out["time_window"] = f"{_fmt_clock_12h(start_local)} {tz_label}"
     return out
+
+
+def _event_now(event_fields: dict[str, Any], *, display_time_zone: str) -> dict[str, Any]:
+    """The live event's own title, date and time, read from Calendar for this review."""
+    # A start with no clock time is a whole day: Calendar sends only its date.
+    all_day = "T" not in str(event_fields.get("startAt") or "T")
+    shown = _local_proposal_display(
+        action="cancel",
+        plan={"all_day": all_day},
+        event_fields=event_fields,
+        display_time_zone=display_time_zone,
+    )
+    return {
+        "title": event_fields.get("title"),
+        "date": shown.get("date"),
+        "time": shown.get("time_window"),
+    }
 
 
 def _format_slot_local(

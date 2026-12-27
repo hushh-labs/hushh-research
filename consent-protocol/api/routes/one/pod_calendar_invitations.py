@@ -29,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -52,6 +52,7 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.calendar_invitation_review import series_review
 from hushh_mcp.services.calendar_read_runtime import (
     lookup_event_digest,
     remember_event_digest,
@@ -65,6 +66,7 @@ from hushh_mcp.services.calendar_rsvp_batch import (
     execute,
     restore_receipts,
 )
+from hushh_mcp.services.calendar_schedule_service import whole_local_day
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -346,7 +348,7 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         events = snapshot.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
-        receipts = []
+        receipts, review = [], None
         if isinstance(window, InvitationList) and window.review_card and window.review_chat:
             from hushh_mcp.services.pod_memory_service import _resolve_log
 
@@ -354,10 +356,13 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
             if log is not None:
                 receipts = await restore_receipts(log, owner, window, events)
             await _admit(door)
+        else:
+            review = await series_review(schedule, owner, window.account_id, snapshot)
         shaped = [_invitation(item, owner, held.account_subject) for item in events]
         return {
             "events": shaped,
             "receipts": receipts,
+            "review": review,
             "complete": snapshot.get("complete", True),
             "account_email": snapshot.get("account_email"),
             "pending_count": sum(item["response_status"] == "needsAction" for item in shaped),
@@ -711,15 +716,22 @@ _OFFER_HORIZON = timedelta(days=60)
 _OFFER_LENGTH = (timedelta(minutes=5), timedelta(hours=12))
 
 
-def _offered(start: str, end: str) -> tuple[datetime, datetime]:
-    """The offered instants. The owner types both ends, so a sensible length; in the future, within the horizon."""
+def _offered(start: str, end: str, zone: str) -> tuple[datetime, datetime]:
+    """The offered instants, in the future and within the horizon.
+
+    The owner types both ends, so any sensible length; or one whole local day, which is what an
+    all-day invitation is answered with.
+    """
     try:
         first, last = _instant(start), _instant(end)
     except ValueError:
         raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
     now = datetime.now(UTC)
     if (
-        not _OFFER_LENGTH[0] <= last - first <= _OFFER_LENGTH[1]
+        not (
+            _OFFER_LENGTH[0] <= last - first <= _OFFER_LENGTH[1]
+            or whole_local_day(first, last, zone)
+        )
         or first <= now
         or first > now + _OFFER_HORIZON
     ):
@@ -751,7 +763,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
         email, name = _organizer(item)
         offered = None
         if draft.offer_start and draft.offer_end:
-            offered = _offered(draft.offer_start, draft.offer_end)
+            offered = _offered(draft.offer_start, draft.offer_end, draft.time_zone)
         composed = await compose_calendar_response(
             user_id=owner,
             operation_id=secrets.token_hex(12),
@@ -802,18 +814,22 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
         item = _find(snapshot, owner, held.account_subject, offer.id)
         if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
             raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")
-        first, last = _offered(offer.offer_start, offer.offer_end)
+        first, last = _offered(offer.offer_start, offer.offer_end, offer.time_zone)
         email, _name = _organizer(item)
         zone = ZoneInfo(offer.time_zone)
         local_first, local_last = first.astimezone(zone), last.astimezone(zone)
-        if local_first.date() != local_last.date():
+        # An offer that ends exactly at the next midnight still ends that day.
+        to_midnight = local_last.time() == time() and (
+            local_last.date() == local_first.date() + timedelta(days=1)
+        )
+        if local_first.date() != local_last.date() and not to_midnight:
             raise _refuse(422, "CALENDAR_OFFER_INVALID")
         proposed = await schedule._proposed_time(
             user_id=owner,
             date=local_first.date().isoformat(),
             time_zone=offer.time_zone,
             start_time=local_first.strftime("%H:%M"),
-            end_time=local_last.strftime("%H:%M"),
+            end_time="24:00" if to_midnight else local_last.strftime("%H:%M"),
         )
         if proposed["conflicts"]:
             raise _refuse(409, "CALENDAR_HOLD_CONFLICT")

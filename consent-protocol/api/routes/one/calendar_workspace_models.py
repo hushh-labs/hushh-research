@@ -200,6 +200,8 @@ class CalendarRsvpReview(BaseModel):
     expected_account_email: str | None = Field(default=None, max_length=512)
     # The owner changes an answer they already gave, from the meeting itself.
     allow_change: StrictBool = False
+    # Optional, and kept with a decline only: the organizer sees it on the Calendar response.
+    decline_reason: str = Field(default="", max_length=500)
 
 
 class CalendarRsvpConfirm(CalendarAttendanceConfirm):

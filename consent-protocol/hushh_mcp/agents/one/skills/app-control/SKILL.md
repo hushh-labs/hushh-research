@@ -5,12 +5,13 @@ description: Managing personal tasks, inspecting or dismissing Feed activity, an
 
 # App Control, Tasks, Feed, and Preferences Playbook
 
-Use this playbook when the owner asks to view, add, complete, or remove personal tasks, inspect or dismiss Feed notifications, or change app preferences such as theme, accent color, agent name, reasoning traces, or device notifications.
+Use this playbook when the owner asks to view, add, move, complete, or remove personal tasks, inspect or dismiss Feed notifications, or change app preferences such as theme, accent color, agent name, reasoning traces, or device notifications.
 
 ## Tasks Management
 - Call `list_tasks(status="all"|"open"|"completed"|"scheduled", limit=20)` to inspect both the owner's personal tasks/reminders and active scheduled pod runs. Always check `list_tasks(status="all")` before claiming no matching task or reminder exists to cancel or remove.
 - Call `create_task(title, due_at=..., notes=..., priority="low"|"normal"|"high")` to add a personal task or one-off reminder (such as a gift or birthday reminder) directly with an undoable receipt that syncs straight to **Tasks**. Resolve relative due dates with `get_current_time` first when needed.
 - Call `complete_task(task_id, completed=True|False)` to mark an existing task complete or reopen it reversibly.
+- Call `reschedule_task(task_id, due_at)` to move an existing task or reminder to a new date or time. Never add a second one instead. Pass the whole new date and time and keep the part the owner did not change.
 - To remove a task the owner asked to remove, call `propose_remove_task(task_id, reason=...)` at once, without asking first. Its result says whether the app removes it as your reply finishes or shows a card. Never say it is removed before the app does.
 
 ## Feed Activity
