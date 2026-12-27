@@ -45,7 +45,7 @@ export function MailDraftRecipients({
   useEffect(() => { onUnfinished?.(unfinished); }, [unfinished, onUnfinished]);
   useEffect(() => { if (revealed) firstField.current?.focus(); }, [revealed]);
 
-  function add(kind: "cc" | "bcc", addresses: string[]) {
+  function add(kind: "cc" | "bcc", addresses: string[]): string | void {
     const other = kind === "cc" ? current.bcc : current.cc;
     const added = addresses.filter(
       (address) => !draft.to.toLowerCase().split(/,\s*/).includes(address) && !current[kind].includes(address) && !other.includes(address),
