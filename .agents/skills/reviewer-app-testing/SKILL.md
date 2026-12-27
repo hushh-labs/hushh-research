@@ -67,7 +67,15 @@ Non-owned surfaces:
 10. Trusted Devices: `verify-reviewer-trusted-devices.mjs` (read-only). Always compose `createReviewerSessionHarness`; never hand-roll one (see the preflight reference).
 11. Wallet, consent lifecycle from chat, large Memory imports: `verify-reviewer-wallet.mjs`, `verify-reviewer-consent-chat.mjs`,
     `verify-reviewer-memory-import.mjs` (mutation-authorized; the preflight reference states what each proves).
-12. Physical native reviewers hand off to `mobile-parity-audit` and its `references/physical-reviewer-preflight.md`; browser authorization does not enable XCTest or unlock a device.
+12. Two-account information-exchange rehearsals: isolate primary (`REVIEWER_UID`) and counterpart
+    (`REVIEWER_COUNTERPART_UID`) in separate Playwright `BrowserContext`s, composing
+    `createReviewerSessionHarness` for each identity with memory-only passphrases (never commit
+    passphrases, emails, or UIDs). Use `verify-reviewer-consent-profile.mjs`,
+    `verify-reviewer-consent-readback.mjs`, or `verify-reviewer-scope-commerce.mjs` for authorized
+    exchange journeys, and follow the preflight reference's two-account local setup section for
+    `HUSHH_DEPLOY_ENV=""`, `cloud-sql-proxy` on `:6543`, and `hushh-pda-dev` vs `hushh-pda-uat`
+    alignment.
+13. Physical native reviewers hand off to `mobile-parity-audit` and its `references/physical-reviewer-preflight.md`; browser authorization does not enable XCTest or unlock a device.
 Local enablement and identity reconciliation follow `.agents/skills/reviewer-app-testing/references/reviewer-rehearsal-preflight.md`.
 
 ## Handoff Rules
