@@ -634,23 +634,22 @@ for (const width of [360, 390, 768, 1280]) {
     test(`Reminders and Recent updates are the same size, row for row, at ${width}px (${theme})`, async ({ page }, info) => {
       const errors = await open(page, width, theme, "busy");
       await expect(page.getByTestId("updates-pager")).toHaveText(/^Showing 5 of /);
-      await expect(page.getByTestId("reminders-pager")).toHaveText(/^Showing 5 of 6/);
+      await expect(page.getByTestId("reminders-show-all")).toHaveText("Show all 6");
       const measure = (list: string) => page.getByTestId(list).evaluate((node) => {
         const round = (value: number) => Math.round(value * 10) / 10;
         const card = node.parentElement!;
         const box = card.getBoundingClientRect();
         const type = (element: Element) => { const own = getComputedStyle(element); return [own.fontSize, own.lineHeight, own.fontWeight, own.color].join(" "); };
         const at = (element: Element) => { const own = element.getBoundingClientRect(); return [round(own.left - box.left), round(own.width), round(own.height)]; };
-        const [title, note, footer, own] = [node.querySelector("[data-slot=title]")!, node.querySelector("[data-slot=note]")!, card.lastElementChild!, getComputedStyle(card)];
+        const [title, note, own] = [node.querySelector("[data-slot=title]")!, node.querySelector("[data-slot=note]")!, getComputedStyle(card)];
         return {
-          card: [box.left, box.width, box.height].map(round), corner: own.borderRadius, edge: own.border, fill: own.backgroundColor, shadow: own.boxShadow,
+          card: [box.left, box.width].map(round), corner: own.borderRadius, edge: own.border, fill: own.backgroundColor, shadow: own.boxShadow,
           rows: [...node.children].map((row) => round(row.getBoundingClientRect().height)),
           icon: at(node.querySelector("[data-tone]")!),
           title: [round(title.getBoundingClientRect().left - box.left), type(title)],
           note: type(note),
           padding: getComputedStyle(node.querySelector("button")!).padding,
           dismiss: at(node.querySelector("[data-testid$=dismiss]")!),
-          footer: [at(footer), type(footer.firstElementChild!), round(footer.lastElementChild!.getBoundingClientRect().right - box.left)],
         };
       });
       const [reminders, updates] = [await measure("reminders-list"), await measure("updates-list")];
