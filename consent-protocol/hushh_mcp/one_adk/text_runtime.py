@@ -29,6 +29,7 @@ from google.genai import types as genai_types
 
 from hushh_mcp.constants import GEMINI_MODEL
 from hushh_mcp.hushh_adk.events import bounded_adk_events
+from hushh_mcp.hushh_adk.telemetry import private_telemetry
 from hushh_mcp.one_adk.agent_tree import (
     ONE_APP_NAME,
     STATE_CONSENT_TOKEN,
@@ -828,12 +829,17 @@ async def _stream_one_text_turn_once(
     if single_memory:
         # Sent with the message: a new session drops keys that last one turn.
         turn_state[STATE_SINGLE_MEMORY] = True
+    is_puppy = str(runtime_provider or "").strip().lower() == "puppy"
     source = runner.run_async(
         state_delta=turn_state or None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,
-        run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+        run_config=RunConfig(
+            streaming_mode=StreamingMode.SSE,
+            max_llm_calls=16 if is_puppy else 32,
+            telemetry=private_telemetry(),
+        ),
     )
     first_event_timeout = _FIRST_EVENT_TIMEOUT_SECONDS
     between_event_timeout = _BETWEEN_EVENT_TIMEOUT_SECONDS
@@ -1244,6 +1250,7 @@ async def stream_one_intro_text_turn(
                 run_config=RunConfig(
                     streaming_mode=StreamingMode.SSE,
                     max_llm_calls=_INTRO_MAX_LLM_CALLS,
+                    telemetry=private_telemetry(),
                 ),
             )
         ) as events:

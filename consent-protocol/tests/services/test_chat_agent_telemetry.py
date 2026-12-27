@@ -876,7 +876,7 @@ async def test_surface_attribution_normalization_propagation_and_no_fabrication(
     assert sink.normalize_execution_surface("live_voice") == "voice"
     assert sink.normalize_execution_surface("live_audio") == "voice"
     assert sink.normalize_execution_surface("direct_ui") == "direct_ui"
-    assert sink.normalize_execution_surface("scheduled_task") is None
+    assert sink.normalize_execution_surface("scheduled_task") == "scheduled_task"
     assert sink.normalize_execution_surface("PRIVATE_SURFACE") is None
     assert sink.normalize_execution_surface(None) is None
 
