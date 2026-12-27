@@ -3167,7 +3167,24 @@ function LocationDetailFlow({
       cancelled = true;
     };
   }, [kind, focusGrantId]);
-  const activePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
+  const activeSmsGrantCount = ownerGrantGroups.reduce(
+    (count, group) => count + group.grants.filter(isSmsTriggeredGrant).length,
+    0,
+  );
+  const activeLocationGrantCount = ownerGrantGroups.reduce(
+    (count, group) =>
+      count + group.grants.filter((grant) => !isSmsTriggeredGrant(grant)).length,
+    0,
+  );
+  const basePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
+  const activePrecisionLabel =
+    activeSmsGrantCount > 0 && activeLocationGrantCount === 0
+      ? "Exact spot"
+      : activeSmsGrantCount > 0 &&
+          activeLocationGrantCount > 0 &&
+          vm.locationPrecision === "approximate"
+        ? `${basePrecisionLabel} (SMS: exact spot)`
+        : basePrecisionLabel;
   const copy = {
     "active-shares": {
       title: "Manage sharing",
@@ -3230,10 +3247,6 @@ function LocationDetailFlow({
         ...approveShorterDurationOptions(request).map(option => ({ key: `shorter:${option.hours}`, label: `${request.isExtension || request.extendsGrantId ? "Add" : "Allow"} ${option.label}`, tone: "ghost" as const, placement: "menu" as const, run: () => decide(request.id, "approved", () => vm.onApprove(request, { durationHoursOverride: option.hours, durationModeOverride: "timed" })) }))] },
   ] }));
   const canStopAll = kind === "active-shares" && ownerGrantGroups.length > 0 && Boolean(vm.onStopAllShares);
-  const activeSmsGrantCount = ownerGrantGroups.reduce(
-    (count, group) => count + group.grants.filter(isSmsTriggeredGrant).length,
-    0,
-  );
   const activeShareCountLabel =
     ownerGrantGroups.length === 1
       ? "1 active share"

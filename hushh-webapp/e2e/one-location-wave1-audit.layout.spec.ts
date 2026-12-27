@@ -159,8 +159,8 @@ body { margin: 0; background: var(--app-bg); color: var(--app-label); font-famil
 
   <section data-testid="live-card" class="rounded-[24px] ${LIVE_SHARE_CARD_CLASSNAME}" style="background:var(--app-primary-surface)">
     <div class="${LIVE_SHARE_HEADER_CLASSNAME}">
-      <span data-testid="live-badge" class="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold uppercase"><span class="h-2 w-2 shrink-0 rounded-full" style="background:var(--app-accent)"></span>Live</span>
-      <button data-testid="live-stop-all" type="button" class="${LIVE_SHARE_ACTION_CLASSNAME} inline-flex items-center justify-center" style="color:var(--app-destructive)">Stop all</button>
+      <span data-testid="live-badge" class="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold uppercase"><span class="h-2 w-2 shrink-0 rounded-full" style="background:var(--app-accent)"></span>Sharing now</span>
+      <button data-testid="live-manage" type="button" class="${LIVE_SHARE_ACTION_CLASSNAME} inline-flex items-center justify-center" style="color:var(--app-accent)">Manage</button>
     </div>
     <p class="${LIVE_SHARE_TITLE_CLASSNAME}">Sharing with 3 people</p>
     <p data-testid="live-names" class="mt-0.5 text-xs" style="color:var(--app-secondary-label)">Ankit Kumar, Kushal Trivedi +1</p>
@@ -171,8 +171,8 @@ body { margin: 0; background: var(--app-bg); color: var(--app-label); font-famil
       <span class="${LIVE_SHARE_FOOTER_CLASSNAME}">Ends 7:53 PM IST · Exact spot</span>
     </p>
     <div class="${LIVE_SHARE_FOOTER_ROW_CLASSNAME}">
-      <button data-testid="live-manage" type="button" class="${LIVE_SHARE_PRIMARY_ACTION_CLASSNAME} inline-flex items-center justify-center" style="background:var(--app-accent);color:var(--app-accent-fg)">Manage shares</button>
-      <button data-testid="live-more" type="button" class="${LIVE_SHARE_ACTION_CLASSNAME} ${LIVE_SHARE_SECONDARY_ACTION_CLASSNAME} inline-flex items-center justify-center" style="color:var(--app-accent)">Share with more</button>
+      <button data-testid="live-more" type="button" class="${LIVE_SHARE_PRIMARY_ACTION_CLASSNAME} inline-flex items-center justify-center" style="background:var(--app-accent);color:var(--app-accent-fg)">Share with more</button>
+      <button data-testid="live-stop-all" type="button" class="${LIVE_SHARE_ACTION_CLASSNAME} inline-flex items-center justify-center" style="color:var(--app-destructive)">Stop all</button>
     </div>
   </section>
 </main>
@@ -231,11 +231,16 @@ test.describe("One Location Wave 1 Jhumma Audit Layout Contracts", () => {
         expect(revokeBox!.height).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET);
         expect(revokeBox!.x).toBeGreaterThan(shareBox!.x + shareBox!.width);
 
-        // 3. Multi-share card: Stop all button is >=44px tall and never collides with Live badge.
+        // 3. Multi-share card: Manage in header and Share with more + Stop all in footer all hold >=44px with zero collision.
         const liveBadge = await page.getByTestId("live-badge").boundingBox();
+        const manageBtn = await page.getByTestId("live-manage").boundingBox();
+        const moreBtn = await page.getByTestId("live-more").boundingBox();
         const stopAll = await page.getByTestId("live-stop-all").boundingBox();
+        expect(manageBtn!.height).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET);
+        expect(manageBtn!.x).toBeGreaterThan(liveBadge!.x + liveBadge!.width);
+        expect(manageBtn!.x + manageBtn!.width).toBeLessThanOrEqual(width + 1);
+        expect(moreBtn!.height).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET);
         expect(stopAll!.height).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET);
-        expect(stopAll!.x).toBeGreaterThan(liveBadge!.x + liveBadge!.width);
         expect(stopAll!.x + stopAll!.width).toBeLessThanOrEqual(width + 1);
       });
     }

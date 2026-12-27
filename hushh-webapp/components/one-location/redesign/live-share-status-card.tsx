@@ -327,7 +327,16 @@ export function LiveShareStatusCard({
 
   const title = liveShareTitle(status);
   const namesSummary = liveShareNamesSummary(status);
+  const smsCount =
+    status.audience?.smsCount ?? (status.singleGrantIsSms ? 1 : 0);
+  const locationCount =
+    status.audience?.locationCount ??
+    (status.singleGrantIsSms ? 0 : Math.max(0, status.grantCount - smsCount));
   const hasSmsAudience = Boolean(status.audience && status.audience.smsCount > 0);
+  const allGrantsAreSms = Boolean(
+    status.singleGrantIsSms || (smsCount > 0 && locationCount === 0),
+  );
+  const hasMixedSmsAndLocation = smsCount > 0 && locationCount > 0;
   /*
    * Only render the channel breakdown when an SMS alert is active alongside or
    * instead of ordinary shares. Showing "3 Location shares" directly under
@@ -341,8 +350,15 @@ export function LiveShareStatusCard({
         ? "Until you stop"
         : endsAtMs !== null ? `Ends ${formatShareEndsAt(endsAtMs, nowMs)}` : null);
   const showClock = singleGrant;
-  const visiblePrecision =
-    status.singleGrantIsSms ? "Exact spot" : precisionLabel;
+  const visiblePrecision = allGrantsAreSms
+    ? "Exact spot"
+    : hasMixedSmsAndLocation
+      ? precisionLabel
+        ? precisionLabel === "Exact spot"
+          ? "Exact spot"
+          : `${precisionLabel} (SMS: exact spot)`
+        : undefined
+      : precisionLabel;
 
   const runChildAction =
     (action?: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -356,7 +372,7 @@ export function LiveShareStatusCard({
       action?.(event.currentTarget);
     };
 
-  const isUpdatesPaused = paused && !status.singleGrantIsSms;
+  const isUpdatesPaused = paused && !allGrantsAreSms;
   const pausedUntilMs = parseTimestamp(pausedUntil);
   const statusHeading = isUpdatesPaused
     ? pausedUntilMs !== null

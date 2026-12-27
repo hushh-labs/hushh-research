@@ -527,4 +527,81 @@ describe("LiveShareStatusCard Wave 1 polish", () => {
     fireEvent.click(screen.getByTestId("one-location-live-share-stop-all"));
     expect(onStopAll).toHaveBeenCalledTimes(1);
   });
+
+  it("reports Exact spot when only SMS shares are active even under approximate precision", () => {
+    render(
+      <LiveShareStatusCard
+        status={status({
+          count: 2,
+          grantCount: 2,
+          names: ["Ankit Kumar", "Kushal Trivedi"],
+          stoppableGrantId: null,
+          singleGrantIsSms: false,
+          audience: {
+            peopleCount: 2,
+            locationCount: 0,
+            smsCount: 2,
+            bothCount: 0,
+          },
+        })}
+        precisionLabel="Nearby area (~1 km)"
+        onManage={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("one-location-live-share-precision"),
+    ).toHaveTextContent("Exact spot");
+    expect(screen.queryByText(/Nearby area \(~1 km\)/)).toBeNull();
+  });
+
+  it("discloses both precision levels when ordinary approximate and SMS shares coexist", () => {
+    const { rerender } = render(
+      <LiveShareStatusCard
+        status={status({
+          count: 2,
+          grantCount: 2,
+          names: ["Ankit Kumar", "Kushal Trivedi"],
+          stoppableGrantId: null,
+          singleGrantIsSms: false,
+          audience: {
+            peopleCount: 2,
+            locationCount: 1,
+            smsCount: 1,
+            bothCount: 0,
+          },
+        })}
+        precisionLabel="Nearby area (~1 km)"
+        onManage={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("one-location-live-share-precision"),
+    ).toHaveTextContent("Nearby area (~1 km) (SMS: exact spot)");
+
+    rerender(
+      <LiveShareStatusCard
+        status={status({
+          count: 2,
+          grantCount: 2,
+          names: ["Ankit Kumar", "Kushal Trivedi"],
+          stoppableGrantId: null,
+          singleGrantIsSms: false,
+          audience: {
+            peopleCount: 2,
+            locationCount: 1,
+            smsCount: 1,
+            bothCount: 0,
+          },
+        })}
+        precisionLabel="Exact spot"
+        onManage={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("one-location-live-share-precision"),
+    ).toHaveTextContent("Exact spot");
+  });
 });

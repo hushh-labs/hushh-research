@@ -9689,6 +9689,58 @@ describe("OneLocationAgentPage", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("never understates precision as Nearby area alone on active-shares when SMS shares are active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("action=active-shares");
+    LocationAccountSettingsResource.write(
+      "user_a",
+      normalizeLocationAccountSettings({
+        sharing_state: "on",
+        precision: "approximate",
+      }),
+    );
+    const base = multiGrantLocationState();
+    const smsOnlyState = {
+      ...base,
+      ownerGrants: base.ownerGrants.map((grant, idx) => ({
+        ...grant,
+        id: `grant-sms-${idx}`,
+        shareKind: "sos" as const,
+      })),
+    };
+    mockGetState.mockResolvedValue(smsOnlyState);
+    try {
+      const { unmount } = render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Manage sharing" });
+      const activeShares = screen.getByTestId("one-location-active-shares");
+      expect(activeShares).toHaveTextContent(
+        "2 people can see your location · Exact spot.",
+      );
+      expect(activeShares).not.toHaveTextContent("Nearby area (~1 km)");
+      unmount();
+
+      const mixedState = {
+        ...base,
+        ownerGrants: [
+          base.ownerGrants[0]!,
+          { ...base.ownerGrants[1]!, id: "grant-sms-mixed", shareKind: "sos" as const },
+        ],
+      };
+      mockGetState.mockResolvedValue(mixedState);
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Manage sharing" });
+      const mixedActiveShares = screen.getByTestId("one-location-active-shares");
+      expect(mixedActiveShares).toHaveTextContent(
+        "2 people can see your location · Nearby area (~1 km) (SMS: exact spot).",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("keeps the duration dialog modal and restores its grant control (replaced trigger: %s)", async (replaceTrigger) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
