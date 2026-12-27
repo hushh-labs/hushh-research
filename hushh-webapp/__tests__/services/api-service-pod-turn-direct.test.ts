@@ -26,6 +26,7 @@ const ownerPodMocks = vi.hoisted(() => ({
   loadPinnedEndpoint: vi.fn(),
   refreshEndpointFromHub: vi.fn(),
   currentPodSession: vi.fn(),
+  openPodSession: vi.fn(),
   revokeAtPod: vi.fn(),
 }));
 
@@ -90,6 +91,7 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
   loadPinnedEndpoint: ownerPodMocks.loadPinnedEndpoint,
   refreshEndpointFromHub: ownerPodMocks.refreshEndpointFromHub,
   currentPodSession: ownerPodMocks.currentPodSession,
+  openPodSession: ownerPodMocks.openPodSession,
   currentPodConnection: async () => ({
     endpoint: await ownerPodMocks.loadPinnedEndpoint(),
     session: await ownerPodMocks.currentPodSession(),
@@ -220,6 +222,7 @@ describe("ApiService owner-direct pod path", () => {
     mockFetch.mockReset();
     ownerPodMocks.loadPinnedEndpoint.mockReset();
     ownerPodMocks.currentPodSession.mockReset();
+    ownerPodMocks.openPodSession.mockReset();
     ownerPodMocks.refreshEndpointFromHub.mockReset();
     ownerPodMocks.refreshEndpointFromHub.mockRejectedValue(
       Object.assign(new Error("POD_DIRECT_NOT_READY"), { code: "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY" }),
@@ -354,6 +357,61 @@ describe("ApiService owner-direct pod path", () => {
       }),
     ).rejects.toThrow("POD_LIVE_GRANTS_INVALID");
   });
+
+  it.each(["success", "second 401", "invalid grant", "vault changed"])(
+    "refreshes live consent and grants once after a 401 (%s)",
+    async (outcome) => {
+      ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
+      ownerPodMocks.refreshEndpointFromHub.mockResolvedValue(PIN);
+      ownerPodMocks.currentPodSession
+        .mockResolvedValueOnce(SESSION)
+        .mockResolvedValueOnce({ ...SESSION, session: "pst1.fresh.mac" });
+      ownerPodMocks.verifyHubSignature.mockResolvedValue(undefined);
+      mockFetch
+        .mockResolvedValueOnce(json({
+          endpoint: PIN,
+          consentToken: "HCT:old",
+          dataDoorGrants: { invoke: "old", removed: "expired" },
+        }))
+        .mockResolvedValueOnce(json({}, 401))
+        .mockImplementationOnce(async () => {
+          if (outcome === "vault changed") advanceVaultSessionEpoch();
+          return json({
+            endpoint: PIN,
+            consentToken: outcome === "invalid grant" ? "" : "HCT:fresh",
+            dataDoorGrants: { invoke: "fresh" },
+          });
+        })
+        .mockResolvedValueOnce(json({}, outcome === "second 401" ? 401 : 200));
+
+      const result = ApiService.ownerPodRequest("live/session", {
+        method: "POST",
+        body: JSON.stringify({ locale: "en", data_door_grants: { caller: "provided" } }),
+      });
+      if (outcome === "invalid grant" || outcome === "vault changed") {
+        await expect(result).rejects.toThrow(
+          outcome === "invalid grant" ? "POD_LIVE_GRANTS_INVALID" : "POD_OWNER_CHANGED",
+        );
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+        return;
+      }
+      expect((await result).status).toBe(outcome === "second 401" ? 401 : 200);
+      expect(ownerPodMocks.openPodSession).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledTimes(4);
+      expect(mockFetch.mock.calls[2][0]).toContain("/api/one/u/ha1_owner/live-grants");
+      expect(mockFetch.mock.calls[2][1].body).toBeUndefined();
+      expect(new Headers(mockFetch.mock.calls[1][1].headers).get("X-Consent-Token")).toBe("HCT:old");
+      const [url, retry] = mockFetch.mock.calls[3] as [string, RequestInit];
+      expect(url).toBe(`${POD_URL}/api/one/pod/live/session`);
+      const headers = new Headers(retry.headers);
+      expect(headers.get("Authorization")).toBe("Bearer pst1.fresh.mac");
+      expect(headers.get("X-Consent-Token")).toBe("HCT:fresh");
+      expect(JSON.parse(String(retry.body))).toEqual({
+        locale: "en",
+        data_door_grants: { invoke: "fresh", caller: "provided" },
+      });
+    },
+  );
 
   it("refuses unpinned or non-private placement without ever falling back to the hub", async () => {
     ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(null);

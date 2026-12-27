@@ -88,7 +88,7 @@ import type {
   ServerFrame,
   UiDirectiveFrame,
 } from "@/lib/one-voice/protocol";
-import { NAME_EDIT_FEATURE } from "@/lib/one-voice/protocol";
+import { CLOSE_CODES, NAME_EDIT_FEATURE } from "@/lib/one-voice/protocol";
 import {
   VOICE_UNAVAILABLE_MESSAGE,
   canAutoReconnect,
@@ -370,7 +370,25 @@ async function defaultGetFirebaseIdToken(): Promise<string | undefined> {
   return ApiService.getFirebaseIdToken();
 }
 
-function toVoiceError(error: unknown): VoiceError {
+type VoiceAccess = { userId?: string | null; isVaultUnlocked: boolean };
+
+function voiceAccessError(access: VoiceAccess, code?: string | null): VoiceError {
+  // A rejected Voice credential is not evidence that the local vault locked.
+  if (!access.userId || !access.isVaultUnlocked) {
+    return {
+      code: "auth",
+      message: access.userId ? "Unlock your vault to use Voice." : "Sign in to use Voice.",
+      recoverable: true,
+    };
+  }
+  return {
+    code: code === "pod_admission_failed" ? code : "voice_session_auth_failed",
+    message: "Voice couldn't verify access. Try again.",
+    recoverable: true,
+  };
+}
+
+function toVoiceError(error: unknown, access: VoiceAccess): VoiceError {
   if (error instanceof MicCaptureError) {
     return {
       code: `mic_${error.code}`,
@@ -380,13 +398,8 @@ function toVoiceError(error: unknown): VoiceError {
     };
   }
   if (isVoiceUnavailable(error)) {
-    if (error.reason === "unauthorized") {
-      return {
-        code: "auth",
-        message:
-          "Your private session expired. Refresh or sign in again to continue with Voice.",
-        recoverable: true,
-      };
+    if (error.reason === "unauthorized" || error.reason === "auth_missing") {
+      return voiceAccessError(access, error.code);
     }
     const retryable = new Set([
       "network",
@@ -857,7 +870,20 @@ export function VoiceSessionProvider({
       // state lands idle instead of waiting on a socket that never opens.
       const reason =
         serverAsked && !reconnect ? localCloseReason(info.reason) : info.reason;
-      dispatch({ type: "closed", code: info.code, reason, now: now() });
+      const admission = info.code === CLOSE_CODES.auth || info.code === CLOSE_CODES.ticket ||
+        (info.code === 1008 && info.reason === "pod_admission_failed");
+      const policyClose = info.code === 1008 && !admission;
+      if (admission && !reconnect && !session.stoppedLocally && !before.error) {
+        // The socket may close before connect() rejects. Preserve this cause
+        // through teardown instead of falling back to the relay's unlock text.
+        dispatch({ type: "local_error", error: voiceAccessError(latest.current, info.reason) });
+      }
+      dispatch({
+        type: "closed",
+        code: policyClose ? CLOSE_CODES.providerUnavailable : info.code,
+        reason,
+        now: now(),
+      });
       if ((serverAsked || networkLost) && eligible && !reconnect && (offline || !active))
         pendingNetworkReconnectRef.current = session.conversationId;
       if (wasBackgroundPaused && info.code === 4009 && !reconnect) {
@@ -1078,6 +1104,10 @@ export function VoiceSessionProvider({
           frame.type === "entity_card" ||
           frame.type === "candidate_picker"
         ) return;
+      }
+      if (frame.type === "error" && ["auth", "auth_missing", "unauthorized"].includes(frame.code)) {
+        const { code, message } = voiceAccessError(latest.current);
+        frame = { ...frame, code, message };
       }
       dispatchServerFrame(frame, now());
       const store = useVoiceSessionStore.getState();
@@ -1528,7 +1558,7 @@ export function VoiceSessionProvider({
           now: now(),
         });
         if (!session.typedOnly) {
-          dispatch({ type: "local_error", error: toVoiceError(error) });
+          dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });
         }
         return false;
       }
@@ -1665,7 +1695,7 @@ export function VoiceSessionProvider({
             ? captured.reason
             : null;
       if (failure !== null) {
-        const error = toVoiceError(failure);
+        const error = toVoiceError(failure, latest.current);
         stopRef.current("start_failed");
         dispatch({ type: "local_error", error });
         return false;
@@ -1724,7 +1754,7 @@ export function VoiceSessionProvider({
             !session.tornDown &&
             session.captureGeneration === generation
           ) {
-            dispatch({ type: "local_error", error: toVoiceError(error) });
+            dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });
             if (session.lease === lease) {
               lease.release("resume_failed");
               session.lease = null;
@@ -2006,7 +2036,7 @@ export function VoiceSessionProvider({
         (started) => settle(started ? "accepted" : "failed"),
         (error) => {
           settle("failed");
-          dispatch({ type: "local_error", error: toVoiceError(error) });
+          dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });
         },
       );
     };
@@ -2129,7 +2159,7 @@ export function VoiceSessionProvider({
             if (sessionRef.current === session && !session.tornDown) {
               mutedRef.current = true;
               dispatch({ type: "muted", muted: true });
-              dispatch({ type: "local_error", error: toVoiceError(error) });
+              dispatch({ type: "local_error", error: toVoiceError(error, latest.current) });
             }
           });
       }

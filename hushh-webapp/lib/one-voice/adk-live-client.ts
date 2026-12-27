@@ -164,6 +164,63 @@ function cleanText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function admissionFailure(
+  status?: number,
+  cause?: unknown,
+  code: "pod_admission_failed" | "voice_session_auth_failed" = "pod_admission_failed",
+): VoiceUnavailableError {
+  return new VoiceUnavailableError("unauthorized", {
+    code,
+    message: "Voice couldn't verify access. Try again.",
+    status,
+    cause,
+  });
+}
+
+// Only recognized machine codes can select recovery. Never surface backend prose.
+function mintFailure(value: unknown, status?: number): VoiceUnavailableError {
+  const body = isRecord(value) ? value : {};
+  const detail = isRecord(body.detail) ? body.detail : {};
+  const cause = status === undefined ? value : undefined;
+  const code = (
+    cleanText(detail.code) || cleanText(body.code) ||
+    cleanText(detail.message) || cleanText(body.message)
+  ).toUpperCase();
+  // live-grants wraps hub refusals in chatAuthorityRefusal before the pod POST.
+  const wrapped = /^POD_CHAT_AUTHORITY_UNAVAILABLE:(\d{3})(?::([A-Z_]+))?$/.exec(code);
+  if (wrapped && status === undefined) status = Number(wrapped[1]);
+  switch (wrapped?.[2] ?? code) {
+    case "POD_LIVE_CONSENT_REAPPROVAL_REQUIRED":
+    case "POD_VOICE_CONSENT_REQUIRED":
+    case "CONSENT_REAPPROVAL_REQUIRED":
+      return new VoiceUnavailableError("consent_reapproval_required", {
+        code: "consent_reapproval_required",
+        status: status ?? 403,
+        cause,
+      });
+    case "PRIVATE_AGENT_SIGN_IN_REQUIRED":
+    case "AUTH":
+    case "AUTH_MISSING":
+    case "VAULT_LOCKED":
+      return new VoiceUnavailableError("auth_missing", { status, cause });
+    case "POD_VOICE_UNAVAILABLE":
+    case "PROVIDER_UNAVAILABLE":
+      return new VoiceUnavailableError("provider_unavailable", { status, cause });
+    case "VOICE_SESSION_AUTH_FAILED":
+      return admissionFailure(status, cause, "voice_session_auth_failed");
+    case "SANDBOX_CALLER_UNAUTHORIZED":
+    case "POD_ADMISSION_FAILED":
+      return admissionFailure(status, cause);
+  }
+  if (status === 401 || status === 403 || code.startsWith("POD_ADMISSION_REFUSED:")) {
+    return admissionFailure(status, cause);
+  }
+  return new VoiceUnavailableError(
+    status === undefined || status === 503 ? "provider_unavailable" : "unknown",
+    { status, cause },
+  );
+}
+
 function humanizeSlug(value: string): string {
   const spaced = value
     .replace(/[._-]+/g, " ")
@@ -457,8 +514,10 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       }
       this.socket = socket;
 
+      let opened = false;
       socket.onopen = () => {
         if (this.closed) return;
+        opened = true;
         const resumptionHandle =
           this.options.resume && this.userId
             ? getPodLiveResumptionHandle(this.userId, this.podBaseUrl)
@@ -496,27 +555,24 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
 
       socket.onclose = (event: CloseEvent) => {
         const code = typeof event?.code === "number" ? event.code : 1006;
-        const reason = describeCloseCode(code, event?.reason);
+        // The pod refuses a ticket before accept. After open, 1008 can be
+        // a provider policy or model refusal and says nothing about the vault.
+        const admission = code === 4003 || (code === 1008 && !opened);
         if (!this.ready) {
           const unreached = code === 1006 && socketErrored;
           this.failConnect(
-            new VoiceUnavailableError(
-              code === 1008 || code === 4003
-                ? "unauthorized"
-                : unreached
-                  ? "network"
-                  : "provider_unavailable",
-              {
-                message: unreached
-                  ? "Could not reach live voice on your pod."
-                  : reason || "Live voice closed before setup completed.",
-              },
-            ),
+            admission
+              ? admissionFailure()
+              : new VoiceUnavailableError(unreached ? "network" : "provider_unavailable"),
           );
         }
         this.reportClose({
           code,
-          reason,
+          reason: admission
+            ? "pod_admission_failed"
+            : code === 1008
+              ? "provider_unavailable"
+              : describeCloseCode(code),
           clean: code === 1000,
           resumable: isResumableCloseCode(code) && code !== 1008,
         });
@@ -785,38 +841,12 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
             cause: error,
           });
         }
-        const code =
-          error && typeof error === "object" && "code" in error
-            ? String((error as { code?: unknown }).code || "")
-            : "";
-        const message = error instanceof Error ? error.message : "";
-        if (
-          code.includes("POD_LIVE_CONSENT_REAPPROVAL_REQUIRED") ||
-          message.includes("POD_LIVE_CONSENT_REAPPROVAL_REQUIRED")
-        ) {
-          throw new VoiceUnavailableError("consent_reapproval_required", {
-            code: "consent_reapproval_required",
-            status: 403,
-            cause: error,
-          });
-        }
-        throw new VoiceUnavailableError("provider_unavailable", {
-          cause: error,
-        });
+        throw mintFailure(error);
       }
     }
 
     if (!response.ok) {
-      const reason =
-        response.status === 401 || response.status === 403
-          ? "unauthorized"
-          : response.status === 503
-            ? "provider_unavailable"
-            : "unknown";
-      throw new VoiceUnavailableError(reason, {
-        status: response.status,
-        message: `Pod voice session unavailable (${response.status}).`,
-      });
+      throw mintFailure(await response.json().catch(() => null), response.status);
     }
     const payload = (await response.json()) as Partial<PodLiveSessionMintResponse>;
     if (!payload?.ticket) {
