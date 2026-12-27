@@ -1639,3 +1639,14 @@ def test_the_receipt_and_the_note_of_one_installment_are_one_payment():
     receipt = _mail("Installment receipt", "Alder Gold", "Amount Paid: ₹5,000.00\nReceipt No: RC00913\nInstallment 4", at=600)  # fmt: skip
     later = _mail("Installment receipt", "Alder Gold", "Amount Paid: ₹5,000.00\nReceipt No: RC00914\nInstallment 5", at=30 * DAY)  # fmt: skip
     assert _sum(note, receipt, later)[0] == {"INR": "10000.00"}
+
+
+def test_a_purchase_told_in_two_months_is_in_the_first_one_only():
+    order = _mail("Order confirmed", "Oak Lane", ORDER)
+    receipt = _mail("Your receipt from Oak Lane", "Oak Lane", "Order #OL-88213\nTotal $58.20\nVisa 1111", at=DAY)  # fmt: skip
+    lamp = _mail("Your receipt from Red Leaf", "Red Leaf", "Total $5.00\nVisa 1111", at=DAY)
+    readings = [month.read_receipt(mail) for mail in (order, receipt, lamp)]
+    assert month.add_up(readings[:1])["net"] == [{"currency": "$", "amount": "58.20"}]
+    second = month.add_up(readings, readings[1].at)
+    assert (second["net"], second["counted"]) == ([{"currency": "$", "amount": "5.00"}], 1)
+    assert [row["shop"] for row in second["rows"]] == ["Red Leaf"]

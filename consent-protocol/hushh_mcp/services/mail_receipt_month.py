@@ -673,8 +673,11 @@ def _row(
     }
 
 
-def add_up(readings: list[Reading]) -> dict[str, Any]:
-    """Net spending per currency, and the rows it is the sum of. Currencies are never added together."""
+def add_up(readings: list[Reading], since: float = 0) -> dict[str, Any]:
+    """Net spending per currency, and the rows it is the sum of. Currencies are never added together.
+
+    Emails before ``since`` only show what was told already: such a purchase is in the earlier sum.
+    """
     readings = sorted(readings, key=lambda reading: reading.at)
     payments = [r for r in readings if r.kind == "payment" and r.amount is not None]
     voids = [r for r in readings if r.kind == "void"]
@@ -753,6 +756,8 @@ def add_up(readings: list[Reading]) -> dict[str, Any]:
                 unread.append(reading)
                 known.append(reading)
 
+    counted = [(last, told) for last, told in counted if told[0].at >= since]
+    unclear, ended, unread = ([r for r in left if r.at >= since] for left in (unclear, ended, unread))  # fmt: skip
     net: dict[str, Decimal] = {}
     rows: list[dict[str, Any]] = []
     for last, told in counted:
@@ -867,13 +872,18 @@ async def receipts_since(
     before: datetime | None = None,
     require_access: RequireAccess,
 ) -> dict[str, Any]:
-    """All the days asked for are matched together, so a month end never splits a purchase."""
+    """All the days asked for, and the week before them, are matched together."""
     async with service.read_session(
         user_id=user_id, require_access=require_access, expected_account=account_id
     ) as session:
         held = await mail_receipt_readings.load(user_id, mailbox)
+        # A purchase told on both sides of a month end belongs to the first, so the days before
+        # are read too.
         read, partial, pending = await _read(
-            session, held, int(since.timestamp()), int(before.timestamp()) if before else None
+            session,
+            held,
+            int(since.timestamp()) - _HELD_SECONDS,
+            int(before.timestamp()) if before else None,
         )
         await session.require_current()
         if found := {key: seen for key, seen in read.items() if seen is not held.get(key)}:
@@ -886,7 +896,7 @@ async def receipts_since(
                 raise
     kept = [_kept(seen[1]) for seen in read.values() if isinstance(seen[1], dict)]
     result = {
-        **await asyncio.to_thread(add_up, kept),
+        **await asyncio.to_thread(add_up, kept, since.timestamp()),
         "partial": partial or pending > 0,
         "pending": pending,
     }
