@@ -358,6 +358,23 @@ class DependencyCacheTest(unittest.TestCase):
         self.assertEqual(seed_cfg["options"]["pool"]["name"], shipped["worker_pool"])
         self.assertIn("machine-e2-standard-4", seed_cfg["tags"])
         self.assertIn("_CACHE_BUCKET", seed_cfg["substitutions"])
+        self.assertEqual(
+            seed_cfg["substitutions"]["_KINDS"], "web mcp uv next gradle"
+        )
+
+    def test_next_cache_packs_and_restores_tsbuildinfo(self):
+        seed = self.repo / "next-seed"
+        (seed / "webpack").mkdir(parents=True)
+        (seed / "webpack/chunk.pack").write_bytes(b"pack")
+        (seed / ".tsbuildinfo").write_text('{"version":"5.9.3"}')
+        (seed / "fetch-cache").mkdir()
+        (seed / "fetch-cache/skip").write_text("excluded")
+        cache.pack("next", seed, self.archive)
+        dest = self.repo / "next-out"
+        cache.unpack("next", self.archive, dest)
+        self.assertEqual((dest / "webpack/chunk.pack").read_bytes(), b"pack")
+        self.assertEqual((dest / ".tsbuildinfo").read_text(), '{"version":"5.9.3"}')
+        self.assertFalse((dest / "fetch-cache").exists())
 
 
 if __name__ == "__main__":

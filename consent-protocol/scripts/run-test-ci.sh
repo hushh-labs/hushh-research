@@ -182,9 +182,9 @@ fi
 PRIVATE_SERVER_TESTS=()
 if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHARD_INDEX:-}" ]; then
   case "${PROTOCOL_TEST_PARTITION}:${PROTOCOL_DATABASE_SHARD_COUNT:-}" in
-    database:2|database:4) ;;
+    database:2|database:4|database:8) ;;
     *)
-      echo "Database sharding requires the database partition and reviewed 2 or 4 shards" >&2
+      echo "Database sharding requires the database partition and reviewed 2, 4 or 8 shards" >&2
       exit 2
       ;;
   esac
@@ -257,14 +257,18 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
     case "$PRIVATE_SERVER_FILES" in *" $test_file"$'\n'*) private=1 ;; esac
     case "$test_file" in
       tests/test_private_agent_adoption_postgres.py|tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=0 ;;
-      tests/test_account_erasure_lock_timeout_postgres.py|tests/test_azure_resource_teardown_postgres.py|tests/services/test_drive_autoshare_pay_then_stream_postgres.py) slot=1 ;;
-      tests/test_hosted_pilot_admission_postgres.py|tests/test_pod_files_selection_postgres.py|tests/test_azure_vm_upgrade_postgres.py|tests/test_azure_setup_authority_postgres.py|tests/test_byoc_setup_job_azure_admission_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py|tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=2 ;;
-      # The last one needs both servers, so it shares a shard with short private files.
-      tests/test_hosted_pod_preparation_postgres.py|tests/test_legacy_cloud_removal_postgres.py|tests/services/test_drive_packet_public_preferences_postgres.py) slot=3 ;;
+      tests/test_account_erasure_lock_timeout_postgres.py|tests/services/test_drive_autoshare_pay_then_stream_postgres.py) slot=1 ;;
+      tests/test_hosted_pilot_admission_postgres.py|tests/services/test_drive_request_bulk_postgres.py) slot=2 ;;
+      # Needs both servers; pair with short private files on 8 shards.
+      tests/test_hosted_pod_preparation_postgres.py|tests/services/test_drive_packet_public_preferences_postgres.py) slot=3 ;;
+      tests/test_legacy_cloud_removal_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=4 ;;
+      tests/test_azure_resource_teardown_postgres.py|tests/services/test_drive_owner_search_postgres.py) slot=5 ;;
+      tests/test_pod_files_selection_postgres.py|tests/test_azure_vm_upgrade_postgres.py|tests/test_azure_setup_authority_postgres.py|tests/services/test_product_activity_postgres.py) slot=6 ;;
+      tests/test_byoc_setup_job_azure_admission_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py) slot=7 ;;
       *)
         if [ "$private" = 1 ]; then
           # The first shard's private line is already full with its slowest file.
-          slot=$((private_position % 3 + 1)); private_position=$((private_position + 1))
+          slot=$((private_position % (PROTOCOL_DATABASE_SHARD_COUNT - 1) + 1)); private_position=$((private_position + 1))
         else
           slot=$position; position=$((position + 1))
         fi

@@ -95,7 +95,7 @@ def allowed(kind, path):
             top.startswith("archive-v") or path.parts[1:2] == ("pypi",)
         )
     if kind == "next":
-        return top in {"webpack", "swc", "turbopack"}
+        return top in {"webpack", "swc", "turbopack", ".tsbuildinfo"}
     if kind == "gradle":
         return top.startswith(("files-", "metadata-")) and not path.name.endswith(".lock")
     return top.startswith(("content-v", "index-v"))

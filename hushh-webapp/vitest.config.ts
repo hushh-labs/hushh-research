@@ -2,6 +2,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
+import { directIconImports } from "./scripts/testing/direct-icon-imports";
 
 const configuredMaxWorkers = Number.parseInt(
   process.env.HUSHH_WEB_TEST_MAX_WORKERS ?? "",
@@ -9,7 +10,7 @@ const configuredMaxWorkers = Number.parseInt(
 );
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [directIconImports(__dirname), react()],
   test: {
     environment: "jsdom",
     environmentOptions: {

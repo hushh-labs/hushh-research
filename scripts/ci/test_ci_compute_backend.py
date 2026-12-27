@@ -186,6 +186,10 @@ class LaneSelectionParity(unittest.TestCase):
             "protocol-database-check-two",
             "protocol-database-check-three",
             "protocol-database-check-four",
+            "protocol-database-check-five",
+            "protocol-database-check-six",
+            "protocol-database-check-seven",
+            "protocol-database-check-eight",
             "mcp-package-check",
             "integration-check",
         ]
@@ -1588,8 +1592,10 @@ class LaneRunnerParity(unittest.TestCase):
         self.assertEqual(POLICY.raw["worker_pool_machine_type"], "e2-standard-4")  # 4 CPUs, 16 GB
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         self.assertNotIn("NODE_OPTIONS", json.dumps(config))
-        # Build 9cebd2d9: cloud-sdk:slim has no python3, so the verdict step is shell only.
+        # Verdict reuses the already-pulled lane image (0s pull vs ~24s for cloud-sdk:slim)
+        # and remains shell-only (no Python runtime assumption).
         verdict = next(step for step in config["steps"] if step["id"] == "verdict")
+        self.assertEqual(verdict["name"], "${_LANE_IMAGE}")
         self.assertNotIn("python", " ".join(verdict["args"]))
         self.assertIn('test "$$conclusion" = success', verdict["args"][-1])
 
