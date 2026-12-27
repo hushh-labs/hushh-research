@@ -44,14 +44,18 @@ vi.mock("@/hooks/use-auth", () => {
   return { useAuth: () => ({ userId: "owner", user }) };
 });
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "key", vaultOwnerToken: "token" }) }));
-const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }));
+const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@/lib/mail/mail-saved-drafts", async (original) => ({
   ...await original<object>(),
   saveMailDraft: async () => "c".repeat(64),
   findSavedDraft: async (_box: unknown, draft: { to: string; subject: string; body: string }) => ({ draft: sid("draft"), source: sid("saved"), to: draft.to, cc: "", bcc: "",
     subject: draft.subject, body: draft.body, attachments: [], formatted: false, read_only: null, reply: true, answers: null }),
 }));
-vi.mock("@/lib/capacitor/native-feedback", async (original) => ({ ...await original<object>(), nativeFeedbackToast: said }));
+vi.mock("@/lib/capacitor/native-feedback", async (original) => {
+  const real = await original<typeof import("@/lib/capacitor/native-feedback")>();
+  // The notices with Undo are drawn for real, so a test can press it.
+  return { ...real, nativeFeedbackToast: Object.assign(said, { noticeText: real.nativeFeedbackToast.noticeText, dismiss: real.nativeFeedbackToast.dismiss }) };
+});
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/gmail" }));
 
 const sid = (name: string) => `ms1.${name.padEnd(24, "x")}`;
