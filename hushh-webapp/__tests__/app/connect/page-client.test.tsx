@@ -455,6 +455,7 @@ beforeEach(() => {
   publishValidatedAuthSessionOwner(null);
   publishValidatedAuthSessionOwner("me");
   vi.clearAllMocks();
+  mocks.syncContactSignals.mockReset();
   mocks.searchDirectory.mockReset();
   mocks.listMutualConnections.mockReset();
   mocks.user = { uid: "me", getIdToken: async () => "id-token" };
@@ -1001,6 +1002,22 @@ describe("Connect — People", () => {
 
 
 
+  it("keeps one search filter selected and updates the field hint", async () => {
+    render(<ConnectPageClient />);
+    const filters = within(screen.getByRole("group", { name: "Filter people search" }));
+    const field = screen.getByLabelText("Search people");
+    expect(filters.getByRole("button", { pressed: true })).toHaveTextContent("All");
+    for (const [label, hint] of [
+      ["Name", "Search by first or last name"],
+      ["Phone or email", "Search by phone number or email"],
+      ["All", "Search by partial name, phone, or email"],
+    ]) {
+      fireEvent.click(filters.getByRole("button", { name: label }));
+      expect(filters.getByRole("button", { pressed: true })).toHaveTextContent(label);
+      expect(field).toHaveAttribute("placeholder", hint);
+    }
+  });
+
   it("keeps discovery and saved queries independent without searching to send", async () => {
     mocks.listConnectionsPage.mockImplementation(async options => ({ items: [], page: 1, hasMore: false, totalCount: 0, audience: options.audience }));
     render(<ConnectPageClient />);
@@ -1079,6 +1096,7 @@ describe("Connect — People", () => {
     await screen.findByText("Person 0");
     fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
     await screen.findByText("Person 20");
+    fireEvent.click(screen.getByRole("tab", { name: "Connections" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
@@ -1087,7 +1105,7 @@ describe("Connect — People", () => {
       mocks.searchDirectory.mock.calls.map(([options]) => options.page),
     ).toEqual([1, 2, 1]);
     await waitFor(() => expect(screen.queryByText("Person 20")).toBeNull());
-    expect(screen.getByText("Person 0")).toBeTruthy();
+    expect(within(screen.getByTestId("connect-directory-group")).getByText("Person 0")).toBeInTheDocument();
   });
 
   it("explains both connection badges independently without opening the profile and orders newest connections first", async () => {
@@ -3552,6 +3570,27 @@ describe("Connect — Circles", () => {
     expect(mocks.routerPush).not.toHaveBeenCalled();
   });
 
+  it("keeps the circle filter in the shared tab header with its own query", async () => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    const { OneLocationService } = await import("@/lib/one-location/service");
+    const list = vi.spyOn(OneLocationService, "listCircleWorkspace").mockResolvedValue({ circles: [] });
+    const vault = { isVaultUnlocked: true, vaultOwnerToken: "fixture-token" } as NonNullable<React.ContextType<typeof VaultContext>>;
+    mocks.searchParams = new URLSearchParams("tab=circles");
+    try {
+      render(<VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>);
+      const header = within(screen.getByTestId("connect-sticky-header"));
+      const filter = await header.findByRole("searchbox", { name: "Search your and joined circles" });
+      fireEvent.change(filter, { target: { value: "Trip" } });
+      expect(filter).toHaveValue("Trip");
+      expect(header.getByLabelText("Search people")).toHaveValue("");
+      expect(screen.getByTestId("connect-circles-tab")).not.toContainElement(filter);
+      fireEvent.click(header.getByRole("button", { name: "Clear search" }));
+      expect(filter).toHaveValue("");
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("shows circles instead of the directory when the URL asks for them", async () => {
     mocks.searchParams = new URLSearchParams("tab=circles");
 
@@ -3815,10 +3854,18 @@ describe("Connect — contact sync", () => {
   // and not on "Around you", which is third-party directories and never
   // reaches this section at all.
 
-  it("offers Sync contacts on People", async () => {
+  it("offers Sync contacts in one place on Connections and does not duplicate it on Find people", async () => {
     mocks.listConnections.mockResolvedValue([]);
     render(<ConnectPageClient />);
 
+    expect(
+      screen.queryByRole("button", { name: "Sync contacts" }),
+    ).toBeNull();
+
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Connections", exact: true }),
+      { button: 0, ctrlKey: false },
+    );
     expect(
       await screen.findByRole("button", { name: "Sync contacts" }),
     ).toBeTruthy();
@@ -3864,6 +3911,10 @@ describe("Connect — contact sync", () => {
     });
     render(<ConnectPageClient />);
     fireEvent.click(
+      await screen.findByRole("tab", { name: "Connections", exact: true }),
+      { button: 0, ctrlKey: false },
+    );
+    fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
     expect(
@@ -3906,6 +3957,10 @@ describe("Connect — contact sync", () => {
       return emptyContactSyncResult();
     });
     render(<ConnectPageClient />);
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Connections", exact: true }),
+      { button: 0, ctrlKey: false },
+    );
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
@@ -3926,7 +3981,6 @@ describe("Connect — contact sync", () => {
     mocks.listConnections.mockResolvedValue([]);
     render(<ConnectPageClient />);
 
-    await screen.findByRole("button", { name: "Sync contacts" });
     chooseDirectory("RIAs");
 
     await waitFor(() =>
@@ -3944,8 +3998,12 @@ describe("Connect — contact sync", () => {
     mocks.listConnections.mockResolvedValue([]);
     try {
       render(<ConnectPageClient />);
+      fireEvent.click(
+        await screen.findByRole("tab", { name: "Connections", exact: true }),
+        { button: 0, ctrlKey: false },
+      );
 
-      await screen.findByRole("button", { name: "Current directory: People" });
+      await screen.findByTestId("connect-connections-empty");
       await waitFor(() =>
         expect(
           screen.queryByRole("button", { name: "Sync contacts" }),
@@ -3965,16 +4023,16 @@ describe("Connect — contact sync", () => {
     // offered as something to press.
     mocks.listConnections.mockResolvedValue([]);
     render(<ConnectPageClient />);
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Connections", exact: true }),
+      { button: 0, ctrlKey: false },
+    );
 
     const sync = await screen.findByRole("button", {
       name: "Sync contacts",
     });
-    const heading = screen.getByRole("button", {
-      name: "Current directory: People",
-    });
-
-    expect(heading.contains(sync)).toBe(false);
-    expect(heading.textContent).not.toContain("Sync");
+    expect(screen.getByTestId("connect-connections-empty")).toContainElement(sync);
+    expect(sync.closest("h1,h2,h3,h4,h5,h6,[role=heading]")).toBeNull();
   });
 
   it("refuses a second read while one is already running", async () => {
@@ -3988,6 +4046,10 @@ describe("Connect — contact sync", () => {
     );
 
     render(<ConnectPageClient />);
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Connections", exact: true }),
+      { button: 0, ctrlKey: false },
+    );
     const button = await screen.findByRole("button", {
       name: "Sync contacts",
     });
@@ -4060,7 +4122,9 @@ describe("My connections before the first page answers", () => {
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     // An empty list is a starting point, not a dead end: one way forward, no Refresh, no "0".
     const empty = screen.getByTestId("connect-connections-empty");
-    expect(within(empty).getByRole("button", { name: "Find people" })).toBeEnabled();
+    expect(
+      within(empty).getByRole("button", { name: /Share invite link|Explore people/ }),
+    ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Refresh contacts" })).toBeNull();
     expect(screen.queryByText(/^0 connections$/)).toBeNull();
     // With no network yet, discovery stays in Find people.
