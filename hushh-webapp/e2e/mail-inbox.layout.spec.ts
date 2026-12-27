@@ -507,7 +507,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       ["one", "", "December spending$412.60"],
       ["all", 'data-boxes="2"', "December spending$432.60"],
       ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50Some receipts weren’t read."],
-      ["none", 'data-receipts="none"', "December spendingNothing yet"],
+      ["none", 'data-receipts="none"', "December spendingNo payments"],
       ["slow", 'data-receipts="slow"', "December spendingAdding up…"],
     ] as const;
     for (const [name, attributes, copy] of cases) {
@@ -534,10 +534,10 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
     const errors = await open(page, width, theme, "", "receipts");
     await expect(page.getByRole("list", { name: "Recurring payments" })).toHaveCount(0);
     const view = page.getByRole("button", { name: "View recurring costs" });
-    expect((await view.boundingBox())!.y).toBeLessThan((await page.getByRole("button", { name: "See the math" }).boundingBox())!.y);
+    expect((await view.boundingBox())!.y).toBeLessThan((await page.getByRole("button", { name: "See why 3 aren’t counted" }).boundingBox())!.y);
     // The three lines of the card are evenly spaced.
     const middle = (text: string) => page.getByText(text, { exact: true }).evaluate((node) => { const range = document.createRange(); range.selectNodeContents(node); const box = range.getBoundingClientRect(); return box.y + box.height / 2; });
-    const [month, recurring, math] = [await middle("December spending"), await middle("View recurring costs"), await middle("See the math")];
+    const [month, recurring, math] = [await middle("December spending"), await middle("View recurring costs"), await middle("See why 3 aren’t counted")];
     expect(Math.abs(recurring! - month! - (math! - recurring!))).toBeLessThanOrEqual(1);
     await view.click();
     const all = page.getByRole("dialog", { name: "Recurring costs" });
@@ -570,10 +570,10 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
     await expect(one.getByRole("button", { name: "Category: Subscriptions. Change" })).toBeVisible();
     await expect(one.getByRole("button", { name: "File", exact: true })).toHaveAttribute("aria-pressed", "false");
     await one.getByRole("button", { name: "Back to Streambox" }).click();
-    // Taken off, it stays in reach, so it can be put back at any time.
+    // Not recurring, it stays in reach, so it can be put back at any time.
     await one.getByRole("button", { name: "Not recurring" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(4);
-    await expect(all.getByRole("list", { name: "Taken off" })).toContainText("Streambox");
+    await expect(all.getByRole("list", { name: "Not recurring" })).toContainText("Streambox");
     await all.getByRole("button", { name: "Undo, Streambox" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(5);
     // Going back finds the row that was pressed.
@@ -593,7 +593,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
         return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48"><rect width="180" height="48" rx="8" fill="#e2b04a"/></svg>' });
       });
       const errors = await open(tab, width, theme, attributes, "receipts");
-      await tab.getByRole("button", { name: "See the math" }).click();
+      await tab.getByRole("button", { name: /^See why/ }).click();
       const math = tab.getByRole("dialog", { name: "December spending" });
       await expect(math.getByLabel("How it adds up"), name).toHaveText(copy);
       await expect(math.getByRole("list", { name: "Counted", exact: true }).getByRole("button").first()).toContainText("Oak Lane");
@@ -650,7 +650,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
           look();
         });
         await last.click();
-        await expect(math.getByRole("button", { name: "Back to the math" })).toBeInViewport();
+        await expect(math.getByRole("button", { name: "Back to the list" })).toBeInViewport();
         await expect(math.getByText("Loading conversation")).toBeAttached();
         await tab.screenshot({ path: testInfo.outputPath(`math-loading-${width}-${theme}.png`) });
         await expect(math.getByLabel("How it adds up")).toBeHidden();
@@ -668,7 +668,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
         expect(await math.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await tab.waitForTimeout(200);
         await tab.screenshot({ path: testInfo.outputPath(`math-email-${width}-${theme}.png`) });
-        await math.getByRole("button", { name: "Back to the math" }).click();
+        await math.getByRole("button", { name: "Back to the list" }).click();
         await expect(last).toBeInViewport();
         await expect(last).toBeFocused();
         expect(await tab.evaluate(() => [...(window as unknown as { sizes: Set<string> }).sizes])).toHaveLength(1);
@@ -762,10 +762,14 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
     for (const target of await dialog.getByRole("button").all()) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     await page.screenshot({ path: testInfo.outputPath(`reply-send-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Send later", exact: true }).click();
-    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-22T08:57");
+    const times = page.getByRole("dialog", { name: "Send later" });
+    await expect(times.getByText(/^Times are in /)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`reply-times-${width}-${theme}.png`) });
+    await times.getByRole("button", { name: /^Tomorrow/ }).click();
+    await expect(page.getByLabel("Send at")).toHaveValue("2026-12-23T09:00");
     await page.screenshot({ path: testInfo.outputPath(`reply-schedule-${width}-${theme}.png`) });
     await page.getByRole("button", { name: "Schedule send" }).click();
-    await expect(page.getByText(/^Scheduled for Dec 22, 8:57/)).toBeVisible();
+    await expect(page.getByText(/^Scheduled for Dec 23, 9:00/)).toBeVisible();
     expect(errors).toEqual([]);
   });
 }

@@ -193,7 +193,7 @@ describe("the cards", () => {
     const one = within(screen.getByTestId("attention-card"));
     expect(one.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["View details: Task a", "Task a", "Draft reply", "More for Task a"]);
     fireEvent.click(one.getByTestId("attention-more"));
-    fireEvent.click(await screen.findByRole("button", { name: "Why this?" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Why am I seeing this?" }));
     expect(onWhy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Task a", reason: expect.any(String) }));
     fireEvent.click(one.getByTestId("attention-more"));
     fireEvent.click(await screen.findByRole("button", { name: "View conversation" }));
