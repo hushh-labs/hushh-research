@@ -31,16 +31,23 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await awaitProductFont(page);
 
     const rows = page.locator("[data-mail-row]");
-    await expect(rows).toHaveCount(4);
+    await expect(rows).toHaveCount(5);
     await expect(page.getByRole("button", { name: /Download Quarterly/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath("rows.png"), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const answer = (await page.locator(".agent-markdown").boundingBox())!;
-    for (const part of await rows.locator("button, li").all()) {
+    for (const part of await page.locator(".agent-markdown [data-mail-row]").locator("button, li").all()) {
       const box = (await part.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(answer.x);
       expect(box.x + box.width).toBeLessThanOrEqual(answer.x + answer.width + 1);
     }
+
+    // Every word is inside its line: a long address or file name wraps, it is never cut off.
+    expect(await page.locator(".agent-markdown li, [data-mail-row]").evaluateAll((lines) => lines.map((line) => {
+      const words = document.createRange();
+      words.selectNodeContents(line);
+      return Math.ceil(words.getBoundingClientRect().right - line.getBoundingClientRect().right);
+    }).filter((past) => past > 1))).toEqual([]);
 
     await page.getByRole("button", { name: "Open email 2" }).click();
     const email = page.getByRole("dialog", { name: "Email" });

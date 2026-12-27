@@ -2,7 +2,7 @@
 import { createRoot } from "react-dom/client";
 
 import { AgentMarkdown } from "../../components/agent/agent-markdown";
-import { MailRowsProvider } from "../../components/agent/mail-answer-rows";
+import { MailRowActions, MailRowsProvider } from "../../components/agent/mail-answer-rows";
 import { OneChatBubble } from "../../components/agent/chat-message-styles";
 import { parseMailRows } from "../../lib/agent/mail-rows";
 
@@ -12,10 +12,11 @@ const place = (number: number, files: object[]) => ({
 const rows = parseMailRows([
   place(1, []),
   place(2, [
-    { index: 1, name: "Quarterly partnership agreement with every signature page, final version 12.pdf", size: 2_480_000, type: "application/pdf" },
+    { index: 1, name: "Quarterly_partnership_agreement_with_every_signature_page_final_version_12.pdf", size: 2_480_000, type: "application/pdf" },
     { index: 2, name: "logo.png", size: 18_000, type: "image/png" },
   ]),
   place(3, []),
+  place(4, [{ index: 1, name: "Statement_of_work_and_every_schedule_signed_by_both_sides_final_copy.pdf", size: 90_000, type: "application/pdf" }]),
 ]);
 const ANSWER = [
   "Three emails from Manish match. The newest asks for your signature by Friday.",
@@ -34,5 +35,7 @@ createRoot(document.getElementById("root")!).render(
     <OneChatBubble role="assistant">
       <MailRowsProvider rows={rows} onChatAction={act}><AgentMarkdown text={ANSWER} onChatAction={act} /></MailRowsProvider>
     </OneChatBubble>
+    {/* The sources list shows the same row outside the answer's own text style. */}
+    <MailRowsProvider rows={rows} onChatAction={act}><MailRowActions number={4} onAction={act} /></MailRowsProvider>
   </main>,
 );
