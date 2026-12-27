@@ -3212,7 +3212,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div> : null}
           </nav>
         </aside>
-        <main className={styles.thread} aria-live="polite">
+        <section className={styles.thread} aria-label="Conversation" aria-live="polite">
           {!hasRouteSelection ? (
             <section className={styles.selectThread} aria-label="Select a conversation">
               <EmptyState
@@ -4215,7 +4215,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </AlertDialogFooter>
                 </TaskAlertDialogContent>
               </AlertDialog>
-        </main>
+        </section>
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
           onThreadOpenChange={setCircleThreadOpen} onCircleCountChange={setCircleCount}
           initialCircleId={restoredSelection?.lane === "circles" ? restoredSelection.circleId : null}
