@@ -709,8 +709,14 @@ describe("OneDashboardPage", () => {
       expect(tile()).toHaveTextContent(/3\s*actions/);
       show({ readableLanes: [{ mailbox: box("b"), error: true }] });
       expect(tile()).toHaveTextContent(/—\s*not checked/);
-      show({ shown: [] });
+      // Without the owner's own decisions no mailbox has a number, and that is not a check still under way.
+      show({ attentionCounts: {}, decisionsFailed: true });
+      expect(tile()).toHaveTextContent(/—\s*not checked/);
+      show({ shown: [], reconnectMailbox: box("d") });
       expect(tile()).toHaveTextContent(/—\s*sign in/);
+      // The chosen mailbox was removed. The others work, so there is nothing to sign in to.
+      show({ shown: [], reconnectMailbox: null });
+      expect(tile()).toHaveTextContent(/—\s*choose mailbox/);
     } finally {
       mail.session = null;
     }

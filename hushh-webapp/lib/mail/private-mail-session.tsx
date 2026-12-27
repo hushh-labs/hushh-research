@@ -445,8 +445,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   }, [owner, grantSet]);
   const visible = summaries[briefScope];
   const decided = items?.scope === scope ? items.value : NO_ITEMS;
-  // Until the owner's own decisions are read, a count would include what they already dismissed, so there is none.
-  const attentionCounts = Object.fromEntries((items?.scope === scope ? available : []).flatMap(row => {
+  const decisionsReady = items?.scope === scope && !items.failed;
+  // Without the owner's own decisions, a count would include what they already dismissed, so there is none.
+  const attentionCounts = Object.fromEntries((decisionsReady ? available : []).flatMap(row => {
     const brief = saved[JSON.stringify([scope, row.accountId, row.credentialId])]?.brief;
     // What the owner snoozed or dismissed is not waiting on them, so it is not counted.
     return brief ? [[row.accountId, needsOwner(brief.attention, decided, {account: row.accountId, connection: row.credentialId}, new Date())]] : [];
@@ -469,7 +470,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
     : snapshot?.overviewBanner;
   return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, unavailable, choose, include, viewAll, lanes, refresh: retryNow,
-    owner, shown, readableLanes, decisionsReady: items?.scope === scope && !items.failed, decisionsFailed: items?.scope === scope && Boolean(items.failed),
+    owner, shown, readableLanes, decisionsReady, decisionsFailed: items?.scope === scope && Boolean(items.failed),
     attentionCounts, allMailTasks, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief, readNow }}>
     {owner && vaultKey ? available.map(row => (
