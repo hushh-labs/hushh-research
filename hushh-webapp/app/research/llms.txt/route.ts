@@ -14,9 +14,9 @@ export const dynamic = "force-static";
  */
 export function GET() {
   const lines: string[] = [
-    "# Hussh Research & Papers",
+    "# hussh Research & Papers",
     "",
-    "> Open protocols from Hussh, donated to the commons. Flagship: PCHP — the",
+    "> Open protocols from hussh, donated to the commons. Flagship: PCHP, the",
     "> Personal Consent Handshake Protocol, an open standard for sharing personal",
     "> data with consent and control built into every transaction.",
     "",

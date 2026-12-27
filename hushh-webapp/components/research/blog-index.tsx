@@ -11,7 +11,12 @@ import { BLOG_POSTS } from "@/lib/research/blog";
 
 export function BlogIndex() {
   return (
-    <AppPageShell width="agent" fitContent className="relative isolate">
+    <AppPageShell
+      width="agent"
+      fitContent
+      data-profile-type-scale="page"
+      className="relative isolate"
+    >
       <AppPageHeaderRegion>
         <KnowledgeSectionHeader
           title="Notes on consent and control"
