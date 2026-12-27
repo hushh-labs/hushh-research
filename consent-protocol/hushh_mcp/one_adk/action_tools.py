@@ -1971,6 +1971,7 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
         link_entry: dict[str, Any] = {
             "inviteId": str(row.get("inviteId") or ""),
             "status": "active",
+            "visibility": "Anyone with the link can see your live location until it ends.",
             "remainingMinutes": remaining_minutes,
             "remainingLabel": remaining_label,
             "expiresAt": str(expires_raw) if expires_raw else None,
@@ -2419,7 +2420,64 @@ def _request_is_pending(req: dict[str, Any], now: datetime) -> bool:
     return True
 
 
-def _sanitize_grant_summary(grant: dict[str, Any], *, incoming: bool = False) -> dict[str, Any]:
+def _is_self_grant(grant: dict[str, Any], user_id: str, *, incoming: bool = False) -> bool:
+    """Exclude self-targeted grants from live location summaries and lists."""
+    uid = str(user_id or "").strip()
+    if not uid:
+        return False
+    counterpart = (
+        str(grant.get("ownerUserId") or "").strip()
+        if incoming
+        else str(grant.get("recipientUserId") or "").strip()
+    )
+    if counterpart and counterpart == uid:
+        return True
+    owner_uid = str(grant.get("ownerUserId") or "").strip()
+    recipient_uid = str(grant.get("recipientUserId") or "").strip()
+    return bool(owner_uid and recipient_uid and owner_uid == recipient_uid)
+
+
+def _precision_display_label(precision: Any, *, is_sms: bool = False) -> str:
+    if is_sms:
+        return "Exact spot"
+    raw = str(precision or "").strip().lower()
+    if raw == "approximate":
+        return "Nearby area (~1 km)"
+    if raw == "city":
+        return "City area"
+    return "Exact spot"
+
+
+def _fresh_connection_invites_summary(
+    raw_invites: list[dict[str, Any]], now: datetime
+) -> dict[str, Any]:
+    """Summarize active one-time connection invite links without secret tokens or URLs."""
+    invites: list[dict[str, Any]] = []
+    for row in raw_invites:
+        if not isinstance(row, dict) or str(row.get("status") or "").strip().lower() != "active":
+            continue
+        expires_raw = row.get("expiresAt")
+        exp_dt = _parse_iso_utc(expires_raw)
+        if exp_dt is not None and exp_dt <= now:
+            continue
+        invites.append(
+            {
+                "inviteId": str(row.get("id") or ""),
+                "status": "active",
+                "durationHours": row.get("durationHours"),
+                "expiresAt": str(expires_raw) if expires_raw else None,
+                "sharesLocation": False,
+            }
+        )
+    return {"activeCount": len(invites), "invites": invites}
+
+
+def _sanitize_grant_summary(
+    grant: dict[str, Any],
+    *,
+    incoming: bool = False,
+    account_precision: str | None = None,
+) -> dict[str, Any]:
     """Strip coordinates and keys; keep only human-readable status metadata."""
     person_name = (
         str(grant.get("ownerDisplayName") or "Someone")
@@ -2427,11 +2485,14 @@ def _sanitize_grant_summary(grant: dict[str, Any], *, incoming: bool = False) ->
         else str(grant.get("recipientDisplayName") or "A connection")
     )
     share_kind = str(grant.get("shareKind") or "share").strip().lower()
+    is_sms = share_kind == "sos"
+    effective_precision = grant.get("precision") or (None if incoming else account_precision)
     return {
         "personName": person_name,
         "shareKind": share_kind,
         "shareMode": str(grant.get("shareMode") or "live"),
         "durationMode": str(grant.get("durationMode") or "timed"),
+        "precision": _precision_display_label(effective_precision, is_sms=is_sms),
         "startedAt": grant.get("createdAt"),
         "expiresAt": grant.get("expiresAt"),
         "taskLabel": grant.get("taskLabel"),
@@ -2496,14 +2557,26 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
     incoming_requests: list[dict[str, Any]] = []
     outgoing_requests: list[dict[str, Any]] = []
     public_links_summary: dict[str, Any] = {"activeCount": 0, "links": []}
+    connection_invites_summary: dict[str, Any] = {"activeCount": 0, "invites": []}
+    account_precision: str | None = None
     active_nearby_check_in: dict[str, Any] | None = None
 
     if pod_loc is not None or pod_summary is not None:
         if isinstance(pod_loc, dict):
-            owner_grants = [g for g in (pod_loc.get("ownerGrants") or []) if _grant_is_live(g, now)]
-            recipient_grants = [
-                g for g in (pod_loc.get("recipientGrants") or []) if _grant_is_live(g, now)
+            owner_grants = [
+                g
+                for g in (pod_loc.get("ownerGrants") or [])
+                if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=False)
             ]
+            recipient_grants = [
+                g
+                for g in (pod_loc.get("recipientGrants") or [])
+                if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=True)
+            ]
+            connection_invites_summary = _fresh_connection_invites_summary(
+                list(pod_loc.get("circleInvites") or []),
+                now,
+            )
             all_requests = list(pod_loc.get("requests") or [])
             incoming_requests = [
                 r
@@ -2520,6 +2593,9 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
             public_links_summary = _fresh_public_links_summary(raw_links)
             raw_checkins = pod_summary.get("checkinHistory") or {}
             active_nearby_check_in = _fresh_active_checkin(raw_checkins.get("activeCheckIn"))
+            raw_account = pod_summary.get("accountSettings") or pod_summary.get("settings")
+            if isinstance(raw_account, dict) and raw_account.get("precision"):
+                account_precision = str(raw_account.get("precision"))
     else:
         try:
 
@@ -2529,18 +2605,20 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
                 list[dict[str, Any]],
                 list[dict[str, Any]],
                 dict[str, Any],
+                dict[str, Any],
+                str | None,
                 dict[str, Any] | None,
             ]:
                 svc = OneLocationAgentService()
                 og = [
                     g
                     for g in svc.list_active_owner_grants(owner_user_id=user_id)
-                    if _grant_is_live(g, now)
+                    if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=False)
                 ]
                 rg = [
                     g
                     for g in svc.list_active_recipient_grants(recipient_user_id=user_id)
-                    if _grant_is_live(g, now)
+                    if _grant_is_live(g, now) and not _is_self_grant(g, user_id, incoming=True)
                 ]
                 ir = [
                     r
@@ -2552,9 +2630,39 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
                     for r in svc.list_pending_requester_requests(requester_user_id=user_id)
                     if _request_is_pending(r, now)
                 ]
-                links = svc.list_owner_public_links_summary(owner_user_id=user_id)
+                links = _fresh_public_links_summary(
+                    list(
+                        (svc.list_owner_public_links_summary(owner_user_id=user_id) or {}).get(
+                            "links"
+                        )
+                        or []
+                    )
+                )
+                state_invites: list[dict[str, Any]] = []
+                if hasattr(svc, "list_active_circle_invites"):
+                    state_invites = list(
+                        svc.list_active_circle_invites(owner_user_id=user_id) or []
+                    )
+                conn_invites = _fresh_connection_invites_summary(state_invites, now)
+                acct_prec: str | None = None
+                if hasattr(svc, "get_account_settings"):
+                    try:
+                        acct = svc.get_account_settings(user_id=user_id) or {}
+                        if isinstance(acct, dict) and acct.get("precision"):
+                            acct_prec = str(acct.get("precision"))
+                    except Exception:  # noqa: BLE001
+                        acct_prec = None
                 checkins = svc.get_owner_checkin_history_summary(owner_user_id=user_id, days=1)
-                return og, rg, ir, orr, links, _fresh_active_checkin(checkins.get("activeCheckIn"))
+                return (
+                    og,
+                    rg,
+                    ir,
+                    orr,
+                    links,
+                    conn_invites,
+                    acct_prec,
+                    _fresh_active_checkin(checkins.get("activeCheckIn")),
+                )
 
             (
                 owner_grants,
@@ -2562,6 +2670,8 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
                 incoming_requests,
                 outgoing_requests,
                 public_links_summary,
+                connection_invites_summary,
+                account_precision,
                 active_nearby_check_in,
             ) = await asyncio.to_thread(_load_all_buckets)
         except Exception:  # noqa: BLE001
@@ -2575,7 +2685,11 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
     check_in_shares: list[dict[str, Any]] = []
     save_my_soul_alerts: list[dict[str, Any]] = []
     for grant in owner_grants:
-        item = _sanitize_grant_summary(grant, incoming=False)
+        item = _sanitize_grant_summary(
+            grant,
+            incoming=False,
+            account_precision=account_precision,
+        )
         kind = item["shareKind"]
         if kind == "sos":
             save_my_soul_alerts.append(item)
@@ -2601,11 +2715,13 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
     return {
         "status": "ok",
         "allClear": all_clear,
+        "locationPrecision": _precision_display_label(account_precision),
         "activePrivateShares": private_shares,
         "activeCheckInShares": check_in_shares,
         "activeSaveMySoulAlerts": save_my_soul_alerts,
         "activeIncomingShares": incoming_shares,
         "activePublicLinks": public_links_summary,
+        "activeConnectionInvites": connection_invites_summary,
         "activeNearbyCheckIn": active_nearby_check_in,
         "pendingIncomingRequests": pending_in,
         "pendingOutgoingRequests": pending_out,
@@ -2637,7 +2753,8 @@ async def _active_location_shares(user_id: str) -> dict[str, Any]:
         live = [
             share
             for share in result.get("shares") or []
-            if (ends := _parse_iso_utc(share.get("expiresAt"))) is None or ends > now
+            if not _is_self_grant(share, user_id, incoming=False)
+            and ((ends := _parse_iso_utc(share.get("expiresAt"))) is None or ends > now)
         ]
         result = {**result, "shares": live, "count": len(live)}
     return result
@@ -2732,15 +2849,23 @@ async def list_location_shared_with_me(
             "message": "Could not check who's sharing with you right now. Try again in a moment.",
         }
     if pod_loc is not None:
-        shares = [g for g in (pod_loc.get("receivedGrants") or []) if g.get("status") == "active"]
+        shares = [
+            g
+            for g in (pod_loc.get("receivedGrants") or [])
+            if g.get("status") == "active" and not _is_self_grant(g, user_id, incoming=True)
+        ]
         result: dict[str, Any] = {"status": "ok", "shares": shares, "count": len(shares)}
     else:
         result = await _read_tool_result(
             "who's sharing with you",
             "shares",
-            lambda: OneLocationAgentService().list_active_recipient_grants(
-                recipient_user_id=user_id
-            ),
+            lambda: [
+                g
+                for g in OneLocationAgentService().list_active_recipient_grants(
+                    recipient_user_id=user_id
+                )
+                if not _is_self_grant(g, user_id, incoming=True)
+            ],
         )
     if result.get("status") == "ok":
         items = _trace_list_rows(

@@ -72,6 +72,54 @@ function beginsAWord(haystack: string, query: string): boolean {
   return haystack.split(WORD_BOUNDARY).some((word) => word.startsWith(query));
 }
 
+function editDistanceAtMost(left: string, right: string, maxDist: number): boolean {
+  const m = left.length;
+  const n = right.length;
+  if (Math.abs(m - n) > maxDist) return false;
+  let prev = Array.from({ length: n + 1 }, (_, idx) => idx);
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array<number>(n + 1).fill(maxDist + 1);
+    curr[0] = i;
+    let rowMin = curr[0]!;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      const dist = Math.min(
+        prev[j]! + 1,
+        curr[j - 1]! + 1,
+        prev[j - 1]! + cost,
+      );
+      curr[j] = dist;
+      if (dist < rowMin) rowMin = dist;
+    }
+    if (rowMin > maxDist) return false;
+    prev = curr;
+  }
+  return prev[n]! <= maxDist;
+}
+
+/** Typo-tolerant fallback for queries >= 3 chars (e.g. "Ankt" -> "Ankit"). */
+function fuzzyMatchesWord(haystack: string, query: string): boolean {
+  if (query.length < 3) return false;
+  const maxDist = query.length >= 6 ? 2 : 1;
+  const words = haystack.split(WORD_BOUNDARY).filter(Boolean);
+  const compactQuery = query.replace(WORD_BOUNDARY, "");
+  return words.some((word) => {
+    if (word.length < 3) return false;
+    if (editDistanceAtMost(word, query, maxDist)) return true;
+    // Prefix typo match on longer words (e.g. "ankti" vs "ankit", "roopmn" vs "roopmann").
+    if (word.length > query.length && word[0] === query[0]) {
+      if (editDistanceAtMost(word.slice(0, query.length), query, 1)) return true;
+      if (
+        word.length >= query.length + 1 &&
+        editDistanceAtMost(word.slice(0, query.length + 1), query, 1)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }) || (compactQuery.length >= 4 && editDistanceAtMost(haystack.replace(WORD_BOUNDARY, ""), compactQuery, maxDist));
+}
+
 /**
  * Filter `items` by a person-name query, most-expected match first.
  *
@@ -100,20 +148,25 @@ export function filterPeopleByQuery<T>(
   const leading: T[] = [];
   const beginners: T[] = [];
   const loose: T[] = [];
+  const fuzzy: T[] = [];
 
   for (const item of items) {
     const haystack = normalize(searchTextOf(item));
     if (beginsAWord(haystack, needle)) {
       if (needle.length === 1 && haystack.startsWith(needle)) leading.push(item);
       else beginners.push(item);
-    } else if (haystack.includes(needle)) loose.push(item);
+    } else if (haystack.includes(needle)) {
+      loose.push(item);
+    } else if (fuzzyMatchesWord(haystack, needle)) {
+      fuzzy.push(item);
+    }
   }
 
   if (needle.length === 1) {
     const begins = [...leading, ...beginners];
     return begins.length ? begins : loose;
   }
-  return [...beginners, ...loose];
+  return [...beginners, ...loose, ...fuzzy];
 }
 
 /**

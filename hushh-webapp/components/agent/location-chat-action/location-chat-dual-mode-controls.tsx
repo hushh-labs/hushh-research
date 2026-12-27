@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AlertCircleIcon, LinkIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
+import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,13 @@ import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-l
 import { cn } from "@/lib/utils";
 
 export type DualModeShareStep = "mode" | "connections" | "circles";
+
+function initialsForName(label: string): string {
+  const words = label.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
+  return `${words[0]![0] ?? ""}${words[words.length - 1]![0] ?? ""}`.toUpperCase();
+}
 
 function renderInHost(node: ReactNode, host?: HTMLElement | null) {
   return host ? createPortal(node, host) : node;
@@ -135,10 +143,13 @@ export function DualModeShareChooser({
   }, [ownerId, token]);
 
   const eligiblePeople = useMemo(() => {
-    const raw = directory?.recipients ?? [];
+    const raw = (directory?.recipients ?? []).filter((item) => item.userId !== ownerId);
     const eligible = requesting ? raw : raw.filter((item) => item.canReceiveLocation !== false);
     return eligible.length ? eligible : raw;
-  }, [directory?.recipients, requesting]);
+  }, [directory?.recipients, ownerId, requesting]);
+
+  const effectiveStep: DualModeShareStep =
+    requesting && step === "circles" ? "connections" : step;
 
   const people = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -169,7 +180,7 @@ export function DualModeShareChooser({
     <div
       ref={containerRef}
       data-testid="location-chat-dual-mode-chooser"
-      data-step={step}
+      data-step={effectiveStep}
       className="mt-2.5 w-full max-w-[min(100%,34rem)] space-y-2.5 pb-1"
     >
       {locationPosture !== "on" && !requesting ? (
@@ -202,8 +213,12 @@ export function DualModeShareChooser({
         </div>
       ) : null}
 
-      {step === "mode" ? (
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose how to share your location">
+      {effectiveStep === "mode" ? (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label={requesting ? "Choose who to ask for location" : "Choose how to share your location"}
+        >
           <Button
             type="button"
             size="sm"
@@ -224,25 +239,27 @@ export function DualModeShareChooser({
             ) : null}
           </Button>
 
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            className="min-h-11 gap-2 rounded-full px-4"
-            onClick={() => {
-              setQuery("");
-              onStepChange("circles");
-            }}
-          >
-            <UsersThreeIcon className="size-4 shrink-0" aria-hidden="true" />
-            <span>With my circle</span>
-            {typeof circlesCount === "number" && circlesCount > 0 ? (
-              <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[11px] font-medium">
-                {circlesCount}
-              </span>
-            ) : null}
-          </Button>
+          {!requesting ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              className="min-h-11 gap-2 rounded-full px-4"
+              onClick={() => {
+                setQuery("");
+                onStepChange("circles");
+              }}
+            >
+              <UsersThreeIcon className="size-4 shrink-0" aria-hidden="true" />
+              <span>With my circle</span>
+              {typeof circlesCount === "number" && circlesCount > 0 ? (
+                <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[11px] font-medium">
+                  {circlesCount}
+                </span>
+              ) : null}
+            </Button>
+          ) : null}
 
           {!requesting && onChoosePublicLink ? (
             <Button
@@ -276,7 +293,7 @@ export function DualModeShareChooser({
               <Button
                 type="button"
                 size="sm"
-                variant={step === "connections" ? "secondary" : "ghost"}
+                variant={effectiveStep === "connections" ? "secondary" : "ghost"}
                 disabled={busy}
                 className="min-h-9 rounded-full px-3 text-xs"
                 onClick={() => {
@@ -286,19 +303,21 @@ export function DualModeShareChooser({
               >
                 Connections{typeof peopleCount === "number" ? ` (${peopleCount})` : ""}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={step === "circles" ? "secondary" : "ghost"}
-                disabled={busy}
-                className="min-h-9 rounded-full px-3 text-xs"
-                onClick={() => {
-                  setQuery("");
-                  onStepChange("circles");
-                }}
-              >
-                Circles{typeof circlesCount === "number" ? ` (${circlesCount})` : ""}
-              </Button>
+              {!requesting ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={effectiveStep === "circles" ? "secondary" : "ghost"}
+                  disabled={busy}
+                  className="min-h-9 rounded-full px-3 text-xs"
+                  onClick={() => {
+                    setQuery("");
+                    onStepChange("circles");
+                  }}
+                >
+                  Circles{typeof circlesCount === "number" ? ` (${circlesCount})` : ""}
+                </Button>
+              ) : null}
               {!requesting && onChoosePublicLink ? (
                 <Button
                   type="button"
@@ -324,27 +343,27 @@ export function DualModeShareChooser({
             </Button>
           </div>
 
-          {((step === "connections" && (directory?.recipients.length ?? 0) > 5) ||
-            (step === "circles" && shareableCircles.length > 5)) ? (
+          {((effectiveStep === "connections" && eligiblePeople.length > 5) ||
+            (effectiveStep === "circles" && shareableCircles.length > 5)) ? (
             <Input
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={step === "connections" ? "Filter connections…" : "Filter circles…"}
-              aria-label={step === "connections" ? "Filter connections" : "Filter circles"}
+              placeholder={effectiveStep === "connections" ? "Filter connections…" : "Filter circles…"}
+              aria-label={effectiveStep === "connections" ? "Filter connections" : "Filter circles"}
               className="h-9 text-sm"
             />
           ) : null}
 
           {loading && !directory ? (
             <p role="status" className="py-2 text-sm text-muted-foreground">
-              Loading {step === "connections" ? "connections" : "circles"}…
+              Loading {effectiveStep === "connections" ? "connections" : "circles"}…
             </p>
           ) : loadError ? (
             <p role="status" className="py-1 text-sm text-muted-foreground">
               {loadError}
             </p>
-          ) : step === "connections" ? (
+          ) : effectiveStep === "connections" ? (
             people.length ? (
               <div
                 className="max-h-44 space-y-1 overflow-y-auto pr-1"
@@ -363,6 +382,7 @@ export function DualModeShareChooser({
                           label: display,
                           personUserId: person.userId,
                           detail: "Connection",
+                          ...(person.photoUrl ? { photoUrl: person.photoUrl } : {}),
                         })
                       }
                       className={cn(
@@ -371,7 +391,16 @@ export function DualModeShareChooser({
                         "disabled:opacity-60",
                       )}
                     >
-                      <UserCircleIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      {person.photoUrl ? (
+                        <AvatarBubble
+                          userId={person.userId}
+                          initials={initialsForName(display)}
+                          size={24}
+                          imageUrl={person.photoUrl}
+                        />
+                      ) : (
+                        <UserCircleIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      )}
                       <span className="min-w-0 flex-1 truncate font-medium text-foreground">{display}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">Select</span>
                     </button>
@@ -382,7 +411,9 @@ export function DualModeShareChooser({
               <p className="py-2 text-sm text-muted-foreground">
                 {query.trim()
                   ? `No connections matched “${query.trim()}”.`
-                  : "No eligible connections found yet. You can create a temporary public link instead."}
+                  : requesting
+                    ? "No connections found yet. Connect with someone first to ask for their location."
+                    : "No eligible connections found yet. You can create a temporary public link instead."}
               </p>
             )
           ) : circles.length ? (
@@ -573,6 +604,14 @@ export function DualModeChoicePills({
             <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground">
               {startIndex + idx + 1}
             </span>
+            {target.photoUrl ? (
+              <AvatarBubble
+                userId={target.personUserId}
+                initials={initialsForName(target.label)}
+                size={28}
+                imageUrl={target.photoUrl}
+              />
+            ) : null}
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium text-foreground">{target.label}</span>
               {target.detail ? (
@@ -659,6 +698,11 @@ export function DualModeChoicePills({
       >
         Cancel
       </Button>
+      {canOfferPublicFallback && onChoosePublicLink ? (
+        <p className="w-full text-xs text-muted-foreground">
+          Anyone with a temporary public link can see your live location until it ends.
+        </p>
+      ) : null}
       {statusNotice}
     </div>,
     host,

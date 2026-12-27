@@ -168,7 +168,7 @@ def _event_when(event: dict[str, Any]) -> str:
         when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return "time unknown"
-    return when.strftime("%b %d at %H:%M")
+    return when.strftime("%b %d at %I:%M %p").replace(" at 0", " at ")
 
 
 def _format_calendar_summary(projection: dict[str, Any]) -> str:
