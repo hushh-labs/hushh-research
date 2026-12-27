@@ -103,10 +103,25 @@ async function inventory(access: SharedFilesAccess) {
   return owned;
 }
 
-export async function syncWikiPageProjections(session: SharedFilesAccess, input: ProjectionInput) {
+export type WikiProjectionSyncResult = {
+  materializedCount: number;
+  candidateCount: number;
+  conflictedCount: number;
+  retractedCount: number;
+};
+
+export async function syncWikiPageProjections(
+  session: SharedFilesAccess,
+  input: ProjectionInput,
+): Promise<WikiProjectionSyncResult> {
   const access = { ...session, check() { input.signal?.throwIfAborted(); session.check(); } };
   access.check();
-  const result = { materializedCount: 0, candidateCount: 0, conflictedCount: 0, retractedCount: 0 };
+  const result: WikiProjectionSyncResult = {
+    materializedCount: 0,
+    candidateCount: 0,
+    conflictedCount: 0,
+    retractedCount: 0,
+  };
   const current = await claims(input.markdown);
   const previous = input.previousMarkdown ? await claims(input.previousMarkdown) : new Map<string, Claim>();
   const removed = new Set([...previous.keys()].filter((id) => !current.has(id)));

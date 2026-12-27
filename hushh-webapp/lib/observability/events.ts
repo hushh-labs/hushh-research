@@ -129,6 +129,9 @@ export type ObservabilityEventName =
   | "agent_pkm_save_confirmation_completed"
   | "puppy_setup_completed"
   | "one_memory_autowriter"
+  | "one_wiki_projection_sync"
+  | "one_connector_memory_saved"
+  | "one_goal_task_progressed"
   | "live_memory_source_verified"
   | "live_activity_consolidation_completed"
   | "one_location_foreground_retry"
@@ -166,6 +169,41 @@ export type DurationBucket = (typeof DURATION_BUCKETS)[number];
 export const MEMORY_OPERATIONS = ["compile", "check", "commit"] as const;
 export const MEMORY_INPUTS = ["chat", "edit", "import"] as const;
 export const MEMORY_OUTCOMES = ["prepared", "rejected", "held", "declined", "saved", "unchanged", "conflict", "failed"] as const;
+export const WIKI_PROJECTION_TRIGGERS = ["saved", "backfill"] as const;
+export const WIKI_PROJECTION_OUTCOMES = ["synced", "unchanged", "error"] as const;
+export const WIKI_PROJECTION_ERROR_CODES = [
+  "none",
+  "WIKI_PKM_INVALID_DOCUMENT",
+  "WIKI_PKM_INVENTORY_INCOMPLETE",
+  "WIKI_PKM_RETRACTION_INCOMPLETE",
+  "WIKI_PKM_LOAD_FAILED",
+  "WIKI_PKM_SYNC_FAILED",
+] as const;
+export const CONNECTOR_MEMORY_SOURCES = [
+  "gmail",
+  "calendar",
+  "drive",
+  "contacts",
+  "plaid",
+  "stripe",
+  "location",
+  "mcp",
+] as const;
+export const CONNECTOR_MEMORY_OUTCOMES = [
+  "saved",
+  "unchanged",
+  "pending",
+  "refused",
+  "unavailable",
+  "failed",
+] as const;
+export const GOAL_TASK_PROGRESSION_OUTCOMES = [
+  "saved",
+  "unchanged",
+  "cleared",
+  "conflict",
+  "failed",
+] as const;
 
 /**
  * Minute-scale durations for background work that is measured in minutes,
@@ -347,6 +385,9 @@ const EVENT_CATEGORY_BY_NAME: Record<
   agent_pkm_context_unavailable: "system",
   agent_pkm_save_confirmation_completed: "system",
   one_memory_autowriter: "system",
+  one_wiki_projection_sync: "system",
+  one_connector_memory_saved: "system",
+  one_goal_task_progressed: "system",
   live_memory_source_verified: "system",
   live_activity_consolidation_completed: "system",
   one_location_foreground_retry: "feature",
@@ -744,6 +785,28 @@ export interface EventPayloadMap {
     source_kind: (typeof MEMORY_INPUTS)[number];
     outcome: (typeof MEMORY_OUTCOMES)[number];
     ops_bucket: CountBucket;
+    duration_ms_bucket: DurationBucket;
+  };
+  one_wiki_projection_sync: {
+    trigger: (typeof WIKI_PROJECTION_TRIGGERS)[number];
+    outcome: (typeof WIKI_PROJECTION_OUTCOMES)[number];
+    materialized_bucket: CountBucket;
+    candidate_bucket: CountBucket;
+    conflicted_bucket: CountBucket;
+    retracted_bucket: CountBucket;
+    error_code: (typeof WIKI_PROJECTION_ERROR_CODES)[number];
+    duration_ms_bucket: DurationBucket;
+  };
+  one_connector_memory_saved: {
+    connector: (typeof CONNECTOR_MEMORY_SOURCES)[number];
+    outcome: (typeof CONNECTOR_MEMORY_OUTCOMES)[number];
+    ops_bucket: CountBucket;
+    duration_ms_bucket: DurationBucket;
+  };
+  one_goal_task_progressed: {
+    outcome: (typeof GOAL_TASK_PROGRESSION_OUTCOMES)[number];
+    completed_tasks_bucket: CountBucket;
+    progressed_goals_bucket: CountBucket;
     duration_ms_bucket: DurationBucket;
   };
   live_memory_source_verified: {

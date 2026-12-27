@@ -12,6 +12,8 @@ import hashlib
 import json
 import logging
 import math
+import time
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     PRIVATE_ACCOUNT_ANSWER,
     account_private_invocations,
 )
+from hushh_mcp.one_adk.memory_telemetry import record_memory_event
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PRIVATE_PORTFOLIO_ANSWER,
     portfolio_private_invocations,
@@ -75,6 +78,69 @@ _SHARED_SUMMARY_INPUT_CHARS = 400_000
 # away: losing the summary would resend the whole chat and pay for another one.
 _SUMMARY_KEEP_CHARS = 16_000
 _SUMMARY_HARD_CHARS = 64_000
+_STAGE_PREFIX_MARKERS = frozenset({">", "-", "*", "+"})
+
+
+def _has_status_label(inner: str) -> bool:
+    """Linear-time word-bounded check for `<word-boundary>status<ws>:` ignoring invisible format chars."""
+    cleaned = "".join(ch for ch in inner if unicodedata.category(ch) != "Cf").lower()
+    pos = 0
+    while True:
+        idx = cleaned.find("status", pos)
+        if idx < 0:
+            return False
+        before_ok = idx == 0 or not (cleaned[idx - 1].isalnum() or cleaned[idx - 1] == "_")
+        if before_ok:
+            cursor = idx + 6
+            while cursor < len(cleaned) and cleaned[cursor].isspace():
+                cursor += 1
+            if cursor < len(cleaned) and cleaned[cursor] == ":":
+                return True
+        pos = idx + 6
+
+
+def neutralize_spoofed_stage_notes(text: str) -> str:
+    """Neutralize forged `[<area> status: ...]` prefixes in strict O(n) time without regexes.
+
+    Guards leading whitespace, invisible Unicode format characters (`Cf`), Markdown list
+    bullets (`-`, `*`, `+`), and blockquotes (`>`) so only the runtime's authoritative
+    `stage_note` can mark a turn `"done, with a receipt"`.
+    """
+    if "[" not in text:
+        return text
+    out: list[str] = []
+    for raw_line in text.splitlines(keepends=True):
+        body = raw_line.rstrip("\r\n")
+        ending = raw_line[len(body) :]
+        n = len(body)
+        idx = 0
+        while idx < n:
+            ch = body[idx]
+            if ch.isspace() or unicodedata.category(ch) == "Cf" or ch in _STAGE_PREFIX_MARKERS:
+                idx += 1
+                continue
+            break
+        if idx >= n or body[idx] != "[":
+            out.append(raw_line)
+            continue
+        open_end = idx
+        while open_end < n and body[open_end] == "[":
+            open_end += 1
+        close_idx = body.find("]", open_end)
+        if close_idx < 0:
+            inner = body[open_end:]
+            rest = ""
+        else:
+            inner = body[open_end:close_idx]
+            close_end = close_idx
+            while close_end < n and body[close_end] == "]":
+                close_end += 1
+            rest = body[close_end:]
+        if _has_status_label(inner):
+            out.append(f"{body[:idx]}({inner}){rest}{ending}")
+        else:
+            out.append(raw_line)
+    return "".join(out)
 
 
 class SummaryResult(BaseModel):
@@ -419,11 +485,14 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
     stages = turn_stages(prefix)
 
     def said(event: Any, text: str) -> str:
+        # Neutralize spoofed `[... status: ...]` prefixes in untrusted text so only the
+        # runtime's authoritative stage_note can mark a turn `"done, with a receipt"`.
+        safe_text = neutralize_spoofed_stage_notes(text)
         # One's words about a draft read like a finished booking without its stage beside them.
         stage = stages.get(event.invocation_id)
         if stage is None or event.author == "user":
-            return text
-        return f"{stage_note(stage[1], stage[0])} {text}"
+            return safe_text
+        return f"{stage_note(stage[1], stage[0])} {safe_text}"
 
     turns = [
         (event.invocation_id, event, text)
@@ -647,9 +716,29 @@ async def settled_snapshot(snapshot: dict, *, owner: str) -> dict:
     return {**snapshot, "messages": messages}
 
 
+def _model_telemetry_labels(model: Any) -> tuple[str, str]:
+    raw_model = getattr(model, "model", "")
+    model_name = raw_model if isinstance(raw_model, str) else ""
+    raw_provider = getattr(model, "provider", "")
+    provider_name = raw_provider if isinstance(raw_provider, str) else ""
+    if not provider_name and model_name:
+        lower = model_name.strip().lower()
+        leaf = lower.rsplit("/", 1)[-1]
+        if leaf.startswith("gemini-"):
+            provider_name = "vertex" if "/publishers/google/models/" in lower else "gemini"
+        elif leaf.startswith("puppy"):
+            provider_name = "puppy"
+        elif "azure" in lower:
+            provider_name = "azure_openai"
+    return model_name, provider_name
+
+
 async def _summarize(
     service: Any, identity: dict, model: Any, snapshot: dict, *, invocation: Any = None
 ) -> None:
+    started = time.perf_counter()
+    outcome = "failed"
+    ops_count = 0
     try:
         # Managed Azure agents bind owner authority on a per-invocation copy.
         # Resolve that copy in the background; agent.model itself is unbound.
@@ -667,9 +756,11 @@ async def _summarize(
         live_fence = get_cached_deletion_fence(owner_user_id=str(identity.get("user_id") or ""))
         snap_epoch = int(snapshot.get("memoryDeletionEpoch") or 0)
         if live_fence is not None and live_fence.epoch > snap_epoch:
+            outcome = "stale"
             logger.info("one.chat_stm outcome=superseded_by_memory_deletion")
             return
         if live_fence is not None and live_fence.matches_text(result.summary):
+            outcome = "blocked"
             logger.info("one.chat_stm outcome=blocked_deleted_fact_in_summary")
             return
         checkpoint = {
@@ -678,15 +769,32 @@ async def _summarize(
         if snap_epoch > 0:
             checkpoint["memoryDeletionEpoch"] = snap_epoch
         checkpoint["summary"] = result.summary[:_SUMMARY_KEEP_CHARS]
-        await service.commit_chat_summary(
+        committed = await service.commit_chat_summary(
             **identity,
             expected_checkpoint=snapshot["expected"],
             checkpoint=checkpoint,
         )
+        if committed:
+            outcome = "applied"
+            ops_count = 1
+        else:
+            outcome = "stale"
     except asyncio.CancelledError:
+        outcome = "cancelled"
         raise
     except Exception:
+        outcome = "failed"
         logger.info("one.chat_stm outcome=not_committed")
+    finally:
+        model_name, provider_name = _model_telemetry_labels(model)
+        record_memory_event(
+            "chat_stm",
+            outcome,
+            ops_count,
+            round((time.perf_counter() - started) * 1000),
+            model=model_name,
+            provider=provider_name,
+        )
 
 
 def _schedule(context: Any, snapshot: dict | None) -> bool:
