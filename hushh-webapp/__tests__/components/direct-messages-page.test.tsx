@@ -1422,6 +1422,37 @@ describe("DirectMessagesPage", () => {
       expect(URL.createObjectURL).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "Remove attachment" })).not.toBeInTheDocument();
     });
+
+    it("shows a composer-scoped attachment replacement notice without private filenames or global toasts", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+      const view = renderConnectionThread();
+      await screen.findByRole("button", { name: "Share document" });
+      const docInput = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+      const first = new File(["first"], "secret-contract.txt", { type: "text/plain" });
+      const second = new File(["second"], "secret-passport.txt", { type: "text/plain" });
+      const invalid = new File(["bad"], "secret-script.exe", { type: "application/x-msdownload" });
+
+      fireEvent.change(docInput, { target: { files: [first] } });
+      expect(screen.getByText(/secret-contract\.txt/)).toBeVisible();
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+      fireEvent.change(docInput, { target: { files: [invalid] } });
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Unsupported file type.");
+      expect(screen.getByText(/secret-contract\.txt/)).toBeVisible();
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+      fireEvent.change(docInput, { target: { files: [second] } });
+      expect(screen.getByText(/secret-passport\.txt/)).toBeVisible();
+      const notice = screen.getByText("Replaced previous attachment. Only one attachment can be sent per message.");
+      expect(notice.closest("form")).not.toBeNull();
+      expect(notice.textContent).not.toContain("secret-contract");
+      expect(notice.textContent).not.toContain("secret-passport");
+      expect(mocks.morphyToast.info).not.toHaveBeenCalled();
+
+      mocks.search = "person=person-2";
+      view.rerender(connectionThread());
+      expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+    });
   });
 
   registerDirectMessagePhotoPreviewCase({ renderConnectionThread });

@@ -604,6 +604,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [unconfirmedDraft, setUnconfirmedDraft] = useState<string | null>(null);
   const hasUnconfirmedSend = unconfirmedDraft !== null;
   const [composerError, setComposerError] = useState<string | null>(null);
+  const [attachmentNoticeState, setAttachmentNoticeState] = useState<{ scope: string; message: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [shareDialogMode, setShareDialogMode] = useState<
     "answer" | "question" | "card-request" | "location" | "wallet" | null
@@ -1069,7 +1070,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       invalidateSelection();
       loadedReadScopes.current = [];
       setSettledReadScopes([]);
-      setThread(EMPTY_THREAD); setMessages([]); setDraft(""); setAttachment(null); setReplyingTo(null);
+      setThread(EMPTY_THREAD); setMessages([]); setDraft(""); setAttachment(null); setAttachmentNoticeState(null); setReplyingTo(null);
       setUnconfirmedDraft(null); setComposerError(null);
       replaceMessageHistory(null);
       writeLastMessagesSelection(ownerId, { lane: "people", token: null });
@@ -2166,20 +2167,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain",
     ];
     if (file.size > 5 * 1024 * 1024) {
+      setAttachmentNoticeState(null);
       morphyToast.error("File exceeds the 5 MB limit. Choose a smaller file.");
       return;
     }
     if (!file.size) {
+      setAttachmentNoticeState(null);
       morphyToast.error("This file is empty. Choose a file up to 5 MB.");
       return;
     }
     if (!allowed.includes(file.type)) {
+      setAttachmentNoticeState(null);
       morphyToast.error("Unsupported file type.");
       return;
     }
+    const previous = attachmentDrafts.current.get(draftScope);
     attachmentDrafts.current.set(draftScope, file);
     setAttachment(file);
     setComposerError(null);
+    setAttachmentNoticeState(previous ? { scope: draftScope, message: "Replaced previous attachment. Only one attachment can be sent per message." } : null);
   };
 
   const attachmentPickerBusy = openingAttachmentPicker !== null && openingAttachmentPicker === attachmentPickerLease.current;
@@ -2279,7 +2285,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       drafts.current.delete(draftScope); attachmentDrafts.current.delete(draftScope); sendAttempts.current.delete(draftScope);
       atBottomRef.current = true; setAtBottom(true);
       replyDrafts.current.delete(draftScope);
-      setDraft(""); setAttachment(null); setUnconfirmedDraft(null);
+      setDraft(""); setAttachment(null); setAttachmentNoticeState(null); setUnconfirmedDraft(null);
       setReplyingTo(null);
       loadGeneration.current += 1;
       setMessages((current) => mergeMessages(current, [result.message]));
@@ -3949,9 +3955,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name}${formatAttachmentBytes(attachment.size) ? ` · ${formatAttachmentBytes(attachment.size)}` : ""}`}</span>}
                       <button type="button" aria-label="Remove attachment" disabled={sending || hasUnconfirmedSend} onClick={() => {
                         if (sendingSelections.current.has(draftScope) || sendAttempts.current.get(draftScope)?.unconfirmed) return;
-                        attachmentDrafts.current.delete(draftScope); setAttachment(null);
+                        attachmentDrafts.current.delete(draftScope); setAttachment(null); setAttachmentNoticeState(null);
                       }}><X className="h-4 w-4" aria-hidden="true" /></button>
                     </div> : null}
+                    {attachment && attachmentNoticeState?.scope === draftScope ? (
+                      <p role="status" className="col-span-full m-0 text-xs text-muted-foreground">
+                        {attachmentNoticeState.message}
+                      </p>
+                    ) : null}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button type="button" className={styles.attachButton} aria-label="Add attachment"
