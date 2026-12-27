@@ -362,7 +362,7 @@ describe("NearbyCheckInSheet", () => {
     await screen.findByRole("radio", { name: /Madura Food Court/ });
     expect(screen.getAllByRole("radio")).toHaveLength(4);
     fireEvent.click(screen.getByRole("radio", { name: /Aarsh Home/ }));
-    for (const [chip, venue] of [["Food", "Madura Food Court"], ["Café", "Tea Post"], ["Hotels", "Nearby Hotel"], ["Stays", "Aarsh Home Two-Bedroom Apartment"]]) {
+    for (const [chip, venue] of [["Food", "Madura Food Court"], ["Café", "Tea Post"], ["Hotels", "Nearby Hotel"], ["Rentals", "Aarsh Home Two-Bedroom Apartment"]]) {
       fireEvent.click(screen.getByRole("button", { name: chip, exact: true }));
       expect(screen.getAllByRole("radio")).toHaveLength(1);
       expect(screen.getByRole("radio", { name: new RegExp(venue) })).toBeInTheDocument();
@@ -457,7 +457,7 @@ describe("NearbyCheckInSheet", () => {
       "People checked in nearby will see your name and photo.",
     );
     expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
-      /Visible for 1 hour, until \d{2}:\d{2}\./,
+      /1 hour · Ends .*(AM|PM)/i,
     );
     expect(screen.getByText("Allow connection requests")).toHaveClass(
       CHECK_IN_SUBSECTION_TITLE_CLASSNAME,
@@ -975,7 +975,7 @@ describe("NearbyCheckInSheet", () => {
     const active = await screen.findByTestId("nearby-presence-active");
     expect(screen.getByText("You’re checked in")).toBeInTheDocument();
     expect(screen.getByText("Stanford University")).toBeInTheDocument();
-    expect(screen.getByText(/^1h 58m left · ends \d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(screen.getByText(/^1h 58m left · ends .*(AM|PM)/i)).toBeInTheDocument();
 
     // The radius is drawn on the map behind this card; restating it here, plus
     // the postal address and the current distance, was four facts where the
@@ -1154,7 +1154,7 @@ describe("NearbyCheckInSheet", () => {
       screen.getByText("People nearby see your name. Connection requests are off."),
     ).toBeInTheDocument();
     expect(screen.getByTestId("nearby-presence-active")).toHaveTextContent(
-      /ends \d{2}:\d{2}/,
+      /ends .*(AM|PM)/i,
     );
     const checkout = screen.getByRole("button", { name: "End check-in" });
     // "now" adds nothing a person could act on.
@@ -3108,7 +3108,7 @@ describe("NearbyCheckInSheet", () => {
 
       await screen.findByRole("radio", { name: /Stanford University/ });
       expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
-        /Visible for 30 min/i,
+        /30 min · Ends .*(AM|PM)/i,
       );
       fireEvent.click(screen.getByRole("radio", { name: /Stanford University/ }));
       fireEvent.click(screen.getByRole("button", { name: "Check in" }));

@@ -482,7 +482,7 @@ export function SosPanel({
   return (
     <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active && !noContacts ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: stopConfirmDescription, confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: confirmStopSos }, cancelLabel: stopBusy ? "Cancel waiting" : "Keep sharing", cancel: () => { if (stopBusy) closePanel(); else setStopConfirmOpen(false); } } : undefined}><section
       data-testid="sms-safety-screen"
-      className="flex min-w-0 w-full flex-col pb-6 [overflow-wrap:anywhere]"
+      className="flex min-w-0 w-full flex-col pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] [overflow-wrap:anywhere]"
     >
       <header className="space-y-2">
         <h1 className="ui-text-page-title">
@@ -499,6 +499,10 @@ export function SosPanel({
               {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
                   {locationInclusionDetail}
+                </HelperText>
+              ) : !locationBlocked ? (
+                <HelperText as="p" className="text-[color:var(--sos-label)]">
+                  Includes your exact live location until you stop.
                 </HelperText>
               ) : null}
             </div>
@@ -752,7 +756,7 @@ export function SosPanel({
         </>
       )}
 
-      {(noContacts && emergencyNumber) || canCancel ? (
+      {emergencyNumber || canCancel ? (
         <div className="mt-4 space-y-2 text-center">
           {emergencyNumber ? <EmergencyCallLink emergency={emergency} /> : null}
           {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}

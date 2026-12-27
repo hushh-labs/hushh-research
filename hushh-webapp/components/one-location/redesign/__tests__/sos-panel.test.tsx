@@ -969,4 +969,27 @@ describe("SosPanel — readiness predicate", () => {
       "vm.isSosRecipientShareReady ?? vm.isRecipientShareReady",
     );
   });
+
+  it("keeps the verified local emergency call link reachable even when emergency contacts are configured", () => {
+    render(
+      <SosPanel
+        {...baseProps}
+        recipients={[keyed]}
+        contactCount={1}
+        emergency={{
+          countryCode: "IN",
+          countryName: "India",
+          number: "112",
+          source: "detected",
+        }}
+        emergencyStatus="ready"
+      />,
+    );
+
+    const dialLink = screen.getByRole("link", { name: /112/ });
+    expect(dialLink).toHaveAttribute("href", "tel:112");
+    expect(
+      screen.getByText("Includes your exact live location until you stop."),
+    ).toBeVisible();
+  });
 });

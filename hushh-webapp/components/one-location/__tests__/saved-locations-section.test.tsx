@@ -966,4 +966,23 @@ describe("SavedLocationsSection", () => {
       `Corner Roasters, Address unavailable, ${expectedDate}`,
     );
   });
+
+  it("offers a Check in CTA in empty Checked In Places and uses destructive styling on Delete confirm", async () => {
+    mocks.loadSavedLocations.mockResolvedValue([HOME]);
+    render(<SavedLocationsSection />);
+
+    await screen.findByText("Kasturba Road, Bengaluru");
+    const checkInLink = screen.getByTestId("saved-locations-empty-check-in");
+    expect(checkInLink).toHaveAttribute("href", "/one/location/check-in");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Home, Kasturba Road, Bengaluru" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const confirmButton = await screen.findByRole("button", {
+      name: "Delete",
+      hidden: true,
+    });
+    expect(confirmButton.className).toMatch(/destructive/i);
+  });
 });
