@@ -3485,42 +3485,55 @@ export function CircleDetailFlow({
                 />
               </label>
             ) : null}
-            <div className="flex items-baseline justify-between gap-3 px-1.5">
-              <SectionLabel
-                as="div"
-                compact
-                role="heading"
-                aria-level={2}
-                id={CIRCLE_MEMBERS_HEADING_ID}
-              >
-                Members
-              </SectionLabel>
-              {/* The count, not "Members connect through this Circle." -- the
-                  nearby Add people action already says how to change membership,
-                  and a sentence that repeats it is a line of prose between a
-                  heading and the thing it heads.
+            {(() => {
+              const smsEmergencyContacts =
+                isSmsCircle && Boolean(isOwner) && !memberSearch.trim()
+                  ? filteredMembers.filter(
+                      (member) =>
+                        member.role !== "owner" &&
+                        member.userId !== currentUserId,
+                    )
+                  : filteredMembers;
+              const separateSmsOwner =
+                isSmsCircle &&
+                Boolean(isOwner) &&
+                !memberSearch.trim() &&
+                smsEmergencyContacts.length > 0;
+              const displayedMembers = separateSmsOwner
+                ? smsEmergencyContacts
+                : filteredMembers;
+              return (
+                <>
+                  <div className="flex items-baseline justify-between gap-3 px-1.5">
+                    <SectionLabel
+                      as="div"
+                      compact
+                      role="heading"
+                      aria-level={2}
+                      id={CIRCLE_MEMBERS_HEADING_ID}
+                    >
+                      {separateSmsOwner ? "Emergency contacts" : "Members"}
+                    </SectionLabel>
+                    <div className="flex items-center gap-3">
+                      <TrailingValue>{memberCountLabel}</TrailingValue>
+                    </div>
+                  </div>
+                  {separateSmsOwner ? (
+                    <p
+                      data-testid="one-location-sms-circle-owner-note"
+                      className="px-1.5 text-xs text-muted-foreground"
+                    >
+                      Managed by you · You · Owner
+                    </p>
+                  ) : null}
 
-                  Under an active query it counts what is ON SCREEN. The same
-                  "3 people" above a filtered list of one is the heading
-                  contradicting the list it heads. */}
-              <div className="flex items-center gap-3">
-                <TrailingValue>{memberCountLabel}</TrailingValue>
-              </div>
-            </div>
-
-
-
-            {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : filteredMembers.length ? (
-              <SettingsGroup
-                testId="one-location-circle-members"
-                // A synced Circle can hold up to 100 members (migration 158).
-                // Capping the card's own height and scrolling inside it keeps
-                // "Delete circle" and everything below reachable without
-                // paging through the whole roster first.
-                shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
-                contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
-              >
-                {filteredMembers.map((member) => (
+                  {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : displayedMembers.length ? (
+                    <SettingsGroup
+                      testId="one-location-circle-members"
+                      shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
+                      contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
+                    >
+                      {displayedMembers.map((member) => (
                   <CircleMemberRow
                     key={member.userId}
                     member={member}
@@ -3572,16 +3585,19 @@ export function CircleDetailFlow({
                       }
                     }}
                   />
-                ))}
-              </SettingsGroup>
-            ) : (
-              <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
-                <EmptyState
-                  title="No members found"
-                  description="Try a different name."
-                />
-              </div>
-            )}
+                      ))}
+                    </SettingsGroup>
+                  ) : (
+                    <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
+                      <EmptyState
+                        title="No members found"
+                        description="Try a different name."
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {memberHasMore ? (
               <Button

@@ -462,27 +462,34 @@ export function SosPanel({
   };
   const emergencyNumber = emergency?.number;
   const canCancel = pending || isHolding || dispatchStatus === "failed" || dispatchStatus === "unconfirmed";
+  const emergencyDialRows = emergencyNumber
+    ? [{ key: "call", label: `Dial ${emergencyNumber}`, detail: emergency?.countryName, run: () => window.location.assign(`tel:${emergencyNumber}`) }]
+    : [];
   const nativeSections = active ? [
     { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Message", detail: sentMessage || "No message" }] : []),
       { key: "stop", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => setStopConfirmOpen(true) }] },
-    { key: "close", rows: [{ key: "close", label: pending ? "Cancel" : "Back", run: closePanel }] },
+    { key: "close", rows: [
+      ...emergencyDialRows,
+      { key: "close", label: pending ? "Cancel" : "Back", run: closePanel },
+    ] },
   ] : [
     { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? PREVIEW_COPY : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
     ...(noContacts ? [{ key: "setup", rows: [
-      ...(emergencyNumber ? [{ key: "call", label: `Dial ${emergencyNumber}`, detail: emergency?.countryName, run: () => window.location.assign(`tel:${emergencyNumber}`) }] : []),
+      ...emergencyDialRows,
       { key: "close", label: "Cancel", run: closePanel },
     ] }] : !nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
       { key: "edit-message", label: customMessage ? "Edit message" : "Add a message", detail: customMessage || "Optional", enabled: !busy, run: () => setNativeMessageEditing(true) },
     ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SMS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
       ...(locationBlocked && onSendWithoutLocation ? [{ key: "send-without-location", label: "Send without location", enabled: !disabled && !sendingWithoutLocation, pending: sendingWithoutLocation, run: () => void handleSendWithoutLocation() }] : []),
       ...(customMessageInvalid ? [{ key: "message-error", label: "Message is too long", detail: `${customMessageLength} / ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}` }] : []),
+      ...emergencyDialRows,
       { key: "close", label: "Cancel", run: closePanel },
     ] }] : []),
   ];
   return (
     <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active && !noContacts ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: stopConfirmDescription, confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: confirmStopSos }, cancelLabel: stopBusy ? "Cancel waiting" : "Keep sharing", cancel: () => { if (stopBusy) closePanel(); else setStopConfirmOpen(false); } } : undefined}><section
       data-testid="sms-safety-screen"
-      className="flex min-w-0 w-full flex-col pb-6 [overflow-wrap:anywhere]"
+      className="flex min-w-0 w-full flex-col pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] [overflow-wrap:anywhere]"
     >
       <header className="space-y-2">
         <h1 className="ui-text-page-title">
@@ -499,6 +506,10 @@ export function SosPanel({
               {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
                   {locationInclusionDetail}
+                </HelperText>
+              ) : !locationBlocked ? (
+                <HelperText as="p" className="text-[color:var(--sos-label)]">
+                  Includes your exact live location until you stop.
                 </HelperText>
               ) : null}
             </div>
@@ -752,7 +763,7 @@ export function SosPanel({
         </>
       )}
 
-      {(noContacts && emergencyNumber) || canCancel ? (
+      {emergencyNumber || canCancel ? (
         <div className="mt-4 space-y-2 text-center">
           {emergencyNumber ? <EmergencyCallLink emergency={emergency} /> : null}
           {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}

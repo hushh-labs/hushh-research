@@ -3766,18 +3766,56 @@ function toggleAutoApproveCircle(
 }
 
 function scopeMemberCountLabel(count: number): string {
-  if (count <= 1) return "Only you";
+  if (count <= 1) return "Only you · Add members first";
   return `${count} people`;
+}
+
+function sanitizeAutoApproveScopeForSelectableCircles(
+  scope: AutoApproveScope | null,
+  selectableCircleIds: ReadonlySet<string>,
+): AutoApproveScope | null {
+  if (!scope) return null;
+  if (scope.kind === "all_contacts") return scope;
+  const filtered = autoApproveScopeCircleIds(scope).filter((id) =>
+    selectableCircleIds.has(id),
+  );
+  return filtered.length ? { kind: "circles", circleIds: filtered } : null;
+}
+
+function formatSettingsEndTime(iso: string): string {
+  const timestampMs = Date.parse(iso);
+  if (!Number.isFinite(timestampMs)) return "";
+  const date = new Date(timestampMs);
+  const now = new Date();
+  const differentDay =
+    date.getFullYear() !== now.getFullYear() ||
+    date.getMonth() !== now.getMonth() ||
+    date.getDate() !== now.getDate();
+  try {
+    return date.toLocaleTimeString([], {
+      ...(differentDay ? { month: "short", day: "numeric" } : {}),
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZoneName: "short",
+    });
+  } catch {
+    return date.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+  }
 }
 
 const AUTO_APPROVE_DURATION_OPTIONS: ReadonlyArray<{
   value: number | null;
   label: string;
 }> = [
-  { value: null, label: "No limit" },
   { value: 1, label: "1 hour" },
   { value: 4, label: "4 hours" },
   { value: 24, label: "24 hours" },
+  { value: null, label: "No limit" },
 ];
 
 function LocationSettingsFlow({
@@ -3829,43 +3867,80 @@ function LocationSettingsFlow({
           : "Choose another scope.";
   const timed = vm.autoApproveRequestsEnabled && Boolean(vm.autoApproveUntil);
   const activeScopeLabel = timed && vm.autoApproveUntil
-    ? `${activeScopeName} until ${new Date(vm.autoApproveUntil).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`
+    ? `${activeScopeName} until ${formatSettingsEndTime(vm.autoApproveUntil)}`
     : activeScopeName;
   const primaryScopeAction = timed ? "Save without a time limit" : vm.autoApproveRequestsEnabled ? "Save" : "Turn on";
   const allContactsScope = useMemo<AutoApproveScope>(
     () => ({ kind: "all_contacts" }),
     [],
   );
+  const selectableOwnedCircles = useMemo(
+    () => ownedCircles.filter((circle) => circle.memberCount > 1),
+    [ownedCircles],
+  );
+  const selectableOwnedCircleIds = useMemo(
+    () => new Set(selectableOwnedCircles.map((circle) => circle.id)),
+    [selectableOwnedCircles],
+  );
+  const sanitizedActiveScope = useMemo(
+    () =>
+      sanitizeAutoApproveScopeForSelectableCircles(
+        activeScope,
+        selectableOwnedCircleIds,
+      ),
+    [activeScope, selectableOwnedCircleIds],
+  );
+  const sanitizedDraftScope = useMemo(
+    () =>
+      sanitizeAutoApproveScopeForSelectableCircles(
+        draftScope,
+        selectableOwnedCircleIds,
+      ),
+    [draftScope, selectableOwnedCircleIds],
+  );
+  useEffect(() => {
+    setDraftScope((current) => {
+      if (!current || current.kind === "all_contacts") return current;
+      const next = sanitizeAutoApproveScopeForSelectableCircles(
+        current,
+        selectableOwnedCircleIds,
+      );
+      return autoApproveScopeEqual(current, next) ? current : next;
+    });
+  }, [selectableOwnedCircleIds]);
   const draftCircleIds = useMemo(
-    () => autoApproveScopeCircleIds(draftScope),
-    [draftScope],
+    () => autoApproveScopeCircleIds(sanitizedDraftScope),
+    [sanitizedDraftScope],
   );
   const draftCircles = useMemo(
-    () => ownedCircles.filter((circle) => draftCircleIds.includes(circle.id)),
-    [ownedCircles, draftCircleIds],
+    () =>
+      selectableOwnedCircles.filter((circle) =>
+        draftCircleIds.includes(circle.id),
+      ),
+    [selectableOwnedCircles, draftCircleIds],
   );
   const allDraftCirclesSelected =
-    ownedCircles.length > 0 &&
-    draftCircleIds.length === ownedCircles.length &&
-    ownedCircles.every((circle) => draftCircleIds.includes(circle.id));
+    selectableOwnedCircles.length > 0 &&
+    draftCircleIds.length === selectableOwnedCircles.length &&
+    selectableOwnedCircles.every((circle) => draftCircleIds.includes(circle.id));
   const toggleAllDraftCircles = useCallback(() => {
     setDraftScope(
       allDraftCirclesSelected
         ? null
-        : ownedCircles.length
+        : selectableOwnedCircles.length
           ? {
               kind: "circles",
-              circleIds: ownedCircles.map((circle) => circle.id),
+              circleIds: selectableOwnedCircles.map((circle) => circle.id),
             }
           : null,
     );
-  }, [allDraftCirclesSelected, ownedCircles]);
+  }, [allDraftCirclesSelected, selectableOwnedCircles]);
 
   const openScopeSheet = useCallback(() => {
-    setDraftScope(vm.autoApproveRequestsEnabled ? activeScope : null);
+    setDraftScope(vm.autoApproveRequestsEnabled ? sanitizedActiveScope : null);
     setDraftDurationHours(null);
     setScopeSheetOpen(true);
-  }, [activeScope, vm.autoApproveRequestsEnabled]);
+  }, [sanitizedActiveScope, vm.autoApproveRequestsEnabled]);
 
   const handleAutoApproveToggle = useCallback(
     (next: boolean) => {
@@ -3875,29 +3950,57 @@ function LocationSettingsFlow({
       }
       // Turning this on grants standing permission. Keep it off until the
       // person explicitly chooses who that permission covers.
-      setDraftScope(activeScope);
+      setDraftScope(sanitizedActiveScope);
       setDraftDurationHours(null);
       setScopeSheetOpen(true);
     },
-    [activeScope, vm],
+    [sanitizedActiveScope, vm],
   );
 
   const commitAutoApproveScope = useCallback(() => {
-    if (!draftScope) return;
+    const scopeToSave = sanitizeAutoApproveScopeForSelectableCircles(
+      draftScope,
+      selectableOwnedCircleIds,
+    );
+    if (!scopeToSave) return;
     vm.onAutoApproveRequestsChange({
       enabled: true,
-      scope: draftScope,
+      scope: scopeToSave,
       ...(draftDurationHours !== null ? { durationHours: draftDurationHours } : {}),
     });
     setScopeSheetOpen(false);
-  }, [draftDurationHours, draftScope, vm]);
+  }, [draftDurationHours, draftScope, selectableOwnedCircleIds, vm]);
 
   useBackLayer(ROUTES.ONE_LOCATION, native && scopeSheetOpen ? 3 : 0, () => { setScopeSheetOpen(false); return true; }, { action: "settings" });
   const scopeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "scope-description", rows: [{ key: "scope-description", label: "Approve automatically for", detail: "New requests from current and future contacts or Circle members will be approved automatically. Requests already waiting still need your answer." }] },
-    { key: "scope-contacts", rows: [{ key: "all-contacts", label: "All contacts", selected: draftScope?.kind === "all_contacts", run: () => setDraftScope(draftScope?.kind === "all_contacts" ? null : allContactsScope) }] },
-    ...(ownedCircles.length ? [{ key: "scope-circles", title: "Circles", rows: [{ key: "all-circles", label: allDraftCirclesSelected ? "Clear all" : "Select all", run: toggleAllDraftCircles }, ...ownedCircles.map(circle => ({ key: circle.id, label: circle.name, detail: scopeMemberCountLabel(circle.memberCount), selected: draftCircleIds.includes(circle.id), run: () => setDraftScope(current => toggleAutoApproveCircle(current, circle.id)) }))] }] : []),
-    { key: "scope-actions", rows: [{ key: "scope-save", label: timed ? primaryScopeAction : "Turn on auto-approval", prominent: true, enabled: Boolean(draftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
+    { key: "scope-contacts", rows: [{ key: "all-contacts", label: "All contacts", selected: sanitizedDraftScope?.kind === "all_contacts", run: () => setDraftScope(sanitizedDraftScope?.kind === "all_contacts" ? null : allContactsScope) }] },
+    ...(ownedCircles.length ? [{ key: "scope-circles", title: "Circles", rows: [
+      ...(selectableOwnedCircles.length > 0 ? [{ key: "all-circles", label: allDraftCirclesSelected ? "Clear all" : "Select all", run: toggleAllDraftCircles }] : []),
+      ...ownedCircles.map((circle) => {
+        const isEmptyCircle = circle.memberCount <= 1;
+        return {
+          key: circle.id,
+          label: circle.name,
+          detail: scopeMemberCountLabel(circle.memberCount),
+          enabled: !isEmptyCircle,
+          selected: !isEmptyCircle && draftCircleIds.includes(circle.id),
+          run: () => {
+            if (isEmptyCircle) return;
+            setDraftScope((current) =>
+              toggleAutoApproveCircle(
+                sanitizeAutoApproveScopeForSelectableCircles(
+                  current,
+                  selectableOwnedCircleIds,
+                ),
+                circle.id,
+              ),
+            );
+          },
+        };
+      }),
+    ] }] : []),
+    { key: "scope-actions", rows: [{ key: "scope-save", label: timed ? primaryScopeAction : "Turn on auto-approval", prominent: true, enabled: Boolean(sanitizedDraftScope), run: commitAutoApproveScope }, { key: "scope-cancel", label: "Cancel", run: () => setScopeSheetOpen(false) }] },
   ];
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
     { key: "automatic-approval", title: "Automatic approval", rows: [
@@ -3913,16 +4016,13 @@ function LocationSettingsFlow({
   return (
     <NativeLocationLayer flow="settings" title="Location settings" sections={scopeSheetOpen ? scopeSections : nativeSections} nested={scopeSheetOpen} viewKey={scopeSheetOpen ? "settings:approval-scope" : "settings"}>
     <div
-      className="min-w-0 w-full space-y-6 pb-28"
+      className="min-w-0 w-full space-y-6 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]"
       data-settings-titles="form-label"
     >
-      {/* No header description. Each row below already says what it does, and
-          the line that used to sit here ("Control live sharing") describes
-          something this screen's first control no longer does. */}
-      <TaskFlowHeader title="Settings" />
+      <h1 className="sr-only">Settings</h1>
       {savedPlacesReview ? <Button onClick={() => setSavedPlacesReview(false)}>Back to settings</Button> : null}
 
-      <LocationSettingSection title="Automatic approval">
+      <LocationSettingSection title="Requests">
         <SettingsGroup
           embedded
           separatorInset
@@ -3981,7 +4081,7 @@ function LocationSettingsFlow({
                           : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
                       )}
                     >
-                      {option === "precise" ? "Exact spot" : "Nearby area"}
+                      {option === "precise" ? "Exact spot" : "Nearby area (~1 km)"}
                     </button>
                   );
                 })}
@@ -3997,7 +4097,7 @@ function LocationSettingsFlow({
             title="Timed pause"
             description={
               vm.locationPausedUntil
-                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. SMS stays ready.`
+                ? `Updates paused until ${formatSettingsEndTime(vm.locationPausedUntil)}. SMS stays ready.`
                 : "Stop sharing for a while. Your shares start again after."
             }
             trailing={
@@ -4006,6 +4106,7 @@ function LocationSettingsFlow({
                   type="button"
                   size="sm"
                   variant="secondary"
+                  className="min-h-11"
                   disabled={vm.accountSettingsBusy}
                   onClick={() => vm.onResumeLocationUpdates?.()}
                   data-testid="one-location-resume-pause-btn"
@@ -4020,11 +4121,12 @@ function LocationSettingsFlow({
                       type="button"
                       size="sm"
                       variant="secondary"
+                      className="min-h-11"
                       disabled={vm.accountSettingsBusy}
                       onClick={() => vm.onPauseLocationUpdates?.(hours)}
                       data-testid={`one-location-pause-${hours}h-btn`}
                     >
-                      {hours}h
+                      {hours === 1 ? "1 hour" : `${hours} hours`}
                     </Button>
                   ))}
                 </div>
@@ -4036,26 +4138,23 @@ function LocationSettingsFlow({
             className="[--settings-row-px:16px] [--settings-row-py:10px]"
             testId="one-location-timed-pause-row"
           />
-          <SettingsRow
-            title="Keep sharing when the app is closed"
-            description={
-              isNative()
-                ? "Keep publishing active shares while the app is closed."
-                : "Mobile app only."
-            }
-            trailing={
-              <LocationToggle
-                checked={Boolean(vm.backgroundShareEnabled)}
-                onChange={(next) => vm.onBackgroundShareChange?.(next)}
-                disabled={!isNative()}
-                label="Keep sharing when the app is closed"
-              />
-            }
-            trailingInteractive
-            density="compact"
-            className="[--settings-row-px:16px] [--settings-row-py:10px]"
-            testId="one-location-background-share-row"
-          />
+          {isNative() ? (
+            <SettingsRow
+              title="Keep sharing when the app is closed"
+              description="Keep publishing active shares while the app is closed."
+              trailing={
+                <LocationToggle
+                  checked={Boolean(vm.backgroundShareEnabled)}
+                  onChange={(next) => vm.onBackgroundShareChange?.(next)}
+                  label="Keep sharing when the app is closed"
+                />
+              }
+              trailingInteractive
+              density="compact"
+              className="[--settings-row-px:16px] [--settings-row-py:10px]"
+              testId="one-location-background-share-row"
+            />
+          ) : null}
         </SettingsGroup>
       </LocationSettingSection>
 
@@ -4076,6 +4175,15 @@ function LocationSettingsFlow({
             className="[--settings-row-px:16px] [--settings-row-py:10px]"
             testId="one-location-sms-contacts-entry"
           />
+        </SettingsGroup>
+      </LocationSettingSection>
+
+      <LocationSettingSection title="Places">
+        <SettingsGroup
+          embedded
+          separatorInset
+          shellClassName="[--settings-group-radius:16px] shadow-none"
+        >
           <SettingsRow
             title="Place ratings"
             description="Places you rated after checking out."
@@ -4109,7 +4217,7 @@ function LocationSettingsFlow({
           <div className="space-y-4">
             <AutoApproveScopeOption
               title="All contacts"
-              selected={autoApproveScopeEqual(draftScope, allContactsScope)}
+              selected={autoApproveScopeEqual(sanitizedDraftScope, allContactsScope)}
               onSelect={() => setDraftScope((current) => current?.kind === "all_contacts" ? null : allContactsScope)}
               multi
             />
@@ -4120,34 +4228,47 @@ function LocationSettingsFlow({
                   <SectionLabel as="p" compact>
                     Circles
                   </SectionLabel>
-                  <button data-location-type-role="utility-action"
-                    type="button"
-                    onClick={toggleAllDraftCircles}
-                    className="press-scale text-[13px] font-semibold text-[color:var(--app-accent)]"
-                  >
-                    {allDraftCirclesSelected ? "Clear all" : "Select all"}
-                  </button>
+                  {selectableOwnedCircles.length > 0 ? (
+                    <button data-location-type-role="utility-action"
+                      type="button"
+                      onClick={toggleAllDraftCircles}
+                      className="press-scale min-h-11 px-1 text-[13px] font-semibold text-[color:var(--app-accent)]"
+                    >
+                      {allDraftCirclesSelected ? "Clear all" : "Select all"}
+                    </button>
+                  ) : null}
                 </div>
                 <div className="overflow-hidden rounded-[18px] bg-[color:var(--app-card-surface-default-solid)] ring-1 ring-[color:var(--app-separator)]">
-                  {ownedCircles.map((circle) => (
-                    <AutoApproveScopeOption
-                      key={circle.id}
-                      title={circle.name}
-                      description={scopeMemberCountLabel(circle.memberCount)}
-                      selected={draftCircleIds.includes(circle.id)}
-                      onSelect={() =>
-                        setDraftScope((current) =>
-                          toggleAutoApproveCircle(current, circle.id),
-                        )
-                      }
-                      multi
-                      inset
-                    />
-                  ))}
+                  {ownedCircles.map((circle) => {
+                    const isEmptyCircle = circle.memberCount <= 1;
+                    return (
+                      <AutoApproveScopeOption
+                        key={circle.id}
+                        title={circle.name}
+                        description={scopeMemberCountLabel(circle.memberCount)}
+                        selected={!isEmptyCircle && draftCircleIds.includes(circle.id)}
+                        disabled={isEmptyCircle}
+                        onSelect={() => {
+                          if (isEmptyCircle) return;
+                          setDraftScope((current) =>
+                            toggleAutoApproveCircle(
+                              sanitizeAutoApproveScopeForSelectableCircles(
+                                current,
+                                selectableOwnedCircleIds,
+                              ),
+                              circle.id,
+                            ),
+                          );
+                        }}
+                        multi
+                        inset
+                      />
+                    );
+                  })}
                 </div>
               </div>
             ) : null}
-            {!draftScope ? (
+            {!sanitizedDraftScope ? (
               <p
                 role="status"
                 data-testid="one-location-auto-approve-empty-hint"
@@ -4176,7 +4297,7 @@ function LocationSettingsFlow({
                     aria-pressed={selected}
                     onClick={() => setDraftDurationHours(option.value)}
                     className={cn(
-                      "min-h-10 rounded-[12px] border px-2.5 text-[13px] font-semibold transition-colors",
+                      "min-h-11 rounded-[12px] border px-2.5 text-[13px] font-semibold transition-colors",
                       selected
                         ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
                         : "border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
@@ -4189,9 +4310,9 @@ function LocationSettingsFlow({
             </div>
           </div>
 
-          {draftScope ? (
+          {sanitizedDraftScope ? (
             <p className="ui-text-helper-text">
-              {draftScope.kind === "all_contacts"
+              {sanitizedDraftScope.kind === "all_contacts"
                 ? "New requests from current and future contacts will be approved automatically."
                 : draftCircles.length === 1
                   ? `New requests from current and future members of ${draftCircles[0]?.name ?? "this Circle"} will be approved automatically.`
@@ -4214,7 +4335,7 @@ function LocationSettingsFlow({
                 <Button
                   type="button"
                   size="prominent"
-                  disabled={!draftScope}
+                  disabled={!sanitizedDraftScope}
                   onClick={commitAutoApproveScope}
                 >
                   {primaryScopeAction}
@@ -4260,6 +4381,7 @@ function AutoApproveScopeOption({
   title,
   description,
   selected,
+  disabled = false,
   onSelect,
   inset = false,
   multi = false,
@@ -4267,6 +4389,7 @@ function AutoApproveScopeOption({
   title: string;
   description?: string;
   selected: boolean;
+  disabled?: boolean;
   onSelect: () => void;
   inset?: boolean;
   /** Checkbox semantics (independently toggled, several may be selected)
@@ -4278,12 +4401,14 @@ function AutoApproveScopeOption({
       type="button"
       role={multi ? "checkbox" : "radio"}
       aria-checked={selected}
+      disabled={disabled}
       onClick={onSelect}
       className={cn(
         "flex min-h-[54px] w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors",
         inset
           ? "border-b border-[color:var(--app-separator)] last:border-b-0"
           : "rounded-[18px] bg-[color:var(--app-card-surface-default-solid)] ring-1 ring-[color:var(--app-separator)]",
+        disabled && "cursor-not-allowed opacity-50",
       )}
       // No selected-row fill: the accent checkbox/radio + check below is the
       // whole selection signal (iOS checkmark convention). A full-row
