@@ -186,12 +186,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   }, [receipts.state, notes.bills, recurring.state]);
   const drafts = useDraftCount(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
-  const started = useRef(new Set<MailInboxList>());
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
-      if (started.current.has(each) && each.snapshot().status !== "failed") continue;
-      started.current.add(each);
-      void each.load();
+      if (!each.started || each.snapshot().status === "failed") void each.load();
     }
   }, [inbox, own]);
   const drafted = useRef(draftsChanged);
@@ -199,16 +196,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (drafted.current === draftsChanged) return;
     drafted.current = draftsChanged;
     // The whole list, and the narrowed one when that is what is on screen.
-    if (section !== "drafts" && !started.current.has(listOf("drafts"))) listOf.forget("drafts");
+    if (section !== "drafts" && !listOf("drafts").started) listOf.forget("drafts");
     else for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
-      if (started.current.has(written)) void written.reload();
+      if (written.started) void written.reload();
     }
     void results?.reload();
   }, [draftsChanged, listOf, own, results, section]);
-  useEffect(() => {
-    const lists = started.current;
-    return () => { listOf.stop(); lists.clear(); };
-  }, [listOf]);
+  useEffect(() => listOf.stop, [listOf]);
   useEffect(() => {
     if (!results) return;
     void results.load();

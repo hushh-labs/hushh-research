@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { expectMailPlace, goToMail, mailMenu, openMailMenu } from "@/__tests__/utils/mail-places";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { useState } from "react";
 
 import { MailboxProvider } from "@/components/gmail/mail-header";
@@ -18,6 +20,14 @@ vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: mail.conversationAhead, folderCounts: mail.folderCounts } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
+/** Every list made, held weakly, so a test can tell which ones something still holds. */
+const made = vi.hoisted(() => [] as WeakRef<object>[]);
+vi.mock("@/lib/mail/mail-inbox-list", async (original) => {
+  const found = await original<typeof import("@/lib/mail/mail-inbox-list")>();
+  return { ...found, MailInboxList: class extends found.MailInboxList {
+    constructor(...input: ConstructorParameters<typeof found.MailInboxList>) { super(...input); made.push(new WeakRef(this)); }
+  } };
+});
 
 const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
 const home = { account: "account-home", connection: "grant-home", address: "home@example.test" };
@@ -580,6 +590,27 @@ describe("Places in Mail", () => {
     goToMail("Trash");
     expect(await screen.findByText("work subject 2")).toBeVisible();
     expect(asked().filter((list) => list === "all in:trash")).toHaveLength(2);
+  });
+
+  it("holds no list of an earlier visit once a folder was opened again", async () => {
+    mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    made.length = 0;
+    for (let visit = 0; visit < 8; visit += 1) {
+      goToMail("Trash");
+      await waitFor(() => expect(asked().filter((list) => list === "all in:trash")).toHaveLength(visit + 1));
+      await screen.findByText("work subject 1");
+      goToMail("Inbox");
+      await screen.findByText("work subject 1");
+    }
+    expect(made).toHaveLength(8);
+    // The mock keeps what it was called with, and that leads back to the list that asked.
+    mail.page.mockClear();
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    // The list still open to come back to, and one that React may keep from its last render.
+    await waitFor(() => { collect(); expect(made.filter((list) => list.deref()).length).toBeLessThanOrEqual(2); });
   });
 
   it("opens a draft in One, and reads Drafts again once it was saved or sent", async () => {
