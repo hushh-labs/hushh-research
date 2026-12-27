@@ -43,7 +43,7 @@ import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
-import { MAIL_NOTICE, failedNotice, undoNotice } from "./mail-undo";
+import { MAIL_NOTICE, failedNotice, startTurn, undoNotice } from "./mail-undo";
 import { useDraftCount } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
@@ -321,6 +321,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     // The Inbox is where it hides, so it is tied to the message the Inbox shows, wherever it was snoozed.
     const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
+    const turn = startTurn(JSON.stringify(["snooze", item.box.account, item.box.connection, key]));
     let id: string | undefined;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
       const next = new Map(old);
@@ -335,15 +336,19 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         await onSnooze(item, to);
         return true;
       } catch {
+        // A newer snooze of this email, or bringing it back, already says what happens to it.
+        if (!turn.current()) return false;
         put(undefined);
         failedNotice(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", id);
         return false;
       }
     };
     const saving = save(until);
-    // Undo waits for the save it takes back.
-    if (until) id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => { void saving.then((saved) => saved && save(null)); });
-    else toast("Back in your inbox", MAIL_NOTICE);
+    // Undo waits for the save it takes back, and by then the email may have been snoozed again.
+    if (until) {
+      id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => { void saving.then((saved) => saved && turn.current() && save(null)); });
+      turn.offers(id);
+    } else toast("Back in your inbox", MAIL_NOTICE);
   }, [onSnooze]);
   // A new message ends a snooze early, so its Task must not remind the owner later as well.
   const woken = useRef(new Set<string>());

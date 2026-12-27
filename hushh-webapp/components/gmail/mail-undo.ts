@@ -33,3 +33,18 @@ export function dismissWithUndo(text: string, act: { hide: () => void; show: () 
     try { await act.restore(); act.show(); } catch (error) { failed(error); }
   }));
 }
+
+const turns = new Map<string, { turn: number; notice?: string }>();
+
+/**
+ * Starts the newest change of one thing, such as the snooze of one conversation. An earlier change may still
+ * be saving or offering Undo, also from before the list was opened again: it asks `current` first, so it
+ * never takes a newer one back. Its notice closes, because its Undo no longer applies.
+ */
+export function startTurn(key: string) {
+  const last = turns.get(key);
+  if (last?.notice) toast.dismiss(last.notice);
+  const own: { turn: number; notice?: string } = { turn: (last?.turn ?? 0) + 1 };
+  turns.set(key, own);
+  return { current: () => turns.get(key) === own, offers: (notice: string) => { own.notice = notice; } };
+}

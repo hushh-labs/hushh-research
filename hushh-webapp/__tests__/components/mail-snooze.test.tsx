@@ -55,6 +55,78 @@ it("hides a snoozed email at once, says when it is back, and Undo returns it", a
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
 });
 
+const bringBack = async (name: string) => {
+  openMailMenu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Snoozed, 1" }));
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: `Bring back ${name} subject` })); });
+  await waitFor(() => expect(listed()).toContain(`${name} subject`));
+};
+/** What each notice of a snooze offers to undo, oldest first. */
+const undos = () => mail.toast.mock.calls.flatMap(([, options]) => (options.action ? [options.action.onClick as () => void] : []));
+const saves = () => save.mock.calls.map(([, until]) => (until ? "snooze" : "back"));
+
+it("never lets an older Undo take back a newer snooze", async () => {
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(listed()).toEqual(["lease subject"]));
+  const first = mail.toast.mock.lastCall![1].id;
+  await bringBack("lunch");
+  expect(mail.toast.dismiss).toHaveBeenCalledWith(first);
+  // Undo of a snooze that was already brought back has nothing left to do.
+  await act(async () => { undos()[0]!(); });
+  expect(saves()).toEqual(["snooze", "back"]);
+  await snooze("lunch");
+  await waitFor(() => expect(listed()).toEqual(["lease subject"]));
+  await act(async () => { undos()[0]!(); });
+  expect(saves()).toEqual(["snooze", "back", "snooze"]);
+  expect(listed()).toEqual(["lease subject"]);
+  // The newest one still works, and another conversation is never touched by it.
+  await snooze("lease");
+  await act(async () => { undos()[1]!(); });
+  expect(saves()).toEqual(["snooze", "back", "snooze", "snooze", "back"]);
+  expect(listed()).toEqual(["lunch subject"]);
+});
+
+it("checks again once a slow save ends, so an Undo pressed before it spares the newer snooze", async () => {
+  let saved!: () => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { saved = resolve; }));
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(listed()).toEqual(["lease subject"]));
+  undos()[0]!();
+  await bringBack("lunch");
+  await snooze("lunch");
+  await act(async () => saved());
+  expect(saves()).toEqual(["snooze", "back", "snooze"]);
+  expect(listed()).toEqual(["lease subject"]);
+});
+
+it("keeps a newer snooze when an older one turns out not to have saved", async () => {
+  let refuse!: (error: Error) => void;
+  save.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(listed()).toEqual(["lease subject"]));
+  await bringBack("lunch");
+  await snooze("lunch");
+  await act(async () => refuse(new Error("no")));
+  expect(listed()).toEqual(["lease subject"]);
+  expect(mail.toast.error).not.toHaveBeenCalled();
+});
+
+it("holds an older Undo back after Mail was left and opened again", async () => {
+  const { unmount } = show();
+  await snooze("lunch");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  unmount();
+  show();
+  await snooze("lunch");
+  await waitFor(() => expect(saves()).toEqual(["snooze", "snooze"]));
+  await act(async () => { undos()[0]!(); });
+  expect(saves()).toEqual(["snooze", "snooze"]);
+  expect(listed()).toEqual(["lease subject"]);
+});
+
 it("ties a snooze to the message the Inbox shows, wherever it was made", async () => {
   mail.page.mockResolvedValue({ items: [{ ...mailOf("lunch", 2), inbox_source: mailOf("lunch").source }], next_cursor: null, total: 1 });
   show();
