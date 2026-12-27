@@ -243,7 +243,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
                 <Info aria-hidden="true" />Message info
               </DropdownMenuItem> : null}
               {!own && !deleted && visible && !layoutBlocked ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
-              <DropdownMenuSeparator />
+              {!deleted ? <DropdownMenuSeparator /> : null}
               <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
               {own && !deleted ? <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>

@@ -3830,7 +3830,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </DropdownMenuItem> : null}
                                     {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
                                       ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
-                                    <DropdownMenuSeparator />
+                                    {!message.deletedForEveryoneAt ? <DropdownMenuSeparator /> : null}
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -3865,8 +3865,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     type="button"
                                     className={styles.reactionChip}
                                     data-reacted-by-viewer={reaction.reactedByViewer || undefined}
+                                    aria-pressed={Boolean(reaction.reactedByViewer)}
                                     title={reaction.reactedByViewer ? "Click to remove your reaction" : "Click to react"}
-                                    aria-label={`${reaction.emoji} reaction, ${reaction.count}${reaction.reactedByViewer ? ", you reacted, activate to remove" : ""}`}
+                                    aria-label={`${reaction.emoji} reaction, ${reaction.count}`}
                                     onClick={() => saveReaction(message, reaction.emoji)}
                                   >
                                     <span className={styles.reactionBadge}>
