@@ -21,6 +21,9 @@ describe("MailUnreadNotice", () => {
     expect(screen.queryByRole("button")).toBeNull();
     rerender(at(false, [0, 0], ["a", "b"]));
     expect(says()).toBe("One checked 3 emails. 1 new one needs you, under Needs your attention.");
+    // Follow-ups found by that check arrive a moment later.
+    rerender(at(false, [0, 0], ["a", "b", "c"]));
+    expect(says()).toBe("One checked 3 emails. 2 new ones need you, under Needs your attention.");
   });
 
   it("offers Try again after a check that failed, and never calls it done", () => {

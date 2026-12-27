@@ -211,6 +211,15 @@ describe("clearing", () => {
     expect(titles()).toHaveLength(2);
   });
 
+  it("says that new updates, not yet shown, stay when the list is cleared", async () => {
+    const updateActions = { remove: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) };
+    const { rerender } = render(view(some(5), false, { updateActions }));
+    rerender(view([update(7), update(8), ...some(5)], true, { updateActions }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Clear all 5 updates?" });
+    expect(ask).toHaveTextContent("The 2 new ones stay.");
+  });
+
   it("offers no dismiss while the vault is locked", () => {
     render(view(some(2), false));
     expect(screen.queryByRole("button", { name: /^Dismiss|Clear all/ })).toBeNull();

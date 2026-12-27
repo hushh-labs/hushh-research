@@ -258,7 +258,9 @@ export function MailUpdates({
         }}>
           <AlertDialogHeader>
             <AlertDialogTitle>Clear all {list.length} updates?</AlertDialogTitle>
-            <AlertDialogDescription>This hides every recent update, also those not on screen. Your emails stay where they are.</AlertDialogDescription>
+            <AlertDialogDescription>
+              This hides every update in this list, also those not on screen.{waiting.length ? ` The ${waiting.length} new ${waiting.length === 1 ? "one stays" : "ones stay"}.` : ""} Your emails stay where they are.
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
