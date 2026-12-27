@@ -529,6 +529,26 @@ describe("All Mail", () => {
     expect(props.brief.data.account).toBe("all");
   });
 
+  it("never counts the cards of a mailbox switched on later as found by an earlier check", async () => {
+    const third = { accountId: "acct3", credentialId: "cred3", email: "home@example.com" } as unknown as PrivateMailAccount;
+    const waiting = (count: number) => ({ pending: { count, nextAt: null, failed: false } });
+    const at = (count: number, updating: boolean, more: unknown[] = []) => Object.assign(session, {
+      viewAll: true, readNow: vi.fn(), lanes: [lane(mailbox, brief([], waiting(count)), { updating }), lane(second, brief([])), ...more],
+    });
+    const show = () => <PrivateMailOverview mailbox={mailbox} onOpenReceipt={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />;
+    at(2, false);
+    const { rerender } = render(show());
+    fireEvent.click(await screen.findByRole("button", { name: "Check 2 emails now" }));
+    at(2, true);
+    rerender(show());
+    at(0, false);
+    rerender(show());
+    expect(screen.getByText("One checked 2 emails. Nothing new needs you.")).toBeVisible();
+    at(0, false, [lane(third, brief([card("c_card", "urgent")]))]);
+    rerender(show());
+    expect(screen.queryByText(/One checked 2 emails/)).toBeNull();
+  });
+
   it("takes a decision in the mailbox the card belongs to, never the one that is open", async () => {
     Object.assign(session, {
       viewAll: true,

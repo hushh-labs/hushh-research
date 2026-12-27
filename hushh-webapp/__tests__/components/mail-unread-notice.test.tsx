@@ -26,6 +26,31 @@ describe("MailUnreadNotice", () => {
     expect(says()).toBe("One checked 3 emails. 2 new ones need you, under Needs your attention.");
   });
 
+  it("keeps the answer to a check as it was when a card is dismissed or a later check finds more", () => {
+    const at = (busy: boolean, count: number, needs: string[]) => <MailUnreadNotice busy={busy} onReadNow={() => {}} needs={needs} pending={[waiting(count)]} />;
+    const { rerender } = render(at(false, 2, ["a"]));
+    fireEvent.click(screen.getByRole("button", { name: "Check 2 emails now" }));
+    rerender(at(true, 2, ["a"]));
+    rerender(at(false, 0, ["a", "b"]));
+    const answer = "One checked 2 emails. 1 new one needs you, under Needs your attention.";
+    expect(says()).toBe(answer);
+    rerender(at(false, 0, ["a"]));
+    expect(says()).toBe(answer);
+    // Putting it back does not count it twice.
+    rerender(at(false, 0, ["a", "b"]));
+    expect(says()).toBe(answer);
+    // A check the owner did not ask for finds another one.
+    rerender(at(true, 0, ["a", "b"]));
+    rerender(at(false, 0, ["a", "b", "c"]));
+    expect(says()).toBe(answer);
+    // The next ask starts over.
+    rerender(at(false, 1, ["a", "b", "c"]));
+    fireEvent.click(screen.getByRole("button", { name: "Check 1 email now" }));
+    rerender(at(true, 1, ["a", "b", "c"]));
+    rerender(at(false, 0, ["a", "b", "c"]));
+    expect(says()).toBe("One checked 1 email. Nothing new needs you.");
+  });
+
   it("offers Try again after a check that failed, and never calls it done", () => {
     const at = (busy: boolean, failed: boolean) => <MailUnreadNotice busy={busy} onReadNow={() => {}} pending={[waiting(1)]} failed={failed} />;
     const { rerender } = render(at(false, false));
