@@ -118,6 +118,30 @@ export function formatOwnerModelCompactLabel(
   return full;
 }
 
+/**
+ * Compact header subtitle cue when the owner switched off the default cloud
+ * model. Returns null on the default model (or when no default is declared) so
+ * idle One keeps a calm "Ready" line with zero extra chrome.
+ */
+export function formatNonDefaultHeaderModelLabel(
+  preference: ModelPreference | null | undefined,
+): string | null {
+  const effective = preference?.effective_model?.trim();
+  if (!preference || !effective) return null;
+  const choices = preference.choices ?? [];
+  if (!choices.some((choice) => choice.is_default)) return null;
+  const current = choices.find((choice) => choice.model_id === effective);
+  if (current?.is_default) return null;
+  const rawLabel =
+    current?.label ||
+    formatOwnerModelDisplayLabel(preference.effective_provider, effective);
+  const compact = rawLabel
+    .replace(/^Gemini(?:\s+·|\s+4)?\s+/i, "")
+    .replace(/^(?:OpenAI|Azure AI|Private AI)\s*·\s*/i, "")
+    .trim();
+  return compact || rawLabel.trim() || null;
+}
+
 /** A configured connection is a calm consumer label; only an admitted catalog is a picker. */
 export function OneModelConnection({
   connection,

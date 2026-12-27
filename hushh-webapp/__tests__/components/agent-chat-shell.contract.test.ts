@@ -49,7 +49,14 @@ describe("private-agent chat shell contract", () => {
     const mic = workspace.indexOf("{composerMic}");
     expect(mic).toBeGreaterThan(-1);
     expect(mic).toBeLessThan(workspace.indexOf('data-profile-composer="true"', mic));
-    expect(workspace.indexOf("{composerActionRail}")).toBeGreaterThan(mic);
+    // Then the text, then add and Send at the right.
+    const text = workspace.indexOf('className="one-editor-text', mic);
+    const add = workspace.indexOf('popoverAlign="end"', text);
+    expect(text).toBeGreaterThan(mic);
+    expect(add).toBeGreaterThan(text);
+    expect(workspace.indexOf("{composerActionRail}", mic)).toBeGreaterThan(add);
+    // A file, pasted text, a reply or a Drive selection needs the second row too.
+    expect(workspace).toContain("pendingMediaAttachments.length > 0 || longPromptAttachment !== null || Boolean(activeDriveSearchSelection || replyTarget));");
     // Persistent desktop column (2026-09-29): one solid chat-scoped surface
     // beside the conversation, separated by a hairline, never glass.
     expect(history).toContain('"border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]"');

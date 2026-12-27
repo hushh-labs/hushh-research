@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { CheckIcon, ChevronDown, Cloud, Laptop } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { formatOwnerModelDisplayLabel, OneModelProviderIcon } from "@/components/agent/one-model-connection";
 import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
 import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
@@ -161,14 +161,13 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className="agent-chat-model-picker group inline-flex min-h-11 w-auto min-w-11 max-w-[108px] shrink-0 items-center justify-center rounded-full sm:max-w-[132px] lg:max-w-[192px]">
-      <span className={CHAT_MODEL_PICKER_CLASSNAME}>
+      className="agent-chat-model-picker group flex min-h-11 w-full min-w-0 items-center rounded-[14px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60">
+      <span className="relative flex h-11 w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-[inherit] bg-[color:var(--app-neutral-fill)] px-3 text-sm font-medium text-foreground">
         {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
           effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
           <Cloud aria-hidden className="size-4 shrink-0" />}
-        <span className="hidden truncate lg:block">{label}</span>
-        <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
-        <ChevronDown aria-hidden className="size-3 shrink-0 max-sm:hidden" />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover />
       </span>
     </button>
@@ -245,11 +244,21 @@ export function ModelRuntimeCombobox({
     </>
   );
 
+  // The trigger lives in One's side pane, so its menu opens a layer above it. The
+  // sheet is not modal (Puppy's controls sit outside it), so it draws no scrim of
+  // its own. Without this one, a tap to dismiss would also press the row under it.
   return mobile ? (
     <Sheet open={open} onOpenChange={changeOpen}>
+      {createPortal(
+        <div aria-hidden data-model-picker-scrim data-state={open ? "open" : "closed"}
+          className={cn("fixed inset-0 z-(--z-transient-scrim) touch-none bg-[color:var(--app-scrim-color)] transition-opacity motion-reduce:transition-none",
+            open ? "opacity-100 duration-(--morphy-spring-route-modal-duration) ease-(--morphy-spring-route-modal-ease)"
+              : "pointer-events-none opacity-0 duration-(--morphy-spring-route-pop-duration) ease-(--morphy-spring-route-pop-ease)")} />,
+        document.body,
+      )}
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent id={popupId} side="bottom" aria-describedby={undefined} showCloseButton={false}
-        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen} className="gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen} className="z-(--z-transient) gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <SheetTitle className="sr-only">Model and runtime</SheetTitle>
         {content}
       </SheetContent>
@@ -257,8 +266,8 @@ export function ModelRuntimeCombobox({
   ) : (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent id={popupId} align="end" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen}
-        aria-label="Model and runtime" className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto rounded-[20px] p-1.5">
+      <PopoverContent id={popupId} align="start" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen}
+        aria-label="Model and runtime" className="max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-[20px] p-1.5">
         {content}
       </PopoverContent>
     </Popover>

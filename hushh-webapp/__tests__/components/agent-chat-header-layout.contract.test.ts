@@ -43,23 +43,33 @@ describe("agent chat header layout", () => {
     );
   });
 
-  it("keeps a single runtime picker in the actions row before Profile at all widths", () => {
-    const header = headerBlock();
+  it("keeps only Profile in the actions row and the one model picker in One's sheet", () => {
+    const chrome = headerBlock();
+    const sheetAt = chrome.indexOf("<OneAgentProfileSheet");
+    expect(sheetAt).toBeGreaterThan(0);
+    const header = chrome.slice(0, sheetAt);
     const actions = header.indexOf('data-agent-chat-header-region="actions"');
-    const picker = header.indexOf("<ModelRuntimeCombobox");
-    const profile = header.indexOf('data-testid="profile-open-button"');
     expect(actions).toBeGreaterThan(0);
-    expect(picker).toBeGreaterThan(actions);
-    expect(picker).toBeLessThan(profile);
+    expect(header.indexOf('data-testid="profile-open-button"')).toBeGreaterThan(actions);
+    expect(header.slice(actions).match(/<ShellActionSurface\b/g)).toHaveLength(1);
+    expect(header).not.toContain("<ModelRuntimeCombobox");
+    const sheet = chrome.slice(sheetAt);
+    expect(sheet).toMatch(/modelControl=\{\s*<ModelRuntimeCombobox\b/);
     expect(workspace.match(/<ModelRuntimeCombobox\b/g)).toHaveLength(1);
+    // A new key per opening keeps a menu from outliving the sheet that holds it.
+    expect(sheet).toContain("key={`${runtimeKey}:${isOneProfileOpen}`}");
+    // Changing the chat closes the sheet in front of it. Changing the model does not.
+    expect(sheet).toMatch(/onSurfaceChange=\{\(surface\) => \{[^}]*changeOneProfileOpen\(false\);\s*modelSwitch\.onSurfaceChange\(surface\);/);
+    expect(sheet).toContain("onModelChange={modelSwitch.onModelChange}");
     expect(header).not.toContain("hasInlineModelPicker");
     expect(header).not.toContain("<SegmentedControl");
     expect(header).not.toContain("surfaceControl=");
-    expect(header).not.toContain("modelControl=");
     expect(header).not.toContain('data-testid="agent-chat-model-picker"');
+    // Non-default cloud models surface as a subtle idle subtitle cue under One
+    // without reintroducing a header model picker pill.
+    expect(header).toContain("nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference)");
     // A fixed placeholder used to squeeze the name under the controls at 390px.
     expect(header).not.toMatch(/<span className="flex w-\[[\d.]+rem\] shrink-0/);
-    expect(header.slice(picker, header.indexOf("/>", picker))).not.toMatch(/\b(absolute|fixed)\b/);
   });
 
   it("keeps the brand tile visible at phone widths", () => {

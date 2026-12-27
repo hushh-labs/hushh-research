@@ -68,6 +68,14 @@ it("selects a served cloud model by ID and labels only the active default", asyn
   expect(onModelChange).toHaveBeenCalledExactlyOnceWith("gemini-4-hydrogen");
 });
 
+it("fills its row and names the whole model", async () => {
+  const { trigger } = await openPicker();
+  expect(trigger).toHaveClass("w-full", "min-h-11");
+  expect(trigger.className).not.toMatch(/max-w-/);
+  expect(trigger).toHaveTextContent(/^Gemini Helium$/);
+  expect(trigger).toHaveAccessibleName("Model and runtime, Gemini Helium");
+});
+
 it("allows offered models on an unverified connection without marking a default", async () => {
   const { menu, onModelChange } = await openPicker({ preference: { ...preference, verification: "unverified" } });
   expect(menu.queryByText("Default")).toBeNull();
@@ -83,12 +91,20 @@ it("opens pairing from the mobile sheet without changing the cloud model", async
     ...realMatch(query), matches: query === "(max-width: 639px)",
   }));
   const { menu, list, onSurfaceChange, onModelChange } = await openPicker();
-  expect(list.closest('[data-slot="sheet-content"]')).toBeInTheDocument();
+  const panel = list.closest('[data-slot="sheet-content"]');
+  // One's own sheet is open underneath, so the menu and its scrim sit above it,
+  // and a tap to dismiss lands on the scrim instead of a row in that sheet.
+  expect(panel).toHaveClass("z-(--z-transient)");
+  expect(panel).not.toHaveClass("z-(--z-sheet)");
+  const scrim = document.querySelector("[data-model-picker-scrim]");
+  expect(scrim).toHaveClass("z-(--z-transient-scrim)");
+  expect(scrim).not.toHaveClass("pointer-events-none");
   const puppy = menu.getByRole("option", { name: /Connect your Puppy/ });
   expect(puppy).toHaveTextContent("Not paired");
   fireEvent.click(puppy);
   expect(onSurfaceChange).toHaveBeenCalledExactlyOnceWith("puppy");
   expect(onModelChange).not.toHaveBeenCalled();
+  expect(scrim).toHaveClass("pointer-events-none");
 });
 
 it.each([["quiet", "Offline"], ["live", "Live"]] as const)(

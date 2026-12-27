@@ -1644,9 +1644,13 @@ export function chatHeaderSubtitle(input: {
   isPuppySurface: boolean;
   activeToolCalls: readonly ActiveToolCall[];
   statusText: string | null;
+  nonDefaultModelLabel?: string | null;
 }): string {
   if (input.isPuppySurface) return "";
   const current = input.activeToolCalls.at(-1);
   if (current) return `${current.activity || current.label}…`;
+  if (input.statusText === "Ready" && input.nonDefaultModelLabel) {
+    return `Ready · ${input.nonDefaultModelLabel}`;
+  }
   return input.statusText || IDLE_AGENT_SUBTITLE;
 }
