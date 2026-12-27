@@ -719,9 +719,19 @@ export function AnalysisSummaryView({
     : sanitizeInvestorProse(
         String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."),
       );
-  const thesisText = decisionPresentation.recommendationUnavailable
+  const explicitThesis = decisionPresentation.recommendationUnavailable
     ? ""
-    : pickCleanDetail([llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement], "");
+    : pickCleanDetail([llmSynthesis.thesis], "");
+  const normalizedThesisKey = explicitThesis.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normalizedShortKey = shortRecommendation.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const thesisDuplicatesShort = Boolean(
+    normalizedThesisKey &&
+      normalizedShortKey &&
+      (normalizedShortKey === normalizedThesisKey ||
+        normalizedThesisKey.includes(normalizedShortKey) ||
+        normalizedShortKey.includes(normalizedThesisKey)),
+  );
+  const distinctThesisText = thesisDuplicatesShort ? "" : explicitThesis;
   const synthesisDrivers = readStringArray(llmSynthesis.key_drivers, 4);
   const bullCaseText =
     typeof fundamentalInsight.bull_case === "string"
@@ -930,7 +940,10 @@ export function AnalysisSummaryView({
             {compact ? null : <span className="text-sm font-semibold text-foreground">Plain-English Verdict</span>}
             <div className="flex flex-wrap items-center gap-2">
               {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+                <span
+                  className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground"
+                  title={`${confidencePct}/100 research agreement across fundamentals, sentiment, and valuation, not a probability of gain`}
+                >
                   <span>{confidencePct}% confidence</span>
                   {confidencePlainLabel ? (
                     <span
@@ -945,6 +958,11 @@ export function AnalysisSummaryView({
               <span className="text-xs font-medium text-muted-foreground">Analysis price as of {updatedAt}</span>
             </div>
           </div>
+          {!compact && !decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
+            <p className="text-[11px] leading-relaxed text-muted-foreground" data-testid="confidence-scale-explainer">
+              {confidencePct}/100 research agreement across fundamentals, sentiment, and valuation, not a probability of gain.
+            </p>
+          ) : null}
 
           {!compact &&
           ownedHolding &&
@@ -993,13 +1011,13 @@ export function AnalysisSummaryView({
               </span>
             </div>
 
-            {!compact && (thesisText || shortRecommendation) ? (
+            {!compact && distinctThesisText ? (
               <div className="rounded-xl border border-border/70 bg-muted/40 px-3.5 py-2.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Why, in plain words
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-foreground">
-                  {thesisText || shortRecommendation}
+                  {distinctThesisText}
                 </p>
               </div>
             ) : null}
@@ -1240,7 +1258,7 @@ export function AnalysisSummaryView({
       ) : null}
 
       {/* Action Plan, Triggers & Rationale */}
-      {!compact && (shortRecommendation || (!embedded && onOpenDebate)) ? (
+      {!compact && (shortRecommendation || actionPlan.length > 0 || watchlistTriggers.length > 0 || horizonFit) ? (
         <SurfaceCard>
           <SurfaceCardContent className="space-y-4 p-4">
             {shortRecommendation ? (
@@ -1303,26 +1321,35 @@ export function AnalysisSummaryView({
       {/* Proactive AI + Human Advisor Loop directly after analysis */}
       {!compact ? (
         <SurfaceCard data-testid="analysis-proactive-advisor-card">
-          <SurfaceCardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-1.5 text-foreground">
-                <Icon icon={ShieldCheck} size="xs" className="text-primary" aria-hidden="true" />
-                <p className="text-xs font-semibold uppercase tracking-wide">
-                  Want a human advisor to review {entry.ticker}?
+          <SurfaceCardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-1.5 text-foreground">
+                  <Icon icon={ShieldCheck} size="xs" className="text-primary" aria-hidden="true" />
+                  <p className="text-xs font-semibold uppercase tracking-wide">
+                    Want a human advisor to review {entry.ticker}?
+                  </p>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">Why now: </strong>
+                  {ownedHolding && ownedHolding.gainLossPct !== null && ownedHolding.gainLossPct <= -5
+                    ? `Your ${entry.ticker} holding is down ${Math.abs(ownedHolding.gainLossPct).toFixed(1)}% and may affect your risk budget.`
+                    : ownedHolding && ownedHolding.gainLossPct !== null && ownedHolding.gainLossPct >= 100
+                      ? `Your ${entry.ticker} holding has large unrealized gains (+${ownedHolding.gainLossPct.toFixed(0)}%), where tax-aware sizing matters.`
+                      : `A registered advisor can sanity-check position sizing, tax impact, and alternatives alongside this ${decisionPresentation.label} view.`}
+                </p>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">What gets shared: </strong>
+                  Nothing is shared until you choose an advisor, review their credentials and fee disclosure, and explicitly approve a review request.
                 </p>
               </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {ownedHolding && ownedHolding.gainLossPct !== null && ownedHolding.gainLossPct <= -5
-                  ? `Your ${entry.ticker} holding is down ${Math.abs(ownedHolding.gainLossPct).toFixed(1)}%. Match with a registered financial advisor who fits your risk profile, review their credentials and fees first, and decide whether to share your portfolio.`
-                  : `Pair this AI insight with a registered financial advisor matched to your goals, portfolio, and location. You always review credentials, fees, and what gets shared before sending any request.`}
-              </p>
+              <Button size="sm" asChild>
+                <Link href={`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors&ticker=${encodeURIComponent(entry.ticker)}`}>
+                  Find matching advisor
+                  <Icon icon={ArrowRight} size="xs" className="ml-1.5" aria-hidden="true" />
+                </Link>
+              </Button>
             </div>
-            <Button size="sm" asChild>
-              <Link href={`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors&ticker=${encodeURIComponent(entry.ticker)}`}>
-                Find matching advisor
-                <Icon icon={ArrowRight} size="xs" className="ml-1.5" aria-hidden="true" />
-              </Link>
-            </Button>
           </SurfaceCardContent>
         </SurfaceCard>
       ) : null}

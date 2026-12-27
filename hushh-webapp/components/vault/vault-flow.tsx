@@ -580,6 +580,48 @@ function OwnerVaultFlow({
     isGeneratedVaultMode && availableGeneratedMethod === vaultMode;
   const shouldShowPassphraseUnlock =
     !hasActiveGeneratedWrapper || unlockWithPassphraseFallback;
+
+  // Password managers can autofill the vault password without firing React's
+  // onChange or CSS animationstart on initial paint. Probe the DOM input on
+  // mount and briefly after so the Unlock button activates immediately.
+  useEffect(() => {
+    if (step !== "unlock" || !shouldShowPassphraseUnlock) return;
+    let cancelled = false;
+    const syncAutofillState = () => {
+      if (cancelled) return;
+      const el = unlockPasswordRef.current;
+      if (!el) return;
+      if (el.value) {
+        setPassphrase(el.value);
+        setPasswordAutofilled(true);
+        return;
+      }
+      const matchesAutofillSelector = (selector: string): boolean => {
+        try {
+          // Guard against synthetic DOM engines (e.g. jsdom/nwsapi) where unknown
+          // autofill pseudo-classes match every element unconditionally.
+          const probe = document.createElement("input");
+          return !probe.matches(selector) && el.matches(selector);
+        } catch {
+          return false;
+        }
+      };
+      if (
+        matchesAutofillSelector(":-webkit-autofill") ||
+        matchesAutofillSelector(":autofill")
+      ) {
+        setPasswordAutofilled(true);
+      }
+    };
+    syncAutofillState();
+    const t1 = window.setTimeout(syncAutofillState, 150);
+    const t2 = window.setTimeout(syncAutofillState, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [step, shouldShowPassphraseUnlock]);
   const createPassphraseTooShort =
     step === "create" && passphrase.length > 0 && passphrase.length < 8;
   const createPassphraseMismatch =
@@ -2022,7 +2064,7 @@ function OwnerVaultFlow({
     const primaryLabel = step === "create" ? "Create password" :
       step === "recovery" && recoveryKey ? "I’ve saved my recovery key" : "Unlock";
     const primaryEnabled = step === "create" ? canCreatePassphrase :
-      step === "unlock" ? shouldShowPassphraseUnlock && !isUnlocking && !!passphrase && !passphraseComposing :
+      step === "unlock" ? shouldShowPassphraseUnlock && !isUnlocking && (!!passphrase || passwordAutofilled) && !passphraseComposing :
       step === "recovery" && recoveryKey ? !isUnlocking && !!passphrase && !passphraseComposing :
       step === "recovery" ? !isUnlocking && !!recoveryKeyInput : false;
     const showGeneratedUnlock = step === "unlock"
@@ -2075,7 +2117,7 @@ function OwnerVaultFlow({
     return fields;
   }, [availableGeneratedMethod, biometricLabel, canCreatePassphrase, compactGeneratedUnlockLabel, confirmPassphrase,
     copied, createQuickUnlockLabel, createQuickUnlockMethod, createWantsQuickUnlock, error, generatedUnlockLabel,
-    hasActiveGeneratedWrapper, isHardGate, isSigningOut, isUnlocking, onSignOut, passphrase, passphraseComposing,
+    hasActiveGeneratedWrapper, isHardGate, isSigningOut, isUnlocking, onSignOut, passphrase, passphraseComposing, passwordAutofilled,
     pendingUnlockKey, recoveryKey, recoveryKeyInput, recoveryStepHasPasskeyAlternative, recommendedQuickMethod,
     shouldShowPassphraseUnlock, showPasskeyFallbackAlternative, step, unlockWithPassphraseFallback,
     webPrfAutoPromptBlocked, webPasskeyUnsupported]);
@@ -2472,7 +2514,7 @@ function OwnerVaultFlow({
                     effect="fill"
                     size="default"
                     fullWidth
-                    className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
+                    className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,opacity,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-45 disabled:!bg-[var(--app-accent)] disabled:!text-[var(--app-accent-fg)] disabled:!shadow-none"
                     onClick={() => void handleUnlockPassphrase()}
                     disabled={isUnlocking || (!passphrase && !passwordAutofilled) || passphraseComposing}
                   >

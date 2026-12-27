@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Briefcase, Lock, TrendingDown, TrendingUp } from "@/components/icons";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { Button } from "@hushh/morphy/ui/button";
 import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import type { PortfolioData } from "@/components/finance/types/portfolio";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
@@ -299,9 +300,12 @@ export function FinanceMoneySummaryCard({
               : "Import a statement or link a brokerage to see your total value, gain or loss, and next step."}
           </p>
         </div>
-        <ShellActionSurface
-          variant="pill"
-          className="min-h-10 shrink-0 text-xs font-semibold"
+        <Button
+          type="button"
+          variant="blue-gradient"
+          effect="fill"
+          size="sm"
+          className="min-h-10 shrink-0 rounded-full px-4 text-xs font-semibold"
           onClick={() =>
             openOneMarketHref(isVaultUnlocked ? ROUTES.KAI_IMPORT : buildKaiMarketRoute("portfolio"))
           }
@@ -317,7 +321,7 @@ export function FinanceMoneySummaryCard({
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </>
           )}
-        </ShellActionSurface>
+        </Button>
       </SurfaceCardContent>
     </SurfaceCard>
   );

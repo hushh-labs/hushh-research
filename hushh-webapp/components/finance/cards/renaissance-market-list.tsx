@@ -17,7 +17,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { SymbolAvatar, symbolAvatarFallback } from "@/components/finance/shared/symbol-avatar";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SettingsGroup } from "@/components/profile/settings-ui";
+import { buildKaiMarketRoute } from "@/lib/navigation/routes";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { marketSettingsGroupClassName } from "@/components/finance/shared/market-surface-theme";
 import type {
   KaiHomeNewsItem,
@@ -51,6 +54,38 @@ import { canonicalizeSectorLabel, resolveEquitySector } from "@/lib/finance/sect
 const ALL_FILTER = "all";
 const PICKS_BATCH_SIZE = 24;
 const DIRECT_US_SYMBOL_RE = /^[A-Z]{1,5}(?:[.-][AB])?$/;
+const KNOWN_INDIA_TICKERS = new Set([
+  "RELIANCE",
+  "TCS",
+  "INFY",
+  "HDFCBANK",
+  "ICICIBANK",
+  "SBIN",
+  "BHARTIARTL",
+  "ITC",
+  "LT",
+  "KOTAKBANK",
+  "WIPRO",
+  "TATAMOTORS",
+  "TATASTEEL",
+  "BAJFINANCE",
+  "MARUTI",
+  "HINDUNILVR",
+  "AXISBANK",
+  "SUNPHARMA",
+  "ADANIENT",
+  "NIFTY",
+  "NIFTY50",
+  "SENSEX",
+]);
+
+function looksLikeIndiaTickerQuery(raw: string): boolean {
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return false;
+  if (upper.endsWith(".NS") || upper.endsWith(".BO")) return true;
+  const root = upper.replace(/\.(NS|BO)$/i, "");
+  return KNOWN_INDIA_TICKERS.has(root);
+}
 
 const POPULAR_SEARCHABLE_SECURITIES: ReadonlyArray<{
   symbol: string;
@@ -497,7 +532,7 @@ export function RiaPicksList({
       }
       out.push(sym);
     }
-    return out.slice(0, 12);
+    return out;
   }, [
     baseSelectedRow,
     currentPageRows,
@@ -541,37 +576,46 @@ export function RiaPicksList({
   useEffect(() => {
     if (!missingSearchedSymbolsKey) return;
     const controller = new AbortController();
-    const batchSymbols = missingSearchedSymbolsKey.split(",");
+    const allBatchSymbols = missingSearchedSymbolsKey.split(",").filter(Boolean);
     void (async () => {
-      let batch: Record<string, PublicStockQuote> = {};
-      try {
-        batch = await loadPublicStockQuotesBatch(batchSymbols, controller.signal, sessionLive);
-      } catch {
-        if (sessionLive && !controller.signal.aborted) {
-          try {
-            batch = await loadPublicStockQuotesBatch(batchSymbols, controller.signal, false);
-          } catch {
-            batch = {};
-          }
-        }
-      }
-      if (controller.signal.aborted) return;
-      if (Object.keys(batch).length > 0) {
-        setSearchedQuotesBySymbol((current) => {
-          const next = { ...current };
-          for (const [sym, quote] of Object.entries(batch)) {
-            if (isFresherPublicStockQuote(next[sym], quote)) {
-              next[sym] = quote;
+      for (let offset = 0; offset < allBatchSymbols.length; offset += 24) {
+        if (controller.signal.aborted) return;
+        const chunk = allBatchSymbols.slice(offset, offset + 24);
+        let batch: Record<string, PublicStockQuote> = {};
+        let succeeded = false;
+        try {
+          batch = await loadPublicStockQuotesBatch(chunk, controller.signal, sessionLive);
+          succeeded = true;
+        } catch {
+          if (sessionLive && !controller.signal.aborted) {
+            try {
+              batch = await loadPublicStockQuotesBatch(chunk, controller.signal, false);
+              succeeded = true;
+            } catch {
+              batch = {};
             }
           }
-          return next;
-        });
+        }
+        if (controller.signal.aborted) return;
+        if (Object.keys(batch).length > 0) {
+          setSearchedQuotesBySymbol((current) => {
+            const next = { ...current };
+            for (const [sym, quote] of Object.entries(batch)) {
+              if (isFresherPublicStockQuote(next[sym], quote)) {
+                next[sym] = quote;
+              }
+            }
+            return next;
+          });
+        }
+        if (succeeded) {
+          setSettledSearchedSymbols((current) => {
+            const next = { ...current };
+            for (const sym of chunk) next[sym] = true;
+            return next;
+          });
+        }
       }
-      setSettledSearchedSymbols((current) => {
-        const next = { ...current };
-        for (const sym of batchSymbols) next[sym] = true;
-        return next;
-      });
     })();
     return () => controller.abort();
   }, [missingSearchedSymbolsKey, sessionLive]);
@@ -680,36 +724,64 @@ export function RiaPicksList({
         sources={availableSources} activeSource={activeSource?.id || "default"} onSourceChange={onSourceChange} actions={toolbarActions} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
-          <h2 className="ui-text-section-label">Companies</h2>
+          <h2 className="ui-text-section-label">US Stocks</h2>
           <span
             data-testid="stocks-list-count"
             className="text-xs tabular-nums text-muted-foreground"
           >
-            {filteredRows.length.toLocaleString()} {filteredRows.length === 1 ? "company" : "companies"}
+            {filteredRows.length.toLocaleString()} {filteredRows.length === 1 ? "stock" : "stocks"}
           </span>
         </div>
         {!query.trim() ? (
-          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <span>Sort:</span>
-            <select
-              aria-label="Sort companies"
-              data-testid="stocks-sort-select"
+            <Select
               value={sortOrder}
-              onChange={(event) =>
-                setSortOrder(event.target.value as "curated" | "az" | "gainers" | "cap")
+              onValueChange={(value) =>
+                setSortOrder(value as "curated" | "az" | "gainers" | "cap")
               }
-              className="rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="curated">Curated order</option>
-              <option value="az">A–Z</option>
-              <option value="gainers">Top movers</option>
-              <option value="cap">Market cap</option>
-            </select>
-          </label>
+              <SelectTrigger
+                aria-label="Sort companies"
+                data-testid="stocks-sort-select"
+                className="h-9 min-h-9 w-[144px] text-xs font-medium text-foreground"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent data-one-type-scale="16-14-12">
+                <SelectItem value="curated">Curated order</SelectItem>
+                <SelectItem value="az">A–Z</SelectItem>
+                <SelectItem value="gainers">Top movers</SelectItem>
+                <SelectItem value="cap">Market cap</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         ) : (
           <span className="text-xs text-muted-foreground">Sorted by relevance</span>
         )}
       </div>
+      {looksLikeIndiaTickerQuery(query) ? (
+        <div
+          data-testid="stocks-india-market-hint"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/70 bg-muted/35 px-4 py-3 text-xs text-muted-foreground"
+        >
+          <span>
+            <strong className="font-semibold text-foreground">{query.trim().toUpperCase()}</strong> trades on NSE/BSE (India). Stocks search currently covers US-listed equities and ETFs.
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              requestInternalAppNavigation({
+                href: `${buildKaiMarketRoute("market")}&market=IN`,
+                scroll: false,
+              })
+            }
+            className="shrink-0 font-semibold text-primary underline-offset-4 hover:underline"
+          >
+            Open India Market
+          </button>
+        </div>
+      ) : null}
       <SettingsGroup className={marketSettingsGroupClassName}>
         {filteredRows.length === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-sm text-muted-foreground">

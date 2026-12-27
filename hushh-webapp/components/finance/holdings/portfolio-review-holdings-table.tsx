@@ -51,7 +51,7 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
               logo={position.showCompanyLogo ?? holdingHasCompanyLogo(position)} size="sm" />
             <div className="min-w-0">
               <p title={position.symbol} className={cn("font-semibold truncate", position.pending_delete && "line-through")}>{position.symbol}</p>
-              <p title={position.name} className="truncate text-muted-foreground">
+              <p title={position.name} className="line-clamp-2 break-words text-muted-foreground">
                 {position.name || "Unnamed security"}{side === "long" ? "" : " · " + side}
               </p>
               {position.entries.length > 1 ? (
@@ -103,14 +103,23 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
           : undefined;
       },
       sortUndefined: "last",
-      header: () => <span className="block text-right">Gain / Loss</span>,
+      header: () => <span className="inline-block text-right">Gain / Loss</span>,
       cell: ({ row: { original: position } }) => (
-        <div className="flex items-center justify-end gap-1 sm:gap-2">
+        <div className="flex items-center justify-end">
           <HoldingGainLoss holding={toHoldingViewModel(position, totalValue)} formatAmount={formatReviewMoney} className="min-w-0 font-semibold tabular-nums" />
+        </div>
+      ),
+    },
+    {
+      id: "actions",
+      enableSorting: false,
+      header: () => <span className="sr-only">Actions</span>,
+      cell: ({ row: { original: position } }) => (
+        <div className="flex justify-end">
           <ShellActionSurface
             variant="icon"
-            className="size-11 border-transparent bg-transparent shadow-none hover:bg-transparent"
-            contentClassName="size-8 rounded-full bg-[color:var(--app-glass-surface)] text-foreground group-hover/shell-action:bg-[color:var(--app-shell-surface-bg-hover)]"
+            className="size-10 border-transparent bg-transparent shadow-none hover:bg-transparent"
+            contentClassName="size-8 rounded-full border border-border/70 bg-muted/70 text-foreground group-hover/shell-action:bg-muted"
             aria-label={"Manage entries for " + (position.symbol || "holding")}
             aria-haspopup="dialog"
             onClick={() => onManageEntries(position.client_id)}

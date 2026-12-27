@@ -111,7 +111,7 @@ async def get_stock_price_history(
     symbol: Annotated[str, Query(pattern=r"^[A-Z][A-Z0-9.&-]{0,15}$")],
     firebase_uid: str = Depends(require_firebase_auth),
     market: Literal["US", "IN"] = "US",
-    period: Annotated[Literal["1d", "1mo"], Query()] = "1mo",
+    period: Annotated[Literal["1d", "1mo", "1y"], Query()] = "1mo",
 ) -> dict[str, Any]:
     """Observed daily closes or real 1d intraday bars; never synthesize observations."""
     verify_user_id_match(firebase_uid, user_id)
@@ -181,7 +181,9 @@ async def get_stock_price_history(
             elif market == "IN":
                 from hushh_mcp.operons.finance.fetchers import _fetch_yahoo_quotes
 
-                rows = await _fetch_yahoo_quotes([symbol + ".NS"], range_period="1mo")
+                rows = await _fetch_yahoo_quotes(
+                    [symbol + ".NS"], range_period="1y" if period == "1y" else "1mo"
+                )
                 row = rows[0] if rows else {}
                 history = {
                     "points": row.get("sparkline_points") or [],
@@ -190,13 +192,15 @@ async def get_stock_price_history(
                 }
             else:
                 history = await fetch_daily_history(
-                    provider_symbol, require_us_listing=verify_listing
+                    provider_symbol,
+                    require_us_listing=verify_listing,
+                    days_back=365 if period == "1y" else 30,
                 )
             if degraded_provider_resources():
                 raise RuntimeError("Provider history is cached after a failed refresh")
         finally:
             finish_provider_call_counts(token)
-        max_points = 240 if period == "1d" else 32
+        max_points = 240 if period == "1d" else (260 if period == "1y" else 32)
         points = [
             {"t": float(point["t"]), "p": float(point["p"])}
             for point in history.get("points", [])

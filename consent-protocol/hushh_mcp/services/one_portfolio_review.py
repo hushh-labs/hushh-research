@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -97,9 +98,12 @@ class ReviewInput(ReviewModel):
     allocation: list[Allocation] = Field(max_length=8)
     history_available: StrictBool
     persona: Literal["exploring", "mixed", "careful", "balanced", "growth"]
+    persona_source: Literal["stated", "inferred_from_holdings"] | None = None
     horizon: Literal["short_term", "medium_term", "long_term"] | None
     loss_capacity: Literal["essentials", "delay_goal", "flexible"] | None
     assessable: StrictBool
+    valuation_basis: Literal["live", "mixed", "statement"] | None = None
+    as_of: str | None = Field(default=None, max_length=64)
 
 
 def _truncate_review_text(value: str, max_length: int) -> str:
@@ -186,6 +190,50 @@ async def run_portfolio_review(
         return review
 
 
+_LOW_CONCENTRATION_CLAIM_RE = re.compile(
+    r"\b(?:no\s+single\s+(?:holding|position|stock)\s+(?:exceeds|is\s+above|above|tops|over)\s+\d+(?:\.\d+)?%|"
+    r"every\s+(?:holding|position)\s+is\s+(?:under|below)\s+\d+(?:\.\d+)?%|"
+    r"all\s+(?:holdings|positions)\s+are\s+(?:under|below)\s+\d+(?:\.\d+)?%)",
+    re.IGNORECASE,
+)
+
+
+def _has_factual_contradiction(summary: ReviewInput, candidate: PortfolioReview) -> bool:
+    """Detect prose claims that directly contradict the exact top_positions metrics."""
+    largest = max(summary.top_positions, key=lambda item: item.percent, default=None)
+    if largest is None:
+        return False
+    combined = f"{candidate.takeaway} {candidate.reason}"
+    for match in _LOW_CONCENTRATION_CLAIM_RE.finditer(combined):
+        pct_match = re.search(r"(\d+(?:\.\d+)?)%", match.group(0))
+        if pct_match:
+            claimed_cap = float(pct_match.group(1))
+            if largest.percent > claimed_cap + 0.5:
+                return True
+    return False
+
+
+def _reconcile_contradiction(summary: ReviewInput, candidate: PortfolioReview) -> PortfolioReview:
+    """Deterministically rewrite a contradicting concentration claim on the final attempt."""
+    largest = max(summary.top_positions, key=lambda item: item.percent, default=None)
+    if largest is None or not _has_factual_contradiction(summary, candidate):
+        return candidate
+    replacement = (
+        f"Your largest position is {largest.name} at {largest.percent:.1f}% of the portfolio."
+    )
+    fixed_takeaway = _LOW_CONCENTRATION_CLAIM_RE.sub(replacement, candidate.takeaway)
+    fixed_reason = _LOW_CONCENTRATION_CLAIM_RE.sub(replacement, candidate.reason)
+    return PortfolioReview.model_validate(
+        {
+            "score": candidate.score,
+            "takeaway": fixed_takeaway,
+            "reason": fixed_reason,
+            "next_step": candidate.next_step,
+            "advisor_reason": candidate.advisor_reason,
+        }
+    )
+
+
 async def _generate_review(
     summary: ReviewInput,
     *,
@@ -220,6 +268,12 @@ async def _generate_review(
                     await check_current()
                     continue
                 raise ValueError("inconsistent portfolio review")
+            if _has_factual_contradiction(summary, candidate):
+                if attempt == 0:
+                    logger.warning("portfolio_review.factual_contradiction_retry")
+                    await check_current()
+                    continue
+                candidate = _reconcile_contradiction(summary, candidate)
             review = candidate
             break
         except (SingleTurnDecodeError, ValidationError) as error:

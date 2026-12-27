@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PortfolioSourceDetails } from "@/components/agent/finance-portfolio-source-details";
 import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
 import { BriefcaseBusiness, ChevronDown, TrendingDown, TrendingUp } from "@/components/icons";
@@ -13,6 +13,8 @@ import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/das
 import { useAuth } from "@/hooks/use-auth";
 import type { FinancePortfolioSection } from "@/lib/agent/finance-chat-experiences";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
+import { getStatementSnapshots } from "@/lib/finance/brokerage/financial-sources";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
@@ -295,6 +297,10 @@ function PortfolioContent({ section, conversationId, onFollowUpPrompt }: {
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
   const [sourceRevision, setSourceRevision] = useState(0);
+  const pinnedSnapshotRef = useRef<{ snapshotId: string | null; captured: boolean }>({
+    snapshotId: null,
+    captured: false,
+  });
   useEffect(() => subscribeToPkmDomainChanges(change => {
     if (change.userId === userId && change.domain === "financial") {
       setSourceRevision(revision => revision + 1);
@@ -304,10 +310,10 @@ function PortfolioContent({ section, conversationId, onFollowUpPrompt }: {
     return <p>Sign in and unlock your vault to view your portfolio.</p>;
   }
   return <OpenPortfolioSnapshot key={JSON.stringify([userId, conversationId, epoch, sourceRevision])}
-    {...{ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt }} />;
+    {...{ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt, pinnedSnapshotRef }} />;
 }
 
-function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt }: {
+function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaultOwnerToken, epoch, onFollowUpPrompt, pinnedSnapshotRef }: {
   section: FinancePortfolioSection;
   conversationId?: string | null;
   userId: string;
@@ -315,21 +321,58 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
   vaultOwnerToken: string;
   epoch: number;
   onFollowUpPrompt?: (prompt: string) => void;
+  pinnedSnapshotRef: React.MutableRefObject<{ snapshotId: string | null; captured: boolean }>;
 }) {
   const [data, setData] = useState<KaiFinancialResource | null>();
+  const [snapshotSuperseded, setSnapshotSuperseded] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
   useEffect(() => {
     let mounted = true;
     const isCurrent = () => mounted && isVaultSessionEpochCurrent(epoch);
     void KaiFinancialResourceService.readForAnswer({ userId, vaultKey, vaultOwnerToken }, isCurrent)
       .then(read => {
-        if (isCurrent()) setData(read?.isCurrent() ? read.resource : null);
+        if (!isCurrent()) return;
+        const resource = read?.isCurrent() ? read.resource : null;
+        if (resource && section !== "sources") {
+          const activeId =
+            resource.activeSource === "statement"
+              ? resource.activeStatementSnapshotId ?? null
+              : "plaid";
+          if (!pinnedSnapshotRef.current.captured) {
+            pinnedSnapshotRef.current = { snapshotId: activeId, captured: true };
+            setSnapshotSuperseded(false);
+          } else if (
+            pinnedSnapshotRef.current.snapshotId &&
+            activeId !== pinnedSnapshotRef.current.snapshotId
+          ) {
+            const rawMatch = getStatementSnapshots(resource.financialDomain).find(
+              (snap) => String(snap.id ?? "").trim() === pinnedSnapshotRef.current.snapshotId,
+            );
+            const rawPortfolio = (rawMatch?.canonical_v2 ?? rawMatch?.portfolio) as
+              | PortfolioData
+              | undefined;
+            if (rawPortfolio && Array.isArray(rawPortfolio.holdings)) {
+              setSnapshotSuperseded(false);
+              setData({
+                ...resource,
+                activeSource: "statement",
+                activeStatementSnapshotId: String(rawMatch?.id ?? pinnedSnapshotRef.current.snapshotId),
+                activePortfolio: rawPortfolio,
+              });
+              return;
+            }
+            setSnapshotSuperseded(true);
+            setData(resource);
+            return;
+          }
+        }
+        setData(resource);
       })
       .catch(() => {
         if (isCurrent()) setData(null);
       });
     return () => { mounted = false; };
-  }, [userId, vaultKey, vaultOwnerToken, epoch]);
+  }, [userId, vaultKey, vaultOwnerToken, epoch, pinnedSnapshotRef, section]);
   useEffect(() => {
     if (!conversationId || section === "sources" || !data?.activePortfolio) return;
     void rememberPortfolioCard(conversationId, data).catch(() => {
@@ -373,6 +416,35 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
     return <p role="status">Loading portfolio…</p>;
   }
   if (!liveData) return <p role="status">Portfolio information is unavailable.</p>;
+  if (snapshotSuperseded) {
+    return (
+      <div
+        role="status"
+        data-testid="portfolio-card-snapshot-superseded"
+        className="space-y-2 rounded-xl border border-border/70 bg-muted/35 p-3 text-xs text-muted-foreground"
+      >
+        <p className="font-medium text-foreground">
+          This card referred to an earlier portfolio snapshot that is no longer active in your vault.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            pinnedSnapshotRef.current = {
+              snapshotId:
+                liveData.activeSource === "statement"
+                  ? liveData.activeStatementSnapshotId ?? null
+                  : "plaid",
+              captured: true,
+            };
+            setSnapshotSuperseded(false);
+          }}
+          className="font-semibold text-primary underline-offset-4 hover:underline"
+        >
+          Show current portfolio instead
+        </button>
+      </div>
+    );
+  }
   if (section === "sources") {
     if (liveData.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
     const statement = liveData.statementSnapshots.find(item => item.id === liveData.activeStatementSnapshotId);

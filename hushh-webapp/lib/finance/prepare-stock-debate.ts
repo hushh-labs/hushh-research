@@ -508,6 +508,7 @@ export function extractDebatePortfolioContext(
     debate_context: {
       portfolio_snapshot: {
         holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
+        total_positions_including_cash: nonCashHoldings.length + effectiveCashPositionsCount,
         non_cash_holdings_count: nonCashHoldings.length,
         investable_holdings_count: investableHoldings.length,
         cash_positions_count: effectiveCashPositionsCount,

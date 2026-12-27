@@ -72,14 +72,6 @@
 .moverTab {
   transition: none;
 }
-.moverTab[aria-selected="true"] {
-  background: var(--foreground) !important;
-  color: var(--background) !important;
-}
-.moverTab[aria-selected="false"] {
-  background: color-mix(in srgb, var(--muted) 75%, transparent) !important;
-  color: var(--muted-foreground) !important;
-}
 .moverHeading {
   min-height: 36px;
   margin-bottom: 4px;

@@ -52,7 +52,11 @@ def require_us_equity_listing(listing: dict[str, Any], symbol: str) -> None:
 
 
 def daily_history_snapshot(
-    points: list[dict[str, Any]], *, source: str, allow_single: bool = False
+    points: list[dict[str, Any]],
+    *,
+    source: str,
+    allow_single: bool = False,
+    max_points: int = 32,
 ) -> dict[str, Any]:
     observed = {
         float(point["t"]): float(point["p"])
@@ -69,19 +73,25 @@ def daily_history_snapshot(
         raise MarketDataUnavailable("insufficient_observations")
     return {
         "points": [
-            {"t": timestamp, "p": observed[timestamp]} for timestamp in sorted(observed)[-32:]
+            {"t": timestamp, "p": observed[timestamp]}
+            for timestamp in sorted(observed)[-max(2, int(max_points)) :]
         ],
         "source": source,
         "retrieved_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
-async def fetch_daily_history(symbol: str, *, require_us_listing: bool = False) -> dict[str, Any]:
+async def fetch_daily_history(
+    symbol: str, *, require_us_listing: bool = False, days_back: int = 30
+) -> dict[str, Any]:
     # The history route's existing public L1/L2 cache owns freshness and single
     # flight. Do not create a second cache or enter the live-price refresh scope.
     snapshot: dict[str, Any] = await get_market_runtime().fetch(
         MarketDataRequest(
-            "daily_history", (symbol,), days_back=30, require_us_listing=require_us_listing
+            "daily_history",
+            (symbol,),
+            days_back=max(1, int(days_back)),
+            require_us_listing=require_us_listing,
         ),
         cached=False,
     )
