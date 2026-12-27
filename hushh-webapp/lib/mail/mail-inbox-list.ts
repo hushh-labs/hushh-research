@@ -58,6 +58,8 @@ export class MailInboxList {
   private ahead: Promise<boolean> | null = null;
   /** The first read has mail to go on from. */
   private seeded: boolean;
+  /** It was asked for, and not stopped since. */
+  started = false;
   private checking = false;
   private controller = new AbortController();
   private listeners = new Set<() => void>();
@@ -97,6 +99,7 @@ export class MailInboxList {
   /** Reads the first page again and shows it from the top. */
   readonly load = async (): Promise<void> => {
     this.stop();
+    this.started = true;
     const { signal } = this.controller;
     // The first read goes on from what is known. A later one is the owner asking for all of it again.
     const seeded = this.seeded && !this.reading.pages.length;
@@ -201,6 +204,7 @@ export class MailInboxList {
   };
 
   readonly stop = () => {
+    this.started = false;
     this.controller.abort();
     this.controller = new AbortController();
     this.ahead = null;

@@ -21,7 +21,7 @@ import { mailItemTaskId } from "@/lib/mail/mail-reminder-model";
 import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -193,12 +193,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   }, [receipts.state, notes.bills, recurring.state]);
   const drafts = useDraftCount(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
-  const started = useRef(new Set<MailInboxList>());
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
-      if (started.current.has(each) && each.snapshot().status !== "failed") continue;
-      started.current.add(each);
-      void each.load();
+      if (!each.started || each.snapshot().status === "failed") void each.load();
     }
   }, [inbox, own]);
   const drafted = useRef(draftsChanged);
@@ -206,16 +203,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (drafted.current === draftsChanged) return;
     drafted.current = draftsChanged;
     // The whole list, and the narrowed one when that is what is on screen.
-    if (section !== "drafts" && !started.current.has(listOf("drafts"))) listOf.forget("drafts");
+    if (section !== "drafts" && !listOf("drafts").started) listOf.forget("drafts");
     else for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
-      if (started.current.has(written)) void written.reload();
+      if (written.started) void written.reload();
     }
     void results?.reload();
   }, [draftsChanged, listOf, own, results, section]);
-  useEffect(() => {
-    const lists = started.current;
-    return () => { listOf.stop(); lists.clear(); };
-  }, [listOf]);
+  useEffect(() => listOf.stop, [listOf]);
   useEffect(() => {
     if (!results) return;
     void results.load();
@@ -270,7 +264,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
     return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
-  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || (!search && section === "starred"), kind === "trash") ?? []));
+  const starred = !search && section === "starred";
+  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || starred, kind === "trash", starred) ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
   const rows = search ? matchesFirst(visible(pages[page]), search.text) : visible(pages[page]);
   const near = search && !search.person && state.status === "ready" && !rows.length && !state.hasNext && !page ? people.near(search.text) : [];
@@ -314,11 +309,12 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
-    const said = quiet ? null : changeCopy(action, items.length);
+    // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
+    const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
     if (said) id = undoNotice(said, () => {
-      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action === "untrash" ? "trash" : action, outcome));
+      void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
     });
-  }, [changes, list]);
+  }, [changes, list, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
@@ -539,7 +535,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         </MailControls>
         {search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
         {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
