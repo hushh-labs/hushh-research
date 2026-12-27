@@ -29,6 +29,17 @@ const mocks = vi.hoisted(() => ({
   getMapPreferences: vi.fn(),
   updateMapPreferences: vi.fn(),
   toastError: vi.fn(),
+  account: { settings: null as { is_paused: boolean } | null },
+  resumeUpdates: vi.fn(),
+  writeSettings: vi.fn(),
+}));
+
+vi.mock("@/lib/location/account-settings", () => ({
+  LocationAccountSettingsResource: {
+    peek: () => mocks.account,
+    write: mocks.writeSettings,
+  },
+  resumeLocationUpdates: mocks.resumeUpdates,
 }));
 
 vi.mock("@/lib/firebase/auth-context", () => ({
@@ -197,6 +208,9 @@ describe("SavedLocationsSection", () => {
       rendererConsentVersion: "google-maps-renderer-v1",
     });
     mocks.toastError.mockReset();
+    mocks.account.settings = null;
+    mocks.resumeUpdates.mockReset();
+    mocks.writeSettings.mockReset();
   });
 
   afterEach(() => {
@@ -466,10 +480,55 @@ describe("SavedLocationsSection", () => {
 
     await screen.findByText("Kasturba Road, Bengaluru");
     expect(screen.getByRole("button", { name: /add place/i })).toBeDisabled();
-    expect(
-      screen.queryByText(/resume location to save another place/i),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText(/location updates are paused.*resume to add a place/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(screen.getByRole("button", { name: /add place/i })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(readOneLocationControlState("user-123")).toMatchObject({
+      paused: false, selfPreviewEnabled: false,
+    });
+    expect(mocks.resumeUpdates).not.toHaveBeenCalled();
     expect(mocks.captureCurrentPosition).not.toHaveBeenCalled();
+    expect(mocks.addSavedLocation).not.toHaveBeenCalled();
+  });
+
+  it("keeps Add disabled until a timed pause successfully resumes", async () => {
+    updateOneLocationControlState("user-123", (current) => ({ ...current, paused: true }));
+    mocks.account.settings = { is_paused: true };
+    mocks.resumeUpdates.mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce({ is_paused: false });
+    render(<SavedLocationsSection />);
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    fireEvent.click(resume);
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(mocks.resumeUpdates).toHaveBeenCalledWith("vault-owner-token");
+    expect(mocks.writeSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Add place" })).toBeDisabled();
+    fireEvent.click(resume);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add place" })).toBeEnabled());
+    expect(mocks.writeSettings).toHaveBeenCalledWith("user-123", { is_paused: false });
+    expect(mocks.captureCurrentPosition).not.toHaveBeenCalled();
+  });
+
+  it("discards the pin immediately on Skip and never saves the suggested Home", async () => {
+    mocks.loadSavedLocations.mockResolvedValue([]);
+    let finishLookup!: (place: { formattedAddress: string }) => void;
+    mocks.reverseGeocode.mockReturnValueOnce(new Promise(resolve => { finishLookup = resolve; }));
+    render(<SavedLocationsSection />);
+    await screen.findByText(/no places yet/i);
+    const add = screen.getByRole("button", { name: "Add place" });
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
+    expect(add).toBeEnabled();
+    expect(mocks.addSavedLocation).not.toHaveBeenCalled();
+
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm pin" }));
+    await act(async () => finishLookup({ formattedAddress: "Old address" }));
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Address")).toHaveValue(PICKED_ENTRANCE_ADDRESS);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    expect(screen.queryByTestId("save-location-modal")).toBeNull();
+    expect(mocks.addSavedLocation).not.toHaveBeenCalled();
   });
 
   it("activates the shared toggle as soon as Add place captures a location", async () => {
