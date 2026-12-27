@@ -46,10 +46,10 @@ function LauncherOwner(props: OneAgentRosterProps) {
     className="relative isolate bg-[color:var(--one-launcher-background)] [--app-page-content-bottom-gap:12px]" data-one-launcher-root="true"
     nativeTest={{ routeId: ROUTES.ONE_HOME, marker: "native-route-one-home", authState: "authenticated", dataState: "loaded" }}>
     <WalletEntryWarmup />
+    <EmailOptInBanner />
     {customNativePresentationEnabled()
       ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} frame={frame} fallback={fallback} />
       : fallback}
-    <EmailOptInBanner />
   </AppPageShell>;
 }
 type LauncherModel = {
