@@ -350,6 +350,32 @@ def install_android(
     return sdk, [tools / "bin", sdk / "platform-tools"]
 
 
+CACHE_RESTORE_PATHS = {
+    "hushh-webapp/.next/cache": "next",
+    "consent-protocol/.mypy_cache": "mypy",
+}
+
+
+def _host_memory_gib() -> float | None:
+    try:
+        if hasattr(os, "sysconf"):
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                return (pages * page_size) / float(1024**3)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                if kb > 0:
+                    return kb / float(1024**2)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Job execution
 # ---------------------------------------------------------------------------
@@ -430,15 +456,23 @@ class JobRunner:
         env.update(self.exported)
         env.update(step_env)
         env["PATH"] = ":".join([*self.path_prefix, env.get("PATH", RUNNER_PATH)])
+        ram_gib = _host_memory_gib()
+        low_ram = ram_gib is not None and ram_gib <= 10.0
+        if low_ram:
+            # Guard 8 GiB workers (such as Global E2_HIGHCPU_8) from OOM kills.
+            env.setdefault("NODE_OPTIONS", "--max-old-space-size=4096")
+            env.setdefault("HUSHH_WEB_TEST_MAX_WORKERS", "2")
+            env.setdefault("WEB_CORE_ESLINT_CONCURRENCY", "2")
         # Leave headroom for Postgres and lease renewals while scaling cleanly
-        # across 4-vCPU and 16-vCPU workers. xdist reads this only for -n auto.
+        # across 4-vCPU, 8 GiB, and 16-vCPU workers. xdist reads this only for -n auto.
         if (
             self.job_env.get("CI_PROTOCOL_SHARD")
             and env.get("PROTOCOL_TEST_PARTITION") == "parallel"
         ):
             cpus = os.cpu_count() or 0
-            if cpus == 4 and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}:
-                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            if low_ram or cpus == 4:
+                if env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}:
+                    env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
             elif cpus >= 16 and not env.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
                 env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "12"
         return env
@@ -637,10 +671,11 @@ class JobRunner:
                 self._prepend_path(path)
             return True
         if action in CACHE_ACTIONS:
+            cache_kind = CACHE_RESTORE_PATHS.get(str(inputs.get("path", "")))
             hit = (
                 action == "actions/cache/restore"
-                and inputs.get("path") == "hushh-webapp/.next/cache"
-                and self.cache.restore("next", self._process_env({}))
+                and cache_kind is not None
+                and self.cache.restore(cache_kind, self._process_env({}))
             )
             if step.get("id"):
                 self.steps_ctx.setdefault(step["id"], {})["outputs"] = {

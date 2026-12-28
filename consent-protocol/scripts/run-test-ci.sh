@@ -215,12 +215,59 @@ fi
 
 CI_OFFLINE_DB_DIR=""
 CI_PYTEST_ARGS_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-pytest-args.XXXXXX")"
+CI_WORKER_PG_DBS_FILE=""
 if [ -z "${OFFLINE_DB_PATH:-}" ]; then
   CI_OFFLINE_DB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hushh-protocol-ci.XXXXXX")"
   OFFLINE_DB_PATH="$CI_OFFLINE_DB_DIR/protocol.db"
 fi
 
+cleanup_worker_postgres_dbs() {
+  if [ -n "${CI_WORKER_PG_DBS_FILE:-}" ] && [ -f "$CI_WORKER_PG_DBS_FILE" ]; then
+    if [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ]; then
+      PYTHONPATH=. "$PYTHON_BIN" - "$CI_WORKER_PG_DBS_FILE" <<'PY' >/dev/null 2>&1 || true
+import os, re, sys
+from pathlib import Path
+import psycopg2
+from psycopg2 import sql
+from sqlalchemy.engine import make_url
+
+dbs_file = Path(sys.argv[1])
+names = [line.strip() for line in dbs_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+if not names:
+    sys.exit(0)
+url = make_url(os.environ["ONE_COMMAND_TEST_DATABASE_URL"])
+if url.host not in {"127.0.0.1", "localhost"} or url.database != "command_test":
+    sys.exit(0)
+conn = psycopg2.connect(
+    host=url.host,
+    port=url.port or 5432,
+    dbname=url.database,
+    user=url.username,
+    password=url.password,
+    connect_timeout=3,
+)
+try:
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        for name in names:
+            if not re.fullmatch(r"command_test_[a-z0-9_]{1,40}", name):
+                continue
+            cur.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = %s AND pid <> pg_backend_pid()",
+                (name,),
+            )
+            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+finally:
+    conn.close()
+PY
+    fi
+    rm -f "$CI_WORKER_PG_DBS_FILE"
+  fi
+}
+
 cleanup_offline_db() {
+  cleanup_worker_postgres_dbs
   rm -f "$CI_PYTEST_ARGS_FILE"
   if [ -n "$CI_OFFLINE_DB_DIR" ] && [ -d "$CI_OFFLINE_DB_DIR" ]; then
     rm -rf "$CI_OFFLINE_DB_DIR"
@@ -228,6 +275,79 @@ cleanup_offline_db() {
 }
 trap cleanup_offline_db EXIT
 source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci/validation-results.sh"
+
+detect_host_cpus() {
+  if [ -n "${HUSHH_HOST_CPUS:-}" ] && [[ "${HUSHH_HOST_CPUS}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$HUSHH_HOST_CPUS"
+    return
+  fi
+  local cpus=""
+  if command -v nproc >/dev/null 2>&1; then
+    cpus="$(nproc 2>/dev/null || true)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    cpus="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  elif command -v getconf >/dev/null 2>&1; then
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  if [[ "$cpus" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$cpus"
+  else
+    printf '2\n'
+  fi
+}
+
+prepare_worker_postgres_dbs() {
+  local worker_count="$1"
+  local prefix="$2"
+  local dbs_file="$3"
+  PYTHONPATH=. "$PYTHON_BIN" - "$worker_count" "$prefix" "$dbs_file" <<'PY'
+import os, re, sys
+from pathlib import Path
+import psycopg2
+from psycopg2 import sql
+from sqlalchemy.engine import make_url
+
+count = int(sys.argv[1])
+prefix = sys.argv[2]
+dbs_file = Path(sys.argv[3])
+if not re.fullmatch(r"command_test_[a-z0-9_]{1,32}", prefix):
+    sys.exit(2)
+raw_url = os.environ.get("ONE_COMMAND_TEST_DATABASE_URL", "")
+if not raw_url:
+    sys.exit(1)
+url = make_url(raw_url)
+if url.host not in {"127.0.0.1", "localhost"} or url.database != "command_test":
+    sys.exit(1)
+
+conn = psycopg2.connect(
+    host=url.host,
+    port=url.port or 5432,
+    dbname=url.database,
+    user=url.username,
+    password=url.password,
+    connect_timeout=3,
+)
+created = []
+try:
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        for index in range(count):
+            name = f"{prefix}gw{index}"
+            if not re.fullmatch(r"command_test_[a-z0-9_]{1,40}", name):
+                sys.exit(2)
+            cur.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = %s AND pid <> pg_backend_pid()",
+                (name,),
+            )
+            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+            cur.execute(sql.SQL("CREATE DATABASE {} ENCODING 'UTF8'").format(sql.Identifier(name)))
+            created.append(name)
+finally:
+    conn.close()
+dbs_file.write_text("\n".join(created) + "\n", encoding="utf-8")
+PY
+}
 
 run_pytest() {
   # One argument per line preserves the complete manifest without exceeding
@@ -261,8 +381,40 @@ if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${#PARALLEL_TESTS[@]}" -gt
   run_pytest "${PYTEST_PARALLEL_ARGS[@]}" "${PARALLEL_TESTS[@]}"
 fi
 if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt 0 ]; then
-  echo "== Shared-database tests (serial) =="
-  run_pytest "${POSTGRES_TESTS[@]}"
+  DB_HOST_CPUS="$(detect_host_cpus)"
+  if [ -n "${PROTOCOL_DB_PARALLEL_WORKERS:-}" ]; then
+    if ! [[ "${PROTOCOL_DB_PARALLEL_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
+      echo "PROTOCOL_DB_PARALLEL_WORKERS must be a positive integer, got '${PROTOCOL_DB_PARALLEL_WORKERS}'." >&2
+      exit 2
+    fi
+    DB_WORKERS="$PROTOCOL_DB_PARALLEL_WORKERS"
+  elif [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ] && [ "$DB_HOST_CPUS" -ge 4 ] && [ "${#POSTGRES_TESTS[@]}" -ge 2 ]; then
+    DB_WORKERS=$((DB_HOST_CPUS < 4 ? DB_HOST_CPUS : 4))
+  else
+    DB_WORKERS=1
+  fi
+  if [ "$DB_WORKERS" -gt "${#POSTGRES_TESTS[@]}" ]; then
+    DB_WORKERS="${#POSTGRES_TESTS[@]}"
+  fi
+
+  if [ "$DB_WORKERS" -gt 1 ] && [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ]; then
+    WORKER_PG_PREFIX="command_test_p$$_"
+    CI_WORKER_PG_DBS_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-worker-pg-dbs.XXXXXX")"
+    if prepare_worker_postgres_dbs "$DB_WORKERS" "$WORKER_PG_PREFIX" "$CI_WORKER_PG_DBS_FILE"; then
+      echo "== Shared-database tests (parallel: $DB_WORKERS isolated worker databases) =="
+      HUSSH_POSTGRES_WORKER_DB_PREFIX="$WORKER_PG_PREFIX" \
+        run_pytest -n "$DB_WORKERS" --dist loadfile "${POSTGRES_TESTS[@]}"
+    else
+      echo "Per-worker PostgreSQL DB setup unavailable; falling back to serial execution." >&2
+      rm -f "$CI_WORKER_PG_DBS_FILE"
+      CI_WORKER_PG_DBS_FILE=""
+      echo "== Shared-database tests (serial) =="
+      run_pytest "${POSTGRES_TESTS[@]}"
+    fi
+  else
+    echo "== Shared-database tests (serial) =="
+    run_pytest "${POSTGRES_TESTS[@]}"
+  fi
 fi
 
 # Every test file must at least IMPORT, listed in the manifest or not.
@@ -276,7 +428,9 @@ fi
 # Collection is cheap -- no test bodies run -- and it is the one check that cannot
 # be passed by a file nobody remembered to list. Same defect class as the DCO hook
 # that was correct, tracked, and had never run.
-if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
+# When backend-check.sh already runs full import collection concurrently on shard 1,
+# it sets PROTOCOL_SKIP_IMPORT_COLLECTION=1 to avoid repeating collection serially.
+if [ "${PROTOCOL_SKIP_IMPORT_COLLECTION:-0}" != "1" ] && [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   echo "== Verifying every test file still imports =="
   PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
 fi

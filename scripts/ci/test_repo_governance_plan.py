@@ -279,6 +279,55 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert "web-lane-partition" not in selection.check_ids
     assert "backend-test-selection" not in selection.check_ids
     assert "governance-teams" not in selection.check_ids
+    # Pure product PRs run only true universal invariants (~3-4 checks), never
+    # the 19 operations checks or 13 CI/release/native-dispatch checks.
+    assert set(selection.check_ids) == {
+        "agent-map-integrity",
+        "release-version-parity",
+        "apache-license-surface",
+    }
+    backend_product = build_selection(
+        {
+            "CI_VALIDATION_LEVEL": "focused",
+            "CI_CHANGED_FILES": "consent-protocol/hushh_mcp/consent/token.py",
+        }
+    )
+    assert backend_product.error is None
+    assert backend_product.groups == ()
+    assert set(backend_product.check_ids) == {
+        "agent-map-integrity",
+        "release-version-parity",
+        "backend-test-selection",
+        "apache-license-surface",
+    }
+    # Operations/DB/release-train surfaces retain full operations & CI contracts.
+    for ops_path in (
+        "consent-protocol/db/schema.sql",
+        "scripts/ci/test_ci_cache_scopes.py",
+        ".github/workflows/ci.yml",
+        "deploy/backend.cloudbuild.yaml",
+        "config/ci-governance.json",
+        "bin/hushh",
+    ):
+        ops_sel = build_selection({"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": ops_path})
+        assert ops_sel.error is None, ops_path
+        assert {
+            "pr-governance-sections",
+            "ci-cache-scopes",
+            "db-release-contract",
+            "deploy-secret-coverage",
+        } <= set(ops_sel.check_ids), ops_path
+    train_mg = build_selection(
+        {
+            "CI_VALIDATION_LEVEL": "focused",
+            "CI_CHANGED_FILES": "hushh-webapp/app/page.tsx",
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_BASE_REF": "uat",
+        }
+    )
+    assert {"pr-governance-sections", "ci-cache-scopes", "db-release-contract"} <= set(
+        train_mg.check_ids
+    )
     # Owning package/fixture changes retain the topology check without turning
     # ordinary package edits into the entire release-controller regression group.
     from repo_governance_plan import WEB_LANE_INPUTS
@@ -743,21 +792,44 @@ def test_parallel_runner_preserves_order_serial_isolation_and_cancellation() -> 
         assert not serial_ran.exists()
         assert "Governance interrupted: interrupt-now (exit 130)" in err2.getvalue()
 
-    # Execution-only PYTEST_ADDOPTS keeps --plan argv untouched while enabling xdist.
+    # Execution-only PYTEST_ADDOPTS keeps --plan argv untouched while enabling
+    # RAM-aware xdist scaling (3 workers <= 10 GiB, 6 workers >= 20 GiB).
     controller = next(c for c in CHECKS if c.check_id == "release-controller-contracts")
-    env = plan._check_env(controller, {}, parallel_pytest=True)
-    assert env.get("PYTEST_ADDOPTS") == "-n 2 --dist=loadfile"
     assert "-n" not in controller.argv
     from unittest.mock import patch
-    with patch.object(plan.os, "cpu_count", return_value=16):
-        cb_env = plan._check_env(controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True)
+    with patch.object(plan.os, "cpu_count", return_value=8), patch.object(
+        plan, "_host_memory_gib", return_value=8.0
+    ):
+        low_ram_env = plan._check_env(
+            controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True
+        )
+        assert low_ram_env.get("PYTEST_ADDOPTS") == "-n 3 --dist=loadfile"
+        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 3
+        assert plan._governance_workers({"GITHUB_ACTIONS": "true"}) == 3
+    with patch.object(plan.os, "cpu_count", return_value=4), patch.object(
+        plan, "_host_memory_gib", return_value=16.0
+    ):
+        gh_env = plan._check_env(controller, {"GITHUB_ACTIONS": "true"}, parallel_pytest=True)
+        assert gh_env.get("PYTEST_ADDOPTS") == "-n 3 --dist=loadfile"
+        assert plan._governance_workers({"GITHUB_ACTIONS": "true"}) == 4
+    with patch.object(plan.os, "cpu_count", return_value=16), patch.object(
+        plan, "_host_memory_gib", return_value=64.0
+    ):
+        cb_env = plan._check_env(
+            controller, {"HUSSH_CI_COMPUTE": "cloudbuild"}, parallel_pytest=True
+        )
         assert cb_env.get("PYTEST_ADDOPTS") == "-n 6 --dist=loadfile"
-        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 8
+        assert plan._governance_workers({"HUSSH_CI_COMPUTE": "cloudbuild"}) == 6
     preserved = plan._check_env(controller, {"PYTEST_ADDOPTS": "-n 4"}, parallel_pytest=True)
     assert preserved.get("PYTEST_ADDOPTS") == "-n 4"
-    # ci-compute-mirror imports gha_workflow/PyYAML and must use the uv project python.
+    # ci-compute-mirror keeps its canonical uv argv in --plan, while execution
+    # resolves directly to consent-protocol/.venv/bin/python when synced.
     mirror = next(c for c in CHECKS if c.check_id == "ci-compute-mirror")
     assert mirror.argv[:6] == ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
+    resolved_mirror = plan._resolve_exec_argv(mirror.argv)
+    if (ROOT / "consent-protocol/.venv/bin/python").is_file():
+        assert resolved_mirror[0] == str(ROOT / "consent-protocol/.venv/bin/python")
+        assert resolved_mirror[1:] == mirror.argv[6:]
     assert plan._governance_workers({"CI_GOVERNANCE_WORKERS": "3"}) == 3
     try:
         plan._governance_workers({"CI_GOVERNANCE_WORKERS": "0"})

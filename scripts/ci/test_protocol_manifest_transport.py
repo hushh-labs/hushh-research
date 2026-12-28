@@ -292,6 +292,242 @@ esac
         self.assertEqual(calls, [])
         self.assertIn("Missing backend CI test file", result.stderr)
 
+    def test_backend_runs_static_checks_in_parallel_and_skips_bandit_only_on_affected_scope(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("consent-protocol/scripts/ci/backend-check.sh", "scripts/ci/validation-results.sh"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text((ROOT / name).read_text())
+            (root / "consent-protocol/tests").mkdir(parents=True)
+            (root / "consent-protocol/scripts/sync_runtime_requirements.sh").write_text("exit 0\n")
+            (root / "consent-protocol/scripts/run-test-ci.sh").write_text(
+                '#!/usr/bin/env bash\n'
+                'echo "run-test-ci skip_collect=${PROTOCOL_SKIP_IMPORT_COLLECTION:-0}" >> "$CHECK_LOG"\n'
+                'touch "$SYNC_DIR/pytest.started"\n'
+                'for ((i=0; i<100; i++)); do [ -f "$SYNC_DIR/mypy.started" ] && break; sleep 0.02; done\n'
+                '[ -f "$SYNC_DIR/mypy.started" ] || exit 124\n'
+            )
+            binaries = root / "bin"
+            binaries.mkdir()
+            (binaries / "node").write_text("#!/bin/bash\nexit 0\n")
+            (binaries / "uv").write_text(
+                '#!/usr/bin/env bash\n'
+                'echo "uv $*" >> "$CHECK_LOG"\n'
+                'case "$*" in\n'
+                '  *"mypy "*)\n'
+                '    touch "$SYNC_DIR/mypy.started"\n'
+                '    for ((i=0; i<100; i++)); do [ -f "$SYNC_DIR/pytest.started" ] && break; sleep 0.02; done\n'
+                '    [ -f "$SYNC_DIR/pytest.started" ] || exit 124\n'
+                '    ;;\n'
+                'esac\n'
+                'exit 0\n'
+            )
+            for b in ("node", "uv"):
+                (binaries / b).chmod(0o755)
+
+            for scope, expect_bandit in (("all", True), ("affected", False)):
+                sync_dir = root / f"sync_{scope}"
+                sync_dir.mkdir()
+                log = root / f"checks_{scope}.log"
+                env = {
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(log),
+                    "SYNC_DIR": str(sync_dir),
+                    "PROTOCOL_TEST_SCOPE": scope,
+                }
+                res = subprocess.run(
+                    [_bash(), "scripts/ci/backend-check.sh"],
+                    cwd=root / "consent-protocol",
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                logged = log.read_text()
+                self.assertIn("run-test-ci skip_collect=1", logged)
+                self.assertIn("pytest --collect-only -q tests/", logged)
+                self.assertEqual("bandit " in logged, expect_bandit, (scope, logged))
+
+    def test_run_test_ci_skip_import_collection_flag(self):
+        result, calls = self._run_manifest(
+            ["tests/a.py"], "parallel", shard={"PROTOCOL_SKIP_IMPORT_COLLECTION": "1"}
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, [["-q", "-n", "auto", "--dist", "loadfile", "tests/a.py"]])
+
+    def test_database_worker_isolation_parallelizes_with_cleanup_and_fails_safe_to_serial(self):
+        manifest = ["tests/a_postgres.py", "tests/b_postgres.py", "tests/c_postgres.py", "tests/d_postgres.py"]
+        with tempfile.TemporaryDirectory(prefix="pg-worker-iso-") as temporary:
+            root = Path(temporary)
+            for test_path in manifest:
+                target = root / test_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch()
+            (root / "manifest.txt").write_text("\n".join(manifest) + "\n")
+            (root / "tests/helpers").mkdir(parents=True, exist_ok=True)
+            (root / "tests/__init__.py").touch()
+            (root / "tests/helpers/__init__.py").touch()
+            (root / "tests/helpers/isolated_postgres.py").write_text("if __name__ == '__main__': pass\n")
+            sql_log = root / "sql.log"
+            call_log = root / "calls.jsonl"
+            (root / "psycopg2.py").write_text(
+                "import os, sys\n"
+                "class _Id:\n"
+                "    def __init__(self, n): self.n = n\n"
+                "class _Sql:\n"
+                "    def __init__(self, t): self.t = t\n"
+                "    def format(self, arg): return self.t.replace('{}', arg.n)\n"
+                "class sql:\n"
+                "    SQL = _Sql\n"
+                "    Identifier = _Id\n"
+                "class _Cur:\n"
+                "    def __enter__(self): return self\n"
+                "    def __exit__(self, *a): return False\n"
+                "    def execute(self, q, p=None):\n"
+                "        with open(os.environ['SQL_LOG'], 'a') as f: f.write(f'{q}\\n')\n"
+                "class _Conn:\n"
+                "    autocommit = False\n"
+                "    def cursor(self): return _Cur()\n"
+                "    def close(self): pass\n"
+                "def connect(**kw):\n"
+                "    if os.environ.get('FAIL_PG_CONNECT') == '1':\n"
+                "        raise RuntimeError('sidecar unavailable')\n"
+                "    return _Conn()\n"
+            )
+            (root / "pytest.py").write_text(
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "args = []\n"
+                "for arg in sys.argv[1:]:\n"
+                "    args.extend(Path(arg[1:]).read_text().splitlines() if arg.startswith('@') else [arg])\n"
+                "with open(os.environ['PYTEST_LOG'], 'a') as f:\n"
+                "    f.write(json.dumps({'args': args, 'prefix': os.environ.get('HUSSH_POSTGRES_WORKER_DB_PREFIX', '')}) + '\\n')\n"
+            )
+            base_env = {
+                **os.environ,
+                "PYTHON_BIN": sys.executable,
+                "ONE_COMMAND_TEST_DATABASE_URL": "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test",
+                "PROTOCOL_TEST_PARTITION": "database",
+                "HUSHH_HOST_CPUS": "8",
+                "SQL_LOG": str(sql_log),
+                "PYTEST_LOG": str(call_log),
+            }
+            base_env.pop("PROTOCOL_DB_PARALLEL_WORKERS", None)
+            res = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env=base_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0]["args"], ["-q", "-n", "4", "--dist", "loadfile", *manifest])
+            prefix = calls[0]["prefix"]
+            self.assertTrue(prefix.startswith("command_test_p"), prefix)
+            sql_lines = sql_log.read_text().splitlines()
+            for idx in range(4):
+                self.assertIn(f"CREATE DATABASE {prefix}gw{idx} ENCODING 'UTF8'", sql_lines)
+                self.assertGreaterEqual(sql_lines.count(f"DROP DATABASE IF EXISTS {prefix}gw{idx}"), 2)
+
+            # Fail-safe fallback to serial when worker DB setup fails
+            call_log.unlink()
+            sql_log.unlink()
+            fb = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "FAIL_PG_CONNECT": "1"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(fb.returncode, 0, fb.stdout + fb.stderr)
+            self.assertIn("falling back to serial", fb.stderr)
+            fb_calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(fb_calls, [{"args": ["-q", *manifest], "prefix": ""}])
+
+            # Explicit PROTOCOL_DB_PARALLEL_WORKERS=1 forces serial; invalid exits 2
+            call_log.unlink()
+            ser = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "PROTOCOL_DB_PARALLEL_WORKERS": "1"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(ser.returncode, 0, ser.stdout + ser.stderr)
+            self.assertEqual([json.loads(line) for line in call_log.read_text().splitlines()],
+                             [{"args": ["-q", *manifest], "prefix": ""}])
+            bad = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "PROTOCOL_DB_PARALLEL_WORKERS": "0"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(bad.returncode, 2)
+
+    def test_conftest_worker_postgres_router_rewrites_only_shared_command_test(self):
+        code = """
+import sys
+from unittest.mock import MagicMock
+sys.path.insert(0, 'consent-protocol')
+import tests.conftest as cf
+
+base_args = dict(base_port=5432, base_db='command_test', worker_db='command_test_p99_gw2')
+
+# URI DSN targeting local command_test rewrites; per-test DB and remote host do not
+a, k = cf._rewrite_worker_pg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {}, **base_args
+)
+assert a[0].endswith('/command_test_p99_gw2'), a
+a2, _ = cf._rewrite_worker_pg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/connector_test_abc',), {}, **base_args
+)
+assert a2[0].endswith('/connector_test_abc'), a2
+a3, _ = cf._rewrite_worker_pg_connect_args(
+    ('postgresql://command_test:pw@prod.example:5432/command_test',), {}, **base_args
+)
+assert a3[0].endswith('/command_test'), a3
+
+# Keyword kwargs (SQLAlchemy -> psycopg2 and asyncpg)
+_, k1 = cf._rewrite_worker_pg_connect_args(
+    (), {'host': '127.0.0.1', 'port': 5432, 'dbname': 'command_test'}, **base_args
+)
+assert k1['dbname'] == 'command_test_p99_gw2', k1
+_, k2 = cf._rewrite_worker_pg_connect_args(
+    (), {'host': 'localhost', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert k2['database'] == 'command_test_p99_gw2', k2
+_, k3 = cf._rewrite_worker_pg_connect_args(
+    (), {'host': '127.0.0.1', 'port': 25432, 'dbname': 'command_test'}, **base_args
+)
+assert k3['dbname'] == 'command_test', k3
+
+# libpq key=value DSN
+a4, _ = cf._rewrite_worker_pg_connect_args(
+    ('host=127.0.0.1 port=5432 dbname=command_test user=command_test',), {}, **base_args
+)
+assert 'dbname=command_test_p99_gw2' in a4[0], a4
+
+# Live router wraps psycopg2.connect while preserving passthrough for isolated_postgres
+import psycopg2
+seen = []
+def fake_connect(*args, **kwargs):
+    seen.append((args, kwargs))
+    return MagicMock()
+psycopg2.connect = fake_connect
+ok = cf._install_worker_postgres_db_router(
+    'postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test',
+    'command_test_p99_gw2',
+)
+assert ok
+psycopg2.connect(host='127.0.0.1', port=5432, dbname='command_test')
+assert seen[-1][1]['dbname'] == 'command_test_p99_gw2', seen[-1]
+psycopg2.connect(host='127.0.0.1', port=5432, dbname='connector_test_123')
+assert seen[-1][1]['dbname'] == 'connector_test_123', seen[-1]
+
+# Simulate call from tests.helpers.isolated_postgres -> MUST stay on command_test
+ns = {'__name__': 'tests.helpers.isolated_postgres', 'psycopg2': psycopg2}
+exec("psycopg2.connect(host='127.0.0.1', port=5432, dbname='command_test')", ns)
+assert seen[-1][1]['dbname'] == 'command_test', seen[-1]
+print('CONFTEST_ROUTER_OK')
+"""
+        res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("CONFTEST_ROUTER_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

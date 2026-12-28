@@ -115,6 +115,7 @@ jobs:
       owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}
       unit_selection: ${{ steps.owner-route.outputs.unit_selection || 'wide' }}
       unit_matrix: ${{ steps.unit-plan.outputs.matrix }}
+      web_core_fast_dev_pr: ${{ steps.resolve.outputs.web_core_fast_dev_pr || '0' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -338,6 +339,7 @@ jobs:
           fi
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
+            --base-sha "$PR_BASE_SHA" \
             --head-ref "$PR_HEAD_REF" \
             --head-sha "$PR_HEAD_SHA" \
             --actor "$PR_AUTHOR"
@@ -814,6 +816,23 @@ jobs:
               - 'hushh-webapp/tsconfig.json'
               - 'hushh-webapp/package.json'
               - 'hushh-webapp/package-lock.json'
+            web_build_boundary:
+              - 'hushh-webapp/next.config.*'
+              - 'hushh-webapp/tsconfig.json'
+              - 'hushh-webapp/package.json'
+              - 'hushh-webapp/package-lock.json'
+              - 'hushh-webapp/postcss.config.*'
+              - 'hushh-webapp/tailwind.config.*'
+              - 'hushh-webapp/middleware.*'
+              - 'hushh-webapp/proxy.*'
+              - 'hushh-webapp/instrumentation.*'
+              - 'hushh-webapp/app/layout.tsx'
+              - 'hushh-webapp/app/globals.css'
+              - 'hushh-webapp/app/error.tsx'
+              - 'hushh-webapp/app/global-error.tsx'
+              - 'deploy/mail-api/**'
+              - 'scripts/ci/**'
+              - '.github/**'
 
       # Guarded by scripts/ci/test_owner_route_selection.py.
       - name: Select the owner route for protected pipeline changes
@@ -854,11 +873,14 @@ jobs:
           IOS_NATIVE_FILTER: ${{ steps.filter.outputs.ios_native }}
           INTEGRATION_FILTER: ${{ steps.filter.outputs.integration_input }}
           MCP_FILTER: ${{ steps.filter.outputs.mcp_input }}
+          WEB_BUILD_BOUNDARY_FILTER: ${{ steps.filter.outputs.web_build_boundary }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           OWNER_ROUTE: ${{ steps.owner-route.outputs.owner_route }}
         run: |
           # Every unknown value runs the lane.
           integration_lane=true
           mcp_lane=true
+          web_core_fast_dev_pr=0
           if [ "${{ steps.override.outcome }}" = "success" ]; then
             echo "frontend=${{ steps.override.outputs.frontend }}" >> "$GITHUB_OUTPUT"
             echo "backend=${{ steps.override.outputs.backend }}" >> "$GITHUB_OUTPUT"
@@ -892,6 +914,9 @@ jobs:
             if [ "$EVENT_NAME:$TARGET_REF" = pull_request:dev ] && [ "$OWNER_ROUTE" = false ]; then
               if [ "$INTEGRATION_FILTER" = false ]; then integration_lane=false; fi
               if [ "$MCP_FILTER" = false ]; then mcp_lane=false; fi
+              if [ "$CI_VALIDATION_LEVEL" != release ] && [ "$PR_DRAFT" != true ] && [ "$WEB_BUILD_BOUNDARY_FILTER" = false ]; then
+                web_core_fast_dev_pr=1
+              fi
             fi
             echo "ios=$ios" >> "$GITHUB_OUTPUT"
             echo "android=${{ steps.filter.outputs.android }}" >> "$GITHUB_OUTPUT"
@@ -906,6 +931,7 @@ jobs:
           fi
           echo "integration_lane=$integration_lane" >> "$GITHUB_OUTPUT"
           echo "mcp_lane=$mcp_lane" >> "$GITHUB_OUTPUT"
+          echo "web_core_fast_dev_pr=$web_core_fast_dev_pr" >> "$GITHUB_OUTPUT"
 
       # Guarded by scripts/ci/test_database_lane_selection.py.
       - name: Select database contracts for this pull request
@@ -928,7 +954,7 @@ jobs:
         if: >-
           github.event_name == 'pull_request' && github.base_ref == 'dev' &&
           steps.owner-route.outputs.owner_route == 'false' &&
-          steps.resolve.outputs.backend == 'true' && !github.event.pull_request.draft
+          steps.resolve.outputs.backend == 'true'
         env:
           CHANGED_FILES: ${{ runner.temp }}/database-selection.json
           BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
@@ -1173,6 +1199,7 @@ jobs:
       unit_selection: ${{ needs['preflight-checks'].outputs.unit_selection }}
       auth_health: ${{ needs['preflight-checks'].outputs.auth_health }}
       unit_matrix: ${{ needs['preflight-checks'].outputs.unit_matrix }}
+      web_core_fast_dev_pr: ${{ needs['preflight-checks'].outputs.web_core_fast_dev_pr || '0' }}
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
       mirrored_lanes: ${{ steps.compute-plan.outputs.mirrored_lanes }}
@@ -1559,6 +1586,7 @@ jobs:
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
           CI_NATIVE_PARITY_REQUIRED: ${{ env.CI_NATIVE_PARITY_REQUIRED }}
+          WEB_CORE_FAST_DEV_PR: ${{ needs['preflight-gate'].outputs.web_core_fast_dev_pr || '0' }}
           NEXT_PUBLIC_BACKEND_URL: https://api.example.com
           NEXT_PUBLIC_DEVELOPER_API_URL: https://api.example.com
           NEXT_PUBLIC_FIREBASE_API_KEY: "test-api-key"
@@ -1641,9 +1669,10 @@ jobs:
           package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
           cache-dependency-path: hushh-webapp/package-lock.json
 
-      # The CapabilityGraphV1 compiler behind verify:one-voice is Python; use
-      # the locked protocol runtime, never the runner's ambient interpreter.
+      # The CapabilityGraphV1 compiler behind verify:one-voice is Python; it only
+      # runs on shard 1 (RUN_VERIFIERS=1 in web-full-suite-check.sh).
       - uses: ./consent-protocol/.github/actions/setup-python-uv
+        if: startsWith(matrix.shard, '1/')
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           protocol-dir: ./consent-protocol
@@ -3212,6 +3241,7 @@ jobs:
           QUEUE_LANES_DEFERRED: >-
             ${{ (needs['preflight-gate'].outputs.frontend == 'false' || github.base_ref != 'dev' ||
                  needs['preflight-gate'].outputs.unit_selection == 'wide') &&
+                needs['preflight-gate'].outputs.web_core_fast_dev_pr != '1' &&
                 (needs['preflight-gate'].outputs.backend == 'false' ||
                  needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.backend_tests == 'all' &&
                  needs['preflight-gate'].outputs.mcp_lane == 'true') &&

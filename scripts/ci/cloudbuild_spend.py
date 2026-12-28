@@ -17,7 +17,7 @@ TERMINAL = {"SUCCESS", "FAILURE", "TIMEOUT", "INTERNAL_ERROR", "CANCELLED", "EXP
 # An unspecified default worker is billed at the largest supported rate.
 DEFAULT_POOL_RATES = {
     "E2_MEDIUM": 0.003,
-    "E2_HIGHCPU_8": 0.016,
+    "E2_HIGHCPU_8": 0.0156,
     "N1_HIGHCPU_8": 0.016,
     "E2_HIGHCPU_32": 0.064,
     "N1_HIGHCPU_32": 0.064,
@@ -122,7 +122,21 @@ def _machine(build, policy):
     return machines[0]
 
 
-def snapshot(api, policy, *, now=None):
+def _apis_for_snapshot(api, policy, extra_apis):
+    apis = [api]
+    if extra_apis:
+        apis.extend(extra_apis)
+    elif getattr(policy, "global_pool_enabled", False):
+        global_region = getattr(policy, "global_pool_region", "global")
+        for_region = getattr(api, "for_region", None)
+        if global_region and global_region != getattr(api, "region", policy.region) and callable(for_region):
+            candidate = for_region(global_region)
+            if candidate is not None and candidate is not api:
+                apis.append(candidate)
+    return apis
+
+
+def snapshot(api, policy, *, now=None, extra_apis=()):
     now = now or dt.datetime.now(dt.UTC)
     cutoff = now - dt.timedelta(days=1)
     result = {
@@ -144,71 +158,80 @@ def snapshot(api, policy, *, now=None):
         f'finish_time >= "{cutoff.isoformat()}" OR status="WORKING" '
         'OR status="PENDING" OR status="QUEUED"'
     )
-    token = ""
-    seen_tokens = set()
-    seen_ids = set()
+    all_seen_ids = set()
     dollar_seconds = Decimal(0)
     pool_checked = False
     pool_source = None
-    for _ in range(MAX_PAGES):
-        try:
-            page = api._build_page(
-                query,
-                PAGE_SIZE,
-                token,
-                fields="nextPageToken,builds(id,status,startTime,finishTime,tags,options(pool,machineType))",
-            )
-        except Exception:  # noqa: BLE001 - token, HTTP or decoding failure denies admission.
-            return dict(result, uncertainty="inventory_unavailable")
-        if not isinstance(page, dict) or page.keys() - {"builds", "nextPageToken"}:
-            return dict(result, uncertainty="invalid_page")
-        builds = page.get("builds", [])
-        if not isinstance(builds, list) or len(builds) > PAGE_SIZE:
-            return dict(result, uncertainty="invalid_page")
-        for build in builds:
+    for region_api in _apis_for_snapshot(api, policy, extra_apis):
+        token = ""
+        seen_tokens = set()
+        region_seen_ids = set()
+        completed_region = False
+        for _ in range(MAX_PAGES):
             try:
-                build_id = build["id"]
-                if not isinstance(build_id, str) or not build_id or build_id in seen_ids:
-                    raise ValueError
-                seen_ids.add(build_id)
-                seconds = _overlap(build, cutoff, now)
-                if seconds:
-                    machine = _machine(build, policy)
-                    if machine is None:
-                        result["legacy_builds"] += 1
-                        if not pool_checked:
-                            pool_source = _pool_rate_source(api, policy)
-                            pool_checked = True
-                        if pool_source and _timestamp(build["startTime"]) >= pool_source[1]:
-                            sku, _, through = pool_source
-                            if through is None or _timestamp(build["startTime"]) <= through:
-                                machine = sku
-                                result["pool_priced_builds"] += 1
-                                if through is not None:
-                                    result["pinned_pool_builds"] += 1
-                    if machine is DEFAULT_POOL_UNKNOWN:
-                        result["outside_pool_builds"] += 1
-                        result["max_rate_builds"] += 1
-                        rate = MAX_DEFAULT_RATE
-                    elif machine in DEFAULT_POOL_RATES:
-                        result["outside_pool_builds"] += 1
-                        rate = DEFAULT_POOL_RATES[machine]
-                    elif machine in RATES:
-                        rate = RATES[machine]
-                    else:
-                        result["max_rate_builds"] += 1
-                        rate = max(RATES.values())
-                    dollar_seconds += Decimal(str(seconds)) * Decimal(str(rate))
-                result["builds_examined"] += 1
-            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
-                return dict(result, uncertainty="invalid_or_unpriced_build")
-        token = page.get("nextPageToken", "")
-        if not isinstance(token, str) or token in seen_tokens:
-            return dict(result, uncertainty="invalid_pagination")
-        if not token:
-            result["estimated_usd"] = float(dollar_seconds / 60)
-            if result["max_rate_builds"]:
-                result["uncertainty"] = "legacy_max_rate"
-            return result
-        seen_tokens.add(token)
-    return dict(result, uncertainty="page_limit")
+                page = region_api._build_page(
+                    query,
+                    PAGE_SIZE,
+                    token,
+                    fields="nextPageToken,builds(id,status,startTime,finishTime,tags,options(pool,machineType))",
+                )
+            except Exception:  # noqa: BLE001 - token, HTTP or decoding failure denies admission.
+                return dict(result, uncertainty="inventory_unavailable")
+            if not isinstance(page, dict) or page.keys() - {"builds", "nextPageToken"}:
+                return dict(result, uncertainty="invalid_page")
+            builds = page.get("builds", [])
+            if not isinstance(builds, list) or len(builds) > PAGE_SIZE:
+                return dict(result, uncertainty="invalid_page")
+            for build in builds:
+                try:
+                    build_id = build["id"]
+                    if not isinstance(build_id, str) or not build_id or build_id in region_seen_ids:
+                        raise ValueError
+                    region_seen_ids.add(build_id)
+                    if build_id in all_seen_ids:
+                        continue
+                    all_seen_ids.add(build_id)
+                    seconds = _overlap(build, cutoff, now)
+                    if seconds:
+                        machine = _machine(build, policy)
+                        if machine is None:
+                            result["legacy_builds"] += 1
+                            if not pool_checked:
+                                pool_source = _pool_rate_source(api, policy)
+                                pool_checked = True
+                            if pool_source and _timestamp(build["startTime"]) >= pool_source[1]:
+                                sku, _, through = pool_source
+                                if through is None or _timestamp(build["startTime"]) <= through:
+                                    machine = sku
+                                    result["pool_priced_builds"] += 1
+                                    if through is not None:
+                                        result["pinned_pool_builds"] += 1
+                        if machine is DEFAULT_POOL_UNKNOWN:
+                            result["outside_pool_builds"] += 1
+                            result["max_rate_builds"] += 1
+                            rate = MAX_DEFAULT_RATE
+                        elif machine in DEFAULT_POOL_RATES:
+                            result["outside_pool_builds"] += 1
+                            rate = DEFAULT_POOL_RATES[machine]
+                        elif machine in RATES:
+                            rate = RATES[machine]
+                        else:
+                            result["max_rate_builds"] += 1
+                            rate = max(RATES.values())
+                        dollar_seconds += Decimal(str(seconds)) * Decimal(str(rate))
+                    result["builds_examined"] += 1
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                    return dict(result, uncertainty="invalid_or_unpriced_build")
+            token = page.get("nextPageToken", "")
+            if not isinstance(token, str) or token in seen_tokens:
+                return dict(result, uncertainty="invalid_pagination")
+            if not token:
+                completed_region = True
+                break
+            seen_tokens.add(token)
+        if not completed_region:
+            return dict(result, uncertainty="page_limit")
+    result["estimated_usd"] = float(dollar_seconds / 60)
+    if result["max_rate_builds"]:
+        result["uncertainty"] = "legacy_max_rate"
+    return result

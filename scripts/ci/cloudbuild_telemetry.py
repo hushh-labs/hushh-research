@@ -20,6 +20,14 @@ RATES = {
     "e2-highcpu-16": 0.032,
     "e2-highcpu-32": 0.064,
 }
+# Default-pool list prices in us-central1 / global (https://cloud.google.com/build/pricing).
+DEFAULT_POOL_RATES = {
+    "E2_MEDIUM": 0.003,
+    "E2_HIGHCPU_8": 0.0156,
+    "N1_HIGHCPU_8": 0.016,
+    "E2_HIGHCPU_32": 0.064,
+    "N1_HIGHCPU_32": 0.064,
+}
 VCPUS = {
     "e2-standard-4": 4,
     "n2d-standard-8": 8,
@@ -28,7 +36,11 @@ VCPUS = {
     "e2-standard-16": 16,
     "e2-highcpu-16": 16,
     "e2-highcpu-32": 32,
+    "E2_MEDIUM": 1,
+    "E2_HIGHCPU_8": 8,
+    "N1_HIGHCPU_8": 8,
     "E2_HIGHCPU_32": 32,
+    "N1_HIGHCPU_32": 32,
 }
 
 
@@ -76,10 +88,14 @@ def attempt(build, lane, action, machine, region):
     minutes = elapsed / 60 if elapsed is not None else None
     if not isinstance(machine, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", machine):
         machine = None
+    priced_region = region in ("us-central1", "global")
     costs = {
-        model: round(minutes * rate, 9) if minutes is not None and region == "us-central1" else None
+        model: round(minutes * rate, 9) if minutes is not None and priced_region else None
         for model, rate in RATES.items()
     }
+    estimated_usd = costs.get(machine)
+    if estimated_usd is None and minutes is not None and priced_region and machine in DEFAULT_POOL_RATES:
+        estimated_usd = round(minutes * DEFAULT_POOL_RATES[machine], 9)
     return {
         "build_id": build["id"],
         "lane": lane,
@@ -91,7 +107,7 @@ def attempt(build, lane, action, machine, region):
         "vcpu_minutes": round(minutes * VCPUS[machine], 9)
         if machine in VCPUS and minutes is not None
         else None,
-        "estimated_usd": costs.get(machine),
+        "estimated_usd": estimated_usd,
         "same_duration_usd": costs,
         "cache_enabled": None,
         "cache_hits": None,
@@ -117,10 +133,12 @@ def total(values):
 def report(runs, policy, machine, read_object):
     pending = []
     for run in runs:
+        run_region = getattr(run, "region", "") or policy.region
+        run_machine = getattr(run, "machine", None) or machine
         for action, build in run.attempts:
             # Today's pool configuration cannot describe a previously submitted build.
-            model = machine if action == "submit" else None
-            row = attempt(build, run.lane.id, action, model, policy.region)
+            model = run_machine if action == "submit" else None
+            row = attempt(build, run.lane.id, action, model, run_region)
             pending.append((row, run.payload["sha"]))
 
     def enrich(pair):

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Cancel queued Queue Validation runs whose merge-group ref is gone.
+"""Cancel orphaned queued or in-progress Queue Validation runs whose merge-group ref is gone.
 
 Reuses the exact positive-absence rule from queue_combined_result.py's
 queue_group_superseded(): a ref is treated as superseded only when
 `git ls-remote --exit-code` returns 2 with empty stdout (absent) or returns
-a single valid row whose SHA differs from the queued run's head_sha.
+a single valid row whose SHA differs from the run's head_sha.
 Any network, API, or parsing failure fails safe and cancels nothing.
 """
 
@@ -18,6 +18,9 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from typing import Any
 
@@ -31,7 +34,10 @@ QUEUE_BRANCH_RE = re.compile(
     + r")/pr-[1-9][0-9]*-[0-9a-f]{40}$"
 )
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-REAPABLE_STATUSES = ("queued", "waiting", "pending", "requested")
+REAPABLE_STATUSES = ("queued", "waiting", "pending", "requested", "in_progress")
+SUPPORTED_EVENTS = frozenset({"pull_request", "merge_group"})
+CLOUDBUILD_PROJECT = "hussh-ci-compute"
+CLOUDBUILD_REGIONS = ("us-central1", "global")
 
 
 def _parse_ls_remote_rows(stdout: str) -> list[list[str]]:
@@ -163,14 +169,64 @@ def fetch_queued_runs(
     return sorted(seen.values(), key=lambda item: item["id"])
 
 
+def _cancel_cloudbuild_for_run(
+    run_id: int,
+    run_attempt: int,
+    *,
+    token: str | None = None,
+    opener: Callable[[urllib.request.Request], Any] | None = None,
+) -> list[str]:
+    """Best-effort cancel of owned Cloud Build jobs for an orphaned in_progress run."""
+    access_token = token if token is not None else os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN", "")
+    if not access_token:
+        return []
+    open_url = opener or (lambda req: urllib.request.urlopen(req, timeout=15))  # noqa: S310
+    tag = f"run-{run_id}-a{max(1, run_attempt)}"
+    filter_expr = (
+        f'tags="hussh-ci" AND tags="ev-merge_group" AND tags="{tag}" '
+        'AND (status="WORKING" OR status="QUEUED" OR status="PENDING")'
+    )
+    cancelled: list[str] = []
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+    for region in CLOUDBUILD_REGIONS:
+        base = f"https://cloudbuild.googleapis.com/v1/projects/{CLOUDBUILD_PROJECT}/locations/{region}/builds"
+        query = urllib.parse.urlencode({"filter": filter_expr, "pageSize": 100})
+        try:
+            with open_url(urllib.request.Request(f"{base}?{query}", headers=headers, method="GET")) as resp:
+                payload = json.loads(resp.read().decode("utf-8") or "{}")
+        except (OSError, ValueError, urllib.error.URLError):
+            continue
+        for build in payload.get("builds") or []:
+            build_id = build.get("id") if isinstance(build, dict) else None
+            if not isinstance(build_id, str) or not re.fullmatch(r"[a-zA-Z0-9-]+", build_id):
+                continue
+            try:
+                req = urllib.request.Request(
+                    f"{base}/{build_id}:cancel",
+                    data=b"{}",
+                    headers=headers,
+                    method="POST",
+                )
+                with open_url(req):
+                    cancelled.append(build_id)
+            except (OSError, urllib.error.URLError):
+                continue
+    return cancelled
+
+
 def reap_orphaned_runs(
     repository: str,
     *,
     apply: bool = False,
     repo_url: str | None = None,
+    current_run_id: int | None = None,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    cloudbuild_opener: Callable[[urllib.request.Request], Any] | None = None,
 ) -> dict[str, list[int]]:
-    """Identify and optionally cancel orphaned queued Queue Validation runs."""
+    """Identify and optionally cancel orphaned queued or in-progress Queue Validation runs."""
     summary: dict[str, list[int]] = {
         "cancelled": [],
         "would_cancel": [],
@@ -191,6 +247,9 @@ def reap_orphaned_runs(
 
     for run in runs:
         run_id = run["id"]
+        if current_run_id is not None and run_id == current_run_id:
+            summary["skipped_live"].append(run_id)
+            continue
         head_ref = f"refs/heads/{run['head_branch']}"
         head_sha = run["head_sha"]
         if live_refs.get(head_ref) == head_sha:
@@ -213,6 +272,10 @@ def reap_orphaned_runs(
             continue
         if response.returncode == 0:
             summary["cancelled"].append(run_id)
+            if run.get("status") == "in_progress":
+                raw_attempt = run.get("run_attempt", 1)
+                attempt = raw_attempt if type(raw_attempt) is int and raw_attempt > 0 else 1
+                _cancel_cloudbuild_for_run(run_id, attempt, opener=cloudbuild_opener)
         else:
             summary["cancel_failed"].append(run_id)
     return summary
@@ -224,11 +287,13 @@ def main() -> int:
     args = parser.parse_args()
     repository = os.environ.get("GITHUB_REPOSITORY", REPOSITORY)
     event_name = os.environ.get("GITHUB_EVENT_NAME")
-    if event_name is not None and event_name != "pull_request":
+    if event_name is not None and event_name not in SUPPORTED_EVENTS:
         print(f"Skipping orphan reap for unsupported event {event_name!r}.", file=sys.stderr)
         return 1
+    raw_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    current_run_id = int(raw_run_id) if raw_run_id.isdigit() and int(raw_run_id) > 0 else None
     try:
-        summary = reap_orphaned_runs(repository, apply=args.apply)
+        summary = reap_orphaned_runs(repository, apply=args.apply, current_run_id=current_run_id)
     except ValueError as error:
         print(f"Queue orphan reaper refused: {error}", file=sys.stderr)
         return 1

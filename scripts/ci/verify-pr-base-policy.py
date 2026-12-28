@@ -256,9 +256,47 @@ def promotion_violations(
     return violations
 
 
-def verify_promotion_source(repo: Path, *, head_ref: str, head_sha: str, intake_branch: str) -> tuple[bool, str]:
+def _first_parent_contains(repo: Path, *, head: str, ancestor: str) -> bool:
+    """Return True iff `ancestor` appears on `head`'s first-parent lineage."""
+    target = _git(repo, "rev-parse", "--verify", f"{ancestor}^{{commit}}").strip()
+    lineage = _git(repo, "rev-list", "--first-parent", head).splitlines()
+    return target in lineage
+
+
+def verify_promotion_source(
+    repo: Path,
+    *,
+    head_ref: str,
+    head_sha: str,
+    intake_branch: str,
+    uat_branch: str = "uat",
+    base_sha: str = "",
+) -> tuple[bool, str]:
     if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
         return False, f"UAT promotion head={head_ref} needs its exact head commit to prove it came from '{intake_branch}'."
+    if base_sha and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        return False, f"UAT promotion head={head_ref} has an invalid target base commit."
+    uat_target = base_sha or f"refs/remotes/origin/{uat_branch}"
+    try:
+        if _git(repo, "rev-parse", "--is-shallow-repository").strip() != "false":
+            raise ValueError("full Git history is required for a UAT promotion")
+        if _git(repo, "cat-file", "-t", head_sha).strip() != "commit":
+            raise ValueError("the promotion head must be a commit")
+        # Verify the intake branch ref exists before inspecting promotion ancestry.
+        _git(repo, "rev-parse", "--verify", f"refs/remotes/origin/{intake_branch}^{{commit}}")
+        uat_commit = _git(repo, "rev-parse", "--verify", f"{uat_target}^{{commit}}").strip()
+        has_uat_first_parent = _first_parent_contains(repo, head=head_sha, ancestor=uat_commit)
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+        # Never echo command lines, local paths, raw stderr or manifest contents.
+        detail = "verify full Git history, the head commit, remote branch refs and release manifests"
+        return False, f"UAT promotion head={head_ref} could not be compared with '{intake_branch}': {detail}"
+    if not has_uat_first_parent:
+        return (
+            False,
+            f"UAT promotion head={head_ref} does not include current '{uat_branch}' ({uat_commit[:12]}) "
+            f"in its first-parent history. Cut the promotion branch from current '{uat_branch}' "
+            f"and merge '{intake_branch}' into it before opening this pull request.",
+        )
     try:
         violations = promotion_violations(
             repo, head=head_sha, dev=f"refs/remotes/origin/{intake_branch}",
@@ -397,6 +435,7 @@ def self_test(policy: dict[str, Any]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify PR target branch policy.")
     parser.add_argument("--base-ref", default="")
+    parser.add_argument("--base-sha", default="", help="Exact PR base commit; optional current-UAT anchor")
     parser.add_argument("--head-ref", default="")
     parser.add_argument("--head-sha", default="", help="Exact PR head commit; required for a UAT promotion branch")
     parser.add_argument("--actor", default="")
@@ -420,10 +459,15 @@ def main() -> int:
     ok, message = evaluate(policy, base_ref=base_ref, head_ref=head_ref, actor=actor)
     print(message)
     branch_flow = policy.get("branch_flow") or {}
-    if ok and base_ref == str(branch_flow.get("uat_branch") or "uat") and head_ref.startswith(UAT_PROMOTION_PREFIXES):
+    uat_branch = str(branch_flow.get("uat_branch") or "uat")
+    if ok and base_ref == uat_branch and head_ref.startswith(UAT_PROMOTION_PREFIXES):
         ok, message = verify_promotion_source(
-            _repo_root(), head_ref=head_ref, head_sha=args.head_sha,
+            _repo_root(),
+            head_ref=head_ref,
+            head_sha=args.head_sha,
             intake_branch=str(branch_flow.get("intake_branch") or "dev"),
+            uat_branch=uat_branch,
+            base_sha=args.base_sha,
         )
         print(message)
     return 0 if ok else 1

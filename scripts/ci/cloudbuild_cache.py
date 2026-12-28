@@ -30,6 +30,7 @@ INPUTS = {
     "web": (f"{WEB}/package-lock.json", f"{WEB}/package.json"),
     "mcp": (f"{MCP}/package-lock.json", f"{MCP}/package.json"),
     "uv": ("consent-protocol/uv.lock", "consent-protocol/pyproject.toml"),
+    "mypy": ("consent-protocol/uv.lock", "consent-protocol/pyproject.toml"),
     "gradle": (
         f"{WEB}/package-lock.json",
         *(
@@ -57,13 +58,18 @@ def location(kind, repo, home):
         "web": home / ".npm/_cacache",
         "mcp": home / ".npm/_cacache",
         "uv": home / ".cache/uv",
+        "mypy": repo / "consent-protocol/.mypy_cache",
         "gradle": home / ".gradle/caches/modules-2",
         "next": repo / WEB / ".next/cache",
     }[kind]
 
 
 def runtime(kind, env):
-    tools = {"uv": ("python", "uv"), "gradle": ("java",)}.get(kind, ("node", "npm"))
+    tools = {
+        "uv": ("python", "uv"),
+        "mypy": ("python", "uv"),
+        "gradle": ("java",),
+    }.get(kind, ("node", "npm"))
     return [
         platform.system(),
         platform.machine(),
@@ -94,6 +100,10 @@ def allowed(kind, path):
         return top.startswith(("archive-v", "wheels-v")) and (
             top.startswith("archive-v") or path.parts[1:2] == ("pypi",)
         )
+    if kind == "mypy":
+        return (
+            bool(re.fullmatch(r"\d+\.\d+", top)) and not path.name.endswith(".lock")
+        ) or top in {"CACHEDIR.TAG", ".gitignore"}
     if kind == "next":
         return top in {"webpack", "swc", "turbopack", ".tsbuildinfo"}
     if kind == "gradle":

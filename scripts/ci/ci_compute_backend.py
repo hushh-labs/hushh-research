@@ -96,6 +96,11 @@ class Policy:
     bootstrap_slack_minutes: int
     developer_needs: Mapping[str, Mapping[str, str]]
     developer_unit_shards: tuple[str, ...]
+    global_pool_enabled: bool = False
+    global_pool_region: str = "global"
+    global_pool_machine_type: str = "E2_HIGHCPU_8"
+    global_pool_max_ongoing_builds: int = 10
+    global_pool_lanes: tuple[str, ...] = ()
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "Policy":
@@ -109,6 +114,16 @@ class Policy:
         merge_group_lanes_threshold = int(auto.get("merge_group_lanes_threshold", 4))
         if merge_group_lanes_threshold < 1:
             raise ValueError("Invalid merge_group_lanes_threshold")
+        global_pool = raw.get("global_pool") or {}
+        global_enabled = bool(global_pool.get("enabled", False))
+        global_region = str(global_pool.get("region", "global"))
+        global_machine = str(global_pool.get("machine_type", "E2_HIGHCPU_8"))
+        global_max = int(global_pool.get("max_ongoing_builds", 10))
+        global_lanes = tuple(global_pool.get("lanes") or ())
+        if global_max < 0:
+            raise ValueError("Invalid global_pool.max_ongoing_builds")
+        if any(lane not in lanes for lane in global_lanes):
+            raise ValueError("global_pool.lanes must be a subset of ci_compute_backend.lanes")
         return cls(
             raw=raw,
             project=raw["project"],
@@ -139,6 +154,11 @@ class Policy:
             bootstrap_slack_minutes=int(raw["bootstrap_slack_minutes"]),
             developer_needs=raw["developer_defaults"]["needs"],
             developer_unit_shards=tuple(raw["developer_defaults"]["unit_shards"]),
+            global_pool_enabled=global_enabled,
+            global_pool_region=global_region,
+            global_pool_machine_type=global_machine,
+            global_pool_max_ongoing_builds=global_max,
+            global_pool_lanes=global_lanes,
         )
 
 
@@ -539,6 +559,13 @@ class CloudBuildApi:
             f"https://cloudbuild.googleapis.com/v1/projects/{project}/locations/{region}/builds"
         )
 
+    def for_region(self, region: str) -> "CloudBuildApi":
+        if region == self.region:
+            return self
+        clone = CloudBuildApi(self.project, region, self._token, self._open)
+        clone._open_result = self._open_result
+        return clone
+
     def _call(self, method: str, url: str, body: Any = None) -> Any:
         token = self._token()
         data = json.dumps(body).encode() if body is not None else None
@@ -811,11 +838,16 @@ def build_body(
     payload: Mapping[str, Any],
     tags: Sequence[str],
     timeout_minutes: int,
+    *,
+    use_global_pool: bool = False,
 ) -> dict[str, Any]:
     """One lane build. Always the dedicated worker identity, never the default SA."""
     options: dict[str, Any] = dict(config.get("options") or {})
     options["logging"] = "GCS_ONLY"
-    if policy.worker_pool:
+    if use_global_pool:
+        options.pop("pool", None)
+        options["machineType"] = policy.global_pool_machine_type
+    elif policy.worker_pool:
         options["pool"] = {"name": policy.worker_pool}
         options.pop("machineType", None)
     else:
@@ -840,9 +872,10 @@ def build_body(
     }
 
 
-def console_url(policy: Policy, build_id: str) -> str:
+def console_url(policy: Policy, build_id: str, region: str = "") -> str:
+    location = region or policy.region
     return (
-        f"https://console.cloud.google.com/cloud-build/builds;region={policy.region}/"
+        f"https://console.cloud.google.com/cloud-build/builds;region={location}/"
         f"{build_id}?project={policy.project}"
     )
 
@@ -924,6 +957,31 @@ class LaneRun:
     notes: list[str] = field(default_factory=list)
     attempts: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
     machine: str | None = None
+    region: str = ""
+
+
+def _global_api(api: CloudBuildApi, policy: Policy) -> CloudBuildApi | None:
+    if (
+        not policy.global_pool_enabled
+        or not policy.global_pool_region
+        or policy.global_pool_region == policy.region
+    ):
+        return None
+    for_region = getattr(api, "for_region", None)
+    if not callable(for_region):
+        return None
+    candidate = for_region(policy.global_pool_region)
+    if candidate is None or candidate is api:
+        return None
+    return candidate
+
+
+def _api_for_run(run: LaneRun, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
+    if run.region and run.region != policy.region:
+        global_client = _global_api(api, policy)
+        if global_client is not None:
+            return global_client
+    return api
 
 
 def prepare(
@@ -950,17 +1008,21 @@ def prepare(
 def submit_attempt(
     run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
 ) -> None:
+    use_global = bool(run.region and run.region != policy.region)
+    target_api = _api_for_run(run, api, policy) if use_global else api
     body = build_body(
         policy,
         config,
         run.payload,
         lane_tags(run.lane, run.payload, run.key),
         run.timeout_minutes,
+        use_global_pool=use_global,
     )
     # Always distinguish a failed lookup from an unsupported, unpriced SKU.
-    sku = run.machine if run.machine in telemetry.RATES else "unknown"
+    known_skus = set(telemetry.RATES) | set(cloudbuild_spend.DEFAULT_POOL_RATES)
+    sku = run.machine if run.machine in known_skus else "unknown"
     body["tags"].append(f"machine-{sku if run.machine else 'unresolved'}")
-    run.build_id = api.create(body)
+    run.build_id = target_api.create(body)
     run.status = "QUEUED"
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
 
@@ -972,14 +1034,33 @@ def start_lanes(
     machine = (
         api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
     )
+    global_client = _global_api(api, policy)
+    global_slots = 0
+    if global_client is not None and policy.global_pool_lanes and policy.global_pool_max_ongoing_builds > 0:
+        try:
+            global_ongoing = global_client.ongoing()
+        except Exception:
+            global_ongoing = None
+        if type(global_ongoing) is int and global_ongoing >= 0:
+            global_slots = max(0, policy.global_pool_max_ongoing_builds - global_ongoing)
+    global_lane_set = frozenset(policy.global_pool_lanes)
     for run in runs:
-        run.machine = machine
-        start(run, api, policy, config)
+        if global_client is not None and run.lane.job in global_lane_set and global_slots > 0:
+            run.region = policy.global_pool_region
+            run.machine = policy.global_pool_machine_type
+            start(run, global_client, policy, config)
+            if run.action == "submit":
+                global_slots -= 1
+        else:
+            run.region = policy.region
+            run.machine = machine
+            start(run, api, policy, config)
     return machine
 
 
 def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]) -> None:
-    candidates = api.list_builds(f'tags="{run.key}"')
+    target_api = api
+    candidates = target_api.list_builds(f'tags="{run.key}"')
     existing = trusted_records(
         candidates,
         policy=policy,
@@ -994,7 +1075,7 @@ def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str,
     run.notes.append(action.reason)
     run.infra_attempts = infra_failures(existing)
     if action.kind == "submit":
-        submit_attempt(run, api, policy, config)
+        submit_attempt(run, target_api, policy, config)
     else:
         run.build_id = action.build_id
         selected = next(b for b in candidates if b.get("id") == run.build_id)
@@ -1021,19 +1102,24 @@ def wait_all(
             return
         sleep(policy.poll_seconds)
         for run in pending:
-            build = api.get(run.build_id)
+            target_api = _api_for_run(run, api, policy)
+            build = target_api.get(run.build_id)
             run.status = build.get("status", "")
             run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
                 run.infra_attempts += 1
                 run.notes.append(f"retrying after infrastructure {run.status}")
-                submit_attempt(run, api, policy, config)
+                submit_attempt(run, target_api, policy, config)
 
 
 def summary_rows(runs: Sequence[LaneRun], policy: Policy) -> list[str]:
     rows = ["| Lane | Result | Action | Build |", "| --- | --- | --- | --- |"]
     for run in runs:
-        link = f"[{run.build_id[:8]}]({console_url(policy, run.build_id)})" if run.build_id else "-"
+        link = (
+            f"[{run.build_id[:8]}]({console_url(policy, run.build_id, run.region)})"
+            if run.build_id
+            else "-"
+        )
         rows.append(
             f"| {run.lane.id} | {conclusion_for(run.status)} ({run.status}) | "
             f"{run.action}: {'; '.join(run.notes)} | {link} |"
@@ -1327,9 +1413,14 @@ def cmd_cancel(_: argparse.Namespace) -> int:
     policy = load_policy()
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
     tag = f"run-{env['GITHUB_RUN_ID']}-a{env.get('GITHUB_RUN_ATTEMPT', '1')}"
-    for build in api.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
-        api.cancel(build["id"])
-        print(f"Cancelled {build['id']}")
+    apis = [api]
+    global_client = _global_api(api, policy)
+    if global_client is not None:
+        apis.append(global_client)
+    for client in apis:
+        for build in client.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
+            client.cancel(build["id"])
+            print(f"Cancelled {build['id']}")
     return 0
 
 
@@ -1409,7 +1500,10 @@ def cmd_submit(args: argparse.Namespace) -> int:
     runs = prepare(lanes, facts, workflow, policy, cfg, origin="dev")
     start_lanes(runs, api, policy, config)
     for run in runs:
-        print(f"{run.lane.id}: {run.action} {run.build_id} {console_url(policy, run.build_id)}")
+        print(
+            f"{run.lane.id}: {run.action} {run.build_id} "
+            f"{console_url(policy, run.build_id, run.region)}"
+        )
     if args.wait:
         longest = max(r.timeout_minutes for r in runs)
         wait_all(

@@ -84,15 +84,18 @@ def test_cancels_absent_and_replaced_refs_while_preserving_live_refs():
         _run_row(102, BRANCH_LIVE, SHA_B),
         _run_row(103, BRANCH_REPLACED, SHA_C),
         _run_row(104, BRANCH_DEAD, SHA_A, status="in_progress"),
-        _run_row(105, "dev", SHA_A),
-        _run_row(106, BRANCH_DEAD, SHA_A, event="pull_request"),
+        _run_row(105, BRANCH_LIVE, SHA_B, status="in_progress"),
+        _run_row(106, "dev", SHA_A),
+        _run_row(107, BRANCH_DEAD, SHA_A, event="pull_request"),
     ]
     cancelled: list[str] = []
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
             if "status=queued" in cmd[2]:
-                return _cp(0, json.dumps({"workflow_runs": runs}))
+                return _cp(0, json.dumps({"workflow_runs": [r for r in runs if r["status"] != "in_progress"]}))
+            if "status=in_progress" in cmd[2]:
+                return _cp(0, json.dumps({"workflow_runs": [r for r in runs if r["status"] == "in_progress"]}))
             return _cp(0, json.dumps({"workflow_runs": []}))
         if cmd[:4] == [
             "git",
@@ -118,16 +121,68 @@ def test_cancels_absent_and_replaced_refs_while_preserving_live_refs():
 
     summary = reaper.reap_orphaned_runs(reaper.REPOSITORY, apply=True, run_cmd=fake_cmd)
     assert summary == {
-        "cancelled": [101, 103],
+        "cancelled": [101, 103, 104],
         "would_cancel": [],
-        "skipped_live": [102],
+        "skipped_live": [102, 105],
         "skipped_unproven": [],
         "cancel_failed": [],
     }
     assert cancelled == [
         f"repos/{reaper.REPOSITORY}/actions/runs/101/cancel",
         f"repos/{reaper.REPOSITORY}/actions/runs/103/cancel",
+        f"repos/{reaper.REPOSITORY}/actions/runs/104/cancel",
     ]
+
+
+def test_in_progress_reap_preserves_current_run_and_cancels_owned_cloudbuild(monkeypatch):
+    import io
+
+    runs = [
+        _run_row(501, BRANCH_DEAD, SHA_A, status="in_progress"),
+        _run_row(502, BRANCH_DEAD, SHA_A, status="in_progress"),
+    ]
+    runs[0]["run_attempt"] = 2
+
+    def fake_cmd(cmd, **kwargs):
+        if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            return _cp(0, json.dumps({"workflow_runs": runs if "status=in_progress" in cmd[2] else []}))
+        if "--heads" in cmd:
+            return _cp(0, "")
+        if "--exit-code" in cmd:
+            return _cp(2, "")
+        if cmd[:4] == ["gh", "api", "--method", "POST"]:
+            return _cp(0, "{}")
+        pytest.fail(f"Unexpected command: {cmd}")
+
+    cb_requests: list[tuple[str, str]] = []
+
+    def fake_opener(req):
+        cb_requests.append((req.method, req.full_url))
+        if req.method == "GET" and "/locations/us-central1/" in req.full_url:
+            return io.BytesIO(json.dumps({"builds": [{"id": "cb-reg-1"}]}).encode())
+        if req.method == "GET" and "/locations/global/" in req.full_url:
+            return io.BytesIO(json.dumps({"builds": [{"id": "cb-glb-1"}]}).encode())
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setenv("CLOUDSDK_AUTH_ACCESS_TOKEN", "test-token")
+    summary = reaper.reap_orphaned_runs(
+        reaper.REPOSITORY,
+        apply=True,
+        current_run_id=502,
+        run_cmd=fake_cmd,
+        cloudbuild_opener=fake_opener,
+    )
+    assert summary == {
+        "cancelled": [501],
+        "would_cancel": [],
+        "skipped_live": [502],
+        "skipped_unproven": [],
+        "cancel_failed": [],
+    }
+    post_urls = [url for method, url in cb_requests if method == "POST"]
+    assert len(post_urls) == 2
+    assert any("/locations/us-central1/builds/cb-reg-1:cancel" in url for url in post_urls)
+    assert any("/locations/global/builds/cb-glb-1:cancel" in url for url in post_urls)
 
 
 def test_fails_safe_when_ls_remote_fails_or_ref_reappears():
@@ -197,3 +252,22 @@ def test_rejects_foreign_repository_and_unsupported_event(monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setattr("sys.argv", ["reap_orphaned_queue_runs.py", "--apply"])
     assert reaper.main() == 1
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setattr(
+        reaper,
+        "reap_orphaned_runs",
+        lambda repo, **kwargs: {
+            "cancelled": [],
+            "would_cancel": [],
+            "skipped_live": [],
+            "skipped_unproven": [],
+            "cancel_failed": [],
+        },
+    )
+    assert reaper.main() == 0
+
+    queue_workflow = yaml.safe_load((ROOT / ".github/workflows/queue-validation.yml").read_text())
+    submit_step = queue_workflow["jobs"]["request-admission"]["steps"][1]["run"]
+    assert ".queue-authority/scripts/ci/reap_orphaned_queue_runs.py" in submit_step
+    assert 'python3 -I "$reaper" --apply' in submit_step

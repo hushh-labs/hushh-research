@@ -266,6 +266,42 @@ class PromotionSource(unittest.TestCase):
         self.git("update-ref", "-d", "refs/remotes/origin/dev")
         self.assert_refused("train/26.12.8", "could not be compared")
 
+    def test_stale_uat_promotion_branch_is_refused_before_burst(self):
+        # UAT moves forward after the promotion branch was cut from dev (like #12232).
+        self.git("checkout", "-q", "-b", "ops/promote-dev-to-uat-stale", "dev")
+        stale_head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "uat")
+        uat_hotfix = self.commit("uat hotfix", {"uat-only.txt": "landed on uat\n"})
+        self.publish()
+        ok, message = policy.verify_promotion_source(
+            self.repo,
+            head_ref="ops/promote-dev-to-uat-stale",
+            head_sha=stale_head,
+            intake_branch="dev",
+            base_sha=uat_hotfix,
+        )
+        self.assertFalse(ok, message)
+        self.assertIn("first-parent history", message)
+        self.assertIn(uat_hotfix[:12], message)
+
+    def test_reverse_merge_without_uat_first_parent_is_refused(self):
+        self.git("checkout", "-q", "uat")
+        uat_tip = self.commit("uat advance", {"uat-tip.txt": "tip\n"})
+        self.publish()
+        # Wrong merge direction: branch from dev and merge uat as parent 2.
+        self.git("checkout", "-q", "-b", "ops/promote-dev-to-uat-reverse", "dev")
+        self.git("merge", "-q", "--no-ff", "-m", "merge uat into dev", "uat")
+        reverse_head = self.git("rev-parse", "HEAD")
+        ok, message = policy.verify_promotion_source(
+            self.repo,
+            head_ref="ops/promote-dev-to-uat-reverse",
+            head_sha=reverse_head,
+            intake_branch="dev",
+            base_sha=uat_tip,
+        )
+        self.assertFalse(ok, message)
+        self.assertIn("first-parent history", message)
+
 
 class PolicyRouting(unittest.TestCase):
     def run_policy(self, head_ref, *extra):
@@ -304,6 +340,7 @@ class PolicyRouting(unittest.TestCase):
         self.assertLess(workflow.index('git switch --detach "$PR_BASE_SHA"'),
                         workflow.index("python3 scripts/ci/verify-pr-base-policy.py"))
         self.assertIn("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}", workflow)
+        self.assertIn('--base-sha "$PR_BASE_SHA"', workflow)
         self.assertIn('--head-sha "$PR_HEAD_SHA"', workflow)
         self.assertIn("github.base_ref == 'uat') && '0' || '1'", workflow)
 

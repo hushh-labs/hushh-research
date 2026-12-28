@@ -676,7 +676,7 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(log, "in_progress=14 queued=0 planned=12 oldest=0s -> compute=github")
 
     def test_preflight_xcode_and_cost_controls(self):
-        self.assertEqual(POLICY.daily_spend_cap_usd, 200.0)
+        self.assertEqual(POLICY.daily_spend_cap_usd, 350.0)
         self.assertEqual(POLICY.raw["dependency_cache_bucket"], "hussh-ci-dependency-cache")
         self.assertEqual(
             POLICY.raw["cache_seeder_service_account"],
@@ -685,16 +685,16 @@ class BackendDecision(unittest.TestCase):
         with patch.object(cb, "read_queue", return_value=cb.QueueStats(4, 31)):
             self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
             self.assertIn(
-                "compute=cloudbuild", self.plan(None, ios="false", cost=199.99)[0].splitlines()
+                "compute=cloudbuild", self.plan(None, ios="false", cost=349.99)[0].splitlines()
             )
             self.assertIn(
                 "mirrored_lanes=," + ",".join(POLICY.lanes) + ",",
-                self.plan(None, ios="false", cost=199.99)[0].splitlines(),
+                self.plan(None, ios="false", cost=349.99)[0].splitlines(),
             )
             for mode in ("cloudbuild", "shadow", "auto"):
                 for cost, reason in [
-                    (200.0, "daily_spend_cap_exceeded"),
-                    (201, "daily_spend_cap_exceeded"),
+                    (350.0, "daily_spend_cap_exceeded"),
+                    (351, "daily_spend_cap_exceeded"),
                     (None, "daily_spend_unavailable"),
                 ]:
                     with self.subTest(mode=mode, cost=cost), tempfile.TemporaryDirectory() as tmp:
@@ -713,17 +713,17 @@ class BackendDecision(unittest.TestCase):
                         self.assertIn("fallback_reason: " + reason, summary.read_text())
         with patch.object(cb, "read_queue", return_value=cb.QueueStats(6, 61)):
             self.assertIn(
-                "compute=cloudbuild", self.plan(None, ios="true", cost=199.99)[0].splitlines()
+                "compute=cloudbuild", self.plan(None, ios="true", cost=349.99)[0].splitlines()
             )
         # merge_group in auto mode bursts immediately across all bases without sampling GitHub
         # queue depth, while still enforcing the rolling 24h spend cap.
         with patch.object(cb, "read_queue", side_effect=AssertionError("should not sample queue")):
             self.assertIn(
                 "compute=cloudbuild",
-                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=199.99)[0].splitlines(),
+                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=349.99)[0].splitlines(),
             )
             self.assertEqual(
-                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=200.0)[0],
+                self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=350.0)[0],
                 "compute=github",
             )
             self.assertEqual(
@@ -1068,6 +1068,10 @@ class IdempotencyKey(unittest.TestCase):
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]),
             [("preflight-gate", "unit_selection")],
+        )
+        self.assertEqual(
+            cb.referenced_needs(WORKFLOW["jobs"]["web-core-check"]),
+            [("preflight-gate", "web_core_fast_dev_pr")],
         )
 
     def test_tags_are_valid_and_carry_cancellation_handles(self):
@@ -1593,9 +1597,22 @@ class LaneRunnerParity(unittest.TestCase):
                 self.assertEqual(lane._process_env(parallel)[key], "3")
                 self.assertEqual(lane._process_env({**parallel, key: "2"})[key], "2")
                 self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
-            with patch.object(runner.os, "cpu_count", return_value=8):
+            with patch.object(runner.os, "cpu_count", return_value=8), patch.object(
+                runner, "_host_memory_gib", return_value=32.0
+            ):
                 self.assertNotIn(key, lane._process_env(parallel))
-            with patch.object(runner.os, "cpu_count", return_value=16):
+            with patch.object(runner.os, "cpu_count", return_value=8), patch.object(
+                runner, "_host_memory_gib", return_value=8.0
+            ):
+                low_ram_env = lane._process_env(parallel)
+                self.assertEqual(low_ram_env[key], "3")
+                self.assertEqual(low_ram_env["NODE_OPTIONS"], "--max-old-space-size=4096")
+                self.assertEqual(low_ram_env["HUSHH_WEB_TEST_MAX_WORKERS"], "2")
+                self.assertEqual(low_ram_env["WEB_CORE_ESLINT_CONCURRENCY"], "2")
+                self.assertEqual(lane._process_env({**parallel, key: "2"})[key], "2")
+            with patch.object(runner.os, "cpu_count", return_value=16), patch.object(
+                runner, "_host_memory_gib", return_value=64.0
+            ):
                 self.assertEqual(lane._process_env(parallel)[key], "12")
                 self.assertEqual(lane._process_env({**parallel, key: "4"})[key], "4")
                 self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
@@ -1730,6 +1747,56 @@ class LaneRunnerParity(unittest.TestCase):
         )
         self.assertEqual(POLICY.raw["default_mode"], "github")
         self.assertEqual(POLICY.raw["primary"], "github")
+
+    def test_global_e2_highcpu_8_routing_guards_web_lanes_and_concurrency_cap(self):
+        self.assertTrue(POLICY.global_pool_enabled)
+        self.assertEqual(POLICY.global_pool_region, "global")
+        self.assertEqual(POLICY.global_pool_machine_type, "E2_HIGHCPU_8")
+        self.assertEqual(POLICY.global_pool_max_ongoing_builds, 10)
+        for heavy_web in ("web-core-check", "web-targeted-check", "web-full-suite-check", "android-native-check"):
+            self.assertNotIn(heavy_web, POLICY.global_pool_lanes)
+        for ram_safe in ("repo-governance", "protocol-check", "protocol-database-check", "integration-check", "mcp-package-check"):
+            self.assertIn(ram_safe, POLICY.global_pool_lanes)
+
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+        lanes = [
+            cb.Lane("protocol-check"),
+            cb.Lane("protocol-database-check"),
+            cb.Lane("web-core-check"),
+        ]
+        runs = cb.prepare(lanes, facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="1", run_attempt="1")
+
+        # 9 ongoing builds on global -> only 1 global slot left; second RAM-safe lane
+        # and web-core-check both land on regional hussh-ci-mirror.
+        global_api = Mock()
+        global_api.region = "global"
+        global_api.ongoing.return_value = 9
+        global_api.list_builds.return_value = []
+        global_api.create.return_value = "g-1"
+        global_api.for_region.side_effect = lambda r: global_api if r == "global" else None
+
+        regional_api = Mock()
+        regional_api.region = "us-central1"
+        regional_api.pool_machine.return_value = "e2-standard-16"
+        regional_api.list_builds.return_value = []
+        regional_api.create.side_effect = ["r-1", "r-2"]
+        regional_api.for_region.side_effect = lambda r: global_api if r == "global" else regional_api
+
+        cb.start_lanes(runs, regional_api, POLICY, config)
+        self.assertEqual(runs[0].region, "global")
+        self.assertEqual(runs[0].machine, "E2_HIGHCPU_8")
+        self.assertEqual(runs[1].region, "us-central1")
+        self.assertEqual(runs[1].machine, "e2-standard-16")
+        self.assertEqual(runs[2].region, "us-central1")
+        self.assertEqual(runs[2].machine, "e2-standard-16")
+        global_body = global_api.create.call_args.args[0]
+        self.assertEqual(global_body["options"]["machineType"], "E2_HIGHCPU_8")
+        self.assertNotIn("pool", global_body["options"])
+        self.assertIn("machine-E2_HIGHCPU_8", global_body["tags"])
+        regional_body = regional_api.create.call_args_list[0].args[0]
+        self.assertEqual(regional_body["options"]["pool"]["name"], POLICY.worker_pool)
+        self.assertIn("machine-e2-standard-16", regional_body["tags"])
 
 
 if __name__ == "__main__":

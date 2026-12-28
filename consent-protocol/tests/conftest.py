@@ -19,6 +19,7 @@ Usage:
 """
 
 import os
+import re
 import sys
 
 import pytest
@@ -42,6 +43,173 @@ if _XDIST_WORKER and os.environ.get("OFFLINE_DB_PATH"):
     _offline_root, _offline_ext = os.path.splitext(os.environ["OFFLINE_DB_PATH"])
     if not _offline_root.endswith(f".{_XDIST_WORKER}"):
         os.environ["OFFLINE_DB_PATH"] = f"{_offline_root}.{_XDIST_WORKER}{_offline_ext}"
+
+# When run-test-ci.sh parallelizes PostgreSQL contract suites with xdist, it
+# provisions one isolated database per worker (`<prefix>gw0..gwN`) while keeping
+# ONE_COMMAND_TEST_DATABASE_URL at `command_test` so strict disposable-target
+# admission guards stay intact. Connections targeting the shared `command_test`
+# database on that local server are transparently routed to this worker's own
+# database, eliminating cross-worker schema/extension/DDL catalog races while
+# leaving per-test dynamically created databases and coordinated template locks
+# untouched.
+_PG_WORKER_PASSTHROUGH_MODULES = frozenset(
+    {
+        "tests.helpers.isolated_postgres",
+        "tests.calling_rehearsal",
+    }
+)
+_PG_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
+def _rewrite_worker_pg_dsn(dsn: str, *, base_port: int, base_db: str, worker_db: str) -> str:
+    if dsn.startswith(("postgresql://", "postgresql+psycopg2://", "postgres://")):
+        from sqlalchemy.engine import make_url
+
+        try:
+            parsed = make_url(dsn)
+        except Exception:  # noqa: BLE001 -- leave malformed/non-URL DSNs untouched.
+            return dsn
+        if (
+            parsed.host in _PG_LOCAL_HOSTS
+            and (parsed.port or 5432) == base_port
+            and parsed.database == base_db
+        ):
+            return parsed.set(database=worker_db).render_as_string(hide_password=False)
+        return dsn
+    if re.search(rf"\bdbname\s*=\s*{re.escape(base_db)}(?:\s|$)", dsn):
+        host_match = re.search(r"\bhost\s*=\s*(\S+)", dsn)
+        port_match = re.search(r"\bport\s*=\s*(\d+)", dsn)
+        host_ok = host_match is None or host_match.group(1) in _PG_LOCAL_HOSTS
+        port_ok = port_match is None or int(port_match.group(1)) == base_port
+        if host_ok and port_ok:
+            return re.sub(
+                rf"(\bdbname\s*=\s*){re.escape(base_db)}(?=\s|$)",
+                rf"\g<1>{worker_db}",
+                dsn,
+                count=1,
+            )
+    return dsn
+
+
+def _rewrite_worker_pg_connect_args(
+    args: tuple,
+    kwargs: dict,
+    *,
+    base_port: int,
+    base_db: str,
+    worker_db: str,
+) -> tuple[tuple, dict]:
+    if args and isinstance(args[0], str):
+        rewritten = _rewrite_worker_pg_dsn(
+            args[0], base_port=base_port, base_db=base_db, worker_db=worker_db
+        )
+        if rewritten != args[0]:
+            return (rewritten, *args[1:]), kwargs
+        return args, kwargs
+    if isinstance(kwargs.get("dsn"), str):
+        rewritten = _rewrite_worker_pg_dsn(
+            kwargs["dsn"], base_port=base_port, base_db=base_db, worker_db=worker_db
+        )
+        if rewritten != kwargs["dsn"]:
+            updated = dict(kwargs)
+            updated["dsn"] = rewritten
+            return args, updated
+        return args, kwargs
+    for db_key in ("dbname", "database"):
+        if kwargs.get(db_key) == base_db:
+            host = kwargs.get("host")
+            port = kwargs.get("port")
+            host_ok = host in (None, "") or host in _PG_LOCAL_HOSTS
+            port_ok = port in (None, "") or int(port) == base_port
+            if host_ok and port_ok:
+                updated = dict(kwargs)
+                updated[db_key] = worker_db
+                return args, updated
+    return args, kwargs
+
+
+def _caller_in_pg_passthrough() -> bool:
+    try:
+        frame = sys._getframe(2)
+    except ValueError:
+        return False
+    return frame.f_globals.get("__name__", "") in _PG_WORKER_PASSTHROUGH_MODULES
+
+
+def _install_worker_postgres_db_router(base_url_str: str, worker_db: str) -> bool:
+    from sqlalchemy.engine import make_url
+
+    try:
+        base_url = make_url(base_url_str)
+    except Exception:  # noqa: BLE001 -- fail safe if URL is malformed.
+        return False
+    if base_url.host not in _PG_LOCAL_HOSTS or base_url.database != "command_test":
+        return False
+    base_port = base_url.port or 5432
+    base_db = base_url.database
+
+    try:
+        import psycopg2
+
+        if not getattr(psycopg2.connect, "_hussh_worker_pg_routed", False):
+            orig_pg_connect = psycopg2.connect
+
+            def _routed_psycopg2_connect(*args, **kwargs):
+                if not _caller_in_pg_passthrough():
+                    args, kwargs = _rewrite_worker_pg_connect_args(
+                        args,
+                        kwargs,
+                        base_port=base_port,
+                        base_db=base_db,
+                        worker_db=worker_db,
+                    )
+                return orig_pg_connect(*args, **kwargs)
+
+            _routed_psycopg2_connect._hussh_worker_pg_routed = True  # type: ignore[attr-defined]
+            psycopg2.connect = _routed_psycopg2_connect
+    except ImportError:
+        pass
+
+    try:
+        import asyncpg
+
+        for attr_name in ("connect", "create_pool"):
+            orig_fn = getattr(asyncpg, attr_name, None)
+            if orig_fn is None or getattr(orig_fn, "_hussh_worker_pg_routed", False):
+                continue
+
+            def _make_routed(original):
+                def _routed(*args, **kwargs):
+                    if not _caller_in_pg_passthrough():
+                        args, kwargs = _rewrite_worker_pg_connect_args(
+                            args,
+                            kwargs,
+                            base_port=base_port,
+                            base_db=base_db,
+                            worker_db=worker_db,
+                        )
+                    return original(*args, **kwargs)
+
+                _routed._hussh_worker_pg_routed = True  # type: ignore[attr-defined]
+                return _routed
+
+            setattr(asyncpg, attr_name, _make_routed(orig_fn))
+    except ImportError:
+        pass
+    return True
+
+
+_PG_WORKER_PREFIX = os.environ.get("HUSSH_POSTGRES_WORKER_DB_PREFIX", "")
+if (
+    _XDIST_WORKER
+    and re.fullmatch(r"gw[0-9]+", _XDIST_WORKER)
+    and re.fullmatch(r"command_test_[a-z0-9_]{1,32}", _PG_WORKER_PREFIX)
+    and os.environ.get("ONE_COMMAND_TEST_DATABASE_URL")
+):
+    _install_worker_postgres_db_router(
+        os.environ["ONE_COMMAND_TEST_DATABASE_URL"],
+        f"{_PG_WORKER_PREFIX}{_XDIST_WORKER}",
+    )
 
 
 @pytest.fixture(autouse=True)

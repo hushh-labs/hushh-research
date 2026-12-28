@@ -12,7 +12,10 @@ be refused, so the test fails if the admission widening is ever lost.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +25,7 @@ from hushh_mcp.services.azure_cloud_publication import record_proven_azure_cloud
 from hushh_mcp.services.azure_setup_plan import group_id
 from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo, JobSuperseded
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, _Database, find_pg_bin
 
 psycopg2 = pytest.importorskip("psycopg2")
 pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
@@ -50,8 +53,9 @@ class _Client:
     def __init__(self, server: TempPostgres) -> None:
         from sqlalchemy import create_engine
 
+        dbname = getattr(server, "dbname", "postgres")
         self._engine = create_engine(
-            f"postgresql+psycopg2://hushh@/postgres?host={server.dir}&port={server.port}"
+            f"postgresql+psycopg2://hushh@/{dbname}?host={server.dir}&port={server.port}"
         )
 
     def execute_raw(self, sql: str, params: dict | None = None) -> SimpleNamespace:
@@ -68,30 +72,291 @@ class _Client:
         return TableQuery(name, self._engine)
 
 
+class _ClonedDatabase(_Database):
+    """Per-test database cloned from a warm template on a module-scoped server."""
+
+    def __init__(
+        self, pool: "_TemplateServerPool", server: TempPostgres, dbname: str, conn
+    ) -> None:
+        super().__init__(conn)
+        self._pool = pool
+        self._server = server
+        self.dir = server.dir
+        self.port = server.port
+        self.dbname = dbname
+        self._closed = False
+
+    def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self._conn is not None and not self._conn.closed:
+                self._conn.close()
+        finally:
+            self._pool.drop_database(self._server, self.dbname)
+
+
+class _TemplateServerPool:
+    """Single-owner disposable Postgres cluster handing out cloned test DBs."""
+
+    def __init__(self) -> None:
+        self.server: TempPostgres | None = None
+        self._recipe_key: str | None = None
+        self._admin_conn = None
+        self._counter = 0
+        self.scoped_depth = 0
+
+    def ensure(self, recipe_key: str, populate) -> None:
+        if self.server is not None and self._recipe_key == recipe_key:
+            return
+        self.release()
+        server = TempPostgres()
+        server.start_with_recipe(recipe_key, populate)
+        if server._conn is not None and not server._conn.closed:
+            server._conn.close()
+        server._conn = None
+        admin = psycopg2.connect(
+            host=server.dir, port=server.port, user="hushh", dbname="template1"
+        )
+        admin.autocommit = True
+        self.server = server
+        self._recipe_key = recipe_key
+        self._admin_conn = admin
+        self._counter = 0
+
+    def lease(self, recipe_key: str, populate) -> _ClonedDatabase:
+        self.ensure(recipe_key, populate)
+        assert self.server is not None and self._admin_conn is not None
+        self._counter += 1
+        dbname = f"t_{self._counter}"
+        with self._admin_conn.cursor() as cur:
+            cur.execute(f"CREATE DATABASE {dbname} TEMPLATE postgres")
+        conn = psycopg2.connect(
+            host=self.server.dir, port=self.server.port, user="hushh", dbname=dbname
+        )
+        conn.autocommit = True
+        return _ClonedDatabase(self, self.server, dbname, conn)
+
+    def drop_database(self, server: TempPostgres, dbname: str) -> None:
+        if self.server is not server or self._admin_conn is None or self._admin_conn.closed:
+            return
+        with self._admin_conn.cursor() as cur:
+            try:
+                cur.execute(f"DROP DATABASE IF EXISTS {dbname} WITH (FORCE)")
+            except psycopg2.Error:
+                cur.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname=%s AND pid <> pg_backend_pid()",
+                    (dbname,),
+                )
+                cur.execute(f"DROP DATABASE IF EXISTS {dbname}")
+
+    def release(self) -> None:
+        admin, self._admin_conn = self._admin_conn, None
+        server, self.server = self.server, None
+        self._recipe_key = None
+        try:
+            if admin is not None and not admin.closed:
+                admin.close()
+        finally:
+            if server is not None:
+                server.stop()
+
+
+_TEMPLATE_POOL = _TemplateServerPool()
+
+
+@contextmanager
+def module_template_pool_scope():
+    _TEMPLATE_POOL.scoped_depth += 1
+    try:
+        yield _TEMPLATE_POOL
+    finally:
+        _TEMPLATE_POOL.scoped_depth -= 1
+        if _TEMPLATE_POOL.scoped_depth == 0:
+            _TEMPLATE_POOL.release()
+
+
+def release_template_pool() -> None:
+    _TEMPLATE_POOL.release()
+
+
+def lease_template_database(recipe_key: str, populate):
+    if _TEMPLATE_POOL.scoped_depth > 0:
+        return _TEMPLATE_POOL.lease(recipe_key, populate)
+    server = TempPostgres()
+    server.start_with_recipe(recipe_key, populate)
+    return server
+
+
+def _server_migration_paths(*, last: int) -> list[Path]:
+    paths: list[Path] = [
+        ROOT / "db/migrations/201_account_deletion_tombstones.sql",
+        PARKED / "915_personal_agent_renewal_authority.sql",
+        *(PARKED / name for name in FIRST),
+    ]
+    for path in sorted(PARKED.glob("*.sql")):
+        number = int(path.name.split("_", 1)[0])
+        # 944 (chat-history cutover) and 945 (MCP action authority) need chat and
+        # action tables this fixture omits; neither touches setup jobs or the registry.
+        if 918 <= number <= last and number not in (944, 945):
+            paths.append(path)
+    return paths
+
+
+def _recipe_digest(prefix: str, files: list[Path], extra_sql: tuple[str, ...] = ()) -> str:
+    digest = hashlib.sha256()
+    digest.update(prefix.encode("utf-8"))
+    digest.update(b"\0")
+    for path in files:
+        digest.update(str(path).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    for statement in extra_sql:
+        digest.update(statement.encode("utf-8"))
+        digest.update(b"\0")
+    return f"{prefix}:{digest.hexdigest()}"
+
+
+def _server_recipe_key(
+    *, last: int, extra_files: tuple[Path, ...] = (), extra_sql: tuple[str, ...] = ()
+) -> str:
+    files = [
+        postgres_harness.PRELUDE,
+        ROOT / "db/legacy/init_legacy_schema.sql",
+        *_server_migration_paths(last=last),
+        *extra_files,
+    ]
+    return _recipe_digest(f"byoc-setup:{last}", files, extra_sql)
+
+
+def _populate_server(server: TempPostgres, *, last: int, apply_prelude: bool = True) -> None:
+    if apply_prelude:
+        server.apply_file(postgres_harness.PRELUDE)
+    schema = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
+    table = schema.split("CREATE TABLE IF NOT EXISTS consent_audit (", 1)[1].split(";", 1)[0]
+    server.execute("CREATE TABLE IF NOT EXISTS consent_audit (" + table)
+    server.execute("CREATE TABLE IF NOT EXISTS actor_profiles (user_id TEXT PRIMARY KEY)")
+    for path in _server_migration_paths(last=last):
+        server.apply_file(path)
+
+
+def _canonical_pre420_recipe_key() -> str:
+    from db import migrate
+
+    migrations = [
+        ROOT / "db/migrations" / name
+        for name in migrate.RELEASE_MIGRATION_FILES
+        if int(name.split("_", 1)[0]) < 420
+    ]
+    return _recipe_digest(
+        "canonical-pre420", [ROOT / "db/legacy/init_legacy_schema.sql", *migrations]
+    )
+
+
+def _populate_canonical_pre420(server: TempPostgres) -> None:
+    import asyncpg
+
+    from db import migrate
+
+    server.execute(
+        "CREATE ROLE service_role NOLOGIN BYPASSRLS; "
+        "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
+    )
+    server.apply_file(ROOT / "db/legacy/init_legacy_schema.sql")
+    original_release = migrate.release_migration_files
+    env_updates = {
+        "DB_USER": "hushh",
+        "DB_PASSWORD": "synthetic",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": str(server.port),
+        "DB_NAME": "postgres",
+        "DB_UNIX_SOCKET": server.dir,
+        "GCP_PROJECT_ID": "local-schema-qualification",
+        "ENVIRONMENT": "test",
+        "HUSHH_RELEASE_ENVIRONMENT": "production",
+        "HUSHH_MIGRATION_MODE": "replay",
+    }
+    previous_env = {key: os.environ.get(key) for key in env_updates}
+    migrate.release_migration_files = lambda _environment: tuple(
+        name for name in migrate.RELEASE_MIGRATION_FILES if int(name.split("_", 1)[0]) < 420
+    )
+    os.environ.update(env_updates)
+
+    async def initialize():
+        pool = await asyncpg.create_pool(
+            host=server.dir,
+            port=server.port,
+            user="hushh",
+            database="postgres",
+            min_size=1,
+            max_size=2,
+            command_timeout=60,
+        )
+        try:
+            await migrate.run_init_migration(pool)
+        finally:
+            await pool.close()
+
+    try:
+        asyncio.run(initialize())
+    finally:
+        migrate.release_migration_files = original_release
+        for key, old in previous_env.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+
+def apply_canonical_env(monkeypatch, server, database: str) -> None:
+    from db import migrate
+
+    monkeypatch.setattr(
+        migrate,
+        "release_migration_files",
+        lambda _environment: tuple(
+            name for name in migrate.RELEASE_MIGRATION_FILES if int(name.split("_", 1)[0]) < 420
+        ),
+    )
+    for key, value in {
+        "DB_USER": "hushh",
+        "DB_PASSWORD": "synthetic",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": str(server.port),
+        "DB_NAME": database,
+        "DB_UNIX_SOCKET": server.dir,
+        "GCP_PROJECT_ID": "local-schema-qualification",
+        "ENVIRONMENT": "test",
+        "HUSHH_RELEASE_ENVIRONMENT": "production",
+        "HUSHH_MIGRATION_MODE": "replay",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+
 def _server(monkeypatch, *, last: int) -> TempPostgres:
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
     server = TempPostgres()
-    try:
-        server.start()
-        schema = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
-        table = schema.split("CREATE TABLE IF NOT EXISTS consent_audit (", 1)[1].split(";", 1)[0]
-        server.execute("CREATE TABLE IF NOT EXISTS consent_audit (" + table)
-        server.execute("CREATE TABLE IF NOT EXISTS actor_profiles (user_id TEXT PRIMARY KEY)")
-        server.apply_file(ROOT / "db/migrations/201_account_deletion_tombstones.sql")
-        server.apply_file(PARKED / "915_personal_agent_renewal_authority.sql")
-        for name in FIRST:
-            server.apply_file(PARKED / name)
-        for path in sorted(PARKED.glob("*.sql")):
-            number = int(path.name.split("_", 1)[0])
-            # 944 (chat-history cutover) and 945 (MCP action authority) need chat and
-            # action tables this fixture omits; neither touches setup jobs or the registry.
-            if 918 <= number <= last and number not in (944, 945):
-                server.apply_file(path)
-        return server
+    if not hasattr(server, "start_with_recipe"):
+        try:
+            server.start()
+            _populate_server(server, last=last, apply_prelude=False)
+            return server
+        except BaseException:
+            server.stop()
+            raise
+    release_template_pool()
+    recipe_key = _server_recipe_key(last=last)
+    server.start_with_recipe(recipe_key, lambda cluster: _populate_server(cluster, last=last))
+    return server
 
-    except BaseException:
-        server.stop()
-        raise
+
+@pytest.fixture(scope="module", autouse=True)
+def _byoc_module_template_pool():
+    with module_template_pool_scope():
+        yield
 
 
 def test_failed_schema_setup_closes_its_temporary_database(monkeypatch):
@@ -107,11 +372,12 @@ def test_failed_schema_setup_closes_its_temporary_database(monkeypatch):
 
 @pytest.fixture
 def pg(monkeypatch):
-    server = _server(monkeypatch, last=951)
+    recipe_key = _server_recipe_key(last=951)
+    db = lease_template_database(recipe_key, lambda cluster: _populate_server(cluster, last=951))
     try:
-        yield server
+        yield db
     finally:
-        server.stop()
+        db.stop()
 
 
 def _reserved_owner(pg: TempPostgres) -> None:
@@ -244,7 +510,9 @@ def test_raw_job_replacement_cannot_race_an_erasure_owner_lock(pg):
     pg.apply_file(PARKED / "961_azure_setup_erasure_binding.sql")
     _reserved_owner(pg)
     assert _start(pg, group_id(SUB, GROUP))
-    blocker = psycopg2.connect(host=str(pg.dir), port=pg.port, user="hushh", dbname="postgres")
+    blocker = psycopg2.connect(
+        host=str(pg.dir), port=pg.port, user="hushh", dbname=pg._conn.info.dbname
+    )
     try:
         with blocker.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,171))", (OWNER,))
@@ -268,7 +536,9 @@ async def test_progress_waits_for_owner_lock_and_preserves_concurrent_worker_rec
     from tests.fixtures.azure_hosted_worker import _prepared_worker
 
     repo, _ = await _prepared_worker(pg)
-    blocker = psycopg2.connect(host=str(pg.dir), port=pg.port, user="hushh", dbname="postgres")
+    blocker = psycopg2.connect(
+        host=str(pg.dir), port=pg.port, user="hushh", dbname=pg._conn.info.dbname
+    )
     task = None
     try:
         with blocker.cursor() as cursor:

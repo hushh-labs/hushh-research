@@ -81,6 +81,9 @@ class TelemetryTest(unittest.TestCase):
                     "e2-highcpu-32": 0.096,
                 },
             )
+        global_row = telemetry.attempt(BUILD, "protocol-check", "submit", "E2_HIGHCPU_8", "global")
+        self.assertEqual(global_row["vcpu_minutes"], 12)
+        self.assertEqual(global_row["estimated_usd"], 0.0234)
 
     def test_unobserved_fields_are_unknown(self):
         for build, model in (
