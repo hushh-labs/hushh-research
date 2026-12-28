@@ -14,7 +14,7 @@ export type CardActions = {
   /** Hide the card. It comes back only if there is something new to answer. */
   dismiss: (card: AttentionItem) => Promise<void>;
   /** Undo a dismissal. */
-  restore: (card: AttentionItem) => Promise<void>;
+  restore: (card: AttentionItem, isCurrent?: () => boolean) => Promise<void>;
   /** Add a reminder for the card's due date, as an ordinary reminder with a link to the email. */
   remindDue: (card: AttentionItem, when: Date) => Promise<void>;
   openEmail: (card: AttentionItem) => void;

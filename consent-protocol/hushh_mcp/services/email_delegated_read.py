@@ -43,6 +43,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
     RequireAccess,
+    asks_for_files,
 )
 from hushh_mcp.services.gmail_personal_information_request_service import (
     SensitiveRequestAssessment,
@@ -121,7 +122,11 @@ _DEADLINE_NOTHING_READ = (
 
 
 class MailReadPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Asked for by name: with the owner's own key the model leaves out what is optional, and
+    # "my 3 newest" then read one email.
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra={"required": ["operation", "limit"]}
+    )
     operation: Literal[
         "mail_brief",
         "list_followups",
@@ -155,7 +160,15 @@ class MailReadPlan(BaseModel):
         ),
     )
     # Omitted means the operation's default: ten listed, one message read, 40 analyzed.
-    limit: int | None = Field(default=None, ge=1, le=50)
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description=(
+            "How many emails they asked for: 3 for 'my 3 newest', for read_message too. "
+            "Null only when they named no number."
+        ),
+    )
     mailbox: Literal["inbox", "sent", "anywhere"] = "inbox"
     clarification: str = Field(default="", max_length=500)
     categories: list[AnalysisCategory] = Field(default_factory=list, max_length=5)
@@ -1626,6 +1639,13 @@ async def run_delegated_mail_read(
                         ),
                     }
                     for row, place in zip(rows, places, strict=True)
+                ]
+            searches = [str(arguments.get("query") or ""), *arguments.get("also_find", [])]
+            if all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so.
+                evidence["untrusted_external_content"] = [
+                    {**row, "has_attachment": True}
+                    for row in evidence["untrusted_external_content"]
                 ]
             stage = "interpretation"
             with mail_latency("interpret"):

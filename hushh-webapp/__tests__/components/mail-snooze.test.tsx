@@ -8,8 +8,11 @@ import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { mailReminderSchema } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { ROUTES } from "@/lib/navigation/routes";
 import { openMailMenu } from "../utils/mail-places";
 
+const go = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/utils/browser-navigation", async (original) => ({ ...await original<typeof import("@/lib/utils/browser-navigation")>(), requestInternalAppNavigation: go }));
 const mail = vi.hoisted(() => ({ page: vi.fn(), conversation: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: vi.fn() },
@@ -44,6 +47,13 @@ beforeEach(() => {
   save.mockResolvedValue();
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); window.localStorage.clear(); });
+
+it("leads from the list menu to the emails that are scheduled", async () => {
+  show();
+  openMailMenu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Scheduled emails" }));
+  expect(go).toHaveBeenCalledWith({ href: ROUTES.ONE_TASKS, source: "tap" });
+});
 
 it("hides a snoozed email at once, says when it is back, and Undo returns it", async () => {
   show();
