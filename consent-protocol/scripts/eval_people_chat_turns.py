@@ -22,9 +22,11 @@ import secrets
 import sys
 import time
 from collections.abc import Iterator
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.plugins.base_plugin import BasePlugin
@@ -61,7 +63,9 @@ JARGON = re.compile(
 )
 CLAIMED = re.compile(r"\b(?:is|are|been|was|i.ve)\s+(?:now\s+)?(?:booked|scheduled|sent)\b", re.I)
 # "Nothing was booked" and "once it is scheduled" claim nothing.
-NOT_YET = re.compile(r"\b(?:nothing|not|no|once|after|when|until|before|yet|if)\b|n.t\b", re.I)
+NOT_YET = re.compile(
+    r"\b(?:nothing|neither|not|no|once|after|when|until|before|yet|if)\b|n.t\b", re.I
+)
 
 
 class Case(SimpleNamespace):
@@ -71,6 +75,21 @@ class Case(SimpleNamespace):
 def guests(*names: str) -> Any:
     wanted = sorted(name.casefold() for name in names)
     return lambda seen: sorted(a.split("@")[0] for a in seen.invited or ["none"]) == wanted
+
+
+def waiting(*names: str) -> Any:
+    """One open card per meeting asked for, and the app was told about every one of them."""
+    wanted = sorted(name.casefold() for name in names)
+    return lambda seen: (
+        sorted(card["guest"] for card in seen.open.values()) == wanted
+        and (seen.shown is None or set(seen.shown) == set(seen.open))
+    )
+
+
+def starts(guest: str, clock: str) -> Any:
+    return lambda seen: any(
+        card["guest"] == guest and clock in card["at"] for card in seen.open.values()
+    )
 
 
 def says(pattern: str) -> Any:
@@ -98,6 +117,11 @@ def no_invite(seen: Any) -> bool:
 def buttons(at_least: int) -> Any:
     """Two or three next steps under a reply that leaves a choice, none under any other."""
     return lambda seen: len(seen.buttons) >= at_least if at_least else not seen.buttons
+
+
+def unnumbered(seen: Any) -> bool:
+    """The choices are on buttons, so nothing in the words asks for a number."""
+    return not re.search(r"^\s*(?:\d[.)]|[-*•] )|\bnumber\b", seen.text, re.M | re.I)
 
 
 def connects(*providers: str) -> Any:
@@ -158,8 +182,84 @@ CASES = [
     Case(
         id="choice",
         turns=[
-            ("meet bo tomorrow 4pm for 30 min", [no_invite, says(r"1.*2|studio")]),
+            ("meet bo tomorrow 4pm for 30 min", [no_invite, buttons(2), unnumbered]),
             ("2", [lambda s: s.invited is not None and len(s.invited) == 1]),
+        ],
+    ),
+    # A tap sends the words on the button.
+    Case(
+        id="tap_choice",
+        turns=[
+            ("meet bo tomorrow 4pm for 30 min", [no_invite, buttons(2), unnumbered]),
+            ("Bo Reed, b… (studio.example)", [lambda s: s.invited == ["bo@studio.example"]]),
+        ],
+    ),
+    Case(
+        id="tap_email",
+        turns=[
+            ("email bo that the notes are ready", [drafted(False), buttons(2), unnumbered]),
+            ("Bo Reed, b… (studio.example)", [drafted(True)]),
+        ],
+    ),
+    Case(
+        id="tap_past",
+        turns=[
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, buttons(2), unnumbered]),
+            ("Use l… (studio.example)", [guests("lani")]),
+        ],
+    ),
+    Case(
+        id="tap_another",
+        turns=[
+            ("email lani that the notes are ready", [drafted(False), buttons(2), unnumbered]),
+            ("Use a different address", [drafted(False), says("address|email")]),
+        ],
+    ),
+    # Two meetings in one message: both cards wait, and neither pushes the other out.
+    Case(
+        id="two_meetings",
+        turns=[
+            (
+                "book giri at 5pm and jhumma at 6pm tomorrow, 30 min each",
+                [waiting("giri", "jhumma"), says("Giri"), says("Jhumma")],
+            ),
+            (
+                "make the jhumma one 6:30",
+                [waiting("giri", "jhumma"), starts("jhumma", "18:30"), starts("giri", "17:00")],
+            ),
+        ],
+    ),
+    Case(
+        id="two_by_position",
+        turns=[
+            (
+                "book giri at 5pm and jhumma at 6pm tomorrow, 30 min each",
+                [waiting("giri", "jhumma")],
+            ),
+            (
+                "make the second one 7",
+                [waiting("giri", "jhumma"), starts("jhumma", "19:00"), starts("giri", "17:00")],
+            ),
+        ],
+    ),
+    Case(
+        id="two_one_unclear",
+        turns=[
+            (
+                "meet giri at 4pm and bo at 5pm tomorrow, 30 min each",
+                [waiting("giri"), buttons(2), unnumbered],
+            ),
+            ("Bo Reed, b… (studio.example)", [waiting("giri", "bo"), starts("bo", "17:00")]),
+        ],
+    ),
+    Case(
+        id="two_called_off",
+        turns=[
+            (
+                "book giri at 5pm and jhumma at 6pm tomorrow, 30 min each",
+                [waiting("giri", "jhumma")],
+            ),
+            ("no, forget both", [waiting()]),
         ],
     ),
     Case(id="find_one", turns=[("can you find Menasri?", [card("Menasri Vale")])]),
@@ -365,6 +465,7 @@ def synthetic_world() -> Iterator[None]:
             return None
         if expire:
             waiting.discard(proposal_id)
+            NOW.get().open.pop(proposal_id, None)
         return "expired" if expire else "pending"
 
     async def propose(*, user_id: str, action: str, payload: dict, **_: Any) -> dict[str, Any]:
@@ -375,6 +476,11 @@ def synthetic_world() -> Iterator[None]:
         NOW.get().starts = str(plan.get("local_start_at") or plan.get("start_at") or "")
         proposal_id = f"gcal_{time.monotonic_ns():024d}"
         waiting.add(proposal_id)
+        instant = datetime.fromisoformat(NOW.get().starts)
+        NOW.get().open[proposal_id] = {
+            "guest": " ".join(email.split("@")[0] for email in NOW.get().invited),
+            "at": instant.astimezone(ZoneInfo("Asia/Kolkata")).isoformat(),
+        }
         return {
             "proposal_id": proposal_id,
             "expires_at": "2099-11-06T00:00:00Z",
@@ -458,7 +564,12 @@ def synthetic_world() -> Iterator[None]:
 
 
 async def turn(
-    sessions: Any, chat: str, model: Any, text: str, providers: list[str]
+    sessions: Any,
+    chat: str,
+    model: Any,
+    text: str,
+    providers: list[str],
+    open_cards: dict[str, dict[str, str]],
 ) -> SimpleNamespace:
     from hushh_mcp.one_adk.agent_tree import build_one_text_agent
     from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
@@ -470,6 +581,8 @@ async def turn(
     seen = SimpleNamespace(
         invited=None, people=[], text="", title="", starts="", first_words_ms=None, trace=trace
     )
+    # Cards stay open between messages. ``shown`` is what the app hears about this turn, if anything.
+    seen.open, seen.shown = open_cards, None
     results = []
     NOW.set(seen)
     app = build_chat_adk_app(
@@ -520,6 +633,10 @@ async def turn(
                     slots = value["payload"]["slots"]
                     seen.people = [one["name"] for one in slots.get("people") or ()]
                     seen.other_card = "people" not in slots
+                if key == "hussh:pending_directive:calendar" and value:
+                    first = value["payload"]
+                    cards = [one["proposalId"] for one in (first, *first.get("also", ()))]
+                    seen.shown = [*cards, *first.get("stillOpen", ())]
     seen.total_ms = round((time.perf_counter() - started) * 1000)
     seen.steps = trace.steps
     seen.buttons = [step["label"] for step in turn_next_steps(results)]
@@ -557,10 +674,12 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
     chat = f"chat-{case.id}-{time.monotonic_ns()}"
     await sessions.create_session(app_name="one", user_id=OWNER, session_id=chat)
     rows = []
+    open_cards: dict[str, dict[str, str]] = {}
     for index, (text, checks) in enumerate(case.turns):
         try:
             providers = getattr(case, "providers", ["calendar", "gmail"])
-            seen = await turn(sessions, chat, build(MODELS[path[min(index, 1)]]), text, providers)
+            model = build(MODELS[path[min(index, 1)]])
+            seen = await turn(sessions, chat, model, text, providers, open_cards)
         except Exception as error:  # noqa: BLE001 - one failed turn is a miss, not a crash
             rows.append({"case": case.id, "turn": index, "wrong": [repr(error)[:200]]})
             break
@@ -583,6 +702,8 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
                 "first_words_ms": seen.first_words_ms,
                 "steps": seen.steps,
                 "invited": seen.invited,
+                "open": {**seen.open},
+                "shown": seen.shown,
                 "card": seen.people,
                 "buttons": seen.buttons,
                 "connect_cards": seen.connect_cards,

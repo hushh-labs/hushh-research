@@ -1537,6 +1537,54 @@ export function SaveLocationModal({
               ? "Move the pin to the entrance."
               : "Review before opening Maps."}
           </p>
+          <div
+            role="group"
+            aria-label="Place type"
+            data-testid="save-location-map-place-type"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <span className="mr-1 text-[12px] font-semibold text-muted-foreground">
+              Place type
+            </span>
+            {([
+              { key: "home", display: "Home", category: "home" as const, label: "Home" },
+              { key: "office", display: "Office", category: "other" as const, label: "Office" },
+              { key: "palace", display: "Palace", category: "other" as const, label: "Palace" },
+              { key: "other", display: "Other", category: "other" as const, label: "" },
+            ] as const).map((preset) => {
+              const normalizedLabel = customLabel.trim().toLowerCase();
+              const selected =
+                preset.key === "home"
+                  ? category === "home"
+                  : preset.key === "office"
+                    ? category === "work" || (category === "other" && normalizedLabel === "office")
+                    : preset.key === "palace"
+                      ? category === "other" && normalizedLabel === "palace"
+                      : category === "other" && normalizedLabel !== "palace" && normalizedLabel !== "office";
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={interactionBusy}
+                  onClick={() => {
+                    clearSaveError();
+                    setCategory(preset.category);
+                    customLabelEditedRef.current = preset.key === "palace" || preset.key === "office";
+                    setCustomLabel(preset.label);
+                  }}
+                  className={cn(
+                    "min-h-9 rounded-full border px-3 text-[12px] font-semibold transition-colors disabled:opacity-45",
+                    selected
+                      ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
+                      : "border-border/70 bg-[color:var(--app-card-surface-default-solid)] text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {preset.display}
+                </button>
+              );
+            })}
+          </div>
           <LocationPickerMap
             ref={mapPickerRef}
             initialLatitude={mapInitial!.latitude}

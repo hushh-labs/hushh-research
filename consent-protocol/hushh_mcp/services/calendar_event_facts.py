@@ -6,7 +6,7 @@ given the answer and never asked to compare times itself.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -35,7 +35,9 @@ def event_span(event: dict[str, Any]) -> Interval | None:
 
 def own_reply(event: dict[str, Any]) -> str:
     """The owner's answer to an invitation, or an empty string for their own event."""
-    mine = next((p for p in event.get("attendees") or () if p.get("self") is True), {})
+    mine: dict[str, Any] = next(
+        (p for p in event.get("attendees") or () if p.get("self") is True), {}
+    )
     return str(event.get("self_response_status") or mine.get("response_status") or "")
 
 
@@ -68,12 +70,39 @@ def _occurrence(event: dict[str, Any]) -> tuple[Any, ...] | None:
     return None
 
 
-def same_events_once(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+def on_schedule(event: dict[str, Any]) -> bool:
+    """Whether it belongs in a view of the owner's days: not cancelled, not declined."""
+    return (
+        event.get("status") != "cancelled"
+        and event.get("event_type") != "workingLocation"
+        and own_reply(event) != "declined"
+    )
+
+
+def next_meeting(events: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """The owner's meetings from now on, the next one first.
+
+    A meeting is any event with a time that has not ended and that the owner has not declined.
+    One with no guests counts, and so does one happening now. An all-day event never does.
+    """
+    ahead = [
+        (span, event)
+        for event in same_events_once(events, keep=on_schedule)
+        if event.get("event_type") not in _NOT_MEETINGS
+        and (span := event_span(event))
+        and span[1] > now
+    ]
+    return [event for _, event in sorted(ahead, key=lambda row: row[0])]
+
+
+def same_events_once(
+    events: Iterable[dict[str, Any]], keep: Callable[[dict[str, Any]], bool] = takes_time
+) -> list[dict[str, Any]]:
     """Keep participating occurrences, including every row whose identity is uncertain."""
     seen = set()
     kept = []
     for event in events:
-        if not isinstance(event, dict) or not takes_time(event):
+        if not isinstance(event, dict) or not keep(event):
             continue
         key = _occurrence(event)
         if key is not None:
@@ -96,4 +125,12 @@ def clashes(events: Iterable[dict[str, Any]]) -> list[tuple[dict[str, Any], dict
     ]
 
 
-__all__ = ["clashes", "event_span", "own_reply", "same_events_once", "takes_time"]
+__all__ = [
+    "clashes",
+    "event_span",
+    "next_meeting",
+    "on_schedule",
+    "own_reply",
+    "same_events_once",
+    "takes_time",
+]

@@ -202,6 +202,11 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
     return safe
 
 
+def _shown_buttons(result: Any) -> dict[str, Any]:
+    steps = tool_next_steps(result.name, result.response)
+    return {"next_steps": steps} if steps else {}
+
+
 def _redacted_draft(response: Any) -> dict[str, Any]:
     """Nothing of the draft but its status and the id its send receipt is filed under.
 
@@ -598,12 +603,9 @@ def durable_external_read_projection(session: Session) -> Session:
                 part.text = None
             if part.function_response and part.function_response.name in _REDACTED_READS:
                 # The choices the owner was shown, in the same words. Nothing else is kept.
-                steps = tool_next_steps(
-                    part.function_response.name, part.function_response.response
-                )
                 part.function_response.response = {
                     **redacted_read_receipt(part.function_response.response),
-                    **({"next_steps": steps} if steps else {}),
+                    **_shown_buttons(part.function_response),
                 }
             if part.function_call and part.function_call.name in WIKI_TOOL_NAMES:
                 part.function_call.args = {}
@@ -646,12 +648,14 @@ def durable_external_read_projection(session: Session) -> Session:
                     else:
                         part.function_call.args = {}
                 if part.function_response:
-                    if part.function_response.name in _CALENDAR_PROPOSAL_TOOLS:
-                        part.function_response.response = _sanitized_calendar_proposal_response(
-                            part.function_response.response
-                        )
-                    else:
-                        part.function_response.response = _redacted_draft(
-                            part.function_response.response
-                        )
+                    safe = (
+                        _sanitized_calendar_proposal_response
+                        if part.function_response.name in _CALENDAR_PROPOSAL_TOOLS
+                        else _redacted_draft
+                    )
+                    # A question's buttons stay, as the owner saw them beside One's own words.
+                    part.function_response.response = {
+                        **safe(part.function_response.response),
+                        **_shown_buttons(part.function_response),
+                    }
     return projected

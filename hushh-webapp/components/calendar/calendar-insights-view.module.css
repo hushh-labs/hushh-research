@@ -216,8 +216,5 @@
 }
 .bannerTasks:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .bannerTasks svg { flex: none; opacity: .7; }
-.filterRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 8px 4px; }
-.filterChip { min-height: 32px; padding: 0 12px; border: 1px solid var(--ins-line); border-radius: 999px; background: var(--ins-card); color: var(--ins-ink); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.filterChip[aria-pressed="true"] { border-color: var(--ins-blue); background: var(--ins-blue); color: var(--ins-on-blue); }
 .emptyBox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border: 1px dashed var(--ins-line); border-radius: 12px; background: var(--ins-card); }
 .loadMoreBtn { display: inline-flex; justify-content: center; width: 100%; min-height: 44px; margin-top: 8px; }

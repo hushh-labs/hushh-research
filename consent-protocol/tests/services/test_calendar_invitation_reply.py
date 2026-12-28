@@ -164,3 +164,25 @@ async def test_the_owner_can_change_their_answer_on_a_meeting_they_opened(before
     )
     assert result["calendar"] == after
     assert [name for name, _ in log] == ["request"]
+
+
+async def test_the_same_answer_again_never_emails_the_organizer_again():
+    async def reply(own, status, reason=""):
+        log: list = []
+        result = await _replier(log, own=own).respond_direct(
+            user_id="owner",
+            event_id="inv",
+            calendar_id="primary",
+            response_status=status,
+            time_zone="UTC",
+            reason=reason,
+            accept_conflicts=True,
+            allow_change=True,
+        )
+        assert result["calendar"] == status and result["calendar_error"] is None
+        return [name for name, _ in log]
+
+    assert await reply("accepted", "accepted") == []
+    assert await reply("declined", "declined") == []
+    # A reason the organizer has not been given yet is news.
+    assert await reply("declined", "declined", "Out that day") == ["request"]

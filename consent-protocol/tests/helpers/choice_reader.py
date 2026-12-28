@@ -1,17 +1,9 @@
-"""Whether a short reply answers the question One just asked about a Calendar guest.
+"""A deterministic stand-in for the model that reads what the owner's words settle.
 
-Who the owner adds, leaves out or picks is read by ``participant_intake`` and quoted
-from the owner. This module only reads a plain yes or no, a card being called off, and
-which numbered choice a quoted pick means. Unrecognised wording is not consent: the
-guest stays and One asks once more.
-
-A yes in front of an edit answers the edit. "ok make it 6" changes the time and says nothing
-about whose address to use, so ``recipient_answer`` returns only the part of a message that
-is about the recipient, and everything that settles a recipient reads that part.
-
-An address nobody has confirmed needs an explicit yes to it. A question, a no or a hesitation
-anywhere in the message is not one, and neither is "send the email": that asks for the task,
-not for this address.
+It knows a fixed set of plain wordings, which is enough to drive every rule around the reading.
+How well real words are understood is measured on both models by
+``scripts/eval_choice_answers.py``, never here. A reading can also be given exactly, for
+wording this stand-in can't judge or for a reading that is wrong.
 """
 
 from __future__ import annotations
@@ -19,6 +11,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection
+from typing import Any, Literal
+
+from hushh_mcp.one_adk import choice_answer
+from hushh_mcp.one_adk.choice_answer import ChoiceAnswer
+from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 
 def _phrase(*alternatives: str) -> re.Pattern[str]:
@@ -305,21 +302,238 @@ def withdraws(text: str, *, card_just_shown: bool) -> bool:
     return bool(_WITHDRAW.fullmatch(plain) or (card_just_shown and _WITHDRAW_NEXT.fullmatch(plain)))
 
 
-__all__ = [
-    "accepts",
-    "agrees_to_remove",
-    "approves",
-    "asks",
-    "declines",
-    "holds",
-    "leans_on_question",
-    "only_sets_time",
-    "picks",
-    "quotes_pick",
-    "recipient_answer",
-    "sets_aside",
-    "starts_another",
-    "takes_all",
-    "takes_several",
-    "withdraws",
-]
+Purpose = Literal["take", "leave_out"]
+
+_SENTENCE = re.compile(r"(?<=[.?!।؟])\s+|\n+")
+_THEN_DOMAIN = r"(?:\s*[(@]\s*|\s+at\s+)"  # "j… (mail.example)" or "j… at mail.example"
+_MASK = re.compile(rf"(?<=\w)(?:\.{{3}}|\*{{2,}})(?=\w*{_THEN_DOMAIN})")
+_MARKUP = re.compile(r"[*_`\"“”]+")
+_WHEN_ASKED = re.compile(
+    r"\b\d{1,3}(?::\d\d)?[\s-]*(?:m|mins?|minutes?|h|hrs?|hours?|am|pm|baje)\b|\b\d{1,2}:\d\d\b"
+)
+_LEAVE = re.compile(
+    r"\b(?:leav(?:e|ing)|left|skip(?:ping)?|remov(?:e|ing)|drop(?:ping)?|without|exclud(?:e|ing)"
+    r"|tak(?:e|ing) .{1,40} off|hata)\b"
+)
+# A question that points back at the person or address just shown, without repeating it.
+_POINTS_BACK = re.compile(
+    r"\bus(?:e|ing) (?:it|this|that|them|him|her)\b"
+    r"|\b(?:this|that|right|correct) (?:[\w-]+ ){0,2}"
+    r"(?:address|e-?mail|mailbox|person|contact)\b"
+    r"|\b(?:invit(?:e|ing)|add(?:ing)?|includ(?:e|ing)|go with|send it to|do you mean|did you mean)"
+    r" (?:it|this|that|them|him|her)\b"
+    r"|\bwho you mean[t]?\b|\buse kar|\b(?:yeh?|ye wala|wahi) use\b"
+)
+_INVITES = re.compile(r"\b(?:invit(?:e|ing)|includ(?:e|ing))\b")
+# These could point at a time just as well: "Is that right for 30 minutes?"
+_POINTS_LOOSELY = re.compile(
+    r"\b(?:this|that|right|correct) one\b"
+    r"|\b(?:is|was) (?:it|this|that) (?:the )?(?:right|correct|ok|okay|him|her|them|his|hers)\b"
+)
+_LISTED = re.compile(r"^\s*(\d)[.)]\s+(.+)$", re.M)
+# "Use 1?" or "draft the email to 1?", but never "move it to 1?" or "use 1 hour?".
+_BY_NUMBER = re.compile(
+    r"\b(?:us(?:e|ing)|option|number|pick|choose|go with|(?:draft|send|write)\b[^.?]{0,30}? to)"
+    r" (\d)\b(?![:.]\d|\s*(?:m|mins?|minutes?|h|hrs?|hours?|am|pm|baje)\b)"
+)
+_USES_ADDRESS = re.compile(r"\buse\b.{1,60}\b(?:address|e-?mail)\b")
+_ANY_HINT = re.compile(rf"\w…\w*{_THEN_DOMAIN}")
+
+
+def _shows_address(text: str, address: str) -> bool:
+    """The address itself, or the masked hint One was given for it."""
+    username, _, domain = address.casefold().rpartition("@")
+    if not username:
+        return False
+    whole = rf"(?<![\w.+-]){re.escape(address.casefold())}"
+    hint = rf"(?<!\w){re.escape(username[0])}…\w*{_THEN_DOMAIN}{re.escape(domain)}"
+    # "past.example.net" is another mailbox. A full stop after the address is not.
+    return bool(re.search(rf"(?:{whole}|{hint})(?![\w-]|\.\w)", text))
+
+
+def _shows_name(text: str, names: Collection[str]) -> bool:
+    said = set(normalize_spoken_name(text).split())
+    return any(
+        len(word) >= 2 and word in said
+        for name in names
+        if "@" not in name
+        for word in normalize_spoken_name(name).split()
+    )
+
+
+def asked_about(
+    reply: str, names: Collection[str], address: str = "", *, purpose: Purpose = "take"
+) -> bool:
+    """Whether the last thing this reply asked is about this person, for this purpose.
+
+    With an ``address``, that address has to be shown: a name alone never says which mailbox.
+    """
+    text = _MARKUP.sub("", _MASK.sub("…", reply.casefold()))
+
+    def shows(part: str) -> bool:
+        return _shows_address(part, address) if address else _shows_name(part, names)
+
+    if not shows(text):
+        return False
+    parts = [part.strip() for part in _SENTENCE.split(text) if part.strip()]
+    numbers = {number for number, line in _LISTED.findall(text) if shows(line)}
+    questions = [part for part in parts if part.rstrip(")]'’ ").endswith(("?", "؟"))]
+
+    def about(part: str) -> bool:
+        if purpose == "leave_out":
+            return bool(_LEAVE.search(part))
+        if _LEAVE.search(part) and not re.search(r"\bor\b", part):
+            return False  # "Should I skip Jhumma?" A yes to that is the opposite.
+        if _INVITES.search(part) and _shows_name(part, names):
+            return True
+        if any(number in numbers for number in _BY_NUMBER.findall(part)):
+            return True
+        if _USES_ADDRESS.search(part) and _shows_name(part, names):
+            return True
+        loosely = _POINTS_LOOSELY.search(part) and not _WHEN_ASKED.search(part)
+        return shows(part) or bool(_POINTS_BACK.search(part) or loosely)
+
+    if not questions:  # "Reply 1 to use that address. Nothing is booked yet."
+        offers = [
+            place
+            for place, part in enumerate(parts)
+            if about(part) and (_POINTS_BACK.search(part) or re.search(r"\buse\b", part))
+        ]
+        later = parts[offers[-1] + 1 :] if offers else parts
+        return about(parts[-1]) or bool(offers and not any(map(_WHEN_ASKED.search, later)))
+    # "Shall I book it? Reply yes to use that address." says what the yes is for.
+    after = parts[parts.index(questions[-1]) + 1 :]
+    if any(_POINTS_BACK.search(part) and about(part) for part in after):
+        return True
+    for part in reversed(questions):
+        if about(part):
+            return True
+        if not _ANY_HINT.search(part):  # The same question about someone else may come after.
+            return False
+    return False
+
+
+_SOURCES = {
+    "a past meeting": ("meeting", "meetings", "calendar", "past", "old", "previous", "earlier"),
+    "a past email": ("gmail", "mail", "email", "past", "old", "previous", "earlier"),
+    "their contacts": ("contacts", "contact", "phone", "past", "old", "previous", "earlier"),
+    "something read earlier": ("past", "old", "previous", "earlier"),
+}
+
+
+_LISTS = re.compile(r"#?\d+\s*,")  # "2, at 6 PM" takes the choice and sets a time.
+
+
+class ChoiceReader:
+    """Answers ``choice_answer._ask`` from fixed wordings, or with ``answers[message]``."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, dict[str, Any]] = {}
+        self.requests: list[dict[str, Any]] = []
+        choice_answer._READINGS.clear()  # Tests reuse the same chat and turn ids.
+
+    async def __call__(self, _context: Any, request: dict[str, Any]) -> ChoiceAnswer:
+        self.requests.append(request)
+        owner, reply = request["owner"], request["last_reply"] or ""
+        offers = {int(number): view for number, view in request["offers"].items()}
+        takes = self._takes(owner, reply, offers)
+        reading = {
+            "takes": takes,
+            "points": [owner] if not asks(owner) and not declines(owner) else [],
+            "question": self._question(owner, reply, request["question"]),
+            "only_time": only_sets_time(owner) and not takes,
+            "separate": starts_another(owner) or bool(_SEPARATE.search(_plain(owner))),
+            "called_off": bool(request["waiting"])
+            and withdraws(owner, card_just_shown=bool(reply)),
+            "sure": True,
+        }
+        return ChoiceAnswer.model_validate({**reading, **self.answers.get(owner, {})})
+
+    @staticmethod
+    def _takes(owner: str, reply: str, offers: dict[int, dict[str, Any]]) -> list[int]:
+        spoken = set(_plain(owner).split())
+        in_time = spoken - {word for word in spoken if word.isdecimal()} - {"and", "aur", "plus"}
+        in_time -= {"please", "only", "just"}
+        if asks(owner) or (only_sets_time(owner) and in_time and not _LISTS.match(owner)):
+            return []
+        people: dict[str, list[int]] = {}
+        for number, view in offers.items():
+            people.setdefault(view["for"].casefold(), []).append(number)
+        words, taken = set(_plain(owner).split()), []
+        for numbers in people.values():
+            rows = [offers[number] for number in numbers]
+            about = [value for row in rows for value in _called(row)]
+            answer = recipient_answer(owner, about)
+            if not answer or "@" in answer:
+                continue
+            mine = len(people) == 1 or bool(_named([rows[0]["for"]]) & words)
+            shown = {int(row.get("shown_as") or 0) for row in rows} - {0}
+            several = len(rows) > 1 and shown and takes_several(answer, shown)
+            picked = [
+                number
+                for place, (number, row) in enumerate(zip(numbers, rows, strict=True), 1)
+                if several
+                or picks(
+                    _NO.sub(" ", answer) if not _NO.search(_plain(answer)) else _kept(answer),
+                    int(row.get("shown_as") or 0),
+                    position=place if mine and len(rows) > 1 else 0,
+                    last=mine and place == len(rows) > 1,
+                )
+            ]
+            if not picked and len(rows) > 1:  # "Trivedi", of two people called Kushal.
+                called = [_named([row["name"]]) for row in rows]
+                apart = [
+                    names - set().union(*(other for other in called if other is not names))
+                    for names in called
+                ]
+                picked = [n for n, own in zip(numbers, apart, strict=True) if own & words]
+            if not picked and mine and len(rows) > 1:
+                own = [set(_SOURCES.get(row.get("from") or "", ())[:2]) & words for row in rows]
+                picked = [n for n, said in zip(numbers, own, strict=True) if said]
+            if not picked and len(rows) > 1 and approves(owner, about):
+                asked = [asked_about(reply, [r["for"], r["name"]], _address(r)) for r in rows]
+                picked = [n for n, this in zip(numbers, asked, strict=True) if this]
+            if not picked and len(rows) == 1 and approves(owner, about):
+                names = [rows[0]["for"], rows[0]["name"]]
+                leans = leans_on_question(owner, about)
+                if not leans or asked_about(reply, names, _address(rows[0])):
+                    picked = numbers
+            taken += picked if len(picked) == 1 or several else []
+        return taken
+
+    @staticmethod
+    def _question(owner: str, reply: str, question: dict[str, Any] | None) -> str:
+        if question is None:
+            return "none"
+        kind, about = question["asks"], question["about"]
+        if kind == "leave_out":
+            if agrees_to_remove(owner) and (
+                not leans_on_question(owner, about)
+                or asked_about(reply, about, purpose="leave_out")
+            ):
+                return "yes"
+            return "no" if holds(owner) else "none"
+        if kind == "new_meeting":
+            return "yes" if sets_aside(owner, just_asked=True) else "none"
+        if declines(owner):
+            return "no"
+        leans = leans_on_question(owner, about) and not asked_about(reply, about)
+        return "yes" if approves(owner, about, to_invite=True) and not leans else "none"
+
+
+def _kept(answer: str) -> str:
+    """ "not 2, use 1" without the choice it refuses."""
+    parts = [part for part in _PARTS.split(answer) if not _NO.search(_plain(part))]
+    return " ".join(parts)
+
+
+def _called(row: dict[str, Any]) -> list[str]:
+    """What the owner may call this choice: a name, its mailbox or where it came from."""
+    mailbox = str(row.get("mailbox") or "").replace("…", " ").replace("(", " ").replace(")", " ")
+    return [row["for"], row["name"], mailbox, *_SOURCES.get(row.get("from") or "", ())]
+
+
+def _address(row: dict[str, Any]) -> str:
+    """An address with this hint, for looking the hint up in One's reply."""
+    found = re.fullmatch(r"(\w).*\((.+)\)", str(row.get("mailbox") or ""))
+    return f"{found[1]}@{found[2]}" if found else ""

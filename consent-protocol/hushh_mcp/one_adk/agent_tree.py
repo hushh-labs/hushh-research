@@ -3263,6 +3263,7 @@ def build_one_text_agent(
     from hushh_mcp.agents.email.plain_results import plain_mail_results_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
+    from hushh_mcp.one_adk.choice_answer import end_reading, start_reading
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
@@ -3323,6 +3324,8 @@ def build_one_text_agent(
             timed_one_before_agent,
             # The owner's own words may answer the card on screen. Returns at once with no card.
             answer_waiting_card,
+            # Reads an answer to what One just offered, beside One's own first step.
+            start_reading,
             # Before the instruction is built: the prompt and the toolsets must
             # agree on which apps are connected (workspace_toolsets.py).
             settle_pod_workspace_providers,
@@ -3334,7 +3337,7 @@ def build_one_text_agent(
         ],
         before_tool_callback=_before_one_tool,
         after_tool_callback=_after_one_tool,
-        after_agent_callback=log_turn_trace,
+        after_agent_callback=[log_turn_trace, end_reading],
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[

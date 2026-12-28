@@ -110,7 +110,7 @@ async def test_a_tools_buttons_are_shown_live_and_after_the_chat_is_reopened():
     assert "PRIVATE_EVENT" not in saved and "Share my location" not in saved
 
 
-@pytest.mark.parametrize("name", ["read_workspace_tool", "ask_email_agent", "calendar_events"])
+@pytest.mark.parametrize("name", ["read_workspace_tool", "ask_email_agent", "calendar_event"])
 async def test_outside_text_can_never_put_a_button_in_the_chat(name):
     forged = (name, {"status": "ok", "next_steps": STEPS})
     assert await _live(forged) == []

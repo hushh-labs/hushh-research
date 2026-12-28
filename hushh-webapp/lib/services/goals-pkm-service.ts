@@ -63,6 +63,7 @@ function writeGoals(
   mutate: (goals: Goal[], domain: Record<string, unknown>, now: string) => Goal[],
   newSteps: ReadonlyArray<{ id: string; title: string }> = [],
   undoSteps?: ReadonlySet<string>,
+  deleteLinkedForGoalId?: string,
 ) {
   if (params.confirmedByUser !== true) throw new GoalContractError("confirmation_required");
   const now = new Date().toISOString();
@@ -97,6 +98,7 @@ function writeGoals(
       // Undo only the untouched steps created in this same private goal write.
       // Preserve unknown fields and refuse a partial rollback or a shared step.
       let storedTasks = rawTasks;
+      let deletedLinkedIds: Set<string> | null = null;
       if (undoSteps?.size) {
         let removed = 0;
         storedTasks = rawTasks.map(task => {
@@ -106,13 +108,38 @@ function writeGoals(
           return { ...task, status: "deleted", revision: 2, updatedAt: now, deletedAt: now };
         });
         if (removed !== undoSteps.size) throw new GoalContractError("goal_conflict");
+      } else if (deleteLinkedForGoalId) {
+        const deletedGoal = goals.find(goal => goal.id === deleteLinkedForGoalId);
+        if (deletedGoal?.taskIds.length) {
+          const sharedIds = new Set<string>();
+          for (const other of next) {
+            if (other.id !== deleteLinkedForGoalId && other.status !== "deleted") {
+              for (const id of other.taskIds) sharedIds.add(id);
+            }
+          }
+          deletedLinkedIds = new Set(deletedGoal.taskIds.filter(id => !sharedIds.has(id)));
+          if (deletedLinkedIds.size > 0) {
+            storedTasks = rawTasks.map(task => {
+              if (!isGoalRecord(task) || typeof task.id !== "string" || !deletedLinkedIds!.has(task.id)) {
+                return task;
+              }
+              if (task.status === "deleted") return task;
+              const currentRev = typeof task.revision === "number" && Number.isSafeInteger(task.revision) ? task.revision : 1;
+              return { ...task, status: "deleted", revision: currentRev + 1, updatedAt: now, deletedAt: now };
+            });
+          }
+        }
       }
-      const tasks = undoSteps?.size ? existingTasks.filter(task => !undoSteps.has(task.id)) : [...steps, ...existingTasks];
+      const tasks = undoSteps?.size
+        ? existingTasks.filter(task => !undoSteps.has(task.id))
+        : deletedLinkedIds?.size
+          ? existingTasks.filter(task => !deletedLinkedIds!.has(task.id))
+          : [...steps, ...existingTasks];
       const nextDomainData = {
         ...currentDomainData,
         _private: {
           ...privateData,
-          ...(steps.length || undoSteps?.size ? { tasks: [...steps, ...storedTasks], updatedAt: now } : {}),
+          ...(steps.length || undoSteps?.size || deletedLinkedIds?.size ? { tasks: [...steps, ...storedTasks], updatedAt: now } : {}),
           goals: { ...envelope, schemaVersion: 1, items: next },
         },
       };
@@ -149,6 +176,7 @@ function editGoal(
   params: GoalEditParams,
   update: (goal: Goal, domain: Record<string, unknown>, now: string) => Goal,
   steps: ReadonlyArray<{ id: string; title: string }> = [],
+  deleteLinkedForGoalId?: string,
 ) {
   const { goalId, expectedRevision } = params;
   const operationId = crypto.randomUUID();
@@ -164,7 +192,7 @@ function editGoal(
     return goals.map((goal) => goal.id === current.id
       ? { ...next, revision: current.revision + 1, updatedAt: now }
       : goal);
-  }, steps);
+  }, steps, undefined, deleteLinkedForGoalId);
 }
 
 function goalIdForDraft(draftId: string) {
@@ -307,21 +335,26 @@ export const GoalsPkmService = {
     }, steps);
   },
 
-  setStatus(params: GoalEditParams & { status: GoalStatus }) {
-    const { status } = params;
+  setStatus(params: GoalEditParams & { status: GoalStatus; deleteLinkedTasks?: boolean }) {
+    const { status, deleteLinkedTasks } = params;
     if (!["active", "completed", "archived", "deleted"].includes(status)) {
       throw new GoalContractError("invalid_goal");
     }
-    return editGoal(params, (goal, _domain, now) => goal.status === status ? goal : ({
-      ...goal,
-      status,
-      completedAt: status === "completed" ? now : null,
-      deletedAt: status === "deleted" ? now : null,
-      // Auto-cancel active check-ins when a goal is completed, archived, or deleted.
-      ...(status !== "active" && goal.checkin?.enabled
-        ? { checkin: { ...goal.checkin, enabled: false } }
-        : {}),
-    }));
+    return editGoal(
+      params,
+      (goal, _domain, now) => goal.status === status ? goal : ({
+        ...goal,
+        status,
+        completedAt: status === "completed" ? now : null,
+        deletedAt: status === "deleted" ? now : null,
+        // Auto-cancel active check-ins when a goal is completed, archived, or deleted.
+        ...(status !== "active" && goal.checkin?.enabled
+          ? { checkin: { ...goal.checkin, enabled: false } }
+          : {}),
+      }),
+      [],
+      status === "deleted" && deleteLinkedTasks ? params.goalId : undefined,
+    );
   },
 
   appendEntry(

@@ -1,7 +1,8 @@
 import type { AgentMessage } from "@/components/agent/workspace/agent-message-transforms";
 
 type Surface = { dataModel?: Record<string, unknown> | null };
-const isSchedule = (surface: Surface | undefined) => surface?.dataModel?.surfaceKind === "calendar_schedule";
+const SCHEDULES = ["calendar_schedule", "calendar_next_meeting"];
+const isSchedule = (surface: Surface | undefined) => SCHEDULES.includes(String(surface?.dataModel?.surfaceKind));
 
 function showsSchedule(message: AgentMessage): boolean {
   return [...(message.nativeSurfaces?.values() ?? [])].some(isSchedule) ||

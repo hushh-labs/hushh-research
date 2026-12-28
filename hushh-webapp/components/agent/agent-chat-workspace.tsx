@@ -98,6 +98,9 @@ import {
   calendarChangesToRun,
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
+import {
+  afterCalendarCard, calendarCardsToReview, isCalendarReview, openCalendarReviews, queueCalendarCards, type Queued,
+} from "@/lib/agent/calendar-card-queue";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import { createTodo } from "@/lib/services/todo-list-pkm-service";
 import { alwaysAllowToTurnOff, confirmAlwaysAllowed, setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
@@ -1694,6 +1697,21 @@ type SettleSurfaceOptions = {
   confirmationMessage: string;
 };
 
+/** What a tool returned, as an object, whether it arrived parsed or as text. */
+function readToolResult(toolEvent: Pick<AgentChatToolEvent, "raw">): Record<string, unknown> | null {
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  let result = toolEvent.raw?.result;
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  return isRecord(result) ? result : null;
+}
+
 export function resolveConfirmedCalendarProposalFromToolEvent(
   toolEvent: Pick<AgentChatToolEvent, "adkTrace" | "raw">,
 ): {
@@ -1701,20 +1719,7 @@ export function resolveConfirmedCalendarProposalFromToolEvent(
   action?: string;
   parsedResult: Record<string, unknown> | null;
 } | null {
-  let parsedResult: Record<string, unknown> | null = null;
-  const rawRes = toolEvent.raw?.result;
-  if (rawRes && typeof rawRes === "object" && !Array.isArray(rawRes)) {
-    parsedResult = rawRes as Record<string, unknown>;
-  } else if (typeof rawRes === "string") {
-    try {
-      const candidate = JSON.parse(rawRes) as unknown;
-      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-        parsedResult = candidate as Record<string, unknown>;
-      }
-    } catch {
-      parsedResult = null;
-    }
-  }
+  const parsedResult = readToolResult(toolEvent);
   const rawStatus =
     typeof parsedResult?.status === "string" ? parsedResult.status.trim().toLowerCase() : "";
   const confirmedOk = toolEvent.adkTrace
@@ -1732,25 +1737,6 @@ export function resolveConfirmedCalendarProposalFromToolEvent(
       ? parsedResult.action.trim().toLowerCase()
       : undefined;
   return { proposalId, action, parsedResult };
-}
-
-export function shouldClearPendingCalendarProposalDirective(
-  directive: { delegateAgentId: string; directive: { payload: Record<string, unknown> } } | null | undefined,
-  confirmedProposalId: string | undefined,
-): boolean {
-  const isCalendarProposalDirective =
-    Boolean(directive) &&
-    directive?.delegateAgentId === "agent_calendar" &&
-    directive?.directive.payload.type === "calendar.execute_proposal";
-  if (!isCalendarProposalDirective || !directive) {
-    return false;
-  }
-  const targetId = normalizeValidatedCalendarProposalId(confirmedProposalId);
-  if (!targetId) return false;
-  const directiveProposalId =
-    normalizeValidatedCalendarProposalId(directive.directive.payload.proposalId) ??
-    normalizeValidatedCalendarProposalId(directive.directive.payload.proposal_id);
-  return directiveProposalId === targetId;
 }
 
 function settleSingleA2uiSurface(
@@ -3078,10 +3064,10 @@ export function AgentChatWorkspace({
   // explicitly confirmed by the user before it runs. Stored here and rendered
   // as an inline card; never auto-fired for kind:"action".
   const [pendingSpecialistDirective, setPendingSpecialistDirective] =
-    useState<(SpecialistDirectiveEvent & {
+    useState<Queued<SpecialistDirectiveEvent & {
       sourceAssistantMessageId: string;
       sourceAssistantServerMessageId?: string;
-    }) | null>(null);
+    }> | null>(null);
   /** A saved goal the owner opened from its receipt. */
   const [openedGoal, setOpenedGoal] = useState<{
     goalId: string; assistantId: string; ownerId: string; unlock: number;
@@ -3467,6 +3453,9 @@ export function AgentChatWorkspace({
   const liveAssistantMessageIdRef = useRef<string | null>(null);
   const stopActiveTurnRef = useRef<ActiveAgentTurnSession["stop"]>(initialActiveSession?.stop ?? null);
   const calendarActionIdsRef = useRef<Set<string>>(new Set());
+  /** Calendar cards the owner already answered, so a late copy of the reply never shows one again. */
+  const answeredCalendarCardsRef = useRef<Set<string>>(new Set());
+  const calendarCardKey = (messageId: string | undefined, proposalId: unknown) => `${messageId}:${String(proposalId)}`;
   const queuedMeetingRef = useRef<MeetingSelection | undefined>(undefined);
   const meetingContextRead = useRef<AbortController | null>(null);
   const handoffPromptSubmitRef = useRef<
@@ -5259,7 +5248,7 @@ export function AgentChatWorkspace({
       });
       if (input.proposalId) {
         setPendingSpecialistDirective((current) =>
-          shouldClearPendingCalendarProposalDirective(current, input.proposalId) ? null : current,
+          afterCalendarCard(current, input.proposalId),
         );
       }
     },
@@ -10315,8 +10304,13 @@ export function AgentChatWorkspace({
       for (const change of runs) {
         askedCalendarChanges.set(String(change.proposalId), { ...directive, directive: { ...received.directive, payload: change } });
       }
-      if (!runs.some(change => change.proposalId === payload.proposalId)) return setPendingSpecialistDirective(directive);
+      const stillOpen = openCalendarReviews(payload.stillOpen) ?? [];
+      const cards = calendarCardsToReview(payload, runs)
+        .filter(change => !answeredCalendarCardsRef.current.has(calendarCardKey(assistantMessageId, change.proposalId)))
+        .map(change => ({ ...directive, directive: { ...received.directive, payload: change } }));
+      if (cards.length) return setPendingSpecialistDirective(current => queueCalendarCards(current, cards, stillOpen));
       setPendingSpecialistDirective(current => {
+        if (isCalendarReview(current)) return queueCalendarCards(current, [], stillOpen);
         // Invitations this same reply is asking about stay open beside a change that just runs.
         const answered = current?.sourceAssistantMessageId !== assistantMessageId || current?.directive.payload.type !== "calendar.invitations";
         return current?.delegateAgentId === "agent_calendar" && answered ? null : current;
@@ -13174,7 +13168,10 @@ export function AgentChatWorkspace({
                 rawToolName,
               )
             ) {
-              setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
+              // This change got no card. The cards the server still holds open for other changes stay.
+              const open = openCalendarReviews(readToolResult(toolEvent)?.open_reviews) ?? [];
+              setPendingSpecialistDirective(current => current?.delegateAgentId !== "agent_calendar" ? current :
+                isCalendarReview(current) ? queueCalendarCards(current, [], open) : null);
             }
             if (rawToolName === "confirm_prepared_calendar_proposal") {
               const confirmed = resolveConfirmedCalendarProposalFromToolEvent(toolEvent);
@@ -13186,11 +13183,7 @@ export function AgentChatWorkspace({
                   action: confirmedAction,
                   parsedResult,
                 } = confirmed;
-                setPendingSpecialistDirective((current) =>
-                  shouldClearPendingCalendarProposalDirective(current, confirmedProposalId)
-                    ? null
-                    : current,
-                );
+                setPendingSpecialistDirective((current) => afterCalendarCard(current, confirmedProposalId));
                 let matchedSurface: A2uiSurface | undefined;
                 for (let idx = messagesRef.current.length - 1; idx >= 0 && !matchedSurface; idx -= 1) {
                   const msg = messagesRef.current[idx];
@@ -15154,8 +15147,13 @@ export function AgentChatWorkspace({
       renderAsPlainAssistantMessage: true,
     });
     // A change that needed no card must not take away another change's card.
-    if (!options.asked) setPendingSpecialistDirective(null);
-    setSpecialistBusy(true);
+    if (!options.asked) {
+      answeredCalendarCardsRef.current.add(calendarCardKey(
+        (directive as { sourceAssistantMessageId?: string }).sourceAssistantMessageId, payload.proposalId));
+      setPendingSpecialistDirective(current => afterCalendarCard(current));
+    }
+    // The next card can be answered while this one is being saved.
+    if (options.asked || !(directive as Queued<SpecialistDirectiveEvent>).queue?.rest.length) setSpecialistBusy(true);
 
     enqueueWorkspaceOperation({
       id: actionKey.replace(":", "-"),
@@ -16346,7 +16344,11 @@ export function AgentChatWorkspace({
   const cancelCalendarDirective = () => {
     directiveConnect.cancel();
     if (calendarConnectDirective) settleConnectorMessage(calendarConnectDirective);
-    setPendingSpecialistDirective(null);
+    if (pendingSpecialistDirective && isCalendarReview(pendingSpecialistDirective)) {
+      answeredCalendarCardsRef.current.add(calendarCardKey(
+        pendingSpecialistDirective.sourceAssistantMessageId, pendingSpecialistDirective.directive.payload.proposalId));
+    }
+    setPendingSpecialistDirective(current => afterCalendarCard(current));
     setCalendarSlot(null);
     setPendingSlot(null);
     const cancelled = () =>
@@ -18050,7 +18052,7 @@ export function AgentChatWorkspace({
       return;
     }
     if (transcriptTurnLive || isPuppySurface || transcriptUserScrollRef.current) return;
-    const key = `${pendingSpecialistDirective.sourceAssistantMessageId ?? ""}:${pendingSpecialistDirective.delegateAgentId}:${String(pendingSpecialistDirective.directive.payload.type ?? "")}:${specialistAnchorHost ? "anchored" : "inline"}`;
+    const key = `${pendingSpecialistDirective.sourceAssistantMessageId ?? ""}:${pendingSpecialistDirective.delegateAgentId}:${String(pendingSpecialistDirective.directive.payload.type ?? "")}:${pendingSpecialistDirective.queue?.at ?? 1}:${specialistAnchorHost ? "anchored" : "inline"}`;
     if (lastRevealedSpecialistPortalKeyRef.current === key) return;
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
@@ -21182,6 +21184,7 @@ export function AgentChatWorkspace({
                           gmailReply={gmailReply}
                           calendarLabel={typeof payload.calendarLabel === "string" ? payload.calendarLabel : undefined}
                           conflicts={conflicts}
+                          place={pendingSpecialistDirective.queue}
                           confirmLabel={String(payload.confirmLabel ?? "Schedule meeting")}
                           busy={specialistBusy}
                           reviewPulse={reviewPulseState.active}

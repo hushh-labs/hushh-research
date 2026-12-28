@@ -36,11 +36,6 @@ type BookingLinkDialogProps = {
   manageCount?: number;
 };
 
-/** The dialog's own section for links already made: collapsed until asked for. */
-function Manage({ children, count }: { children: ReactNode; count: number }) {
-  return <details className={styles.manage}><summary>Manage links{count ? ` (${count})` : ""}</summary><div className={styles.manageBody}>{children}</div></details>;
-}
-
 function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
   link: Link;
   startSharing: boolean;
@@ -49,12 +44,14 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
   manageCount: number;
 }) {
   const trayId = useId();
+  const manageId = useId();
   const url = linkAddress(link);
   const title = link.event.title;
   const invite = `Book a time for ${title}`;
   const text = `${invite}\n${url}`;
   const addressRef = useRef<HTMLInputElement>(null);
   const [sharing, setSharing] = useState(startSharing);
+  const [showManage, setShowManage] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [shareFailed, setShareFailed] = useState(false);
   const targets = [
@@ -112,8 +109,21 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
       </button>}
     </div>}
     {sharing && shareFailed && <p className={styles.error} role="alert">Choose a share app above or copy the link.</p>}
-    <div className={styles.actions}><Button type="button" variant="ghost" onClick={onClose}>Done</Button></div>
-    {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
+    <div className={styles.readyFooter}>
+      {manage ? (
+        <button
+          type="button"
+          className={styles.manageToggle}
+          aria-expanded={showManage}
+          aria-controls={showManage ? manageId : undefined}
+          onClick={() => setShowManage(open => !open)}
+        >
+          Manage links{manageCount ? ` (${manageCount})` : ""}
+        </button>
+      ) : <span />}
+      <Button type="button" variant="ghost" onClick={onClose}>Done</Button>
+    </div>
+    {manage && showManage ? <div id={manageId} className={styles.manageBody}>{manage}</div> : null}
   </div>;
 }
 

@@ -1262,13 +1262,13 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return vi.spyOn(PersonProfileService, "createInformationRequest").mockReturnValue(new Promise(() => {}) as never);
   }
 
-  async function open(calendar: unknown, request?: unknown, delivery: "tool" | "state" = "tool") {
+  async function open(calendar: unknown, request?: unknown, delivery: "tool" | "state" = "tool", next = "propose_information_request") {
     const frames = calendar === undefined
       ? [{ type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" }, { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" }]
         .map((frame) => `data: ${JSON.stringify(frame)}`).concat("")
       : (await sse(delivery, calendar).text()).split("\n\n");
     const more = request ? [
-      { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: "propose_information_request" },
+      { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: next },
       { type: "TOOL_CALL_ARGS", toolCallId: "call-ask", delta: "{}" },
       { type: "TOOL_CALL_END", toolCallId: "call-ask" },
       { type: "TOOL_CALL_RESULT", messageId: "result-ask", toolCallId: "call-ask", role: "tool", content: JSON.stringify(request) },
@@ -1340,13 +1340,52 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     expect(await screen.findByRole("button", { name: "Add to Calendar" })).toBeVisible();
   });
 
+  const guests = { sendUpdates: true, attendees: ["guest@example.com"] };
+  const team = { ...solo, ...guests, proposalId: "gcal_team", title: "Team sync" };
+  const kit = { ...solo, ...guests, proposalId: "gcal_kit", title: "Kit catch up" };
+
+  it.each(["tool", "state"] as const)("shows two guest cards from one message one after the other (%s)", async (delivery) => {
+    const { execute } = await open(event({ ...team, also: [kit] }), undefined, delivery);
+    expect(await screen.findByText("Ready to schedule · 1 of 2")).toBeVisible();
+    expect(screen.getAllByTestId("agent-calendar-proposal-card")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+    expect(await screen.findByText("Ready to schedule · 2 of 2")).toBeVisible();
+    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("Kit catch up");
+    await waitFor(() => expect(execute.mock.calls.map(([call]) => call.proposalId)).toEqual(["gcal_team"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Add to Calendar" }));
+    await waitFor(() => expect(execute.mock.calls.map(([call]) => call.proposalId)).toEqual(["gcal_team", "gcal_kit"]));
+    expect(screen.queryByTestId("agent-calendar-proposal-card")).toBeNull();
+  });
+
+  it("cancels only the card on screen and brings the next one", async () => {
+    const cancel = vi.spyOn(GoogleCalendarService, "cancelProposal").mockResolvedValue(undefined as never);
+    const { execute, send } = await open(event({ ...team, also: [kit] }));
+    await screen.findByText("Ready to schedule · 1 of 2");
+    await send("no");
+    expect(await screen.findByText("Ready to schedule · 2 of 2")).toBeVisible();
+    expect(cancel.mock.calls.map(([call]) => call.proposalId)).toEqual(["gcal_team"]);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("keeps the first card while One asks about the second change", async () => {
+    await open(event(team), { status: "input_required", next_step: "Ask which Bo.", open_reviews: ["gcal_team"] }, "tool", "propose_calendar_event");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("Team sync");
+  });
+
+  it("closes the card of a change that could not be prepared again", async () => {
+    await open(event(team), { status: "input_required", next_step: "Pick another time." }, "tool", "propose_calendar_event");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    expect(screen.queryByTestId("agent-calendar-proposal-card")).toBeNull();
+  });
+
   it("keeps the invitations One is asking about while another change runs", async () => {
     const invitations = vi.spyOn(GoogleCalendarService, "invitations").mockReturnValue(new Promise(() => {}) as never);
     const { execute } = await open({ directive: { kind: "action", delegateAgentId: "agent_calendar",
       payload: { type: "calendar.invitations", filter: "pending" } } }, event({ autoExecute: true }));
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(await screen.findByRole("region", { name: "Invitations" })).toBeInTheDocument();
-    expect(invitations).toHaveBeenCalled();
+    await waitFor(() => expect(invitations).toHaveBeenCalled());
   });
 
   it.each([
