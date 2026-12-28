@@ -645,7 +645,7 @@ async def _run_calendar_read(
             refused = await require_action(tool_context, required_action)
             if refused is not None:
                 return refused
-        async with asyncio.timeout(25):
+        async with asyncio.timeout(_CALENDAR_ANSWER_SECONDS):
             expected_email = None
             if account_id is not None:
                 _validate_account_reference(account_id)
@@ -856,11 +856,19 @@ async def calendar_summary(
             account_id=account_id,
             ids=[item.get("id") or "" for item in numbered_events],
         )
+        view = await _glance(
+            tool_context,
+            service,
+            user_id,
+            {"range_start": start_at, "range_end": end_at, "events": numbered_events},
+            time_zone=time_zone,
+            whole=not result.get("truncated"),
+        )
         return {
             "status": "ok",
             "range_start": start_at,
             "range_end": end_at,
-            **result,
+            **_with_view(view, result),
             "events": numbered_events,
         }
 
@@ -1085,6 +1093,7 @@ def _creator_email(event: dict[str, Any]) -> str | None:
 
 
 _ACCOUNT_READ_TIMEOUT_SECONDS = 15.0
+_CALENDAR_ANSWER_SECONDS = 25.0
 
 
 _RECONNECT_CALENDAR_REASONS = frozenset(
@@ -1122,6 +1131,8 @@ _DAY_FIELDS = (
     "event_type",
     "self_response_status",
     "attendees",
+    "is_organizer",
+    "can_decline",
 )
 
 
@@ -1135,6 +1146,7 @@ async def _events_across_accounts(
     query: str | None,
     limit: int,
     for_day_brief: bool = False,
+    time_zone: str | None = None,
 ) -> dict[str, Any]:
     if not for_day_brief:
         tool_context.state[STATE_EVENTS_PAGE] = None
@@ -1149,8 +1161,13 @@ async def _events_across_accounts(
     from hushh_mcp.services.calendar_event_facts import clashes
 
     public = (*_LISTED_FIELDS, "guest_replies", "account_id", "account_email")
+    view: dict[str, Any] = {}
+    if not query and not for_day_brief:
+        view = await _glance(
+            tool_context, service, user_id, result, time_zone=time_zone, whole=result["complete"]
+        )
     return {
-        **result,
+        **_with_view(view, result),
         "schedule_conflict_count": len(clashes(result["events"])),
         "events": [
             {key: event[key] for key in public if key in event} for event in result["events"]
@@ -1166,9 +1183,13 @@ async def read_account_event_facts(
     end_at: str,
     query: str | None,
     limit: int,
+    fields: tuple[str, ...] = _DAY_FIELDS,
+    only_account: str | None = None,
 ) -> dict[str, Any]:
     """Read authorized account occurrences. Private facts must be projected before egress."""
     accounts = await _read_accounts(service, user_id)
+    if only_account is not None:
+        accounts = [one for one in accounts if one["account_id"] == only_account]
 
     async def read(account: dict[str, Any]) -> dict[str, Any]:
         account_id = account["account_id"]
@@ -1221,7 +1242,7 @@ async def read_account_event_facts(
             "status": "partial" if page.get("truncated") or page.get("has_more") else "checked",
             "events": [
                 {
-                    **{field: event.get(field) for field in _DAY_FIELDS},
+                    **{field: event.get(field) for field in fields},
                     # Who accepted or declined, which the event's own page is not needed for.
                     **({"guest_replies": replies} if (replies := guest_replies(event)) else {}),
                 }
@@ -1263,6 +1284,12 @@ async def read_account_event_facts(
                 "Reconnect Calendar before checking your accounts.",
                 status_code=401,
                 reason_code="calendar_reauthorization_required",
+            )
+        if any(reason == "calendar_rate_limited" for _, reason in unread):
+            raise GoogleConnectionError(
+                "Google Calendar is rate limited",
+                status_code=429,
+                reason_code="calendar_rate_limited",
             )
         raise GoogleConnectionError(
             "None of the connected Calendar accounts answered",
@@ -1329,6 +1356,106 @@ async def day_events(tool_context: ToolContext, start_at: str, end_at: str) -> d
     )
 
 
+def _turn_now(tool_context: ToolContext) -> datetime:
+    from hushh_mcp.agents.calendar.read_projection import turn_instant
+
+    return turn_instant(tool_context) or datetime.now(UTC)
+
+
+async def _working_hours(service: Any, user_id: str, time_zone: str) -> Any:
+    """The owner's own hours, or ordinary weekday hours when they chose none."""
+    from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
+    from hushh_mcp.services.calendar_booking_store import internal_schedule
+
+    try:
+        async with asyncio.timeout(2):
+            chosen = await internal_schedule(service, user_id)
+    except Exception as exc:  # noqa: BLE001 - a schedule is still shown, with ordinary hours
+        logger.info("calendar.working_hours_unavailable error=%s", type(exc).__name__)
+        chosen = None
+    return chosen or AvailabilitySchedule.standard(time_zone)
+
+
+async def _glance(
+    tool_context: ToolContext,
+    service: Any,
+    user_id: str,
+    result: dict[str, Any],
+    *,
+    time_zone: str | None,
+    whole: bool,
+) -> dict[str, Any]:
+    """The schedule worked out for One, with open time when all of at least a day was read."""
+    declared, span = _declared_time_zone(tool_context, time_zone), _range(result)
+    hours = None
+    if (
+        whole
+        and declared
+        and span
+        and result["events"]
+        and span[1] > _turn_now(tool_context)
+        and span[1] - span[0] >= timedelta(hours=20)
+    ):
+        hours = await _working_hours(service, user_id, normalize_time_zone(declared))
+    return _schedule_view(tool_context, result, time_zone=time_zone, hours=hours)
+
+
+def _range(result: dict[str, Any]) -> tuple[datetime, datetime] | None:
+    try:
+        start, end = (
+            datetime.fromisoformat(str(result.get(edge)).replace("Z", "+00:00"))
+            for edge in ("range_start", "range_end")
+        )
+    except ValueError:
+        return None
+    return (start, end) if start.tzinfo and end.tzinfo else None
+
+
+def _with_view(view: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """The view ahead of what was read. Only the view may bring buttons or a next step."""
+    ours = ("at_a_glance", "next_steps", "next_step")
+    return {**view, **{key: value for key, value in result.items() if key not in ours}}
+
+
+def _schedule_view(
+    tool_context: ToolContext,
+    result: dict[str, Any],
+    *,
+    time_zone: str | None,
+    hours: Any = None,
+    replies_known: bool = True,
+) -> dict[str, Any]:
+    """What is next, what clashes, what is new and what repeats, ahead of the event rows."""
+    from hushh_mcp.agents.calendar.open_times import is_typed_chat
+    from hushh_mcp.agents.calendar.schedule_view import (
+        BUTTONS_NEXT,
+        VIEW_NEXT,
+        VIEW_SPOKEN,
+        at_a_glance,
+    )
+
+    span = _range(result)
+    if not result.get("events") or span is None:
+        return {}
+    view, buttons = at_a_glance(
+        result["events"],
+        start=span[0],
+        end=span[1],
+        now=_turn_now(tool_context),
+        zone=ZoneInfo(normalize_time_zone(_declared_time_zone(tool_context, time_zone))),
+        hours=hours,
+        replies_known=replies_known,
+    )
+    if not is_typed_chat(tool_context):
+        return {"at_a_glance": view, "next_step": VIEW_SPOKEN}
+    steps = [{"label": words, "kind": "reply"} for words in buttons]
+    return {
+        "at_a_glance": view,
+        **({"next_steps": steps} if steps else {}),
+        "next_step": VIEW_NEXT + (BUTTONS_NEXT if steps else ""),
+    }
+
+
 async def calendar_events(
     tool_context: ToolContext,
     start_at: str = "",
@@ -1343,8 +1470,12 @@ async def calendar_events(
     next_page: bool = False,
     created_by_me: bool | None = None,
     all_accounts: bool = False,
+    next_meeting: Literal["show", "prepare"] | None = None,
 ) -> dict[str, Any]:
     """List events in an exact ISO-8601 interval without changing them.
+
+    For the next or upcoming meeting pass only next_meeting="show", or "prepare" for a prep
+    brief. The server picks it from the live clock, so pass no dates and check no clock.
 
     Pass local start_at and end_at directly for a dated read. An exact date needs
     no clock lookup. Use local midnight to the next midnight for a whole day.
@@ -1489,13 +1620,33 @@ async def calendar_events(
             ids=[item.get("id") or "" for item in numbered_events],
             calendar_id=selected_id,
         )
+        view: dict[str, Any] = {}
+        if not (selected_query or cursor or selected_creator is not None):
+            view = await _glance(
+                tool_context,
+                service,
+                user_id,
+                {"range_start": lower, "range_end": upper, "events": numbered_events},
+                time_zone=time_zone,
+                whole=selected_id == "primary" and not result.get("truncated"),
+            )
         return {
             "status": "ok",
             "range_start": lower,
             "range_end": upper,
-            **result,
+            **_with_view(view, result),
             "events": numbered_events,
         }
+
+    if next_meeting is not None:
+        from hushh_mcp.agents.calendar.next_meeting import read_next_meeting
+
+        return await read_next_meeting(
+            tool_context,
+            prepare=next_meeting == "prepare",
+            account_id=account_id,
+            time_zone=time_zone,
+        )
 
     if all_accounts:
         if (
@@ -1520,6 +1671,7 @@ async def calendar_events(
                 end_at=_calendar_iso(end_at, tool_context, time_zone),
                 query=query,
                 limit=_bounded_limit(limit),
+                time_zone=time_zone,
             )
 
         return await _run_calendar_read(
@@ -1527,6 +1679,9 @@ async def calendar_events(
             read_all,
             account_id="default",
             display_time_zone=time_zone,
+            served_result=lambda served: _with_view(
+                {} if query else _schedule_view(tool_context, served, time_zone=time_zone), served
+            ),
             calendar_read=lambda: {
                 "operation": "events",
                 "all_accounts": True,
@@ -1552,6 +1707,12 @@ async def calendar_events(
         account_id=account_id,
         source=(STATE_CALENDAR_OFFER, "calendars") if calendar_ordinal is not None else None,
         display_time_zone=time_zone,
+        served_result=lambda served: _with_view(
+            {}
+            if query
+            else _schedule_view(tool_context, served, time_zone=time_zone, replies_known=False),
+            served,
+        ),
         calendar_read=None
         if next_page
         else lambda: {
@@ -4814,6 +4975,69 @@ def _listed_invitation(event: dict[str, Any], ordinal: int) -> dict[str, Any]:
     return listed
 
 
+def _invitations_directive(
+    result: dict[str, Any], account_id: str, zone: str, shown: str
+) -> dict[str, Any]:
+    return {
+        "kind": "action",
+        "delegateAgentId": "agent_calendar",
+        "payload": {
+            "type": "calendar.invitations",
+            "filter": shown,
+            "accountEmail": str(result.get("account_email") or ""),
+            "accountId": account_id,
+            "timeZone": zone,
+            "startAt": result["start_at"],
+            "endAt": result["end_at"],
+        },
+    }
+
+
+def _directive_for_model(directive: dict[str, Any]) -> dict[str, Any]:
+    """The card as One sees it, without its sealed rows or the account's address."""
+    payload = directive["payload"]
+    hidden = ("review", "accountEmail")
+    return {**directive, "payload": {k: v for k, v in payload.items() if k not in hidden}}
+
+
+def _sealed_review(
+    user_id: str,
+    chat: str,
+    account_id: str,
+    zone: str,
+    result: dict[str, Any],
+    events: list[dict[str, Any]],
+    binding: tuple[str, ...] | None,
+    *,
+    advice: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The rows one card may answer, each signed for this owner, chat, window and account."""
+    import secrets
+
+    from hushh_mcp.services.calendar_invitation_review import sign_review
+
+    card = f"{int(time.time())}.{secrets.token_hex(12)}"
+    account = str(result.get("account_email") or "")
+    rows = []
+    for event, said in zip(events, advice or [{}] * len(events), strict=True):
+        ref, rev = event["review_ref"], event["review_revision"]
+        proof = sign_review(
+            user_id,
+            chat,
+            card,
+            account_id,
+            account,
+            result["start_at"],
+            result["end_at"],
+            zone,
+            ref,
+            rev,
+            binding,
+        )
+        rows.append({"ref": ref, "revision": rev, "proof": proof, **said})
+    return {"card": card, "chat": chat, "rows": rows, "total": len(events)}
+
+
 async def calendar_invitations(
     tool_context: ToolContext,
     filter: Literal["pending", "responded", "all"] = "pending",
@@ -4886,24 +5110,10 @@ async def calendar_invitations(
                 for e in offered
             ],
         )
-        directive = {
-            "kind": "action",
-            "delegateAgentId": "agent_calendar",
-            "payload": {
-                "type": "calendar.invitations",
-                "filter": filter,
-                "accountEmail": account,
-                "accountId": account_id,
-                "timeZone": normalize_time_zone(_declared_time_zone(tool_context, time_zone)),
-                "startAt": result["start_at"],
-                "endAt": result["end_at"],
-            },
-        }
-        import secrets
-        import time
-
+        zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
+        directive = _invitations_directive(result, account_id, zone, filter)
         from hushh_mcp.agents.calendar.invitation_advice import recommend
-        from hushh_mcp.services.calendar_invitation_review import display, people, sign_review
+        from hushh_mcp.services.calendar_invitation_review import display, people
 
         asked: set[int] = set()
         projected = [_listed_invitation(e, i) for i, e in enumerate(offered, 1)]
@@ -4928,39 +5138,21 @@ async def calendar_invitations(
             ]
             advice = await recommend(tool_context, facts) if len(events) == len(offered) else {}
             asked = {i for i, one in advice.items() if one.pop("asked", False)}
-            card = f"{int(time.time())}.{secrets.token_hex(12)}"
-            zone = directive["payload"]["timeZone"]
-            rows = []
-            for i, (row, e) in enumerate(zip(projected, offered, strict=True), 1):
+            for i, row in enumerate(projected, 1):
                 if i in advice:
                     row["recommendation"] = advice[i]
-                ref, rev = e["review_ref"], e["review_revision"]
-                rows.append(
-                    {
-                        "ref": ref,
-                        "revision": rev,
-                        "proof": sign_review(
-                            user_id,
-                            chat,
-                            card,
-                            account_id,
-                            account,
-                            result["start_at"],
-                            result["end_at"],
-                            zone,
-                            ref,
-                            rev,
-                            binding,
-                        ),
-                        **advice.get(i, {}),
-                    }
-                )
-            directive["payload"]["review"] = {
-                "card": card,
-                "chat": chat,
-                "rows": rows,
-                "total": len(events),
-            }
+            review = _sealed_review(
+                user_id,
+                chat,
+                account_id,
+                directive["payload"]["timeZone"],
+                result,
+                offered,
+                binding,
+                advice=[advice.get(i, {}) for i in range(1, len(offered) + 1)],
+            )
+            rows = review["rows"]
+            directive["payload"]["review"] = {**review, "total": len(events)}
             # Replies the owner already gave in words need no second step to reach the card.
             for i in sorted(asked):
                 review = directive["payload"]["review"]
@@ -4980,14 +5172,7 @@ async def calendar_invitations(
             "conflict_scope": "connected_accounts" if result["complete"] else "incomplete",
             "truncated": len(events) > len(offered),
             "complete": result["complete"],
-            "directive": {
-                **directive,
-                "payload": {
-                    k: v
-                    for k, v in directive["payload"].items()
-                    if k not in ("review", "accountEmail")
-                },
-            },
+            "directive": _directive_for_model(directive),
             "rsvps_sent": 0,
             "requires_owner_tap": True,
             **({"replies_on_card": len(asked)} if asked else {}),

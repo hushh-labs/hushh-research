@@ -18,6 +18,7 @@ from google.adk.events import Event
 from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+from hushh_mcp.agents.calendar.schedule_view import schedule_rows
 from hushh_mcp.one_adk.action_card_history import (
     ACTION_CARD_TOOLS,
     APP_ACTION_CARD,
@@ -50,6 +51,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_mail_fact_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
+    build_next_meeting_surface,
     build_payment_preparation_surface,
     build_plaid_cashflow_surface,
     build_portfolio_optimizer_surface,
@@ -335,6 +337,11 @@ class HeldSchedule:
 
     frame: bytes
     titles: tuple[str, ...]
+
+
+def _is_schedule(message: dict[str, Any]) -> bool:
+    model = message.get("createSurface", {}).get("dataModel") or {}
+    return bool(model.get("surfaceKind") == "calendar_schedule")
 
 
 def _letters(text: str) -> str:
@@ -1069,6 +1076,9 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         if tool_name in _CALENDAR_READ_TOOLS and status == "ok":
             if payload.get("suppress_surface") is True or payload.get("silent") is True:
                 return []
+            if isinstance(meeting := payload.get("next_meeting"), dict):
+                # An unanswered invitation has its own card, with the buttons that answer it.
+                return [] if payload.get("directive") else [build_next_meeting_surface(meeting)]
             raw_events = payload.get("events") or payload.get("items")
             valid_events = (
                 [e for e in raw_events if isinstance(e, dict)]
@@ -1084,9 +1094,13 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
                 if type(count) is not int or count < 0:
                     count = len(clashes(valid_events))
+                view = payload.get("at_a_glance")
                 return [
                     build_calendar_schedule_surface(
-                        events=valid_events,
+                        events=schedule_rows(view) or valid_events
+                        if isinstance(view, dict)
+                        else valid_events,
+                        event_count=len(valid_events),
                         conflict_count=count,
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
                     )
@@ -2416,7 +2430,11 @@ def encode_native_chat_output(
                         "response": {"validated_a2ui_json": enriched},
                     }
                 }
-                if held_schedules is None or response.name not in _CALENDAR_READ_TOOLS:
+                if (
+                    held_schedules is None
+                    or response.name not in _CALENDAR_READ_TOOLS
+                    or not any(_is_schedule(message) for message in enriched)
+                ):
                     parts.append(part_out)
                 else:
                     held = _output_frame(event, [part_out])
