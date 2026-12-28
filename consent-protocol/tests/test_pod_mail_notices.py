@@ -205,6 +205,8 @@ def test_a_series_is_named_by_its_time_of_day_and_one_of_its_dates_is_not():
         _asks().replace("UID:real@google.com\r\n", ""),
         _asks().replace("UID:real@google.com", "UID:" + "x" * 2000),
     ],
+    # The text holds the current time, and parallel workers must agree on the names.
+    ids=["over", "over-all-day", "unknown-zone", "cancelled", "no-uid", "long-uid"],
 )
 def test_nothing_that_is_over_or_does_not_ask_can_be_answered(ics):
     shown = _shown(calendar_notice(ics), "owner-1")

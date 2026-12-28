@@ -10,6 +10,7 @@ import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 import { openIntent } from "@/lib/mail/open-intent";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { forwardOf, type MailFile, type MailForward } from "@/lib/mail/mail-forward";
+import { onReplySent } from "@/lib/mail/mail-held-sends";
 import { plainSubject, toLine } from "@/lib/mail/mail-inbox-copy";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { readableEmailText } from "@/lib/mail/readable-email-text";
@@ -35,8 +36,10 @@ type Props = {
   keepOpen?: boolean;
   onReply?: (source: string) => void;
   onReplyAll?: (source: string) => void;
-  /** Opens the compose window with this email in it. Where an email can be passed on it can also be summarized. */
+  /** Opens the compose window with this email in it. */
   onForward?: (prefill: MailForward) => void;
+  /** Summarize is offered wherever an email opens, except on Spam and Trash. */
+  canSummarize?: boolean;
   /** Where the emails are read from. It must stay the same object between renders. */
   mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document" | "images">;
 };
@@ -59,7 +62,7 @@ export function MailThread(props: Props): ReactNode {
   return <Thread key={`${props.box.account}:${props.box.connection}:${props.source}`} {...props} />;
 }
 
-function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, onReplyAll, onForward, mail = MailFollowupsService }: Props) {
+function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, onReplyAll, onForward, canSummarize = true, mail = MailFollowupsService }: Props) {
   const { account, connection, address } = box;
   const mailbox = useMemo(() => ({ account, connection, address }), [account, connection, address]);
   const [read, setRead] = useState<{ page?: MailConversationPage; failed?: boolean }>({});
@@ -131,6 +134,17 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     const named = new Set(earlier.map((head) => head.source));
     return [...earlier.map((head) => whole.get(head.source) ?? head), ...items.filter((item) => !named.has(item.source))];
   }, [read.page]);
+
+  // The reply joins the conversation it was written in. What is open and read stays, and a failed read changes nothing.
+  useEffect(() => onReplySent((to, answering) => {
+    const signal = lifetime.current;
+    if (!signal || to.connection !== connection || (answering !== source && !emails.some((email) => email.source === answering))) return;
+    mail.conversation(mailbox, source, signal).then((page) => {
+      if (signal.aborted) return;
+      setRead({ page });
+      setOpened((now) => new Set([...now, page.items.at(-1)!.source]));
+    }, () => undefined);
+  }), [connection, emails, mail, mailbox, source]);
 
   function toggle(email: Email) {
     const next = new Set(opened);
@@ -230,7 +244,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
-            {onForward && whole?.body.trim() ? (
+            {canSummarize && whole?.body.trim() ? (
               <button type="button" className={styles.link} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
                 aria-busy={summary?.state === "loading"} onClick={() => summarize(email.source)}>
                 {summary?.state === "loading" ? "Summarizing…" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}

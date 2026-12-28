@@ -65,7 +65,7 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
         {tools}
         <MailThread box={box} source={source} subject={item.subject} sender={item.sender} receivedAt={item.received_at} count={item.message_count} marked={null}
           onReply={answerable ? (from) => onReply({ ...item, source: from }) : undefined} onReplyAll={answerable ? (from) => onReply({ ...item, source: from }, true) : undefined}
-          onForward={answerable ? onForward : undefined} />
+          onForward={answerable ? onForward : undefined} canSummarize={answerable} />
       </div>
     </article>
   );

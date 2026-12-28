@@ -136,7 +136,7 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
 
 SPENDING_GROUNDING_RULE: str = (
     "\nSPENDING: Purchases, receipts and spending totals use the receipt functions, which match the "
-    "Inbox; gmail_scan_receipts only for unpaid invoices or over a year ago. Never mix the two "
+    "Inbox; gmail_scan_receipts only for one shop, unpaid invoices or over a year ago. Never mix "
     "totals. Bank or card cash flow, income, recurring bills: Financial > Derived V1 summaries. "
     "Never add up individual transactions from the packet when Coverage notes omitted rows; say it "
     "is a partial sample."

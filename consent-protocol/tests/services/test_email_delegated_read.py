@@ -2332,22 +2332,24 @@ async def test_what_was_left_out_is_named_for_a_thread_and_for_a_search(operatio
 
 
 @pytest.mark.parametrize(
-    ("query", "also_find", "marked"),
+    ("operation", "query", "also_find", "marked"),
     [
-        ("has:attachment newer_than:7d", [], True),
-        ("invoice newer_than:7d", [], False),
-        ("has:attachment from:sam", ["invoice from:sam"], False),
+        ("search_inbox", "has:attachment newer_than:7d", [], True),
+        ("search_inbox", "invoice newer_than:7d", [], False),
+        ("search_inbox", "has:attachment from:sam", ["invoice from:sam"], False),
+        # One email in the conversation has a file, not each of them.
+        ("read_thread", "has:attachment from:sam", [], False),
     ],
 )
 async def test_a_search_for_files_tells_the_answer_that_each_email_has_one(
-    query, also_find, marked
+    operation, query, also_find, marked
 ):
     seen = {}
 
     async def gene(**kwargs):
         if kwargs["gene_id"] == "agent_email_read_planner":
             return {
-                "operation": "search_inbox",
+                "operation": operation,
                 "mailbox": "inbox",
                 "query": query,
                 "also_find": also_find,

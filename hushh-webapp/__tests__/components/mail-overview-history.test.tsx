@@ -82,6 +82,27 @@ describe("Mailbox coverage", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  it("goes by the owner's own day, so an evening does not let tomorrow in", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    vi.useFakeTimers({ now: new Date("2026-12-28T02:30:00Z"), toFake: ["Date"] });
+    try {
+      const single = mailbox("first", 1_798_400_000);
+      render(<MailOverviewBanner {...props} brief={single.brief} extendHistory={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /Mail history|synced/ }));
+      const day = screen.getByLabelText("Custom date");
+      expect(day).toHaveAttribute("max", "2026-12-27");
+      fireEvent.change(day, { target: { value: "2026-12-28" } });
+      expect(screen.getByRole("button", { name: "Use date" })).toBeDisabled();
+      fireEvent.change(day, { target: { value: "2026-12-27" } });
+      expect(screen.getByRole("button", { name: "Use date" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   it("offers Today and 3 days only when every mailbox's agent can keep them, and says when Today starts", () => {
     const choose = vi.fn();
     const able = mailbox("able", 1_800_000_000, { historyChoices: [1, 3, 7, 30], windowDays: 1, historyZone: "Asia/Kolkata" });

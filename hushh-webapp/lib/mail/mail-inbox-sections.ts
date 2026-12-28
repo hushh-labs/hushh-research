@@ -45,4 +45,4 @@ export const inboxMenu = [
 ] as const satisfies readonly { value: MailSection; label: string }[];
 export const placeLabel = (place: MailPlace) => mailSection(place)?.label ?? mailTabs.find(({ value }) => value === place)!.label;
 /** The tabs as they read at a place: the middle one names the list that is open, like the banner under it. */
-export const tabsAt = (place: MailPlace) => mailTabs.map((tab) => (tab.value === "inbox" && mailList(place) ? { ...tab, label: placeLabel(place) } : tab));
+export const tabsAt = (place: MailPlace, name: string = placeLabel(place)) => mailTabs.map((tab) => (tab.value === "inbox" && mailList(place) ? { ...tab, label: name } : tab));

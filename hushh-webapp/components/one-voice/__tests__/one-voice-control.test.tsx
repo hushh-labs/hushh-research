@@ -465,6 +465,7 @@ describe("OneVoiceControl", () => {
     expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({
       reason: "user_requested",
       transcript: "summarize my latest receipts",
+      fromMail: false,
     });
     expect(navigateToAgentChat).toHaveBeenCalledTimes(1);
     expect(harness.session!.sendText).not.toHaveBeenCalled();
@@ -472,6 +473,7 @@ describe("OneVoiceControl", () => {
 
   it("hands typed Ask One directly to Agent One chat when live voice is disabled", () => {
     harness.session!.enabled = false;
+    harness.pathname = "/one/gmail";
     render(<OneVoiceControl layout="slot" />);
     fireEvent.click(screen.getByTestId("one-voice-type-instead"));
     fireEvent.change(screen.getByTestId("one-voice-type-input"), {
@@ -482,6 +484,7 @@ describe("OneVoiceControl", () => {
     expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({
       reason: "user_requested",
       transcript: "check my mail follow-ups",
+      fromMail: true,
     });
     expect(navigateToAgentChat).toHaveBeenCalledTimes(1);
   });

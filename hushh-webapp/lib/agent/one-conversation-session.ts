@@ -80,6 +80,8 @@ export type AgentChatHandoff = {
   id: string;
   reason: AgentChatHandoffReason;
   transcript?: string | null;
+  /** Typed while in Mail, so a draft it opens offers the way back. */
+  fromMail?: boolean;
   calendarSlot?: CalendarSlotHandoff;
   calendarInvitation?: CalendarInvitationHandoff;
   calendarAttendance?: CalendarAttendanceHandoff;
