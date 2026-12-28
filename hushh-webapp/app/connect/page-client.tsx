@@ -105,6 +105,7 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { ConnectSearchField, CONNECT_SEARCH_MAX_LENGTH } from "./connect-search-field";
+import { CONNECT_SEARCH_PLACEHOLDER } from "./connect-search-layout";
 import {
   Popover,
   PopoverContent,
@@ -204,7 +205,7 @@ import {
 
 type ConnectTab = "people" | "advisors" | "nearby";
 type DirectoryNavigationSnapshot = {
-  query: string; tab: ConnectTab; people: DirectoryPerson[];
+  query: string; tab: ConnectTab; searchFilter: DirectorySearchFilterMode; people: DirectoryPerson[];
   page: number; hasMore: boolean; scrollTop: number;
 };
 
@@ -570,20 +571,7 @@ async function resolveConnectionForVoice({
   return { matches: [], complete: false };
 }
 
-type DirectorySearchFilterMode = "all" | "name" | "contact";
-
-function searchFilterHaystack(
-  person: DirectoryPerson,
-  mode: DirectorySearchFilterMode,
-): string {
-  const fields =
-    mode === "name"
-      ? [person.displayName]
-      : mode === "contact"
-        ? [person.email, person.maskedEmail, person.maskedPhone]
-        : [person.displayName, person.email, person.maskedEmail, person.maskedPhone];
-  return fields.filter(Boolean).join(" ").toLowerCase();
-}
+type DirectorySearchFilterMode = "all" | "name" | "mail";
 
 function tokenizeDirectoryQuery(query: string): string[] {
   return query
@@ -593,24 +581,11 @@ function tokenizeDirectoryQuery(query: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
-function matchesSearchFilterMode(
-  person: DirectoryPerson,
-  query: string,
-  mode: DirectorySearchFilterMode,
-): boolean {
-  if (mode === "all") return true;
-  const tokens = tokenizeDirectoryQuery(query);
-  if (tokens.length === 0) return true;
-  const haystack = searchFilterHaystack(person, mode);
-  if (!haystack) return false;
-  return tokens.some((token) => haystack.includes(token));
-}
-
 function findClosePeopleMatches(
   query: string,
   candidates: readonly DirectoryPerson[],
-  mode: DirectorySearchFilterMode = "all",
 ): DirectoryPerson[] {
+  if (query.includes("@")) return [];
   const tokens = tokenizeDirectoryQuery(query);
   if (tokens.length === 0 || candidates.length === 0) return [];
   const scored: Array<{ person: DirectoryPerson; score: number }> = [];
@@ -618,7 +593,7 @@ function findClosePeopleMatches(
   for (const person of candidates) {
     if (seen.has(person.userId)) continue;
     seen.add(person.userId);
-    const haystack = searchFilterHaystack(person, mode);
+    const haystack = person.displayName?.toLowerCase();
     if (!haystack) continue;
     const matchCount = tokens.filter((token) => haystack.includes(token)).length;
     if (matchCount > 0) {
@@ -783,7 +758,9 @@ export default function ConnectPageClient() {
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
-  const [searchFilterMode, setSearchFilterMode] = useState<DirectorySearchFilterMode>("all");
+  const [searchFilterMode, setSearchFilterMode] = useState<DirectorySearchFilterMode>(
+    directoryMemory?.searchFilter ?? "all",
+  );
   const useWebDirectoryPopover = !isNative();
   const [query, setQueryState] = useState<string>(
     () =>
@@ -830,7 +807,7 @@ export default function ConnectPageClient() {
   // people already known are never swapped for an error. Browse only: a typed
   // search is a different result set.
   const [initialDirectory] = useState(() => {
-    if (directoryMemory?.tab === tab && directoryMemory.query === trimmedQuery) return directoryMemory;
+    if (directoryMemory?.tab === tab && directoryMemory.query === trimmedQuery && directoryMemory.searchFilter === searchFilterMode) return directoryMemory;
     if (trimmedQuery || tab === "nearby") return null;
     const saved = readSavedDirectoryFirstPage(userId, CONNECT_TAB_AUDIENCE[tab]);
     return saved ? { people: saved.items, page: saved.page, hasMore: saved.hasMore } : null;
@@ -1550,7 +1527,8 @@ export default function ConnectPageClient() {
     ++directoryReadGenerationRef.current;
     setDirectoryRefreshNonce((nonce) => nonce + 1);
   }, { enabled: Boolean(userId && surface === "all" && connectionView === "discover" && !mutualPersonRef && tab !== "nearby") });
-  const directoryScopeKey = `${userId ?? ""}:${directoryAudience}:${pageSize}:${trimmedQuery}`;
+  const directorySearchFilter = trimmedQuery ? searchFilterMode : "all";
+  const directoryScopeKey = `${userId ?? ""}:${directoryAudience}:${pageSize}:${directorySearchFilter}:${trimmedQuery}`;
   const resultSetKey = `${directoryScopeKey}:${directoryRefreshNonce}`;
   const [renderedDirectoryScopeKey, setRenderedDirectoryScopeKey] =
     useState(directoryScopeKey);
@@ -1605,6 +1583,8 @@ export default function ConnectPageClient() {
             page: index, limit: pageSize, audience: directoryAudience,
             excludeConnected: true,
             ...(trimmedQuery ? { typedSearch: true } : {}),
+            ...(directorySearchFilter === "name" ? { nameOnly: true } : {}),
+            ...(directorySearchFilter === "mail" ? { mailOnly: true } : {}),
           });
           restoredPeople.push(
             ...page.items.filter(
@@ -1703,6 +1683,7 @@ export default function ConnectPageClient() {
     currentPage,
     pageSize,
     directoryAudience,
+    directorySearchFilter,
     // A contact sync can connect people who are sitting in this list right
     // now. Their rows carry a `relationship` the server decided before the
     // sync ran, so without this the directory keeps offering "Connect" to
@@ -2766,7 +2747,7 @@ export default function ConnectPageClient() {
           id: "connect.search_people",
           actionId: "connect.search_people",
           label: "Search for someone to connect with",
-          purpose: "Search the directory by name, email, or phone.",
+          purpose: "Search the directory by name or mail.",
         },
         {
           id: "connect.send_request",
@@ -2783,7 +2764,7 @@ export default function ConnectPageClient() {
         {
           id: "one-connect-search",
           label: "Search people",
-          purpose: "Search the directory by name, email, or phone.",
+          purpose: "Search the directory by name or mail.",
           actionId: "connect.search_people",
           role: "textbox",
         },
@@ -2896,7 +2877,9 @@ export default function ConnectPageClient() {
     selectSurface("all");
     setConnectionView("discover");
     setTab("people");
+    setSearchFilterMode("all");
     setQuery(person);
+    setDirectoryQuery(person.slice(0, CONNECT_SEARCH_MAX_LENGTH));
     searchInputRef.current?.focus();
     return {
       status: "succeeded",
@@ -3558,7 +3541,7 @@ export default function ConnectPageClient() {
   if (mutualPersonRef) return <MutualConnectionsList key={`${userId}:${mutualPersonRef}`} personRef={mutualPersonRef} href={`${ROUTES.CONNECT}?${searchParams.toString()}`} />;
 
   const rememberDirectory = () => directoryResolved && !directoryQueryPending && saveConnectListMemory(userId, "directory", {
-    query: trimmedQuery, tab, people, page: currentPage, hasMore, scrollTop: connectListScrollTop(),
+    query: trimmedQuery, tab, searchFilter: searchFilterMode, people, page: currentPage, hasMore, scrollTop: connectListScrollTop(),
   } satisfies DirectoryNavigationSnapshot);
 
   const openDirectoryMutual = async (person: DirectoryPerson) => {
@@ -3673,15 +3656,18 @@ export default function ConnectPageClient() {
                       <div hidden={activeUnifiedConnectTab !== "connections"}>
                         {connectionsEmptyForNewPerson ? (
                           <ConnectSearchField
-                            label="Search name, phone, or email"
-                            placeholder="Search name, phone, or email"
+                            label={CONNECT_SEARCH_PLACEHOLDER}
+                            placeholder={CONNECT_SEARCH_PLACEHOLDER}
                             value={query}
-                            onChange={setQuery}
+                            onChange={(value) => {
+                              setSearchFilterMode("all");
+                              setQuery(value);
+                            }}
                             onSubmit={setDirectoryQuery}
                           />
                         ) : (
                           <ConnectSearchField
-                            label="Search my connections by name, email or phone"
+                            label="Search my connections by name or mail"
                             placeholder="Search your connections"
                             value={connectionsQuery}
                             onChange={setConnectionsQuery}
@@ -3713,10 +3699,10 @@ export default function ConnectPageClient() {
                             onSubmit={setDirectoryQuery}
                             placeholder={
                               searchFilterMode === "name"
-                                ? "Search by first or last name"
-                                : searchFilterMode === "contact"
-                                  ? "Search by phone number or email"
-                                  : "Search by partial name, phone, or email"
+                                ? "Search by name"
+                                : searchFilterMode === "mail"
+                                  ? "Search by mail"
+                                  : CONNECT_SEARCH_PLACEHOLDER
                             }
                           />
                           <div role="group" aria-label="Filter people search" className="mt-2">
@@ -3724,12 +3710,15 @@ export default function ConnectPageClient() {
                               {([
                                 { id: "all", label: "All" },
                                 { id: "name", label: "Name" },
-                                { id: "contact", label: "Phone or email" },
+                                { id: "mail", label: "Mail" },
                               ] as const).map(option => (
                                 <FilterChip
                                   key={option.id}
                                   active={searchFilterMode === option.id}
-                                  onClick={() => setSearchFilterMode(option.id)}
+                                  onClick={() => {
+                                    setSearchFilterMode(option.id);
+                                    setDirectoryQuery(draftDirectoryQuery);
+                                  }}
                                 >
                                   {option.label}
                                 </FilterChip>
@@ -4112,7 +4101,7 @@ export default function ConnectPageClient() {
                                       >
                                         <SettingsRow
                                           title={`No one matches "${trimmedQuery}"`}
-                                          description="Try a partial name, phone number, or email."
+                                          description="Try a name or mail address."
                                           density="compact"
                                           disabled
                                         />
@@ -4460,20 +4449,7 @@ export default function ConnectPageClient() {
                                   }
                                 />
                               ) : (() => {
-                                const filteredPeople =
-                                  trimmedQuery && searchFilterMode !== "all"
-                                    ? people.filter((person) =>
-                                        matchesSearchFilterMode(person, trimmedQuery, searchFilterMode),
-                                      )
-                                    : people;
-                                return filteredPeople.length === 0 ? (
-                                // Tested against the list that is actually rendered below,
-                                // never against the raw server page. Those were two
-                                // different lists once: the server returned 8 rows, a
-                                // client-side filter hid all 8, and this branch checked the
-                                // 8 -- so the "no one matches" row never appeared and the
-                                // section rendered as blank space under its own heading.
-                                // An empty result has to say so.
+                                return people.length === 0 ? (
                                 hasQuery ? (
                                   isShortDirectoryQuery ? (
                                     <SettingsRow
@@ -4483,13 +4459,9 @@ export default function ConnectPageClient() {
                                     />
                                   ) : (
                                     (() => {
-                                      const closeMatches = isAdvisorTab
+                                      const closeMatches = isAdvisorTab || searchFilterMode === "mail"
                                         ? []
-                                        : findClosePeopleMatches(
-                                            trimmedQuery,
-                                            knownDirectoryPeopleRef.current,
-                                            searchFilterMode,
-                                          );
+                                        : findClosePeopleMatches(trimmedQuery, knownDirectoryPeopleRef.current);
                                       return (
                                         <>
                                           {closeMatches.length > 0 ? (
@@ -4539,8 +4511,8 @@ export default function ConnectPageClient() {
                                             title={`No one matches "${trimmedQuery}"`}
                                             description={
                                               isAdvisorTab
-                                                ? "Try People, or a partial name."
-                                                : "Try a partial name, phone number, or email."
+                                                ? "Try People, or another name."
+                                                : "Try a name or mail address."
                                             }
                                             density="compact"
                                             disabled
@@ -4583,13 +4555,13 @@ export default function ConnectPageClient() {
                                         ? "No advisors yet"
                                         : "No people yet"
                                     }
-                                    description="Find by name, email or phone."
+                                    description="Find by name or mail."
                                     density="compact"
                                     disabled
                                   />
                                 )
                               ) : (
-                                filteredPeople.map((person) => {
+                                people.map((person) => {
                                   const cta = relationshipCta(
                                     person.relationship,
                                   );
@@ -5288,7 +5260,7 @@ export default function ConnectPageClient() {
     surface, selectSurface, view: connectionView, setView: setConnectionView,
     directory: tab, directories: CONNECT_DIRECTORY_TABS.map(option => ({ ...option, run: () => setTab(option.value), web: option.value === "nearby" })),
     query: roster ? connectionsQuery : query, setQuery: roster ? setConnectionsQuery : setQuery,
-    searchLabel: roster ? "Search my connections by name, email or phone" : "Search people",
+    searchLabel: roster ? "Search my connections by name or mail" : CONNECT_SEARCH_PLACEHOLDER,
     connectionsLabel: `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`,
     heading: roster ? connectionsHeadingLabel : CONNECT_TAB_LABEL[tab], people: nativePeople,
     loading: roster ? (!connectionsLoaded || connectionSearch.loading) : directoryLoading,

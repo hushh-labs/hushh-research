@@ -2111,14 +2111,9 @@ def test_search_directory_fallback_folds_separators_like_the_sql_path():
         "TRIVEDI54@GMAIL",
         "gmail.com",
         "kushaltrivedi54@gmail.com",
-        "+1 555 010 0002",
-        "15550100002",
-        "5550100002",
-        "555-010",
-        "55",
     ],
 )
-def test_search_directory_fallback_matches_partial_contact_identifiers(query):
+def test_search_directory_fallback_matches_partial_mail_and_names(query):
     svc = _svc()
     svc._directory_lookup = lambda owner_user_id: [
         {
@@ -2148,14 +2143,20 @@ def test_search_directory_fallback_matches_partial_contact_identifiers(query):
         single_digit_stranger = svc.search_directory("user-a", query="5")
         phone = svc.search_directory("user-a", query="+1 555 010 0002")
         prefix = svc.search_directory("user-a", query="kushaltrivedi54@", name_only=True)
-        partial_phone = svc.search_directory("user-a", query="555010", name_only=True)
+        partial_phone = svc.search_directory("user-a", query="555010", typed_search=True)
+        mail_only = svc.search_directory(
+            "user-a", query="trivedi54", typed_search=True, mail_only=True
+        )
+        name_in_mail_mode = svc.search_directory("user-a", query="Another", mail_only=True)
         name = svc.search_directory("user-a", query="Kushal")
     assert single_letter_stranger["items"] == []
     assert single_digit_stranger["items"] == []
-    assert [item["userId"] for item in phone["items"]] == ["user-c"]
+    assert phone["items"] == []
     assert [item["userId"] for item in name["items"]] == ["user-c"]
     assert prefix["items"] == []
     assert partial_phone["items"] == []
+    assert [item["userId"] for item in mail_only["items"]] == ["user-c"]
+    assert name_in_mail_mode["items"] == []
 
 
 def test_search_directory_fallback_pages_the_ranked_list_not_the_raw_one():

@@ -161,7 +161,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
         <div className="max-w-2xl">
           <h2 id="public-profile-discovery-title" className="text-base font-semibold">Claim your public profile</h2>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            Review information already available on the public web, then choose what belongs in your private knowledge model. The profile name, source-linked findings, and public profile link may be retained in Hussh’s restricted pool for future exact-profile matches; your corrections and claim choice never change that pool or trigger another personal scan.
+            Review the results and choose what to save privately.
           </p>
         </div>
         {job ? <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">{job.status === "ready" ? "Ready" : job.status === "failed" ? "Needs attention" : job.status === "needs_details" ? "Needs details" : "In progress"}</span> : null}
@@ -210,15 +210,22 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
           </div>
           <label className="flex min-h-11 items-start gap-3 py-2 text-sm leading-5">
             <input className="mt-1 size-4 accent-primary" type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-            <span>I agree to a one-time public-web search using my name, account email, and any details I add below. I understand the profile name, source-linked findings, and public profile link may be retained for future exact-profile matches in Hussh’s restricted pool. My corrections, claim choice, and account deletion do not remove that shared record; this release has no self-serve or scheduled pool removal. I’ll review findings before anything is added to my private knowledge model.</span>
+            <span>
+              I agree to a one-time public web search using my name, account email, and any details I add.
+              Hussh may keep my profile name, public link, and findings with sources in a restricted pool to match the same profile later.
+              <span className="mt-2 block">
+                My edits and choices stay private and won’t start another search.
+                Deleting my account won’t remove the public record. There’s no self-serve or scheduled removal.
+              </span>
+            </span>
           </label>
           <label className="flex min-h-11 items-start gap-3 py-2 text-sm leading-5">
             <input className="mt-1 size-4 accent-primary" type="checkbox" checked={phoneConsent} onChange={(event) => setPhoneConsent(event.target.checked)} />
-            <span>Optional: allow the discovery provider to use my verified phone number as an additional matching signal. It is not sent unless I check this.</span>
+            <span>Send my verified phone number to the search provider to help match my profile (optional).</span>
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" variant="blue" effect="fill" disabled={!consent || starting} onClick={() => void start()}>{starting ? "Starting search…" : "Start one-time search"}</Button>
-            <span className="text-xs text-muted-foreground">You can continue setup while the search runs.</span>
+            <Button type="button" variant="blue" effect="fill" disabled={!consent || starting} onClick={() => void start()}>{starting ? "Starting…" : "Start search"}</Button>
+            {onboarding ? <span className="text-xs text-muted-foreground">Setup can continue.</span> : null}
           </div>
         </div>
       )}
