@@ -4225,7 +4225,7 @@ html.native-ios {
 
 @media (min-width: 640px) {
   :root {
-    --agent-chat-header-row-height: 4.1875rem;
+    --agent-chat-header-row-height: 3.875rem;
     --agent-chat-header-inline-gutter: 1.25rem;
   }
 }
@@ -4975,7 +4975,7 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
   );
 }
 
-:where([data-app-inline-measure="bottom-chrome"]) .app-top-shell-frame {
+:where([data-app-inline-measure="bottom-chrome"]) :is(.app-top-shell-frame, .app-top-shell-rail) {
   padding-inline: var(--app-bottom-shell-inline-inset);
 }
 
@@ -4984,6 +4984,18 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
   width: var(--app-workspace-content-width);
   max-width: 100%;
   padding-inline: 0;
+}
+
+/* The top row owns the screen's edges, not the page column: Back and the account
+ * photo sit on the same gutters as Chat's menu and photo on every desktop screen.
+ * Attached tabs and search stay in the page column. Below 1024px the column
+ * already reaches the screen's gutters. */
+@media (min-width: 1024px) {
+  [data-app-top-bar] .app-top-shell-rail {
+    max-width: none !important;
+    padding-inline: max(var(--agent-chat-header-inline-gutter, 1.5rem), env(safe-area-inset-left, 0px))
+      max(var(--agent-chat-header-inline-gutter, 1.5rem), env(safe-area-inset-right, 0px));
+  }
 }
 
 /* Reserve scrollbars symmetrically. The column width is measured against the
@@ -7709,41 +7721,6 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   }
 }
 
-/* Keep the shared mirrored exponential dissolve above the bottom bar and Agent Bar
- * across Chat, Mail, and every shell layout. Below the bar's top edge (behind the
- * rounded pill corners and home-indicator strip), a solid canvas backing stops
- * scrolled text from peeking through while keeping zero opaque slab above the bar. */
-[data-message-bar-floor] {
-  display: none;
-}
-[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) {
-  /* Beside an open side panel the shell is narrower than the window. */
-  overflow-x: clip;
-}
-[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor],
-[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
-  --message-bar-floor-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
-  display: block;
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--message-bar-floor-surface);
-}
-[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor] {
-  /* Starts cleanly at the bar's top edge (zero slab above) and reaches past the nav/safe area. */
-  inset: 0 auto -12rem 50%;
-  width: 100vw;
-  transform: translateX(-50%);
-}
-[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
-  content: "";
-  inset: auto 0 0;
-  height: calc(
-    var(--agent-chat-composer-bottom, 1rem) +
-      var(--agent-chat-composer-stack-height, 3.25rem)
-  );
-}
-
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   z-index: -1;
   opacity: var(--infinity-shell-bottom-edge, 0);
@@ -7926,15 +7903,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
   --top-fade-active: 0px;
 }
-/* Mail keeps an opaque top bar above its scrolling list (no rows showing through
- * the bar or tabs) while stopping above the 22px fade skirt so the hero stays clear. */
-[data-app-shell-root="true"]:has(:is([data-mail-hero], [data-mail-line], [data-solid-floor])) .ambient-chrome-mask--top {
-  background-color: var(--background);
-  padding-block-end: var(--top-fade-active);
-  background-clip: content-box;
-}
-
-/* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
+/* Calendar's canvas strip is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
 [data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
   display: none;
@@ -12975,7 +12944,8 @@ html:has([data-profile-type-scale]),
 
 @media (min-width: 640px) {
   :root {
-    --agent-chat-header-control-top: 15px;
+    /* The shared top bar centres its controls on the same line: 4px gap, 56px row. */
+    --agent-chat-header-control-top: 10px;
   }
 }
 
@@ -13359,7 +13329,8 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 /* publishOneHeaderPillGeometry measures the untransformed box. Mirror the
- * top-origin translation and scale, falling back to the safe bar before measurement. */
+ * top-origin translation and scale, falling back to the safe bar before measurement.
+ * Only the depth differs from other screens: the fade itself is the shared one. */
 [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before {
   --top-veil-chrome-bottom: max(
     calc(var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)),
@@ -13368,35 +13339,6 @@ html.native-android [data-agent-settled-row="true"] {
         var(--one-header-pill-height, 0px) * (1 - (1 - var(--one-header-pill-compact-scale, 1)) * var(--one-header-compact, 0))
     )
   );
-  /* The pill floats over the reading column, so a line passing behind it would show on
-   * both sides with its middle covered. The canvas holds to the pill's bottom, then
-   * dissolves smoothly over a shorter 44px feather. The neutral dim is the shared one. */
-  --top-veil-feather: 44px;
-  --top-veil-matte-color: var(--top-veil-surface);
-  background:
-    linear-gradient(
-      to bottom,
-      var(--top-veil-matte-color) 0% var(--top-veil-chrome-bottom),
-      color-mix(in srgb, var(--top-veil-matte-color) 72%, transparent)
-        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.2),
-      color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent)
-        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
-      color-mix(in srgb, var(--top-veil-matte-color) 18%, transparent)
-        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.66),
-      color-mix(in srgb, var(--top-veil-matte-color) 5%, transparent)
-        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.86),
-      transparent 100%
-    ),
-    linear-gradient(
-      to bottom,
-      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.77)) 14%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) 28%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.27)) 44%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.11)) 60%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.03)) 76%,
-      rgb(0 0 0 / 0) 100%
-    );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {

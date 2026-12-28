@@ -705,15 +705,20 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         }, progress);
         expect(geometry.pillTop).toMatch(/^\d+px$/);
         const chromeBottom = Math.max(expectedBarHeight + expectedSafeTop, geometry.pillBottom);
-        expect(geometry.dimEnd).toBeCloseTo(chromeBottom + 44, 0);
+        expect(geometry.dimEnd).toBeCloseTo(chromeBottom + topVeilFeather(chromeBottom), 0);
         expect(geometry.dimEnd).toBeGreaterThan(previous);
         previous = geometry.dimEnd;
 
-        // The magenta probe must be hidden all the way down to the live pill.
+        // The same dissolve as the app bar: a trace of the content at the screen
+        // edge, clearer behind the pill, and no solid block ending at its bottom.
+        const label = `chat ${profile.name} at ${progress}`;
         const hues = await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2);
-        expect(Math.max(...hues.slice(0, Math.floor(chromeBottom) - 6))).toBeLessThan(6);
-        // The centered header has a shorter 44px feather than the shared app bar.
-        expectSmoothTail(hues, `chat ${profile.name} at ${progress}`, 28);
+        const mid = hues[Math.round(chromeBottom * 0.5) - 6]!;
+        expect(hues[0]!, `${label}: opaque curtain`).toBeGreaterThan(6);
+        expect(hues[0]!, `${label}: content not dissolved`).toBeLessThan(48);
+        expect(mid, `${label}: flat plateau`).toBeGreaterThan(hues[0]! + 10);
+        expect(hues[Math.round(chromeBottom) - 8]!, `${label}: flat plateau`).toBeGreaterThan(mid + 10);
+        expectSmoothTail(hues, label);
       }
       const belowDimRgb = await sampleScreenshotPixel(page, sampleX, previous + 4);
       expect(belowDimRgb[0]).toBeGreaterThan(245);

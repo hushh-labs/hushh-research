@@ -164,7 +164,7 @@ function Fixture() {
     ? <GmailReceiptsPage surface="kyc" />
     : <GmailReceiptsPage initialWorkspace={workspace} forceWorkspace={workspace} />}</div>
   </div>
-  {shell ? <AppBottomShell model={{ navigationHidden: false, agentBarHidden: false, includeComposerHeight: false, solidFloor: true }} /> : <Navbar/>}
+  {shell ? <AppBottomShell model={{ navigationHidden: false, agentBarHidden: false, includeComposerHeight: false }} /> : <Navbar/>}
   <AppTopShell model={resolveTopShellRouteProfile(route).model}/>
  </div>;
 }

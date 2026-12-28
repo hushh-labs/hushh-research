@@ -234,7 +234,7 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
 }
 
-test("workspace header and content share the persistent dock edges", async ({ page }) => {
+test("workspace tabs and content share the persistent dock edges", async ({ page }) => {
   await openOverview(page, { width: 1440, height: 850, shell: true, attrs: 'data-dock-width-proof="1"' });
   await page.addStyleTag({ content: `
     [data-app-scroll-root] { overflow-y: scroll !important; }
@@ -243,7 +243,7 @@ test("workspace header and content share the persistent dock edges", async ({ pa
   const nav = page.locator(".kai-bottom-nav-pill");
   const voice = page.getByTestId("one-voice-agent-bar");
   const frames = {
-    "top row": page.getByTestId("top-app-bar-row"),
+    "attached tabs": page.locator(".app-top-shell-frame > *").first(),
     "page content": page.locator(".app-page-content-region"),
     "voice dock": voice,
   };
