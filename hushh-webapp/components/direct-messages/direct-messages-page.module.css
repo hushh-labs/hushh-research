@@ -2010,7 +2010,11 @@ article[data-message-role="peer"] .messageCluster {
   color: var(--chat-text);
 }
 .messageList { background: transparent; background-image: none; padding-inline: 16px; }
-.messageFeedItem { width: 100%; max-width: none; margin-inline: 0; }
+.messageFeedItem { width: 100%; max-width: 896px; margin-inline: auto; }
+.messageList > [data-pending-message] { width: 100%; max-width: 896px; margin-inline: auto; }
+@media (min-width: 768px) {
+  .messageList { padding-inline: 24px; }
+}
 .threadHeaderContent { width: 100%; max-width: none; margin-inline: 0; padding-inline: 16px; }
 .messageDateMarker { font-size: 12px; color: var(--chat-muted); }
 .messageBubble, article[data-message-role="user"] .messageBubble {
