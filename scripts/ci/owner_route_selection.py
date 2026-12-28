@@ -28,6 +28,7 @@ import sys
 from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from backend_test_selection import MANIFEST, added_manifest_tests, read_base_manifest  # noqa: E402
 from database_lane_selection import parse_changed, protected_prefixes  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,7 +44,13 @@ SEMANTIC_PIPELINE_PATHS = (
 )
 
 
-def select(event: str, base_ref: str, changed: list[str] | None, root: Path = REPO_ROOT) -> tuple[bool, str]:
+def select(
+    event: str,
+    base_ref: str,
+    changed: list[str] | None,
+    root: Path = REPO_ROOT,
+    base_manifest: str | None = None,
+) -> tuple[bool, str]:
     """Return (owner route, reason). Only a pull request to dev is ever narrowed."""
     if event != "pull_request" or base_ref != "dev":
         return False, f"{event or 'unknown'} to {base_ref or 'an unknown base'} is never narrowed"
@@ -53,11 +60,24 @@ def select(event: str, base_ref: str, changed: list[str] | None, root: Path = RE
         protected = protected_prefixes(root)
     except (OSError, KeyError, ValueError) as error:
         return True, f"protected path policy unavailable ({type(error).__name__})"
+    manifest_changed = False
     for path in changed:
         if path.startswith(protected) or path in protected:
             return True, f"protected pipeline path {path}"
+        if path == MANIFEST:
+            manifest_changed = True
+            continue
         if path in SEMANTIC_PIPELINE_PATHS:
             return True, f"semantic pipeline file {path}"
+    if manifest_changed:
+        try:
+            head = (root / MANIFEST).read_bytes().decode("utf-8")
+            added = added_manifest_tests(base_manifest, head, changed=changed, root=root)
+        except (OSError, UnicodeDecodeError):
+            added = None
+        if added is None:
+            return True, f"semantic pipeline file {MANIFEST}"
+        return False, f"manifest only adds {len(added)} PR test(s); merge queue runs full"
     return False, "no protected pipeline path changed; the merge queue validates deferred lanes"
 
 
@@ -66,12 +86,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--event", required=True)
     parser.add_argument("--base-ref", default="")
     parser.add_argument("--changed-files", required=True, help="file holding the changed-file JSON array")
+    parser.add_argument("--base-manifest", help="the manifest on the base commit, when it is known")
     args = parser.parse_args(argv)
     try:
         raw = Path(args.changed_files).read_text(encoding="utf-8")
     except OSError:
         raw = ""
-    owner, reason = select(args.event, args.base_ref, parse_changed(raw))
+    base_manifest = read_base_manifest(args.base_manifest)
+    owner, reason = select(
+        args.event, args.base_ref, parse_changed(raw), base_manifest=base_manifest
+    )
     narrowed = args.event == "pull_request" and args.base_ref == "dev" and not owner
     print(f"owner_route={'true' if owner else 'false'}")
     print(f"owner_route_reason={reason}")
