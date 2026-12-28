@@ -46,6 +46,14 @@ describe("the approved send's recipients", () => {
     // Nothing new is sent, so an older pod that does not know these fields still accepts the reply.
     expect(parameters.draft).toEqual({ to: "morgan@example.test", subject: "Re: Terms", body: "Fine." });
     expect("reply_all" in parameters).toBe(false);
+    expect("attachments" in parameters).toBe(false);
     expect(JSON.stringify(parameters)).not.toContain("draftedAt");
+  });
+
+  it("names each reviewed file by its digest", async () => {
+    const file = { id: `att_${"f".repeat(24)}`, name: "plan.pdf", mime: "application/pdf", size: 4, sha256: "d".repeat(64) };
+    const parameters = await approve({ to: "morgan@example.test", subject: "Re: Terms", body: "Attached.", attachments: [file] });
+    expect(parameters.attachments).toEqual([{ id: file.id, size: 4, sha256: file.sha256 }]);
+    expect(parameters.draft).not.toHaveProperty("attachments");
   });
 });

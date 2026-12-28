@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
+import { propagateGoalTitleEdit } from "@/lib/goals/goal-edit-sync";
 import { GoalDetailExtensions } from "./goal-detail-extensions";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
@@ -75,9 +76,10 @@ function matchesGoalFilter(goal: Goal, query: string, activeZoneFilter: GoalZone
   );
 }
 
-function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
+function GoalsShell({ title = "Goals", headerContent, actions, dataState, children, frame }: {
   frame?: React.RefObject<HTMLDivElement | null>;
   title?: string;
+  headerContent?: React.ReactNode;
   actions?: React.ReactNode;
   dataState: "loading" | "loaded" | "empty-valid" | "unavailable-valid";
   children: React.ReactNode;
@@ -86,10 +88,22 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
     <AppPageShell ref={frame} width="agent" fitContent data-one-type-scale="16-14-12" nativeTest={{
       routeId: ROUTES.ONE_GOALS, marker: "native-route-one-goals", authState: "authenticated", dataState,
     }}>
-      <AppPageHeaderRegion>
-        <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
-      </AppPageHeaderRegion>
-      <AppPageContentRegion className="space-y-4 pb-32">{children}</AppPageContentRegion>
+      {headerContent ? (
+        <AppPageHeaderRegion>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="sr-only">{title}</h1>
+            {headerContent}
+            {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+          </div>
+        </AppPageHeaderRegion>
+      ) : actions ? (
+        <AppPageHeaderRegion>
+          <PageHeader title={title} titleRole="agent" actionsInlineMobile actions={actions} />
+        </AppPageHeaderRegion>
+      ) : (
+        <h1 className="sr-only">{title}</h1>
+      )}
+      <AppPageContentRegion className="space-y-4 pb-36">{children}</AppPageContentRegion>
     </AppPageShell>
   );
 }
@@ -203,7 +217,9 @@ function ColdPodGoalsWorkspace({
   if (!projected?.available) {
     return (
       <GoalsShell dataState="unavailable-valid">
-        <GoalUnlockAction key="unlock" />
+        <SurfaceCard className="p-5">
+          <GoalUnlockAction key="unlock" />
+        </SurfaceCard>
       </GoalsShell>
     );
   }
@@ -216,22 +232,30 @@ function ColdPodGoalsWorkspace({
     <GoalsShell
       title={selected ? selected.title : "Goals"}
       dataState={goals.length ? "loaded" : "empty-valid"}
-      actions={
+      headerContent={
         !selectedId ? (
-          <>
+          <nav aria-label="Goals and Tasks" className="inline-flex items-center rounded-full bg-[color:var(--app-neutral-fill)] p-1">
+            <span
+              aria-current="page"
+              data-one-type-role="action"
+              className="inline-flex min-h-9 items-center rounded-full bg-[color:var(--app-card-surface-default-solid)] px-4 text-one-action font-semibold text-foreground shadow-xs"
+            >
+              Goals
+            </span>
             <Link
               href={tasksHref}
               data-one-type-role="action"
-              className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline"
+              className="inline-flex min-h-9 items-center rounded-full px-4 text-one-action font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-foreground"
             >
               Tasks
             </Link>
-            <Button disabled>New goal</Button>
-          </>
-        ) : null
+          </nav>
+        ) : undefined
       }
     >
-      <GoalUnlockAction key="unlock" />
+      <SurfaceCard className="p-5">
+        <GoalUnlockAction key="unlock" />
+      </SurfaceCard>
       {selected ? (
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
@@ -261,7 +285,7 @@ function ColdPodGoalsWorkspace({
                 <Link
                   href={tasksHref}
                   data-one-type-role="action"
-                  className="inline-flex min-h-11 items-center rounded-md px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
+                  className="inline-flex min-h-11 items-center rounded-[8px] px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2"
                 >
                   Open Tasks
                 </Link>
@@ -307,7 +331,7 @@ function ColdPodGoalsWorkspace({
               <button
                 type="button"
                 onClick={() => setSelectedId(goal.id)}
-                className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2"
+                className="w-full rounded-[var(--app-card-radius-standard)] text-left outline-offset-2 focus-visible:outline-2"
               >
                 <SurfaceCard className="space-y-1 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -515,13 +539,34 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   function savePlan(plan: GoalPlanInput) {
     if (!draft) return;
     const confirmed = { ...credentials, confirmedByUser: true } as const;
-    const normalized = { ...plan, category: plan.category?.trim() || null };
-    let savedId = draft.goal?.id ?? null;
+    const previousGoal = draft.goal;
+    const propagatedOutcome = previousGoal && plan.outcome === previousGoal.outcome
+      ? propagateGoalTitleEdit(previousGoal.title, plan.title, plan.outcome)
+      : plan.outcome;
+    const normalized = { ...plan, outcome: propagatedOutcome, category: plan.category?.trim() || null };
+    let savedId = previousGoal?.id ?? null;
     void write(async isCurrent => {
-      if (draft.goal) {
+      if (previousGoal) {
         const result = await GoalsPkmService.savePlan({ ...confirmed, isCurrent,
-          goalId: draft.goal.id, expectedRevision: draft.goal.revision, plan: normalized });
-        return result.success;
+          goalId: previousGoal.id, expectedRevision: previousGoal.revision, plan: normalized });
+        if (!result.success) return false;
+        if (previousGoal.title !== normalized.title) {
+          for (const taskId of previousGoal.taskIds) {
+            const task = tasksById.get(taskId);
+            if (!task || task.status === "done") continue;
+            const nextTaskTitle = propagateGoalTitleEdit(previousGoal.title, normalized.title, task.title);
+            if (nextTaskTitle !== task.title) {
+              await TodoListPkmService.update({
+                ...credentials,
+                taskId: task.id,
+                update: { title: nextTaskTitle },
+                expectedRevision: task.revision,
+                isCurrent,
+              });
+            }
+          }
+        }
+        return true;
       }
       const { goalId, result } = await GoalsPkmService.create(normalized, { ...confirmed, isCurrent, draftId: draft.id });
       savedId = goalId;
@@ -548,7 +593,15 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       }
       setConfirm(null);
       if (status === "deleted") showAllGoals();
-      morphyToast.success(status === "deleted" ? "Goal deleted." : status === "completed" ? "Goal completed." : "Goal reopened.");
+      morphyToast.success(
+        status === "deleted"
+          ? "Goal deleted."
+          : status === "completed"
+            ? "Goal completed."
+            : status === "archived"
+              ? "Goal archived."
+              : "Goal reopened.",
+      );
       return true;
     });
   }
@@ -655,11 +708,26 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const content = (
     <GoalsShell frame={frame} title={title}
       dataState={loadError ? "unavailable-valid" : !workspace ? "loading" : goals.length ? "loaded" : "empty-valid"}
+      headerContent={!draft && !selectedId ? (
+        <nav aria-label="Goals and Tasks" className="inline-flex items-center rounded-full bg-[color:var(--app-neutral-fill)] p-1">
+          <span
+            aria-current="page"
+            data-one-type-role="action"
+            className="inline-flex min-h-9 items-center rounded-full bg-[color:var(--app-card-surface-default-solid)] px-4 text-one-action font-semibold text-foreground shadow-xs"
+          >
+            Goals
+          </span>
+          <Link
+            href={tasksHref}
+            data-one-type-role="action"
+            className="inline-flex min-h-9 items-center rounded-full px-4 text-one-action font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-foreground"
+          >
+            Tasks
+          </Link>
+        </nav>
+      ) : undefined}
       actions={!draft && !selectedId ? (
-        <>
-          <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
-          <ActionButton size="flow" disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</ActionButton>
-        </>
+        <ActionButton size="flow" disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</ActionButton>
       ) : null}>
       {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {(loadError || (readbackPending && error)) && !confirm && !draft ? (
@@ -797,7 +865,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             >
               <span
                 aria-hidden="true"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
               >
                 <ClipboardList className="size-5" aria-hidden="true" />
               </span>
@@ -813,7 +881,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                       : `${selectedRemainingCount} remaining steps in Tasks`}
                 </span>
               </span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ChevronRight className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
             </Link>
           </SurfaceCard>
           {goalRuns.tasks.length ? (
@@ -849,20 +917,32 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 {changeStatusLabel}
               </ActionButton>
             </div>
-            <ActionButton
-              type="button"
-              variant="ghost"
-              size="flow"
-              disabled={saving || loadError || readbackPending}
-              onClick={() => setConfirm("delete")}
-              className={cn(
-                CARD_SURFACE,
-                "ui-text-button-label h-11 min-h-11 w-full justify-center rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive",
-              )}
-            >
-              <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-              Delete
-            </ActionButton>
+            <div className="grid grid-cols-2 gap-3">
+              <ActionButton
+                type="button"
+                variant="secondary"
+                size="flow"
+                className="w-full justify-center bg-[color:var(--app-card-surface-default-solid)]"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => setStatus(selected, selected.status === "archived" ? "active" : "archived")}
+              >
+                {selected.status === "archived" ? "Unarchive" : "Archive"}
+              </ActionButton>
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="flow"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => setConfirm("delete")}
+                className={cn(
+                  CARD_SURFACE,
+                  "ui-text-button-label h-11 min-h-11 w-full justify-center rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive",
+                )}
+              >
+                <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+                Delete
+              </ActionButton>
+            </div>
           </div>
         </div>
       ) : selectedId && (workspace || loadError) ? (
@@ -910,16 +990,49 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter),
             );
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
-              <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
-              <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
-                <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
-                  <SurfaceCard className="space-y-1 p-4">
-                    <span data-one-type-role="label" className="block break-words font-medium">{goal.title}</span>
-                    {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-muted-foreground" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
-                    <HelperText>{goalProgress(goal, tasksById)}</HelperText>
-                  </SurfaceCard>
-                </button>
-              </li>)}</ul>
+              <h2 data-one-type-role="label" className="text-one-label font-medium text-[color:var(--app-secondary-label)]">{STATUS_LABEL[status]}</h2>
+              <ul className="space-y-2.5">{matches.map(goal => {
+                const doneCount = goal.taskIds.filter(id => tasksById.get(id)?.status === "done").length;
+                const totalCount = goal.taskIds.length;
+                const pct = goal.status === "completed" ? 100 : totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+                const nextTask = goal.status === "active"
+                  ? goal.taskIds.map(id => tasksById.get(id)).find(task => task && task.status !== "done") ?? null
+                  : null;
+                return (
+                  <li key={goal.id}>
+                    <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-[var(--app-card-radius-standard)] text-left outline-offset-2 focus-visible:outline-2">
+                      <SurfaceCard className="space-y-2.5 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <span data-one-type-role="label" className="block min-w-0 flex-1 break-words text-one-label font-semibold text-foreground">{goal.title}</span>
+                          {totalCount > 0 || goal.status === "completed" ? (
+                            <span data-one-type-role="caption" className="shrink-0 text-one-caption font-semibold tabular-nums text-[color:var(--app-secondary-label)]">{pct}%</span>
+                          ) : null}
+                        </div>
+                        {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-[color:var(--app-secondary-label)]" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
+                        {totalCount > 0 || goal.status === "completed" ? (
+                          <Progress
+                            value={pct}
+                            aria-label={`${goal.title} progress`}
+                            className="h-1.5 bg-[color:var(--app-neutral-fill)]"
+                            indicatorClassName={
+                              goal.status === "completed"
+                                ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
+                                : "bg-[color:var(--app-accent)]"
+                            }
+                          />
+                        ) : null}
+                        <HelperText>{goalProgress(goal, tasksById)}</HelperText>
+                        {nextTask ? (
+                          <p data-one-type-role="caption" className="truncate text-one-caption text-[color:var(--app-secondary-label)]">
+                            <span className="font-medium text-foreground">Next: </span>
+                            {nextTask.title}
+                          </p>
+                        ) : null}
+                      </SurfaceCard>
+                    </button>
+                  </li>
+                );
+              })}</ul>
             </section> : null;
           })}
           {!goals.some(goal => matchesGoalFilter(goal, query, activeZoneFilter)) ? <HelperText>No goals match your search.</HelperText> : null}

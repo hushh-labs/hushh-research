@@ -9,6 +9,7 @@ import {
   selectSosConnectedRecipients,
 } from "@/lib/one-location/sos-trigger";
 import { runCheckIn } from "@/lib/one-location/check-in-trigger";
+import type { CalendarUndo } from "@/lib/agent/calendar-undo";
 
 export type SpecialistDirective = {
   kind: "action" | "prompt";
@@ -35,6 +36,8 @@ export type DelegateResult = {
   selected?: Record<string, unknown>[];
   confirmed?: boolean;
   freeText?: string;
+  /** One tap puts this Calendar change back. */
+  calendarUndo?: CalendarUndo;
   // Human-readable label for the chat chip (e.g. "Abdul Zalil · 8 hours").
   display?: string;
 };

@@ -10,6 +10,7 @@ authenticated owner messages to prevent prompt-injected proposals.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -50,6 +51,8 @@ _EXPLICIT_READ_ONLY_PROHIBITION_RE = re.compile(
     re.IGNORECASE,
 )
 logger = logging.getLogger(__name__)
+# Requests being assessed now. A call made beside the first waits for its one answer.
+_ASSESSING: dict[str, asyncio.Event] = {}
 
 
 def _is_bare_email_only(messages: tuple[str, ...]) -> bool:
@@ -234,6 +237,8 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
     if len(messages) > 17 or any(len(message) > 4096 for message in messages):
         return ()
     key = _request_key(context, messages)
+    if (assessing := _ASSESSING.get(key)) is not None:
+        await assessing.wait()
     pointer = context.state.get(STATE_REQUEST_SCOPE)
     if isinstance(pointer, str) and pointer.startswith("one_secret_ref:"):
         try:
@@ -280,6 +285,23 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
     context.state[STATE_REQUEST_SCOPE] = store_request_secret(
         json.dumps({"key": key, "actions": []}), ttl_seconds=180
     )
+    # They wait for it instead of reading that receipt as the answer, which dropped the
+    # second half of "accept this one and decline that one".
+    assessed = _ASSESSING[key] = asyncio.Event()
+    try:
+        return await _assess_request(context, messages, key, untrusted_read, pending)
+    finally:
+        _ASSESSING.pop(key, None)
+        assessed.set()
+
+
+async def _assess_request(
+    context: Any, messages: tuple[str, ...], key: str, untrusted_read: bool, pending: Any
+) -> tuple[Action, ...]:
+    from hushh_mcp.agents.calendar.guest_clarification import (
+        STATE_GUEST_CLARIFICATION,
+        STATE_GUEST_RECOVERY,
+    )
     from hushh_mcp.one_adk.agui_turn_timing import turn_stage
 
     try:
@@ -315,9 +337,9 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
                 raise ValueError("Guest continuation needs both authenticated sources")
         elif "pending" in evidence_sources:
             raise ValueError("Prior input cannot authorize a fresh request")
-    except Exception:  # model failure never grants proposal authority
+    except Exception as exc:  # model failure never grants proposal authority
         context.state[STATE_GUEST_CLARIFICATION] = None
-        logger.info("calendar.request_scope outcome=unavailable")
+        logger.warning("calendar.request_scope outcome=unavailable error=%s", type(exc).__name__)
         return ()
     if not scope.continuation:
         context.state[STATE_GUEST_CLARIFICATION] = None

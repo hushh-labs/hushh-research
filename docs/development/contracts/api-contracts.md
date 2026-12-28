@@ -468,8 +468,13 @@ then creates a one-time `agent_email.send_followup.v1` task whose `parameters` a
 `{proposal, due, review_hash?}` and whose `request_id` is the proposal id. Scheduling uses up that
 approval. The agent checks the mailbox, permission and exact draft again at the chosen time and
 sends once, at most an hour late. An unclear outcome ends as `needs_review` with a last run of
-`outcome_uncertain` and is never sent again. Files are refused, because an agent holds them only
-in memory.
+`outcome_uncertain` and is never sent again. `mail_send_later_files` says the agent can keep the
+email's reviewed files until then: it seals them in the owner's own storage under
+`mail/scheduled-files/` when the email is scheduled, and deletes them once it was sent, cancelled or
+can no longer go out. An email whose files cannot be read back unchanged is not sent. A tracked
+follow-up names its files in `parameters.attachments` as `{id, size, sha256}`.
+`SCHEDULE_MAIL_FILES_EXPIRED` and `SCHEDULE_MAIL_FILES_NOT_KEPT` schedule nothing and leave the
+approval unused.
 
 `GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
 Its task records include an optional `weekdays` selection and up to

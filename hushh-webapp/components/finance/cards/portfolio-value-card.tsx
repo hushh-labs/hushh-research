@@ -53,7 +53,11 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
             <span className={styles.portfolioHeroChange}>
               {change > 0 ? "+" : change < 0 ? "−" : ""}{money(Math.abs(change))}
               {changePct != null ? ` · ${changePct > 0 ? "+" : ""}${changePct.toFixed(2)}%` : ""}
-            </span>{" "}{changeLabel}
+            </span>{" "}
+            {changeLabel}
+            {typeof costBasis === "number" && Number.isFinite(costBasis) && costBasis > 0 ? (
+              <span className="text-muted-foreground"> on invested cost basis (excl. cash)</span>
+            ) : null}
           </p>
         ) : null}
         <p className={styles.portfolioHeroMeta}>{period}</p>

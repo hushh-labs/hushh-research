@@ -21,8 +21,10 @@ type Row = {
   decision?: Decision;
   scope?: Scope;
   reason?: string;
+  note?: string;
 };
-export type Review = { card: string; chat: string; rows: Row[]; total: number; focus?: string };
+/** `asked` names the invitations the owner decided in words. The card shows only those. */
+export type Review = { card: string; chat: string; rows: Row[]; total: number; focus?: string; asked?: string[] };
 export type ReviewSession = {
   owner: string;
   custody?: "shared" | "private";
@@ -52,11 +54,15 @@ export function readReview(value: unknown, chat?: string): Review | undefined {
         hex.test(row.ref) &&
         hex.test(row.proof) &&
         hex.test(row.revision) &&
+        (row.note === undefined || (typeof row.note === "string" && row.note.length <= 500)) &&
         (!row.decision ||
           (Object.hasOwn(labels, row.decision) &&
             typeof row.reason === "string" &&
             !row.reason.includes("@"))),
-    )
+    ) ||
+    (review.asked !== undefined &&
+      !(Array.isArray(review.asked) &&
+        review.asked.every((ref) => review.rows.some((row) => row.ref === ref && row.decision))))
   )
     return;
   return review;

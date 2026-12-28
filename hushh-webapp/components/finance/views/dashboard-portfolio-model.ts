@@ -1,4 +1,5 @@
 import type { PortfolioData } from "@/components/finance/types/portfolio";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
 import { groupHoldingPositions, type HoldingPosition } from "@/lib/finance/holding-positions";
 
 export type DashboardAssetBucket =
@@ -221,45 +222,17 @@ function classifyAssetBucket({
   if (normalizedSymbolKind === "us_common_equity_ticker") return "equity";
   if (isSecCommonEquityTicker) return "equity";
 
-  const hint = `${symbol} ${name} ${sector} ${assetType}`.toLowerCase();
-  if (
-    hint.includes("cash")
-    || hint.includes("money market")
-    || hint.includes("sweep")
-    || hint.includes("retail prime")
-    || hint.includes("first american")
-    || hint.includes("fxrxx")
-  ) {
-    return "cash_equivalent";
-  }
-  if (
-    hint.includes("fixed income")
-    || hint.includes("bond")
-    || hint.includes("treasury")
-    || hint.includes("municipal")
-    || hint.includes("tax free")
-    || hint.includes("income fund")
-  ) {
-    return "fixed_income";
-  }
-  if (
-    /\b(?:real[\s_]+assets?|real\s+estate|reits?|commodit(?:y|ies)|gold)\b/.test(hint)
-  ) {
-    return "real_asset";
-  }
-  if (
-    hint.includes("equity")
-    || hint.includes("stock")
-    || hint.includes("etf")
-    || hint.includes("fund")
-    || hint.includes("growth")
-    || hint.includes("value")
-    || hint.includes("market")
-    || hint.includes("cap")
-  ) {
-    return "equity";
-  }
-  // Default ticker-like instruments to equity when no non-equity hints were found.
+  const canonical = classifyHoldingAssetBucket({
+    symbol,
+    name,
+    sector,
+    asset_type: assetType,
+    is_cash_equivalent: isCashEquivalent,
+  });
+  if (canonical === "cash_equivalent") return "cash_equivalent";
+  if (canonical === "fixed_income") return "fixed_income";
+  if (canonical === "real_assets") return "real_asset";
+  if (canonical === "equities") return "equity";
   if (hasTickerAlias) return "equity";
   return "other";
 }

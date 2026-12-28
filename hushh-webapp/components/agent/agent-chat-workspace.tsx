@@ -95,7 +95,7 @@ import {
   type ConfirmedAnswer,
   type PendingApproval,
   TYPED_APPROVAL_WINDOW_MS,
-  calendarRunsWhenAsked,
+  calendarChangesToRun,
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
 import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
@@ -629,7 +629,11 @@ import {
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
-import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { CALENDAR_PENDING_TEXT, calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { markOutdatedSchedules } from "@/lib/agent/calendar-outdated";
+import { runCalendarUndo, type CalendarUndo } from "@/lib/agent/calendar-undo";
+import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
+import { CalendarUndoButton } from "@/components/agent/calendar-undo-button";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -10289,8 +10293,31 @@ export function AgentChatWorkspace({
     const afterReply: AgentChatToolEvent[] = [];
     /** Requests in this turn that "Always allow" covers, by call. */
     const standingKinds = new Map<string, AlwaysAllowCategory>();
-    /** A Calendar event with no guests, created once the reply settles. */
-    let askedCalendarEvent: (SpecialistDirectiveEvent & { sourceAssistantMessageId: string }) | null = null;
+    /** Calendar changes that affect only the owner, by proposal, made once the reply settles. */
+    const askedCalendarChanges = new Map<string, SpecialistDirectiveEvent & { sourceAssistantMessageId: string }>();
+    /** Every Calendar result of this turn, whether the shared or the private agent sent it. */
+    const receiveCalendarDirective = (received: SpecialistDirectiveEvent) => {
+      const directive = { ...received, sourceAssistantMessageId: assistantMessageId };
+      const { payload } = received.directive;
+      const changesCalendar = payload.type === "calendar.execute_proposal";
+      if (!changesCalendar) {
+        setPendingSpecialistDirective(directive);
+        if (payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        return;
+      }
+      // The newest result lists every change that still stands, so it replaces the list.
+      askedCalendarChanges.clear();
+      const runs = calendarSlot ? [] : calendarChangesToRun(payload, userId);
+      for (const change of runs) {
+        askedCalendarChanges.set(String(change.proposalId), { ...directive, directive: { ...received.directive, payload: change } });
+      }
+      if (!runs.some(change => change.proposalId === payload.proposalId)) return setPendingSpecialistDirective(directive);
+      setPendingSpecialistDirective(current => {
+        // Invitations this same reply is asking about stay open beside a change that just runs.
+        const answered = current?.sourceAssistantMessageId !== assistantMessageId || current?.directive.payload.type !== "calendar.invitations";
+        return current?.delegateAgentId === "agent_calendar" && answered ? null : current;
+      });
+    };
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -10966,18 +10993,22 @@ export function AgentChatWorkspace({
 
       if (toolEvent.actionId === "tasks.reschedule") {
         const title = String(toolEvent.slots?.title ?? "").trim();
+        const previousTitle = String(toolEvent.slots?.previousTitle ?? "").trim();
+        const notes = String(toolEvent.slots?.notes ?? "").trim();
         const moved = await syncChatRescheduledTaskToTodoList({
           taskId: String(toolEvent.slots?.taskId ?? "").trim() || null,
-          title: title || null,
+          title: previousTitle || title || null,
           dueAt: String(toolEvent.slots?.dueAt ?? "").trim() || null,
+          newTitle: previousTitle ? title : null,
+          notes: notes || null,
           userId,
           vaultKey,
           vaultOwnerToken: token,
         });
         const summary = !moved.synced
-          ? "I couldn’t move this reminder. Try again from Tasks."
+          ? "I couldn’t change this reminder. Try again from Tasks."
           : title
-            ? `Moved reminder: ${title}.`
+            ? `${previousTitle || notes ? "Updated" : "Moved"} reminder: ${title}.`
             : "Reminder moved.";
         if (moved.synced) toast.success(summary);
         else toast.error(summary);
@@ -10996,6 +11027,7 @@ export function AgentChatWorkspace({
             ? (toolEvent.slots.task as ChatPodTaskPayload)
             : null;
         const title = String(toolEvent.slots?.title ?? "").trim();
+        let saved = false;
         if (toolEvent.actionId === "tasks.create") {
           const podTask: ChatPodTaskPayload = rawTaskSlot ?? {
             id: typeof toolEvent.slots?.taskId === "string" ? toolEvent.slots.taskId : undefined,
@@ -11006,25 +11038,40 @@ export function AgentChatWorkspace({
             notes: typeof toolEvent.slots?.notes === "string" ? toolEvent.slots.notes : undefined,
             priority: typeof toolEvent.slots?.priority === "string" ? toolEvent.slots.priority : undefined,
           };
-          await syncChatCreatedTaskToTodoList({
+          saved = await syncChatCreatedTaskToTodoList({
             task: podTask,
             userId,
             vaultKey,
             vaultOwnerToken: token,
-          }).catch(() => undefined);
+          }).then(({ synced }) => synced, () => false);
         } else {
           const taskId = String(
             toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? rawTaskSlot?.task_id ?? "",
           ).trim();
           const resolvedTitle = title || String(rawTaskSlot?.title ?? "").trim();
-          await syncChatCompletedTaskToTodoList({
+          saved = await syncChatCompletedTaskToTodoList({
             taskId: taskId || null,
             title: resolvedTitle || null,
             completed: toolEvent.slots?.completed !== false,
             userId,
             vaultKey,
             vaultOwnerToken: token,
-          }).catch(() => undefined);
+            // A task Tasks never had is changed in One's list alone, so nothing failed.
+          }).then((sync) => sync.synced || sync.reason === "not_found", () => false);
+        }
+        if (!saved) {
+          // One's list and Tasks are two places. Never call it saved when Tasks did not take it.
+          const summary = toolEvent.actionId === "tasks.create"
+            ? "I couldn’t save this to Tasks. Ask me again to retry."
+            : "I couldn’t update this in Tasks. Try again from Tasks.";
+          toast.error(summary);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
         }
         const summary =
           toolEvent.actionId === "tasks.create"
@@ -11671,13 +11718,13 @@ export function AgentChatWorkspace({
     // no question, each with its own receipt, then at most one navigation or chat change.
     const runAfterReplyActions = async () => {
       const queued = afterReply.splice(0);
-      const calendarEvent = askedCalendarEvent;
-      askedCalendarEvent = null;
+      const calendarChanges = [...askedCalendarChanges.values()];
+      askedCalendarChanges.clear();
       if (turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
-      if (calendarEvent) {
+      for (const change of calendarChanges) {
         const vaultToken = getVaultOwnerToken();
-        if (vaultToken) enqueueCalendarDirective(calendarEvent, vaultToken, userId, { asked: true });
-        else setPendingSpecialistDirective(calendarEvent);
+        if (vaultToken) enqueueCalendarDirective(change, vaultToken, userId, { asked: true });
+        else setPendingSpecialistDirective(change);
       }
       const asked = queued.filter((event) => event.autoRun === true || standingKinds.has(event.callId));
       for (const event of asked) {
@@ -13128,6 +13175,8 @@ export function AgentChatWorkspace({
             if (rawToolName === "confirm_prepared_calendar_proposal") {
               const confirmed = resolveConfirmedCalendarProposalFromToolEvent(toolEvent);
               if (confirmed) {
+                // One made this change itself, so the app's own Calendar screens hear about it here.
+                notifyCalendarChanged(userId);
                 const {
                   proposalId: confirmedProposalId,
                   action: confirmedAction,
@@ -13200,15 +13249,7 @@ export function AgentChatWorkspace({
                 });
               }
             }
-            if (calendarDirective && !calendarSlot && calendarRunsWhenAsked(calendarDirective.directive.payload, userId) &&
-                !calendarProposalReviewError(calendarDirective.directive.payload)) {
-              askedCalendarEvent = { ...calendarDirective, sourceAssistantMessageId: assistantMessageId };
-              setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
-            } else if (calendarDirective) {
-              askedCalendarEvent = null;
-              setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
-              if (calendarDirective.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
-            }
+            if (calendarDirective) receiveCalendarDirective(calendarDirective);
             const driveReview = getDriveReviewDirectiveFromToolResult(
               toolEvent.raw?.toolName,
               toolEvent.raw?.result,
@@ -13282,8 +13323,8 @@ export function AgentChatWorkspace({
             }
             retireSupersededConnectCard();
             if (openPreparedGmailReview(directive, assistantMessageId, openReply)) return;
-            setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
-            if (directive.delegateAgentId === "agent_calendar" && directive.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+            if (directive.delegateAgentId === "agent_calendar") receiveCalendarDirective(directive);
+            else setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
           },
           onMessageReaction: ({ reaction, clientMessageId }) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive() || latestVisibleTurnIdRef.current !== debugTurnId) return;
@@ -15108,7 +15149,8 @@ export function AgentChatWorkspace({
       status: "streaming",
       renderAsPlainAssistantMessage: true,
     });
-    setPendingSpecialistDirective(null);
+    // A change that needed no card must not take away another change's card.
+    if (!options.asked) setPendingSpecialistDirective(null);
     setSpecialistBusy(true);
 
     enqueueWorkspaceOperation({
@@ -15123,6 +15165,7 @@ export function AgentChatWorkspace({
             status: "done",
             actionReceipt: "completed" as const,
             actionArea: directiveArea(directive.delegateAgentId),
+            ...(result.calendarUndo ? { calendarUndo: result.calendarUndo } : {}),
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
@@ -15153,7 +15196,7 @@ export function AgentChatWorkspace({
     return enqueueReviewedDirective(directive, {
       asked,
       scope: "calendar",
-      pendingText: "Scheduling…",
+      pendingText: CALENDAR_PENDING_TEXT[String(directive.directive.payload.action)] ?? "Updating Calendar…",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
       failureText: calendarFailureText,
@@ -15179,6 +15222,22 @@ export function AgentChatWorkspace({
         return result;
       },
     });
+  };
+
+  useEffect(() => {
+    if (!applicationOwnerId) return;
+    return CacheService.getInstance().subscribe(event => {
+      if (event.type === "set" && event.key === calendarRefreshKey(applicationOwnerId)) setMessages(markOutdatedSchedules);
+    });
+  }, [applicationOwnerId, setMessages]);
+
+  const undoCalendarChange = async (messageId: string, undo: CalendarUndo) => {
+    const chatEpoch = chatSessionRef.current.value;
+    const token = getVaultOwnerToken();
+    if (!token || !applicationOwnerId) throw Object.assign(new Error("Vault locked"), { reasonCode: "vault_locked" });
+    const text = await runCalendarUndo(undo, token, applicationOwnerId);
+    if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+    updateMessage(messageId, message => ({ ...message, text, calendarUndo: undefined }));
   };
 
   const enqueueGmailMailboxDirective = (
@@ -20007,6 +20066,10 @@ export function AgentChatWorkspace({
                     >
                     <AskProposalMessageContext.Provider value={message.id}>
                     <AgentBubble
+                      calendarNote={message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
+                        onUndo={undo => undoCalendarChange(message.id, undo)} />
+                        : message.calendarOutdated ? <p className="mt-1 px-2 text-xs text-foreground/70" data-testid="calendar-outdated">
+                          Your calendar changed after this.</p> : null}
                       message={
                         message.role === "assistant" &&
                         message.status === "streaming" &&

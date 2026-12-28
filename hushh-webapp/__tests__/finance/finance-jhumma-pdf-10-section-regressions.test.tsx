@@ -185,8 +185,8 @@ describe("Finance 10-section QA report regressions", () => {
     expect(rankedFirst[0]?.score).toBeGreaterThan(0);
 
     const fee = formatAdvisorNumericFee(advisors[0]!);
-    expect(fee).toMatch(/^Est\./);
-    expect(fee).toContain("confirm in Form ADV");
+    expect(fee).not.toMatch(/Est\.\s*0\.85%/i);
+    expect(fee).toMatch(/not published|confirm/i);
   });
 
   it("Section 9.6c: default chat time separator includes explicit AM/PM", () => {

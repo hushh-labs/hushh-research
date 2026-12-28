@@ -183,6 +183,86 @@ describe("Mail search", () => {
     expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
   });
 
+  it("shows the results for a corrected word and says so, with a way back to the exact one", async () => {
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => answer(query?.toLowerCase().includes("orbit") ? [mailRow("found")] : []));
+    type("orbti");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(screen.getByText("Orbit").closest("[role=status]")).toHaveTextContent("Showing results for Orbit");
+    expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
+    const searches = queries().length;
+    fireEvent.click(screen.getByRole("button", { name: "Search only for “orbti”" }));
+    await act(async () => undefined);
+    expect(queries().slice(searches)).toEqual(["orbti"]);
+    expect(screen.getByText("No emails match.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Did you mean Orbit?" })).toBeVisible();
+  });
+
+  it("finds the word in mail that was never loaded, asking for its spelling once", async () => {
+    const has = (query = "", word: string) => query.toLowerCase().replace(/[{}]/g, "").split(" ").includes(word);
+    let running = 0;
+    let most = 0;
+    mail.page.mockImplementation(async (_box, { query }: { query?: string }) => {
+      if (query?.startsWith("{")) {
+        most = Math.max(most, ++running);
+        await Promise.resolve();
+        running -= 1;
+      }
+      return answer(has(query, "pinterest") ? [mailRow("found", { sender: "Pinterest" })] : []);
+    });
+    type("Pintrest");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(screen.getByText("Pinterest", { selector: "b" }).closest("[role=status]")).toHaveTextContent("Showing results for Pinterest");
+    expect(screen.getByRole("button", { name: /found subject,/ })).toBeVisible();
+    const asked = queries();
+    expect(asked.length).toBeLessThan(14);
+    expect(most).toBe(4);
+    expect(asked.every((query) => query.length <= 512)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Search only for “Pintrest”" }));
+    await act(async () => undefined);
+    expect(queries().slice(asked.length)).toEqual(["Pintrest"]);
+  });
+
+  it("never corrects a search that found mail, even once every result was deleted here", async () => {
+    mail.page.mockResolvedValue(answer([mailRow("found")]));
+    type("orbti");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    fireEvent.click(within(screen.getByRole("group", { name: "Actions for found subject" })).getByRole("button", { name: "Delete" }));
+    await act(async () => undefined);
+    expect(queries()).toEqual(["orbti"]);
+    expect(screen.getByText("No emails match.")).toBeVisible();
+  });
+
+  it("marks the words in each result, and says when only the email inside has them", async () => {
+    mail.page.mockResolvedValue(answer([mailRow("budget", { preview: "The <b>Budgets</b> are in" }), mailRow("other"), mailRow("third", { sender_address: "budget@example.com" })]));
+    type("budget");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => undefined);
+    const result = (name: string) => screen.getByRole("button", { name: new RegExp(`${name} subject,`) });
+    // Text stays text: the marks are the only elements made from it.
+    expect([...result("budget").querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["budget", "Budgets"]);
+    expect(result("budget").querySelector("mark b, b mark")).toBeNull();
+    expect(result("other")).toHaveTextContent("Found inside the email");
+    expect(result("third")).toHaveTextContent("Found in budget@example.com");
+    expect(result("budget")).not.toHaveTextContent("Found in");
+  });
+
+  it("never leaves the old rows in sight under words that were not searched yet", async () => {
+    const old = () => screen.getByText("lunch subject");
+    expect(old()).toBeVisible();
+    type("budget");
+    expect(old()).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Search for “budget”" }));
+    await act(async () => undefined);
+    expect(screen.getByRole("heading", { name: "Search results" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(old()).toBeVisible();
+  });
+
   it("puts emails that show the words before those that only have them inside", async () => {
     mail.page.mockResolvedValue(answer([mailRow("other"), mailRow("budget", { received_at: "2026-12-19T12:00:00Z" })]));
     type("budget"); await pause();

@@ -582,6 +582,48 @@ function mailFollowupsClient() {
     const { proposalId, reviewHash } = await prepareReply(box, input, signal);
     return confirmReview(proposalId, reviewHash);
   }
+  function dropFiles(files: readonly MailAttachment[]) {
+    if (!files.length) return;
+    const ids = files.map((file) => file.id);
+    chosenFiles.forget(ids);
+    void discardFiles(ids);
+  }
+  /**
+   * The pod holds files in memory only, so a restart loses them. Nothing has been sent in that case;
+   * with every file still in this tab they are put back once, checked by digest, and `run` is asked
+   * again with the same reply. Anything else is the owner's to decide.
+   */
+  async function withFilesBack<T>(
+    draft: NonNullable<MailFollowup["draft"]>,
+    signal: AbortSignal,
+    run: (draft: NonNullable<MailFollowup["draft"]>, again: boolean) => Promise<T>,
+    onRestaged?: (files: MailAttachment[]) => void,
+  ): Promise<T> {
+    try {
+      return await run(draft, false);
+    } catch (cause) {
+      const files = draft.attachments ?? [];
+      if (
+        !(cause instanceof SendRefused) ||
+        (cause.code !== "GMAIL_ATTACHMENT_EXPIRED" && cause.code !== "GMAIL_ATTACHMENT_CHANGED") ||
+        !files.length ||
+        files.some((file) => !chosenFiles.find(file.id))
+      ) throw cause;
+      const restored: MailAttachment[] = [];
+      for (const file of files) {
+        const original = chosenFiles.find(file.id) as File;
+        const again = await attachFile(original, signal).catch(() => null);
+        if (!again || again.sha256 !== file.sha256 || again.size !== file.size) {
+          dropFiles(again ? [...restored, again] : restored);
+          throw cause;
+        }
+        chosenFiles.keep(again.id, original);
+        restored.push(again);
+      }
+      onRestaged?.(restored);
+      return run({ ...draft, attachments: restored }, true);
+    }
+  }
   /** Has the pod prepare exactly this reply, and checks that it is what was reviewed. Sends nothing. */
   async function prepareReply(
     box: FollowupMailbox,
@@ -823,6 +865,8 @@ function mailFollowupsClient() {
         counts: z.object({
           inbox: count.nullable(),
           drafts: count,
+          /** Conversations with sent mail. An older agent does not say. */
+          sent: count.nullish(),
           inbox_after: count.positive().optional(),
           inbox_days: count.positive().nullish(),
         }),
@@ -1044,11 +1088,17 @@ function mailFollowupsClient() {
       input: { owner: string; source: string; draft: NonNullable<MailFollowup["draft"]>; sendAt: Date },
       signal: AbortSignal,
     ) => {
-      if (input.draft.attachments?.length) throw new SendRefused("A scheduled send cannot carry files. Remove them to schedule.");
-      return EmailDeliveryService.schedulePrepared({
-        sendAt: input.sendAt.toISOString(), recipient: input.draft.to, subject: input.draft.subject,
-        prepare: () => prepareReply(box, input, signal),
-      });
+      let restored: MailAttachment[] = [];
+      try {
+        return await EmailDeliveryService.schedulePrepared({
+          sendAt: input.sendAt.toISOString(), recipient: input.draft.to, subject: input.draft.subject,
+          files: Boolean(input.draft.attachments?.length),
+          prepare: () => withFilesBack(input.draft, signal, (draft) => prepareReply(box, { ...input, draft }, signal), (files) => { restored = files; }),
+        });
+      } finally {
+        // Once scheduled the agent keeps its own copy. Otherwise the window still has the files it can put back.
+        dropFiles(restored);
+      }
     },
     sendReply: async (
       box: FollowupMailbox,
@@ -1065,35 +1115,9 @@ function mailFollowupsClient() {
       },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
-      try {
-        return await sendOnce(box, input, signal);
-      } catch (cause) {
-        // The pod holds files in memory only, so a restart loses them. Nothing has been sent in that
-        // case; with every file still in this tab they are put back once, checked by digest, and the
-        // same reply is prepared again. Anything else is the owner's to decide.
-        const files = input.draft.attachments ?? [];
-        if (
-          !(cause instanceof SendRefused) ||
-          (cause.code !== "GMAIL_ATTACHMENT_EXPIRED" && cause.code !== "GMAIL_ATTACHMENT_CHANGED") ||
-          !files.length ||
-          files.some((file) => !chosenFiles.find(file.id))
-        ) throw cause;
-        const restored: MailAttachment[] = [];
-        for (const file of files) {
-          const original = chosenFiles.find(file.id) as File;
-          const again = await attachFile(original, signal).catch(() => null);
-          if (!again || again.sha256 !== file.sha256 || again.size !== file.size) {
-            if (again) restored.push(again);
-            chosenFiles.forget(restored.map((item) => item.id));
-            void discardFiles(restored.map((item) => item.id));
-            throw cause;
-          }
-          chosenFiles.keep(again.id, original);
-          restored.push(again);
-        }
-        input.onRestaged?.(restored);
-        return await sendOnce(box, { ...input, resume: undefined, draft: { ...input.draft, attachments: restored } }, signal);
-      }
+      return withFilesBack(input.draft, signal,
+        (draft, again) => sendOnce(box, { ...input, draft, ...(again ? { resume: undefined } : {}) }, signal),
+        input.onRestaged);
     },
     reconcileSend,
     /**

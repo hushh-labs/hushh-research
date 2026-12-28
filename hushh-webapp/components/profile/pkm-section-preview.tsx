@@ -141,7 +141,7 @@ function PreviewEntityRow({
                 {deleting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-3.5 w-3.5" inheritColor />
                 )}
                 Delete
               </button>

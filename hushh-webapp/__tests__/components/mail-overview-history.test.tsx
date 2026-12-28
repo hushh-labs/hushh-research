@@ -63,7 +63,9 @@ describe("Mailbox coverage", () => {
     fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     expect(choose).toHaveBeenCalledWith({ days: 7 });
     fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.getByText("Choose a date")).toHaveAttribute("aria-hidden", "true");
     fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2025-02-10" } });
+    expect(screen.queryByText("Choose a date")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Use date" }));
     expect(choose).toHaveBeenCalledWith({ since: Date.parse("2025-02-10") / 1000 });
   });

@@ -1,3 +1,4 @@
+import { parseMailRows } from "@/lib/agent/mail-rows";
 import {
   FINANCE_PORTFOLIO_EXPERIENCE_TYPE,
   FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE,
@@ -944,7 +945,10 @@ export function parseAgentToolResultExperience(
     if (receipt?.connector !== expectedConnector) return null;
     if (expectedConnector === "mail") {
       const liveSources = parseLiveMailSources(unwrapped?.live_sources);
-      if (liveSources) return { ...receipt, liveSources };
+      const mailRows = parseMailRows(unwrapped?.mail_rows);
+      if (liveSources || mailRows) {
+        return { ...receipt, ...(liveSources ? { liveSources } : {}), ...(mailRows ? { mailRows } : {}) };
+      }
     }
     return receipt;
   }

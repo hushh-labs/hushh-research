@@ -260,6 +260,9 @@ class SpecialistTurnResult:
     mail_brief: dict | None = field(default=None, repr=False)
     # Owner-screen facts of the emails an answer cites (mail_search_answer.fact_cards).
     mail_cards: list[dict] | None = field(default=None, repr=False)
+    # How the app opens the emails the answer numbers (pod_mail_places). Sealed names, for the
+    # owner's screen only.
+    mail_rows: list[dict] | None = field(default=None, repr=False)
     # The text answers the whole request, so One has nothing to add to it.
     reading_is_all: bool = False
     # Google files linked in the emails the answer cites (drive_links.drive_links).

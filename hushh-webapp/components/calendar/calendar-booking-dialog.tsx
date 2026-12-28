@@ -23,7 +23,7 @@ import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
-import { withMetPeople } from "@/lib/calendar/calendar-met-people";
+import { meetingFamiliarity, withMetPeople } from "@/lib/calendar/calendar-met-people";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { GoogleCalendarService, type CalendarExecution, type GoogleCalendarAccount, type CalendarOpening } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-booking-dialog.module.css";
@@ -172,6 +172,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     own: [...accounts.map(item => item.google_email), ...(mailLanes ?? []).map(lane => lane.mailbox.email),
       ...[...accountPeople].flatMap(([email, person]) => person.userId === userId ? [email] : [])],
   }) : people, [offerMet, people, userId, mailLanes, accounts, accountPeople]);
+  const [familiarity] = useState(() => meetingFamiliarity(userId, Date.now()));
   // Work the owner would lose. Once a write may have gone through there is nothing left to save here.
   const unsaved = !uncertain && (JSON.stringify(draft) !== JSON.stringify(untouched) ||
     Boolean(guestInput.trim()) || reason !== (opening.cancelReason ?? ""));
@@ -407,7 +408,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         {liveClashes.length && !clashed ? <p className={styles.clash} role="status" data-calendar-live-clash>{liveClashes.slice(0, 2).map(item => `Overlaps ${item.title}${item.accountEmail ? ` · ${item.accountEmail}` : ""}`).join(". ")}{liveClashes.length > 2 ? ` and ${liveClashes.length - 2} more` : ""}. Review will not book over it.</p> : null}
         {(!change || original) && !opening.personal ? <><div className={styles.guestField}>
           <label htmlFor={`${fieldId}-guest`}>Guests</label>
-          <CalendarGuestPicker inputId={`${fieldId}-guest`} guests={draft.guests} onChange={guests => edit({ guests })} people={guestPeople} userId={userId} text={guestInput} onText={setGuestInput} disabled={busy || Boolean(review)} />
+          <CalendarGuestPicker inputId={`${fieldId}-guest`} guests={draft.guests} onChange={guests => edit({ guests })} people={guestPeople} familiarity={familiarity} userId={userId} text={guestInput} onText={setGuestInput} disabled={busy || Boolean(review)} />
         </div>
         {!original && (draft.guests.length > 0 || guestEmail(guestInput)) ? <p className={presentationStyles.support}>Guests will receive an invitation.</p> : null}
         {original ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : <>

@@ -1768,6 +1768,53 @@ article[data-message-role="peer"] .messageCluster {
 .inboxEmptyCard {
   padding: 18px;
 }
+.emptyCard {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 24px 18px;
+  gap: 14px;
+}
+@keyframes dmEmptyGentleFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes dmEmptyShadowBreathe {
+  0%, 100% {
+    transform: scaleX(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scaleX(0.92);
+    opacity: 0.52;
+  }
+}
+.emptyCardIllustration {
+  display: block;
+  width: 120px;
+  height: auto;
+  overflow: visible;
+  margin-bottom: 4px;
+}
+.emptyCardFloat {
+  animation: dmEmptyGentleFloat 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+.emptyCardShadow {
+  animation: dmEmptyShadowBreathe 4.2s ease-in-out infinite;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .emptyCardFloat,
+  .emptyCardShadow {
+    animation: none;
+  }
+}
 .inboxEmptyCard {
   margin: 0 calc(var(--messages-pane-inset) - var(--messages-list-inset));
 }

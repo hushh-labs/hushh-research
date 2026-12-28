@@ -1,6 +1,7 @@
 """Exercise the actual FastAPI read boundary with synthetic proofs and owner rows."""
 
 import base64
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,6 +16,8 @@ from hushh_mcp.services.pod_request_signing import VerifiedPod
 _PATH = "/api/one/identity-verification/status"
 _HEADERS = {route.SIGNATURE_HEADER: "synthetic"}
 _SIGNER = VerifiedPod("ha1_owner_pod", key_id="pods_" + "a" * 32)
+# Outside shared UAT the owner-only test reset stays off.
+_CONFIG = SimpleNamespace(shared_uat=False)
 
 
 @pytest.fixture
@@ -39,7 +42,7 @@ def bridge(monkeypatch):
     monkeypatch.setattr(
         route, "require_firebase_auth_read_only", AsyncMock(return_value="web-owner")
     )
-    monkeypatch.setattr(route, "identity_config", AsyncMock(return_value="fixture-config"))
+    monkeypatch.setattr(route, "identity_config", AsyncMock(return_value=_CONFIG))
     monkeypatch.setattr(route, "start_verification", AsyncMock())
     result = {
         "status": "requires_input",
@@ -65,7 +68,7 @@ async def test_only_signed_owner_receives_minimal_status(bridge):
     assert response.status_code == 200
     assert response.json() == {"status": "requires_input", "failure_code": "document_expired"}
     assert "no-store" in response.headers["cache-control"]
-    route.verification_status.assert_awaited_once_with("registry-owner", "fixture-config")
+    route.verification_status.assert_awaited_once_with("registry-owner", _CONFIG)
     assert route.verify_pod_request.await_args.kwargs["owner_bound"] is True
     route.require_firebase_auth_read_only.assert_not_awaited()
     route.start_verification.assert_not_awaited()
@@ -77,7 +80,8 @@ async def test_browser_keeps_full_projection_and_pod_cannot_start_session(bridge
     assert response.status_code == 200
     assert response.json()["retryable"] is True
     assert "must-never-cross" not in response.text
-    route.verification_status.assert_awaited_once_with("web-owner", "fixture-config")
+    route.verification_status.assert_awaited_once_with("web-owner", _CONFIG)
+    assert response.json()["resetAvailable"] is False
     route.verify_pod_request.assert_not_awaited()
     async with AsyncClient(
         transport=ASGITransport(app=bridge[0]), base_url="https://fixture.invalid"

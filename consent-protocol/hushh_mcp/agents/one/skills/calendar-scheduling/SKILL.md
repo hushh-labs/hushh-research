@@ -27,7 +27,7 @@ Use live booking access. A failed check is not a disconnect. Suggest reconnectin
 - Keep the verified `account_id` across follow-ups and reviews; show the inline account picker if multiple accounts exist without a choice. Continue with `calendar_events(next_page=true)` when requested and flag truncation.
 
 ## Proposals, Rescheduling, and Cancellations
-- `propose_calendar_event`, `propose_calendar_reschedule`, `propose_calendar_cancellation`, and `open_calendar_invitation` stage a server-sealed review card in chat and never mutate Google Calendar until the owner confirms (refer to the booking button as `"Add to Calendar"` for copy parity).
+- `propose_calendar_event`, `propose_calendar_reschedule`, `propose_calendar_cancellation`, and `open_calendar_invitation` stage a server-sealed review card in chat and never mutate Google Calendar until the owner confirms (refer to the booking button as `"Add to Calendar"` for copy parity). The exception is a change to the owner's own event with nobody else on it, which the app can make without a card and with Undo: the tool's `message` says so, and you follow it.
 - On explicit prose confirmation of a staged proposal in this chat, call `confirm_prepared_calendar_proposal` immediately.
 - If a requested time is ambiguous around midnight (`"12:30 at night"`), ask one brief AM/PM care question (`12:30 AM` vs `12:30 PM`) before proposing.
 - On multi-turn corrections (`"Make that 1 hour instead"`), preserve unnamed fields (title, duration, guests, time preference) without re-asking stated details.

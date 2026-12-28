@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Holding, PortfolioData } from "@/components/finance/types/portfolio";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
 import { isCashEquivalentHolding } from "@/lib/finance/holding-validation";
 import {
   getCachedPublicStockQuotesSnapshot,
@@ -281,16 +282,87 @@ export function repricePortfolioWithLiveQuotes(
   );
   const beginningValue = finiteNumber(portfolio.account_summary?.beginning_value);
 
+  const liveBuckets = {
+    equities: 0,
+    fixed_income: 0,
+    real_assets: 0,
+    cash: 0,
+    other: 0,
+  };
+  for (const h of updatedHoldings) {
+    const mv = Math.max(0, finiteNumber(h.market_value) ?? 0);
+    const bucket = classifyHoldingAssetBucket(h);
+    if (bucket === "cash_equivalent") liveBuckets.cash += mv;
+    else if (bucket === "fixed_income") liveBuckets.fixed_income += mv;
+    else if (bucket === "real_assets") liveBuckets.real_assets += mv;
+    else if (bucket === "equities") liveBuckets.equities += mv;
+    else if (bucket === "other") liveBuckets.other += mv;
+  }
+  const summaryCash = finiteNumber(portfolio.account_summary?.cash_balance) ?? finiteNumber(portfolio.cash_balance) ?? 0;
+  const effectiveCash = Math.max(liveBuckets.cash, summaryCash);
+  const liveAssetAllocation: PortfolioData["asset_allocation"] =
+    liveTotal > 0
+      ? [
+          ...(liveBuckets.equities > 0
+            ? [
+                {
+                  category: "Equities",
+                  market_value: Number(liveBuckets.equities.toFixed(2)),
+                  percentage: Number(((liveBuckets.equities / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.fixed_income > 0
+            ? [
+                {
+                  category: "Fixed Income",
+                  market_value: Number(liveBuckets.fixed_income.toFixed(2)),
+                  percentage: Number(((liveBuckets.fixed_income / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.real_assets > 0
+            ? [
+                {
+                  category: "Real Assets",
+                  market_value: Number(liveBuckets.real_assets.toFixed(2)),
+                  percentage: Number(((liveBuckets.real_assets / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(effectiveCash > 0
+            ? [
+                {
+                  category: "Cash",
+                  market_value: Number(effectiveCash.toFixed(2)),
+                  percentage: Number(((effectiveCash / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.other > 0
+            ? [
+                {
+                  category: "Other",
+                  market_value: Number(liveBuckets.other.toFixed(2)),
+                  percentage: Number(((liveBuckets.other / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+        ]
+      : portfolio.asset_allocation;
+
   return {
     portfolio: {
       ...portfolio,
       holdings: updatedHoldings,
       total_value: liveTotal,
+      asset_allocation: liveAssetAllocation,
+      analytics_v2: undefined,
       account_summary: portfolio.account_summary
         ? {
             ...portfolio.account_summary,
             ending_value: liveTotal,
-            equities_value: liveEquities,
+            equities_value: Number(liveBuckets.equities.toFixed(2)) || liveEquities,
             ...(beginningValue !== null
               ? { change_in_value: Number((liveTotal - beginningValue).toFixed(2)) }
               : {}),

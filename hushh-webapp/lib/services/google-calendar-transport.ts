@@ -41,7 +41,8 @@ export async function calendarError(response: Response, fallback: string): Promi
     detail?: { message?: string; reason_code?: string; calendar_options?: CalendarSource[] } | string;
   } | null;
   const detail = body?.detail;
-  const message = (typeof detail === "string" ? detail : detail?.message) || fallback;
+  // A private agent's limit answers with no message of its own; it reads the same as the hub's.
+  const message = (typeof detail === "string" ? detail : detail?.message) || (response.status === 429 ? "Too many Calendar requests. Try again in a minute." : fallback);
   const reason = typeof detail === "object" && typeof detail?.reason_code === "string"
     ? detail.reason_code : null;
   return new GoogleCalendarError(message, reason, response.status, typeof detail === "object" && Array.isArray(detail?.calendar_options) ? detail.calendar_options : undefined);

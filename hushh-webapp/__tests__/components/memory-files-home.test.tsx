@@ -176,9 +176,9 @@ describe("MemoryFilesHome", () => {
     expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
   });
 
-  it("offers the Personal wiki's Update with One chat on Files, at the top and inside folders", () => {
+  it("offers Edit Files (the Personal wiki's Update with One chat) on Files, at the top and inside folders", () => {
     const ownerId = renderHome();
-    const button = screen.getByRole("button", { name: "Update with One" });
+    const button = screen.getByRole("button", { name: "Edit Files" });
     expect(sheet.props?.open).toBe(false);
     fireEvent.click(button);
     expect(screen.getByRole("dialog", { name: "Update memory with One" })).toBeTruthy();
@@ -186,20 +186,20 @@ describe("MemoryFilesHome", () => {
     cleanup();
     renderHome();
     openFolder("career");
-    expect(screen.getByRole("button", { name: "Update with One" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit Files" })).toBeTruthy();
   });
 
-  it("holds Update with One until memory opens, and leaves it out without the single memory file", () => {
+  it("holds Edit Files until memory opens, and leaves it out without the single memory file", () => {
     memoryState.loading = true;
     renderHome();
-    expect(screen.getByRole("button", { name: "Update with One" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit Files" })).toBeDisabled();
     cleanup();
     memoryState.loading = false;
     sheet.props = null;
     memoryState.format = "v1";
     memoryState.pages = [];
     renderHome();
-    expect(screen.queryByRole("button", { name: "Update with One" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit Files" })).toBeNull();
     expect(sheet.props).toBeNull();
   });
 

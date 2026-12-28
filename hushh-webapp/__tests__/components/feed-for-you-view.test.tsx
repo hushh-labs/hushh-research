@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FeedForYouView, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
 import { FeedSections } from "@/components/feed/feed-sections";
+import { FeedTopBarContent } from "@/components/feed/feed-top-bar-slot";
 import { TopBarRouteExtensionHost } from "@/components/app-ui/top-bar-route-extension";
 import { FEED_IDEAS_PROMPT, FEED_START_PROMPT, type ForYouCard } from "@/lib/feed/for-you";
 
@@ -123,5 +124,22 @@ describe("FeedSections", () => {
     expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("alerts")).toBeVisible();
     expect(screen.getByTestId("feed-panel-for-you")).not.toBeVisible();
+  });
+
+  it("keeps the tabs in the top bar when Notifications also puts its search there", () => {
+    const search = <FeedTopBarContent><input aria-label="Search Feed" /></FeedTopBarContent>;
+    const sections = (tab: "for-you" | "notifications") => <>
+      <TopBarRouteExtensionHost />
+      <FeedSections tab={tab} onTabChange={vi.fn()} waiting={1} forYou={<p>suggestions</p>} notifications={<>{search}<p>alerts</p></>} />
+    </>;
+    const { container, rerender } = render(sections("notifications"));
+    const topBar = () => container.querySelector<HTMLElement>('[data-slot="top-bar-route-extension"]')!;
+    expect(within(topBar()).getByRole("tablist", { name: "Feed sections" })).toBeTruthy();
+    expect(within(topBar()).getByRole("textbox", { name: "Search Feed" })).toBeTruthy();
+    rerender(sections("for-you"));
+    expect(within(topBar()).getByRole("tablist", { name: "Feed sections" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Search Feed" })).toBeNull();
+    rerender(sections("notifications"));
+    expect(within(topBar()).getByRole("textbox", { name: "Search Feed" })).toBeTruthy();
   });
 });

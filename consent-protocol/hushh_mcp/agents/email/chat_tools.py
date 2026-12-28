@@ -24,6 +24,7 @@ from typing import Any
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult, SpecialistReadSource
+from hushh_mcp.agents.email.mail_rows import with_mail_rows
 from hushh_mcp.services import gmail_reply_source_service as reply_source_service
 from hushh_mcp.services.email_delegated_read import (
     _ERRORS as _READ_ERRORS,
@@ -355,6 +356,22 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return cards
+
+
+async def _with_mail_rows(
+    payload: dict[str, Any], tool_context: ToolContext, *, user_id: str, conversation_id: str
+) -> dict[str, Any]:
+    return await with_mail_rows(
+        payload,
+        owner=user_id,
+        offer=current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=conversation_id,
+        ),
+        service=get_gmail_receipts_service(),
+        require_access=_make_require_access(tool_context, user_id),
+    )
 
 
 def _remember_mail_offer(
@@ -1373,6 +1390,9 @@ async def gmail_search_mail(
             metadata_only=bool(result.get("metadata_only")),
         ),
     }
+    response_payload = await _with_mail_rows(
+        response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
+    )
     if reveal_experience is not None:
         response_payload["sensitive_code_reveal"] = reveal_experience
     return _merge_account_auth_metadata(
@@ -3300,6 +3320,9 @@ async def gmail_list_needs_reply(
             metadata_only=True,
         ),
     }
+    response_payload = await _with_mail_rows(
+        response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
+    )
     return _merge_account_auth_metadata(
         response_payload,
         checked_emails=checked_emails,

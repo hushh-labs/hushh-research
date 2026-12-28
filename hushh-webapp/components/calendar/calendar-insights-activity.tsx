@@ -15,7 +15,6 @@ import {
 import { completeMailRequest, followupEmail, holdsMailbox, organiserEmail } from "@/lib/calendar/calendar-request-actions";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
-import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { MailComposer, type MailComposerRequest, type MailPrefill } from "@/components/gmail/mail-composer";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
@@ -32,7 +31,8 @@ import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
 import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet, WeekSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
-import { CalendarConnectorRequiredDialog, type CalendarRequiredConnector } from "./calendar-connector-required-dialog";
+import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
+import { notifyConnectDrive, openDriveConnector } from "./calendar-drive-notice";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
@@ -71,8 +71,6 @@ const dueWords = (due: string | null, today: string) => !due ? "" : due === toda
   : due < today ? "Overdue" : `Due ${shortDay(due)}`;
 /** A read this slow is surfaced with a Retry rather than repeated quietly. */
 const SLOW_READ_MS = 20_000;
-/** Sessions already told that Drive is not connected. */
-const drivePrompted = new Set<string>();
 const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
   ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)) : "";
 
@@ -123,7 +121,7 @@ export function CalendarInsightsActivity({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mailRefresh, setMailRefresh] = useState(0);
   const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; checking?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
-  const [connectorDialog, setConnectorDialog] = useState<CalendarRequiredConnector | null>(null);
+  const [mailNeeded, setMailNeeded] = useState(false);
   const [period, setPeriod] = useState<TaskPeriod>("week");
   /** A new email being written, and the list to come back to when it closes. */
   const [composer, setComposer] = useState<{ request: MailComposerRequest; boxes: FollowupMailbox[]; back: Sheet | null } | null>(null);
@@ -314,19 +312,8 @@ export function CalendarInsightsActivity({
   const notesEntries = rowsWith(rows, "notes");
   const recordingEntries = rowsWith(rows, "recording");
   const missingDrive = selected.filter(item => fileIndex.missing.has(item.account_id)).map(label);
-  // Said once per unlocked session, at the top of the screen, the moment a missing Drive connection is known.
-  const needsDrive = active && missingDrive.length > 0;
-  useEffect(() => {
-    const key = `${userId}:${epoch}`;
-    if (!needsDrive || drivePrompted.has(key)) return;
-    drivePrompted.add(key);
-    // Short enough to be read in full on a phone beside its button.
-    morphyToast.info("Connect Drive for notes.", {
-      duration: 10_000, action: { label: "Connect", onClick: () => setConnectorDialog("drive") },
-    });
-  }, [needsDrive, userId, epoch]);
   const openLibrary = (kind: "notes" | "recordings", entries: PastRow[]) => {
-    if (!entries.length && !historyLoading && missingDrive.length && missingDrive.length === connectedIds.length) setConnectorDialog("drive");
+    if (!entries.length && !historyLoading && missingDrive.length && missingDrive.length === connectedIds.length) notifyConnectDrive();
     else setSheet({ kind });
   };
   const week = useMemo(() => weekSummary(activityEvents, actions, today, zone), [activityEvents, actions, today, zone]);
@@ -454,7 +441,7 @@ export function CalendarInsightsActivity({
     if (privateOwner) {
       const boxes = (mail?.readableLanes ?? []).flatMap(({ mailbox }) => mailbox.email
         ? [{ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email }] : []);
-      if (!boxes.length) { setConnectorDialog("mail"); return; }
+      if (!boxes.length) { setMailNeeded(true); return; }
       const own = meeting.event?.account_email?.trim().toLowerCase() ?? "";
       const letter = { ...draft, to: to.join(", "), about: [meeting.title, shortDay(meeting.day)].filter(Boolean).join(" · ") };
       // The meeting's own address, or the only one when Calendar names none. Another is never picked for the owner.
@@ -469,7 +456,7 @@ export function CalendarInsightsActivity({
       onChat(`Draft a new email${to.length ? ` to ${to.join(", ")}` : ""} with the subject "${draft.subject}". Lay it out as a greeting by name, one or two short sentences, then "Best regards," and my name. Start from this: ${draft.body} Show me the draft before anything is sent.`);
       return;
     }
-    setConnectorDialog("mail");
+    setMailNeeded(true);
   }
   function openMail(box: FollowupMailbox, boxes: FollowupMailbox[], letter: MailPrefill, back: Sheet | null) {
     setComposer({ back, boxes, request: { kind: "new", box, prefill: letter } });
@@ -567,7 +554,7 @@ export function CalendarInsightsActivity({
       onOpenMeeting={row => setSheet({ kind: "meeting", key: row.key, focus: null, from: null })} banner={banner} />
     {sheet?.kind === "notes" || sheet?.kind === "recordings" ? <LibrarySheet kind={sheet.kind}
       rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
-      missingDrive={missingDrive} onConnect={() => setConnectorDialog("drive")} checking={fileIndex.state === "loading" || historyLoading}
+      missingDrive={missingDrive} onConnect={() => { close(); openDriveConnector(); }} checking={fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
     {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} today={today} checking={weekChecking} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
     {sheet?.kind === "followups" ? <FollowupsDialog key={sheet.tab} initialTab={sheet.tab} entries={entries} checking={checking} busy={busy} failed={message}
@@ -584,20 +571,20 @@ export function CalendarInsightsActivity({
     </InsightsFrame> : null}
     {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow} zone={zone} userId={userId} account={account}
       accountDot={dot(meetingRow.event.account_id)} driveMissing={fileIndex.missing.has(meetingRow.event.account_id)} privateOwner={privateOwner}
-      onConnectDrive={() => setConnectorDialog("drive")}
+      onConnectDrive={() => { close(); openDriveConnector(); }}
       onAskOrganizer={() => askOrganizer(meetingRow)}
       getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken}
       onClose={() => setSheet(sheet.from === "followups" ? { kind: "followups", tab: "all" } : sheet.from ? { kind: sheet.from } : null)} /> : null}
     {senderPick ? <SenderSheet own={senderPick.own} boxes={senderPick.boxes}
       onPick={box => openMail(box, senderPick.boxes, senderPick.letter, senderPick.back)}
-      onConnect={() => { setSheet(senderPick.back); setSenderPick(null); setConnectorDialog("mail"); }}
+      onConnect={() => { setSheet(senderPick.back); setSenderPick(null); setMailNeeded(true); }}
       onClose={() => { setSheet(senderPick.back); setSenderPick(null); }} /> : null}
     <MailComposer request={composer?.request ?? null} boxes={composer?.boxes ?? []} mobilePresentation="dialog" showSender
       onClose={() => { setSheet(composer?.back ?? null); setComposer(null); }} />
     <CalendarConnectorRequiredDialog
-      open={Boolean(connectorDialog)}
-      connector={connectorDialog}
-      onClose={() => setConnectorDialog(null)}
+      open={mailNeeded}
+      connector="mail"
+      onClose={() => setMailNeeded(false)}
     />
   </>;
 }

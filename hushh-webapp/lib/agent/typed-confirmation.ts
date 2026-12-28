@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 
 import { approvalPolicy, approvalTier, locationApprovalTier } from "@/lib/agent/approval-policy";
+import { calendarProposalReviewError } from "@/lib/agent/calendar-proposal-review";
 import { requiresHardTapConfirmation } from "@/lib/agent/confirmation-tap-policy";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
@@ -54,15 +55,27 @@ export function calendarProposalNeedsTap(payload: Record<string, unknown>): bool
 }
 
 /**
- * A new event with no guests, which the server cleared as the owner's own request. Everything
- * that would tell or affect someone else is checked again here.
+ * A change to an event with no guests, which the server cleared as the owner's own request.
+ * Everything that would tell or affect someone else is checked again here.
  */
 export function calendarRunsWhenAsked(payload: Record<string, unknown>, ownerId: string | null | undefined): boolean {
-  return payload.autoExecute === true && payload.action === "create" && !calendarProposalNeedsTap(payload) &&
+  return payload.autoExecute === true && ["create", "reschedule", "cancel"].includes(String(payload.action)) &&
+    !calendarProposalNeedsTap(payload) &&
     payload.sendUpdates === false &&
     (payload.attendees === undefined || (Array.isArray(payload.attendees) && !payload.attendees.length)) &&
     !(Array.isArray(payload.conflicts) && payload.conflicts.length) &&
     Boolean(ownerId) && !readVoicePreferences(ownerId).requireTapConfirmation;
+}
+
+/**
+ * Every change of this message that runs without a card. The server lists them all beside the
+ * last one (`also`), so asking for two never loses the first.
+ */
+export function calendarChangesToRun(payload: Record<string, unknown>, ownerId: string | null | undefined): Record<string, unknown>[] {
+  const rows = [...(Array.isArray(payload.also) ? payload.also : []), payload]
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object" && !Array.isArray(row));
+  return rows.filter((row, at) => rows.findIndex(other => other.proposalId === row.proposalId) === at &&
+    calendarRunsWhenAsked(row, ownerId) && !calendarProposalReviewError(row));
 }
 
 /** How long a card can be approved in words after it appeared, when it names no time itself. */

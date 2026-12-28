@@ -159,8 +159,8 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`1-files-${device}-${theme}.png`), fullPage: true });
 
-      // The Personal wiki's own Update with One chat, one tap from the files it edits.
-      const update = page.getByRole("button", { name: "Update with One" });
+      // Edit Files: the Personal wiki's own Update with One chat, one tap from the files it edits.
+      const update = page.getByRole("button", { name: "Edit Files" });
       await expectInsideViewport(page, update);
       const updateBox = (await update.boundingBox())!;
       expect(updateBox.y + updateBox.height).toBeLessThanOrEqual((await rows.first().boundingBox())!.y);

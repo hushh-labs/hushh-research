@@ -5,6 +5,8 @@ import { SettingsGroup, SettingsPresentationProvider, SettingsRow } from "../../
 import { TopBarRouteExtensionHost } from "../../components/app-ui/top-bar-route-extension";
 import { FeedForYouView, type FeedForYouViewProps } from "../../components/feed/feed-for-you-view";
 import { FeedSections } from "../../components/feed/feed-sections";
+import { FeedTopBarContent } from "../../components/feed/feed-top-bar-slot";
+import { Input } from "../../components/ui/input";
 import type { FeedTab, ForYouCard } from "../../lib/feed/for-you";
 
 const now = new Date(2026, 11, 27, 10, 0).getTime();
@@ -28,6 +30,8 @@ const props: Record<string, Partial<FeedForYouViewProps>> = {
 function SyntheticNotifications() {
   return (
     <div className="space-y-4" data-testid="synthetic-notifications">
+      {/* Like the real Feed search, it asks for the top bar too. */}
+      <FeedTopBarContent><Input aria-label="Search Feed" placeholder="Search Feed" /></FeedTopBarContent>
       <SettingsGroup title="Needs you" separatorInset>
         <SettingsRow title="Ankit Singh wants to connect" description="In your team circle · 4 mutual" chevron onClick={() => {}} />
         <SettingsRow title="Juma asked to see your location until 8 pm" description="Family circle" chevron onClick={() => {}} />

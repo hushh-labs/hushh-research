@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import {
-  dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, shiftDate, summarizeDay, weekDays, weekStart, occurrenceKey,
+  dayBounds, eventInterval, dayMeetingCount, isBusyMeeting, monthGrid, rangeLabel, shiftDate, weekDays, weekStart, occurrenceKey,
   type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import styles from "./calendar-schedule-view.module.css";
@@ -29,12 +29,14 @@ function dateLabel(date: string, options: Intl.DateTimeFormatOptions) {
 }
 
 /** `events` is null for a day the page has not read: it is drawn, but never described as free or busy. */
-function DateButton({ date, selected, today, zone, events, onPick, month }: {
+function DateButton({ date, selected, today, zone, events, onPick, month, count }: {
   date: string; selected: string; today: string; zone: string; events: CalendarEventSummary[] | null; onPick: (date: string) => void; month?: string;
+  /** The count the page already shows for this day, so the two never differ. */
+  count?: number | null;
 }) {
-  const summary = events ? summarizeDay(events, dayBounds(date, zone)) : null;
+  const meetings = count ?? (events ? dayMeetingCount(events, dayBounds(date, zone)) : null);
   const label = [dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), date === today ? "today" : "",
-    summary ? `${summary.count} meeting${summary.count === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+    meetings === null ? "" : `${meetings} meeting${meetings === 1 ? "" : "s"}`].filter(Boolean).join(", ");
   const outside = month ? !date.startsWith(month) : false;
   return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : ""].filter(Boolean).join(" ")}
     aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} onClick={() => onPick(date)}>
@@ -52,9 +54,11 @@ const STRIP_WEEKS = STRIP_WEEKS_BEFORE * 2 + 1;
  * It opens on the selected day's week, and a pick from the Choose date dialog brings that week into view. `open`
  * draws it without a card around it. `read` is the span of days the page has read; others are not described.
  */
-export function WeekStrip({ date, today, zone, events, onPick, open = false, read, home = 0, onShownWeek }: {
+export function WeekStrip({ date, today, zone, events, count = null, onPick, open = false, read, home = 0, onShownWeek }: {
   date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; open?: boolean;
   read?: { from: string; to: string } | null;
+  /** The selected day's count as the page shows it, once that day has been read. */
+  count?: number | null;
   /** Counts "Today" taps: each brings the selected day's week back, even when the day did not change. */
   home?: number;
   /** The Monday of the week scrolled into view. */
@@ -102,7 +106,7 @@ export function WeekStrip({ date, today, zone, events, onPick, open = false, rea
   return <div className={open ? styles.openStrip : styles.calendar}>
     {/* A horizontal scroller inside a tabbed page: it keeps its own sideways drags from turning the Calendar tab. */}
     <div ref={scroller} onScroll={scrolled} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
-      {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} onPick={onPick} />)}
+      {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} count={day === date ? count : null} onPick={onPick} />)}
     </div>
   </div>;
 }
