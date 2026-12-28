@@ -744,11 +744,14 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
   test(`Chat title follows Pod history and Search at ${width}px ${theme}`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
     await page.emulateMedia({ colorScheme: theme });
     await page.addInitScript(() => {
       const realFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.pathname.startsWith("/api/pkm/domain-snapshot/")) return new Response(null, { status: 404 });
+        if (url.pathname === "/api/pkm/store-domain") return Response.json({ success: true, data_version: 1 });
         if (url.pathname !== "/fixture-pod/agent-chat/events") return realFetch(input, init);
         const encoder = new TextEncoder();
         const body = new ReadableStream<Uint8Array>({
@@ -762,6 +765,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
             };
             window.addEventListener("fixture-title-change", publish, { signal: init?.signal ?? undefined });
             document.documentElement.dataset.fixtureTitleStream = "open";
+            init?.signal?.addEventListener("abort", () => {
+              document.documentElement.dataset.fixtureTitleStream = "closed";
+              controller.close();
+            }, { once: true });
           },
         });
         return new Response(body, { headers: { "content-type": "text/event-stream" } });
@@ -825,11 +832,14 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await expect(search).toHaveValue("Day Brief Preferences");
     await search.fill("");
     await expect(label).toHaveText("Day Brief Preferences");
+    await expect(header).toHaveText("Day Brief Preferences");
     await page.getByRole("button", { name: "Open actions for Day Brief Preferences" }).click();
     await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
-    await page.getByRole("textbox", { name: "Rename chat" }).fill("My daily planning and priority notes for the whole week");
+    const customTitle = "My daily planning and priority notes for the whole week";
+    await page.getByRole("textbox", { name: "Rename chat" }).fill(customTitle);
     await page.getByRole("button", { name: "Save chat name" }).click();
-    await expect(label).toContainText("My daily planning and priority notes");
+    await expect(label).toHaveText(/…$/);
+    await expect(page.getByRole("button", { name: /^My daily planning/ })).toHaveAttribute("title", customTitle);
     await publish(row.title);
     await expect(label).toContainText("My daily planning and priority notes");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -839,8 +849,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await page.screenshot({ path: info.outputPath("chat-titles.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Close chat history", exact: true }).click();
     await expect(header).toContainText("My daily planning and priority notes");
+    await history.click();
+    await expect(label).toContainText("My daily planning and priority notes");
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-sign-out")));
     await expect(header).not.toContainText("My daily planning and priority notes");
+    await expect(page.getByText(/^My daily planning and priority notes/)).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-fixture-title-stream", "closed");
     await page.reload();
     await history.click();
     await expect(label).toContainText("My daily planning and priority notes");
