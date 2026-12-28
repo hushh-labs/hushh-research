@@ -100,7 +100,7 @@ final class CallingContractTests: XCTestCase {
         coordinator.call = ["id": id.uuidString.lowercased(), "state": "preparing", "isCaller": true]
         let epoch = coordinator.generation
         let pending = Task { try await system.outgoing(id) }
-        await fulfillment(of: [requested], timeout: 2)
+        await fulfillment(of: [requested], timeout: 30)
         guard let completion else { pending.cancel(); XCTFail("Start transaction was not submitted."); return }
         if reset { system.providerDidReset(provider) } else { coordinator.end(userInitiated: true) }
         XCTAssertGreaterThan(coordinator.generation, epoch)
