@@ -66,12 +66,14 @@ class Google:
 class Reviews:
     def __init__(self):
         self.held: dict[str, dict] = {}
+        self.issued = 0
 
     async def purge(self, **_):
         return None
 
     async def issue(self, *, user_id, action, plan, expected_etag):
-        name = f"gcal_{len(self.held):024d}"
+        self.issued += 1
+        name = f"gcal_{self.issued:024d}"
         self.held[name] = {"action": action, "plan": plan, "expected_event_etag": expected_etag}
         return name, datetime.now(UTC) + timedelta(minutes=10)
 
