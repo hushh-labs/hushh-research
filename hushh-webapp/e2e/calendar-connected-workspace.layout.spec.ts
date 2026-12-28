@@ -123,7 +123,7 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
   test(`Keep asks first and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
-    const keep = page.locator("[data-calendar-clash]").getByRole("button", { name: /^Keep / }).first();
+    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep / }).first();
     await keep.click();
     const question = page.getByRole("alertdialog");
     await expect(question).toContainText(/will be (declined|cancelled)/);
