@@ -14,7 +14,7 @@ from hushh_mcp.agents.email import chat_tools
 from hushh_mcp.one_adk.follow_up_suggestions import tool_next_steps
 from hushh_mcp.services import gmail_metadata_reader as reader_module
 from hushh_mcp.services.email_delegated_read import make_mail_read_offer, run_delegated_mail_read
-from hushh_mcp.services.mail_search_pages import MAX_SHOWN, search_place
+from hushh_mcp.services.mail_search_pages import MAX_SHOWN, progress_line, search_place
 from hushh_mcp.services.pod_all_mail_reader import AllMailReader, Mailbox
 from tests.services.test_gmail_chat_tools import (  # noqa: F401 - the fixture admits the owner
     _enable_mail_chat,
@@ -44,17 +44,21 @@ class Inbox:
             more = {"nextPageToken": "next"} if len(self.mail) > most else {}
             return _response({"messages": rows, **more})
         identity = request.url.path.rsplit("/", 1)[-1]
+        if "/threads/" in request.url.path:
+            mine = [i for i in self.mail if self.thread(i) == identity]
+            return _response({"id": identity, "messages": [self.message(i) for i in mine]})
+        return _response(self.message(identity))
+
+    def message(self, identity):
         at = 1_797_000_000_000 - self.age(identity) * 60_000 * self.minute
         headers = {"Subject": f"Subject {identity}", "From": f"Sender {identity} <a@example.com>"}
-        return _response(
-            {
-                "id": identity,
-                "threadId": self.thread(identity),
-                "internalDate": str(at),
-                "labelIds": ["INBOX"],
-                "payload": {"headers": [{"name": k, "value": v} for k, v in headers.items()]},
-            }
-        )
+        return {
+            "id": identity,
+            "threadId": self.thread(identity),
+            "internalDate": str(at),
+            "labelIds": ["INBOX"],
+            "payload": {"headers": [{"name": k, "value": v} for k, v in headers.items()]},
+        }
 
     def age(self, identity):
         return self.mail.index(identity)
@@ -123,12 +127,13 @@ async def test_every_match_is_shown_once_and_the_last_page_says_so():
     first = await chat.ask(SEARCH)
     assert _shown(first) == inbox.mail[:10]
     assert "That's the newest 10 of 23 matching emails." in first["response"]
-    assert first["more_mail"] is True and "more_available" not in chat.plans[0]
+    assert first["more_mail"] is True and "last_list" not in chat.plans[0]
 
     # Mail that arrives in between neither repeats an email nor hides one.
     before, asked = list(inbox.mail), len(inbox.lists)
     inbox.mail.insert(0, "m99")
-    second = await chat.ask(NEXT)
+    # Whatever else the plan says, the kept search goes on.
+    second = await chat.ask({**NEXT, "query": "from:someone-else"})
     third = await chat.ask(NEXT)
     assert _shown(second) == ["m99", *before[10:19]] and _shown(third) == before[19:]
     assert "That's 20 of 24 so far." in second["response"]
@@ -137,7 +142,8 @@ async def test_every_match_is_shown_once_and_the_last_page_says_so():
     # Going on costs one list request, and no model writes the list.
     assert [p["q"] for p in inbox.lists[asked:]] == ["from:manish"] * 2
     assert sum(gene.endswith("interpreter") for gene in chat.genes) == 1
-    assert '"more_available": true' in chat.plans[1]
+    # One may repeat the sender, so the planner is told what this list already searched for.
+    assert '"last_list": {"searched_for": ["from:manish"]}' in chat.plans[1]
 
 
 @pytest.mark.parametrize("trouble", ["refused", "slow"])
@@ -192,6 +198,28 @@ async def test_several_mailboxes_go_on_together():
     seen = [*_shown(first), *_shown(await chat.ask(NEXT)), *_shown(await chat.ask(NEXT))]
     assert sorted(seen) == sorted([*work.mail, *school.mail])
     assert "search" not in chat.offer
+    # A count that is missing for one mailbox is not said for both.
+    uncounted = Inbox(14, "s", minute=3)
+    uncounted.count = lambda: 429
+    alone = await Chat(work, uncounted).ask(SEARCH)
+    assert "matching emails." not in alone["response"] and alone["more_mail"] is True
+
+
+def test_a_count_is_only_said_when_it_is_right():
+    def said(total, least=False, **counts):
+        coverage = {"more_to_show": True, "matches_total": total}
+        return progress_line(coverage | {"matches_total_is_minimum": least}, **counts)
+
+    page = {"before": 0, "passed": 10, "listed": 10}
+    assert said(500, least=True, **page) == "That's the newest 10 of more than 500 matching emails."
+    # Mail was deleted after it was counted.
+    assert said(10, **page) == said(8, **page) == ""
+
+
+async def test_the_reader_takes_only_real_emails_to_pass_over():
+    for skip in (["m1/../x"], "m1", ["m1"] * (MAX_SHOWN + 1)):
+        with pytest.raises(reader_module.GmailMetadataError, match="invalid_argument"):
+            await _reader(_Gmail(), Inbox(3)).read("list_recent", {"limit": 2, "skip_ids": skip})
 
 
 async def test_opening_one_email_keeps_the_way_to_the_rest(monkeypatch):
@@ -262,8 +290,20 @@ async def test_ones_own_search_goes_on_by_conversation(monkeypatch):
     assert len(rows) == len(set(rows)) == 12  # A second email of a conversation is no new result.
     assert {p["q"] for p in inbox.lists} == {"from:manish"}
     assert (first["more_mail"], second["more_mail"], "more_mail" in third) == (True, True, False)
+    # One is told that these are only some of them, so it does not pick the unread ones from ten.
+    assert first["list_note"] == second["list_note"] and "list_note" not in third
     refused = await _direct(monkeypatch, inbox, state, more=True)
     assert refused["status"] == "invalid_argument"
+
+    # Spam is listed when it is asked for, and never on a page after that.
+    spam = await _direct(monkeypatch, inbox, state, queries=["a"], limit=5, include_spam=True)
+    assert "more_mail" not in spam
+
+    # Reading one of them keeps the way to the rest.
+    await _direct(monkeypatch, inbox, state, queries=["from:manish"], limit=5)
+    place = state["hussh:mail_read_offer"]["search"]
+    opened = await chat_tools.gmail_read_thread(_make_ctx(state), ordinals=[1])
+    assert opened["status"] == "ok" and state["hussh:mail_read_offer"]["search"] == place
 
 
 def test_the_buttons_are_our_own_words_and_only_when_more_is_left():
@@ -271,7 +311,7 @@ def test_the_buttons_are_our_own_words_and_only_when_more_is_left():
     for tool in ("ask_email_agent", "gmail_search_mail"):
         assert [s["label"] for s in tool_next_steps(tool, outside)] == [
             "Show more emails",
-            "Only the unread ones",
+            "Find all the unread ones",
         ]
         assert tool_next_steps(tool, {**outside, "more_mail": "yes"}) == []
     assert tool_next_steps("read_workspace_tool", outside) == []

@@ -18,6 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 #: The most emails one search goes through. Gmail lists as many ids in one request.
 MAX_SHOWN = 500
+#: For One, beside a list that can go on. The unread ones among ten rows are not all the unread ones.
+MORE_MAIL_NOTE = (
+    "These are only some of the matching emails. To narrow or count them, such as only the unread "
+    "ones, search again instead of choosing from these rows."
+)
 _ID = re.compile(r"[A-Za-z0-9_-]{1,200}\Z")
 
 

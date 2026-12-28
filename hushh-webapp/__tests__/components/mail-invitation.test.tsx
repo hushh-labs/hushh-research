@@ -71,8 +71,8 @@ it("accepts with one tap, shows it at once, sends it once and can take it back",
   seen.send.mockImplementationOnce(async (path: string, init: RequestInit) => { await new Promise<void>((done) => { land = done; }); return answered("accepted")(path, init); });
   render(<List items={[email(hex("a"), "Review")]} />);
   const accept = await button("Accept Review");
-  fireEvent.click(accept);
-  fireEvent.click(accept);
+  // Two taps before the row has changed are one answer.
+  act(() => { accept.click(); accept.click(); });
   expect(screen.getByRole("status")).toHaveTextContent("You accepted");
   expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
   await act(async () => land());
@@ -137,7 +137,10 @@ it("shows an answer given elsewhere, and pauses Accept while a calendar could no
 it.each([
   ["the calendar does not have it", () => seen.read.mockImplementation(async () => calendar([event("c")]))],
   ["the calendar cannot be read", () => seen.read.mockRejectedValue(new Error("down"))],
-  ["the mailbox has no calendar", () => seen.accounts.mockResolvedValue([{ accountId: "d".repeat(32), isDefault: true, credentialId: "k", email: "someone@else.test", capabilities: { read: true, manage: true } }])],
+  ["only another mailbox has a calendar", () => {
+    seen.accounts.mockResolvedValue([{ accountId: "d".repeat(32), isDefault: true, credentialId: "k", email: "someone@else.test", capabilities: { read: true, manage: true } }]);
+    seen.read.mockImplementation(async () => calendar([event("a")], { account_email: "someone@else.test" }));
+  }],
   ["its series could not be read", () => seen.read.mockImplementation(async () => calendar([event("a", { recurring_event_id: hex("9"), series_available: false })]))],
   ["the agent did not sign it", () => seen.read.mockImplementation(async () => calendar([event("a")], { review: null }))],
 ])("offers nothing when %s", async (_, given) => {

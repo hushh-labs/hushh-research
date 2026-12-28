@@ -10,6 +10,7 @@ import pytest
 from hushh_mcp.services import pod_mail_notices
 from hushh_mcp.services.calendar_invitation_review import event_mail_ref
 from hushh_mcp.services.pod_mail_notices import _shown, calendar_notice
+from tests.pod_connector_harness import OWNER_UID
 from tests.test_pod_mail_inbox import _page, client, gmail  # noqa: F401
 
 INVITE = """BEGIN:VCALENDAR
@@ -214,4 +215,5 @@ def test_an_invitation_in_the_inbox_is_named_on_its_row(gmail, client):  # noqa:
     gmail.add("t1", _notice(_asks(), attached=False))
     notice = _page(client).json()["items"][0]["notice"]
     assert set(notice) == {"change", "title", "start", "end", "invitation"}
-    assert len(notice["invitation"]) == 64
+    # The same owner id the calendar uses, or the two names would never meet.
+    assert notice["invitation"] == event_mail_ref(OWNER_UID, _event())

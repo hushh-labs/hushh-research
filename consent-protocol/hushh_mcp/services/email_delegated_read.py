@@ -420,9 +420,9 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
 _BRACKETS = re.compile(r"[(){}]")
 _EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
 _QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
-#: What a read left out. Code tells the owner, so the model that writes the answer never sees it.
 #: The most emails one listing reads. The rest are the next page.
 MAX_LISTED = 25
+#: What a read left out. Code tells the owner, so the model that writes the answer never sees it.
 _READER_NOTES = frozenset({"coverage", "metadata_only", "one_page_only", "truncated"})
 #: Reads that look for mail the person described.
 _FINDS = frozenset({"search_inbox", "read_message", "read_thread"})
@@ -1167,7 +1167,11 @@ async def run_delegated_mail_read(
                                     "offered_message_count": (
                                         len(current_offer.message_ids) if current_offer else 0
                                     ),
-                                    **({"more_available": True} if next_page else {}),
+                                    **(
+                                        {"last_list": {"searched_for": next_page.queries}}
+                                        if next_page
+                                        else {}
+                                    ),
                                     **({"mailboxes": addresses} if addresses else {}),
                                     **time_context,
                                 },

@@ -13,7 +13,12 @@ from api.routes.one import calendar_workspace as hub
 from api.routes.one import pod_calendar_invitations as doors
 from hushh_mcp.services import calendar_rsvp_batch as batch
 from hushh_mcp.services.calendar_holds import CalendarHoldService, at_held_time, organizer_digest
-from hushh_mcp.services.calendar_invitation_review import digest, review_ref, series_review
+from hushh_mcp.services.calendar_invitation_review import (
+    digest,
+    event_mail_ref,
+    review_ref,
+    series_review,
+)
 from hushh_mcp.services.calendar_schedule_service import (
     CalendarScheduleService,
     local_day_window,
@@ -21,6 +26,7 @@ from hushh_mcp.services.calendar_schedule_service import (
     whole_local_day,
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
+from tests.pod_connector_harness import OWNER_UID
 from tests.test_pod_calendar_invitation_offers import OFFER_DAY, served  # noqa: F401
 from tests.test_pod_calendar_invitations import WINDOW, _digest
 
@@ -313,12 +319,17 @@ async def test_a_login_that_changed_leaves_the_list_readable_without_series_repl
 
 async def test_the_private_list_carries_the_series_row_and_no_provider_id(served, monkeypatch):  # noqa: F811
     times = {"start": {"dateTime": WINDOW["start_at"]}, "end": {"dateTime": WINDOW["end_at"]}}
-    snapshot = _snapshot({**_series(), "title": "Standup", **times})
+    event = {**_series(), "title": "Standup", "ical_uid": "real@google.com", **times}
+    event["start"]["timeZone"] = "UTC"
+    snapshot = _snapshot(event)
     monkeypatch.setattr(served.schedule, "invitations", AsyncMock(return_value=snapshot))
     listed = await doors.run_invitations(doors.InvitationList(**WINDOW))
     (row,) = listed["review"]["rows"]
     assert row["ref"] == listed["events"][0]["review_ref"]
     assert set(row) == {"ref", "revision", "proof"} and "s1" not in str(listed["review"])
+    # Its email in the Inbox finds it by this name, never by the id in the file.
+    assert listed["events"][0]["mail_ref"] == event_mail_ref(OWNER_UID, event)
+    assert "real@google.com" not in str(listed)
 
 
 @pytest.mark.parametrize("from_chat", [False, True])

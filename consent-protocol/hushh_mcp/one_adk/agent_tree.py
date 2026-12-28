@@ -308,6 +308,7 @@ from hushh_mcp.services.agent_task_context import (
     record_pending_specialist_directive,
     specialist_directive_fingerprint,
 )
+from hushh_mcp.services.mail_search_pages import MORE_MAIL_NOTE
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
 logger = logging.getLogger(__name__)
@@ -1644,7 +1645,7 @@ async def _specialist_turn(
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
     if getattr(result, "more_mail", False):
-        payload["more_mail"] = True
+        payload |= {"more_mail": True, "list_note": MORE_MAIL_NOTE}
     if getattr(result, "drive_links", None):
         payload["drive_links"] = result.drive_links
     if not result.is_complete:

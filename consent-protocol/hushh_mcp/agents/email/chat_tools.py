@@ -59,7 +59,7 @@ from hushh_mcp.services.gmail_sensitive_content import (
     normalize_sensitive_masking,
     redact_sensitive_mail_items,
 )
-from hushh_mcp.services.mail_search_pages import search_place
+from hushh_mcp.services.mail_search_pages import MORE_MAIL_NOTE, search_place
 from hushh_mcp.services.owner_time import (
     ScheduleTimeError,
     format_schedule_echo,
@@ -1423,7 +1423,7 @@ async def gmail_search_mail(
             truncated=bool(result.get("truncated")),
             metadata_only=bool(result.get("metadata_only")),
         ),
-        **({"more_mail": True} if next_page else {}),
+        **({"more_mail": True, "list_note": MORE_MAIL_NOTE} if next_page else {}),
     }
     response_payload = await _with_mail_rows(
         response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
