@@ -143,19 +143,25 @@ const waits = {
 };
 /** Why an email did not go out has to be readable to its end, so these notices are not cut at two lines. */
 const WHOLE = { title: "line-clamp-none!" };
-/** How many emails the notices below still speak of, by notice. */
-const inDrafts = new Map<string, number>();
-/** An email went out from Drafts. When it was the last one a notice spoke of, that notice is no longer true. */
-function sentFromDrafts() {
-  const [id, emails] = [...inDrafts][0] ?? [];
-  if (!id || !emails) return;
-  if (emails > 1) return void inDrafts.set(id, emails - 1);
+type StayedScope = { owner: string; connection?: string };
+/** How many emails the notices below still speak of, by notice, scoped to the owner (and mailbox when known). */
+const inDrafts = new Map<string, { emails: number; scope?: StayedScope }>();
+/** An email went out from Drafts. When it was the last matching one a notice spoke of, that notice is no longer true. */
+function sentFromDrafts(owner: string, connection: string) {
+  const match = [...inDrafts.entries()].find(([, entry]) =>
+    !entry.scope || (entry.scope.owner === owner && (!entry.scope.connection || entry.scope.connection === connection)),
+  );
+  if (!match) return;
+  const [id, entry] = match;
+  if (entry.emails > 1) return void inDrafts.set(id, { ...entry, emails: entry.emails - 1 });
   inDrafts.delete(id);
   toast.dismiss(id);
 }
 /** Says that emails stay in Gmail Drafts, until the owner has read it or sent them from there. */
-export const stayedInDrafts = (message: string, id: string, emails = 1) => afterUndo(() => {
-  inDrafts.set(id, (inDrafts.get(id) ?? 0) + emails);
+export const stayedInDrafts = (message: string, id: string, emails = 1, scope?: StayedScope) => afterUndo(() => {
+  const previous = inDrafts.get(id);
+  const sameScope = previous?.scope?.owner === scope?.owner && previous?.scope?.connection === scope?.connection;
+  inDrafts.set(id, { emails: (sameScope ? previous?.emails ?? 0 : 0) + emails, scope });
   showStayed(message, id);
 });
 const showStayed = (message: string, id: string) => toast.noticeText(message, {
@@ -168,7 +174,7 @@ export function tellUnsent(owner: string): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = () => {
     const { lost, again } = waits.left(owner);
-    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent", lost);
+    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent", lost, { owner });
     if (again !== null) timer = setTimeout(look, again + 1000);
   };
   look();
@@ -290,7 +296,7 @@ export function holdSend(email: HeldSend): void {
         onRestaged: (attachments: MailAttachment[]) => { now = { ...now, draft: { ...now.draft, attachments }, kept: { ...now.kept, attachments } as SavedDraft }; },
         onSent: email.onSent && ((source) => email.onSent!(email.draft, source)),
       }, new AbortController().signal);
-      if (email.fromDrafts) sentFromDrafts();
+      if (email.fromDrafts) sentFromDrafts(email.owner, email.box.connection);
       toast(email.said);
     } catch (cause) {
       notSent(now, sendFailure(cause));

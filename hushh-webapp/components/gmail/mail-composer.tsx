@@ -436,12 +436,37 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   async function endSchedule(signal: AbortSignal) {
     if (!waits) return;
     const tasks = new PodScheduledTasksClient(userId!);
+    let status;
     try {
-      const task = (await tasks.status(signal)).tasks.find(({ id }) => id === waits.id);
-      if (task?.state === "running" || task?.state === "cancelling") throw new Error("RUNNING");
-      if (task && ["scheduled", "pending_delivery", "paused"].includes(task.state)) await tasks.control(task, "cancel", signal);
+      status = await tasks.status(signal);
     } catch {
       throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+    }
+    if (!status.available) {
+      throw new Error("The scheduled send could not be checked, so nothing was changed. Try again.");
+    }
+    const task = status.tasks.find(({ id }) => id === waits.id);
+    if (!task) {
+      throw new Error("The scheduled send could not be found, so nothing was changed. Refresh Drafts and try again.");
+    }
+    if (task.state === "completed") {
+      throw new Error("This scheduled send already finished, so nothing was changed. Check Sent or Drafts.");
+    }
+    if (task.state === "needs_review") {
+      throw new Error("This scheduled send is waiting for review, so nothing was changed. Open Scheduled emails to resolve it first.");
+    }
+    if (task.state !== "cancelled") {
+      if (!["scheduled", "pending_delivery", "paused"].includes(task.state)) {
+        throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+      }
+      try {
+        const updated = await tasks.control(task, "cancel", signal);
+        if (updated?.id !== task.id || updated.state !== "cancelled") {
+          throw new Error("CANCEL_NOT_CONFIRMED");
+        }
+      } catch {
+        throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+      }
     }
     setUnscheduled(true);
     if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing else was changed. This email is in your Gmail Drafts, and is not scheduled.");
@@ -554,7 +579,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         if (held) reopened.close(held);
         letFilesGo();
         refresh.current?.();
-        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent");
+        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", 1, { owner: userId!, connection: box.connection });
         return "";
       }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
