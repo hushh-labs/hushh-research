@@ -288,8 +288,8 @@ export function DirectMessageLocationShareCard({
           {active ? "Ends " : "Ended "}
           <time dateTime={endValue}>
             {new Intl.DateTimeFormat(undefined, {
-              year: "numeric", month: "short", day: "numeric",
-              hour: "numeric", minute: "2-digit", timeZoneName: "short",
+              month: "short", day: "numeric",
+              hour: "numeric", minute: "2-digit",
             }).format(endAtMs)}
           </time>
         </p>
