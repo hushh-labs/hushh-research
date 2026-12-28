@@ -76,5 +76,5 @@
     }
   },
   "confirm_label": "Add to Calendar",
-  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. A Google Meet link will be added after scheduling. Say who is invited by name: the card already shows the address."
+  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. Google will be asked to create a Meet link after confirmation. No link is available yet. Say who is invited by name: the card already shows the address."
 }

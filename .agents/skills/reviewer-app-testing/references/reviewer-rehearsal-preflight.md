@@ -1,6 +1,6 @@
 # Reviewer Rehearsal Preflight
 
-Run before Chromium: resolve the canonical reviewer and prevent unauthorized shared-fixture mutations.
+Before Chromium, verify reviewer identity and mutation authority. For exchanges, follow the [two-account setup](two-account-local-rehearsal.md).
 
 ## Required conditions
 

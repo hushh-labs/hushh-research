@@ -22,6 +22,7 @@ import { publicAgentOutput } from "./agent-output-privacy";
 import { ApiService, type ApiFetchOptions } from "@/lib/services/api-service";
 import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { captureProductAttempt, type ProductAttempt } from "@/lib/observability/product-activity-client";
+import { vaultAddIntent } from "@/lib/pkm/vault-add-intent";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
 import { serverNow } from "@/lib/agent/server-clock";
 import { projectCustomConnectorTurnConfigurations, type CustomConnectorConfiguration } from "@/lib/connections/custom-connector-schema";
@@ -1142,9 +1143,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Checking check-in history",
   },
   get_last_sos_summary: {
-    label: "SOS history",
-    message: "Checking your last SOS summary.",
-    activity: "Checking last SOS summary",
+    label: "SMS alert history",
+    message: "Checking your last SMS alert summary.",
+    activity: "Checking last SMS alert summary",
   },
   list_my_public_location_links: {
     label: "Public location links",
@@ -2679,6 +2680,16 @@ async function streamAgentChatAttempt(input: {
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
   const threadId = input.conversationId || crypto.randomUUID();
   const handlers = input.handlers ?? {};
+  // Resolve a Vault handoff locally, before warming a Pod or sending the
+  // prompt. The only write happens inside the separately confirmed editor.
+  if (!input.resumeMcpReview && !input.connectorContinuation && !input.signal?.aborted &&
+      !input.attachments?.length && !input.mediaAttachments?.length && vaultAddIntent(input.message)) {
+    const text = "Open the encrypted Vault form from your message. Keep passwords, recovery codes and private keys out of chat.";
+    handlers.onToken?.(text);
+    handlers.onTextEnd?.();
+    handlers.onComplete?.({ conversationId: input.conversationId ?? "", confirmed: false });
+    return { conversationId: input.conversationId ?? null, model: null, text, interrupted: false, detached: false };
+  }
   const locationReviewProps = input.locationChatReview ? {
     locationChatReview: true,
     ...(input.locationChatConversation ? { locationChatConversation: true, locationChatTimedApproval: true } : {}),

@@ -104,6 +104,7 @@ import {
   loadSavedLocations,
 } from "@/lib/one-location/saved-locations";
 import { splitCheckInPlaceLabel } from "@/lib/one-location/check-in-place-label";
+import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   PLACE_CATEGORIES,
@@ -1371,9 +1372,27 @@ export function NearbyCheckInSheet({
 
   useEffect(() => {
     onStartupReadyChange?.(!open);
-    if (!ownerId || !vaultOwnerToken) return;
+    if (!ownerId || !vaultOwnerToken) {
+      onStartupReadyChange?.(true);
+      return;
+    }
     const expectedOwnerEpoch = ownerEpochRef.current;
     let cancelled = false;
+    let startupSettled = !open;
+    const settleStartup = () => {
+      if (startupSettled || cancelled || ownerEpochRef.current !== expectedOwnerEpoch) return;
+      startupSettled = true;
+      onStartupReadyChange?.(true);
+    };
+    // Never trap the user indefinitely behind the full-screen "Finding places near you..."
+    // overlay on slow desktop geolocation or backend Places latency.
+    const startupSafetyTimer = open
+      ? window.setTimeout(() => {
+          if (cancelled || ownerEpochRef.current !== expectedOwnerEpoch) return;
+          setViewState((current) => (current === "loading" ? "setup" : current));
+          settleStartup();
+        }, 6_000)
+      : null;
     requestGenerationRef.current += 1;
     searchGenerationRef.current += 1;
     setPoint(null);
@@ -1411,13 +1430,13 @@ export function NearbyCheckInSheet({
       setViewState("setup");
       await captureAndLoadPlaces("all");
     }).finally(() => {
+      if (startupSafetyTimer !== null) window.clearTimeout(startupSafetyTimer);
       // Both success and failure reveal the existing setup/recovery controls.
-      if (!cancelled && ownerEpochRef.current === expectedOwnerEpoch) {
-        onStartupReadyChange?.(true);
-      }
+      settleStartup();
     });
     return () => {
       cancelled = true;
+      if (startupSafetyTimer !== null) window.clearTimeout(startupSafetyTimer);
       requestGenerationRef.current += 1;
       presenceReadGenerationRef.current += 1;
       searchGenerationRef.current += 1;
@@ -3532,7 +3551,7 @@ export function NearbyCheckInSheet({
                           // instead, and the full pair stays in the title
                           // attribute for a pointer and for assistive tech.
                           const category = place.category?.trim() || "";
-                          const address = place.address?.trim() || "";
+                          const address = stripPlusCodeSegment(place.address?.trim() || "") || "";
                           const metadataLabel = Array.from(
                             new Set([category, address].filter(Boolean)),
                           ).join(" · ");

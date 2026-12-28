@@ -77,7 +77,7 @@ describe("One Location SMS emergency actions", () => {
 
   it("titles the focused emergency screen without the generic task subtitle", () => {
     expect(SMS_PANEL_SOURCE).not.toContain("TaskFlowHeader");
-    expect(SMS_PANEL_SOURCE).toMatch(/<h1[^>]*>\s*SMS\s*<\/h1>/);
+    expect(SMS_PANEL_SOURCE).toMatch(/<h1[^>]*>\s*SMS alert \(Save My Soul\)\s*<\/h1>/);
     expect(SMS_PANEL_SOURCE).not.toContain("Send your location to emergency contacts.");
     expect(SMS_PANEL_SOURCE).not.toContain(
       "Alerts your emergency contacts with your live location.",

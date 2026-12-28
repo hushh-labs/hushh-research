@@ -18,6 +18,7 @@ import { Check, Copy, KycAgentIcon, LockedRowIcon, MoreHorizontal, WalletAgentIc
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { parsePasskeyRecord } from "@/lib/pkm/passkey-record";
 import type { SecretItemSummary } from "@/lib/pkm/secrets-vault-service";
 import { normalizeVaultGovernance, vaultCategoryForSecretKind, type VaultItemGovernance } from "@/lib/pkm/vault-governance";
 import type { SecretOffer } from "@/lib/pkm/secret-span-guard";
@@ -123,35 +124,52 @@ export function useSecretValueControls({ label, value, onHide, active = true, co
   return { secondsLeft, copyState, announcement, copy };
 }
 
-function RevealedValue({ label, value, onHide, onRemove }: {
+function RevealedValue({ label, value, onHide, onRemove, passkey }: {
+  passkey?: boolean;
   label: string; value: string; onHide: () => void; onRemove?: () => void;
 }) {
   const { secondsLeft, copyState, announcement, copy } = useSecretValueControls({ label, value, onHide });
+  const record = passkey ? parsePasskeyRecord(value) : null;
 
   return (
-    <div className="flex flex-col gap-2 px-4 pb-3" data-testid="secret-revealed">
-      <p
-        className="break-all rounded-lg bg-[color:var(--app-card-surface-data)] px-3 py-2 font-mono text-sm leading-5 dark:bg-[color:var(--app-neutral-fill)]"
-        data-testid="secret-revealed-value"
-      >
-        {value}
-      </p>
+    <div className="flex flex-col gap-2 px-4 pb-3" data-testid="secret-revealed"
+      data-private="true" data-clarity-mask="true" data-sentry-block="">
+      {passkey ? (
+        <div className="space-y-1 break-words text-sm [overflow-wrap:anywhere]" data-testid="secret-revealed-value">
+          {record ? (
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+              <dt>Website</dt><dd dir="auto">{record.rpDomain}</dd>
+              <dt>Username</dt><dd dir="auto">{record.username}</dd>
+              <dt>Authenticator</dt><dd dir="auto">{record.authenticator}</dd>
+            </dl>
+          ) : "Passkey details are unavailable."}
+        </div>
+      ) : (
+        <p
+          className="break-all rounded-lg bg-[color:var(--app-card-surface-data)] px-3 py-2 font-mono text-sm leading-5 dark:bg-[color:var(--app-neutral-fill)]"
+          data-testid="secret-revealed-value"
+        >
+          {value}
+        </p>
+      )}
       <div className="flex min-h-11 items-center justify-between gap-2">
         <span className="text-xs leading-4 text-foreground/70 tabular-nums" data-testid="secret-countdown">
           Hides in {secondsLeft}s
         </span>
         <span className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="action"
-            onClick={() => void copy()}
-            data-testid="secret-copy"
-            data-copy-state={copyState}
-          >
-            {copyState === "copied" ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
-            {copyState === "confirm" ? "Tap to confirm" : copyState === "copied" ? "Copied" : "Copy"}
-          </Button>
+          {!passkey && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="action"
+              onClick={() => void copy()}
+              data-testid="secret-copy"
+              data-copy-state={copyState}
+            >
+              {copyState === "copied" ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
+              {copyState === "confirm" ? "Tap to confirm" : copyState === "copied" ? "Copied" : "Copy"}
+            </Button>
+          )}
           <Button type="button" variant="secondary" size="action" onClick={onHide} data-testid="secret-hide">
             Hide
           </Button>
@@ -226,6 +244,8 @@ export function SecretItemsPanel({
 
   const summaries = new Map(vault?.summaries.map((summary) => [summary.id, summary]));
   const rows = items.map((item, index) => {
+    const summary = summaries.get(item.id);
+    const passkey = summary?.kind === "passkey";
     const value = locked ? undefined : revealed[item.id];
     const hint = item.filedLabel ?? item.kindLabel;
     const viewing = locked ? (
@@ -249,13 +269,13 @@ export function SecretItemsPanel({
     const detail = value ? (
       <RevealedValue
         label={item.label}
+        passkey={passkey}
         value={value}
         onHide={() => onHide(item.id)}
         onRemove={!vault && onRemove ? () => onRemove(item) : undefined}
       />
     ) : null;
     if (vault) {
-      const summary = summaries.get(item.id);
       const policy = !locked && summary
         ? normalizeVaultGovernance(summary.governance, vaultCategoryForSecretKind(summary.kind))
         : null;
@@ -290,19 +310,23 @@ export function SecretItemsPanel({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => vault.onEdit(item.id)}>
-                        Edit value or note
+                        {passkey ? "Edit passkey details" : "Edit value or note"}
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => value ? onHide(item.id) : onReveal(item.id)}>
                         {value ? "Hide" : "Reveal"}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, {
-                        agentAccess: protectedFill ? "never" : "blind_broker_only",
-                      })}>
-                        {protectedFill ? "Set to Vault-only (never)" : "Allow protected fill"}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, { shareable: !policy.shareable })}>
-                        {policy.shareable ? "Turn off Consent sharing" : "Allow revocable Consent sharing"}
-                      </DropdownMenuItem>
+                      {!passkey && (
+                        <>
+                          <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, {
+                            agentAccess: protectedFill ? "never" : "blind_broker_only",
+                          })}>
+                            {protectedFill ? "Set to Vault-only (never)" : "Allow protected fill"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => vault.onUpdate(item.id, { shareable: !policy.shareable })}>
+                            {policy.shareable ? "Turn off Consent sharing" : "Allow revocable Consent sharing"}
+                          </DropdownMenuItem>
+                        </>
+                      )}
                       {onRemove ? (
                         <DropdownMenuItem variant="destructive" data-testid="secret-remove" onSelect={() => onRemove(item)}>
                           Remove from Secrets
@@ -373,6 +397,7 @@ export function SecretItemsPanel({
 }
 
 export const SECRET_KIND_LABELS: Readonly<Record<string, string>> = {
+  passkey: "Passkey details",
   api_key: "API key",
   credential: "Key, token or password",
   card_number: "Card number",

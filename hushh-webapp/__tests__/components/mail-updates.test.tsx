@@ -184,7 +184,7 @@ describe("clearing", () => {
     expect(titles()).toHaveLength(2);
     await waitFor(() => expect(updateActions.remove).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })]));
     await undo();
-    await waitFor(() => expect(updateActions.restore).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })]));
+    await waitFor(() => expect(updateActions.restore).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })], expect.any(Function)));
     expect(titles()).toHaveLength(3);
   });
 

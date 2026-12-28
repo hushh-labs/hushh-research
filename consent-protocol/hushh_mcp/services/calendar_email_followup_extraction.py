@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Awaitable, Callable, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -224,6 +225,25 @@ def _evidence_identity(
     return hmac.new(evidence_key, discriminator.encode(), hashlib.sha256).hexdigest()
 
 
+_SOS_ALERT_PHRASE_RE = re.compile(r"\bsos\s+alert\b", re.IGNORECASE)
+_SOS_WORD_RE = re.compile(r"\bsos\b", re.IGNORECASE)
+
+
+def _normalize_one_location_alert_title(message: CompleteMailMessage, title: str) -> str:
+    sender = (message.sender or "").lower()
+    subject = (message.subject or "").lower()
+    body = (message.body or "").lower()
+    if (
+        "one@hushh.ai" in sender
+        or "save my soul" in subject
+        or "sos emergency alert" in body
+        or "save my soul" in body
+    ):
+        updated = _SOS_ALERT_PHRASE_RE.sub("SMS (Save My Soul) alert", title)
+        return _SOS_WORD_RE.sub("SMS (Save My Soul)", updated)
+    return title
+
+
 def _validated_candidate(
     message: CompleteMailMessage,
     item: Any,
@@ -240,7 +260,7 @@ def _validated_candidate(
         kind=item.kind,
         global_quote_start=offset,
         quote=item.source_quote,
-        title=item.title,
+        title=_normalize_one_location_alert_title(message, item.title),
         original_due_wording=item.original_due_wording,
         due_date=item.due_date,
         due_relation=item.due_relation,

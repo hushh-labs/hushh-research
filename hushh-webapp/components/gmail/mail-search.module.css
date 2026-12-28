@@ -108,7 +108,8 @@
 .status { margin: 0; padding: 8px 10px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 
 .sheet { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.top { display: flex; align-items: center; padding: 8px 12px 8px 4px; }
+/* The sheet covers the whole screen, so it starts below the clock and the camera itself. */
+.top { display: flex; align-items: center; padding: calc(var(--app-safe-area-top-effective, 0px) + 8px) 12px 8px 4px; }
 .top .field { flex: 1; min-width: 0; background: var(--app-neutral-fill); }
 /* 16px keeps a phone from zooming into the box. */
 .top input { font-size: 16px; }

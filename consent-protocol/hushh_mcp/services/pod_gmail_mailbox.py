@@ -446,6 +446,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
     ) -> dict[str, Any]:
         """One Gmail draft as the mail window shows it. Its files are held here, never sent out."""
         from hushh_mcp.services.mail_source_identity import seal_source_id
+        from hushh_mcp.services.pod_scheduled_contracts import schedule_id_for
 
         await credentials.ensure_loaded()
         held = await credentials.read_login(
@@ -470,6 +471,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         else:
             found = await drafts.find(await self._unseal(held, selection.source))
         answers = await drafts.answered(found)
+        waits = await self._proposals().scheduled_draft(
+            owner_id=self._owner,
+            google_sub=held.account_subject,
+            draft_id=found.draft_id,
+            message_id=found.message_id,
+            digest=found.digest(),
+        )
         await require_access()
         held_mailbox(box)
         why, files = found.read_only, []
@@ -500,6 +508,14 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "read_only": why,
             "reply": found.reply_context is not None,
             "answers": seal_source_id(**place, message_id=answers) if answers else None,
+            # Any change to the draft ends this send, so the window says so and cancels it first.
+            "scheduled": {
+                "id": schedule_id_for(self._owner, waits[0]),
+                "at": waits[1],
+                "changed": waits[2],
+            }
+            if waits
+            else None,
         }
 
     async def _current_draft(

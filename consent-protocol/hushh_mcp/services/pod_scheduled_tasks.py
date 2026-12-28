@@ -11,7 +11,6 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from uuid import NAMESPACE_URL, uuid5
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -23,6 +22,7 @@ from hushh_mcp.services.pod_scheduled_contracts import (
     ScheduleRequest,
     capability_scopes,
     occurrence_id,
+    schedule_id_for,
 )
 from hushh_mcp.services.pod_scheduled_contracts import (
     next_run_after as next_run_after,
@@ -113,9 +113,7 @@ class ScheduledTasks:
         fingerprint = hashlib.sha256(
             request.model_dump_json(exclude=fingerprint_exclude).encode()
         ).hexdigest()
-        schedule_id = (
-            "schedule_" + uuid5(NAMESPACE_URL, self.access.owner_id + ":" + request.request_id).hex
-        )
+        schedule_id = schedule_id_for(self.access.owner_id, request.request_id)
         rows, _ = await self._snapshot()
         previous = rows.get(schedule_id)
         # A stopped schedule is the owner's own decision: a new approval for the same request replaces

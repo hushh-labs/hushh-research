@@ -1,45 +1,74 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-describe("Chat selection within one app launch", () => {
+const first = "13230b09-0345-453a-b126-b5a5cb2d57dd";
+const second = "14f2552b-73b3-4926-950f-ff0b895a9839";
+const reload = () => {
+  vi.resetModules();
+  return import("@/lib/agent/in-app-chat-selection");
+};
+
+describe("Chat selection in one browser tab", () => {
   afterEach(() => {
-    window.sessionStorage.clear();
     vi.restoreAllMocks();
+    window.sessionStorage.clear();
   });
 
-  it("starts blank on a cold load and resumes only within the running app", async () => {
-    vi.resetModules();
-    const first = await import("@/lib/agent/in-app-chat-selection");
-    expect(first.selectedInAppChat("owner-a")).toBeNull();
-    first.rememberInAppChat("owner-a", "chat-1");
-    expect(first.selectedInAppChat("owner-a")).toBe("chat-1");
-    expect(first.selectedInAppChat("owner-b")).toBeNull();
-    first.rememberInAppChat("owner-a", null);
-    expect(first.selectedInAppChat("owner-a")).toBeNull();
-
-    first.rememberInAppChat("owner-a", "chat-2");
-    vi.resetModules();
-    const nextLaunch = await import("@/lib/agent/in-app-chat-selection");
-    expect(nextLaunch.selectedInAppChat("owner-a")).toBeNull();
-  });
-
-  it("does not restore a secondary conversation after reload plus vault-unlock route bounce", async () => {
-    vi.resetModules();
-    const first = await import("@/lib/agent/in-app-chat-selection");
-    first.rememberInAppChat("owner-a", "chat-memory-active");
-
-    // Browser fires pagehide on full refresh, then vault-unlock redirect makes navigation type "navigate".
+  it("retains only an opaque pointer through reload and the vault unlock redirect", async () => {
+    const chat = await reload();
+    expect(chat.selectedInAppChat("owner-a")).toBeNull();
+    chat.rememberInAppChat("owner-a", first);
+    chat.rememberInAppChat("owner-a", second);
+    expect(window.sessionStorage.length).toBe(1);
+    const key = window.sessionStorage.key(0)!;
+    expect(key).not.toContain("owner-a");
+    expect(window.sessionStorage.getItem(key)).toBe(second);
     window.dispatchEvent(new Event("pagehide"));
     vi.spyOn(window.performance, "getEntriesByType").mockReturnValue([
       { type: "navigate" } as PerformanceNavigationTiming,
     ]);
+    const unlocked = await reload();
+    expect(unlocked.selectedInAppChat("owner-b")).toBeNull();
+    expect(unlocked.selectedInAppChat("owner-a")).toBe(second);
+    unlocked.rememberInAppChat("owner-a", null);
+    expect((await reload()).selectedInAppChat("owner-a")).toBeNull();
+  });
 
-    vi.resetModules();
-    const afterReloadAndUnlock = await import("@/lib/agent/in-app-chat-selection");
-    expect(afterReloadAndUnlock.selectedInAppChat("owner-a")).toBeNull();
+  it("clears a stale thread for its owner and all selections on sign-out", async () => {
+    const chat = await reload();
+    window.sessionStorage.setItem("unrelated", "keep");
+    chat.rememberInAppChat("owner-a", first);
+    chat.rememberInAppChat("owner-b", second);
+    chat.clearInAppChatSelection("owner-a");
+    const unlocked = await reload();
+    expect(unlocked.selectedInAppChat("owner-a")).toBeNull();
+    expect(unlocked.selectedInAppChat("owner-b")).toBe(second);
+    unlocked.clearInAppChatSelection();
+    expect((await reload()).selectedInAppChat("owner-b")).toBeNull();
+    expect(window.sessionStorage.getItem("unrelated")).toBe("keep");
+  });
 
-    afterReloadAndUnlock.clearInAppChatSelection();
-    vi.resetModules();
-    const afterSignOut = await import("@/lib/agent/in-app-chat-selection");
-    expect(afterSignOut.selectedInAppChat("owner-a")).toBeNull();
+  it("keeps non-UUID selections in memory and drops malformed stored values", async () => {
+    const chat = await reload();
+    chat.rememberInAppChat("owner-a", first);
+    const key = window.sessionStorage.key(0)!;
+    chat.rememberInAppChat("owner-a", "temporary-chat");
+    expect(chat.selectedInAppChat("owner-a")).toBe("temporary-chat");
+    expect(window.sessionStorage.getItem(key)).toBeNull();
+    window.sessionStorage.setItem(key, JSON.stringify({ conversationId: first }));
+    expect((await reload()).selectedInAppChat("owner-a")).toBeNull();
+    expect(window.sessionStorage.getItem(key)).toBeNull();
+  });
+
+  it("keeps navigation working without browser storage", async () => {
+    const chat = await reload();
+    const denied = () => { throw new DOMException("Unavailable", "SecurityError"); };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(denied);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(denied);
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(denied);
+    expect(chat.selectedInAppChat("owner-a")).toBeNull();
+    chat.rememberInAppChat("owner-a", first);
+    expect(chat.selectedInAppChat("owner-a")).toBe(first);
+    chat.clearInAppChatSelection("owner-a");
+    expect(chat.selectedInAppChat("owner-a")).toBeNull();
   });
 });

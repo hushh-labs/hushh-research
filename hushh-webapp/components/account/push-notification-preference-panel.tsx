@@ -160,7 +160,7 @@ function OwnerPushPreferences({ userId }: { userId: string }) {
         : "Messages and requests only."
       : pref.agentActivityEnabled
         ? "One updates only."
-        : "Messages and updates off. Emergency SOS alerts always deliver.";
+        : "Messages and updates off. Emergency SMS (Save My Soul) alerts always deliver.";
 
   return (
     <div data-testid="push-notification-preference-panel">
