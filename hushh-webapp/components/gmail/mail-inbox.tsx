@@ -43,9 +43,11 @@ import { MailSearchBox } from "./mail-search";
 import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
+import { MailInvitation } from "./mail-invitation";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
 import { MAIL_NOTICE, failedNotice, sessionGuard, startTurn, undoNotice } from "./mail-undo";
 import { useFolderCounts, useMailMenu, type OwnLabel } from "./use-mail-inbox-counts";
+import { useMailInvitations } from "./use-mail-invitations";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
@@ -91,6 +93,7 @@ export type MailInboxProps = {
 };
 
 const NO_TASKS: readonly TodoItem[] = [];
+const NO_ROWS: readonly InboxItem[] = [];
 const NO_FILTERS: MailFilters = {};
 /** One of the owner's labels, as the address names it. Its name is Gmail's, and known once the labels were read. */
 type LabelAt = { account: string; id: string; name?: string };
@@ -490,7 +493,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     return undefined;
   }, [opened, section]);
 
+  const { of: invitationOf, act: onInvitation } = useMailInvitations(kind === "mail" && !elsewhere ? rows : NO_ROWS);
   const on = useMemo<MailRowHandlers>(() => ({
+    onInvitation: (item, wants) => void onInvitation(item, wants),
     onOpen: open,
     onReply,
     onChange: change,
@@ -501,7 +506,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       if (!sources.delete(item.source)) sources.add(item.source);
       return { sources, beyond: old?.beyond ?? [] };
     }),
-  }), [open, onReply, write, change, onSnooze]);
+  }), [open, onReply, write, change, onSnooze, onInvitation]);
 
   const find = (next: MailSearch | null) => {
     setChosen(null);
@@ -637,7 +642,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} />
+              : openedNow.invitation && kind === "mail" ? <MailInvitation invitation={invitationOf(openedNow)} subject={openedNow.subject} onAct={(wants) => void onInvitation(openedNow, wants)} /> : null}
             onChange={(action) => {
               change(action, [openedNow]);
               if (action === "archive" || action === "trash" || action === "untrash") close();
@@ -720,7 +726,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             </div>
           ) : null}
           {state.status === "ready" ? (rows.length ? (
-            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} on={on} />
+            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} invitationOf={invitationOf} on={on} />
           ) : (
             <div role="status" className={styles.empty}>
               <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>

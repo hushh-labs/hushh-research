@@ -660,6 +660,29 @@ describe("agent chat history memory cache", () => {
     expect(reloaded?.latestMessages).toEqual(messages);
   });
 
+  it("keeps the private opening out of the optimistic title and restores a refined title", async () => {
+    const userId = "title-owner";
+    const vaultKey = "e1".repeat(32);
+    await deleteEncryptedOwnerUiRecords();
+    await warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey });
+    const thread = { ...conversation, id: "conv-titles", is_main_chat: false };
+    const opening = { ...messages[0], role: "user" as const, content: "Hello, How can you help me today?" };
+    const upsert = () => upsertAgentChatHistoryConversation({
+      userId, vaultKey, conversationId: thread.id, messages: [opening],
+    });
+    upsert();
+    expect(peekAgentChatHistoryCache(userId)?.conversations.find(row => row.id === thread.id)?.title)
+      .toBe("New chat");
+    mocks.list.mockResolvedValueOnce([{ ...thread, title: "Day Brief Preferences" }]);
+    await warmAgentChatHistoryCache({ userId, vaultOwnerToken: "token", vaultKey, force: true });
+    upsert();
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({ userId, vaultKey });
+    expect(reloaded?.conversations.find(row => row.id === thread.id)?.title)
+      .toBe("Day Brief Preferences");
+  });
+
   it("propagates server focused_count beyond the 20-row cap and increments optimistically on new separate chats", async () => {
     await deleteEncryptedOwnerUiRecords();
     const realVaultKey = "c3".repeat(32);

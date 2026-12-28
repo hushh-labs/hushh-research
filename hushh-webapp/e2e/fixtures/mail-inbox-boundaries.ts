@@ -1,7 +1,7 @@
 /**
  * Made-up mail behind the Inbox specs: 134 conversations in one mailbox, 40 in the other. Nothing is real.
  * data-inbox chooses what the mailbox does: slow, empty, failed, outdated, blocked (no permission to change
- * mail), unknown (a lost answer) or refuse. data-receipts is slow, failed, none or large. data-counts="large" gives very large numbers.
+ * mail), unknown (a lost answer) or refuse. data-invitations="1" puts invitations among them. data-receipts is slow, failed, none or large. data-counts="large" gives very large numbers.
  */
 import type { MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -39,6 +39,8 @@ const letters = [
   ["Logo options", "Three directions, from quiet to loud. My favourite is the second, and it also works in one colour."],
   ["Booking confirmed", "Two nights from 14 February, breakfast included. Free to change until a week before."],
 ] as const;
+/** The rows with an invitation, by their place in the list. The calendar does not have the last one. */
+export const INVITED: Record<number, string> = Object.fromEntries([1, 3, 5, 6].map((index) => [index, String(index).repeat(64)]));
 const minutes = [3, 41, 96, 180, 330, 700, 1190, 1500, 2400, 4000];
 
 function mailbox(account: string, count: number, shift: number): MailInboxRow[] {
@@ -51,6 +53,7 @@ function mailbox(account: string, count: number, shift: number): MailInboxRow[] 
       sender_address: address, preview, received_at: new Date(Date.now() - age * 60_000).toISOString(),
       unread: [0, 1, 3, 7, 12, 13].includes(index), starred: [3, 8, 21].includes(index), has_attachment: [1, 3, 7, 8].includes(index % 10),
       message_count: [1, 3, 1, 2, 12, 1, 1, 4, 1, 1][index % 10]!,
+      ...(options.invitations && INVITED[index] ? { invitation: INVITED[index], preview: "Invitation · Fri, 1 Jan, 4:00 to 4:30 PM" } : {}),
     };
   });
 }

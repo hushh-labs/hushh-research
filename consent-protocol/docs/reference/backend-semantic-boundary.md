@@ -1066,25 +1066,34 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
 
 ### Declared: conversation history titles
 
-- Owning agent: `agent_one`, tool-free gene `one_conversation_title` in
-  `consent-protocol/hushh_mcp/agents/one/agent.yaml`.
-- Output: `ConversationTitles` in `hushh_mcp/one_adk/conversation_titles.py`;
-  one unique supplied reference and complete title per untitled conversation,
-  at most 32 characters and six words. Validators reject invalid labels rather
-  than truncating or substituting semantic text.
-- The owner-authenticated history listing supplies only opening user text under
-  the live chat key. Thoughts, assistant answers, shared information, and tool
-  results are excluded. One bounded model call repairs at most 20 visible chats.
-  Titles remain encrypted in `hussh:thread_summary_title`; manual
-  `hussh:thread_title` takes precedence. Revision checks protect concurrent
-  renames/messages; automatic titles preserve conversation recency.
-- Failure: content-free outcome logs, opening-text fallback, and a bounded
-  process-local 60-second retry cooldown. Empty conversations use `New chat`. Disable with `ONE_CHAT_TITLE_SUMMARIES_ENABLED=false`.
-- Surfaces: existing web/iOS/Android chat history response; no voice, A2A, MCP,
-  external tool authority, or PKM mutation is added.
-- Evaluation: mocked contract tests cover privacy, bounded output, persistence,
-  races, and failure. A live synthetic check produced “Tech and biology
-  background” and “Writing my bio”; real-owner content must not enter evaluation logs.
+- The tool-free `one_conversation_title` gene in
+  `hushh_mcp/agents/one/agent.yaml` owns the subject. A null title keeps the
+  current subject. Output is three to six plain English words, at most 32
+  characters. Format, private-value and verbatim-copy checks reject unsafe
+  output. The default display label is `New chat`.
+- After an encrypted typed reply settles, the Private Pod may evaluate the
+  first three turns using the model already admitted for that turn. Existing
+  older unnamed chats can receive one repair when the owner next completes a
+  reply there. The job uses a bounded chat-key lease, a six-second model
+  deadline, and a per-owner budget of 12 evaluations per minute shared by Pod
+  replicas. Revocation cancels the job. The title job has no tools and does not
+  change Tier 0.
+- Input consists of scrubbed owner messages and unlinked replies. When a turn
+  reads from a connector, only approved built-in activity names contribute
+  context. Arguments, results, grounded replies, hidden continuations,
+  consent-tagged turns and thoughts stay out of the title input.
+- Encrypted title metadata records attempts and source IDs. Compare-and-swap
+  prevents duplicate or stale writes. Rename and Undo supersede outstanding
+  results and deletion drops titles derived from a removed exchange. Automatic
+  writes preserve history order. The owner stream sends only the conversation
+  ID. The unlocked history and search routes return the committed title.
+- Model failure leaves the existing title in place. The
+  `ONE_CHAT_TITLE_SUMMARIES_ENABLED=false` switch disables generation. The
+  older Hub listing retains its legacy opening-only repair for compatible
+  clients. Native audio sessions have no saved chat thread to name. No PKM
+  write or database migration is involved.
+- Synthetic Pod tests cover a tool-backed daily briefing, a follow-up
+  preference, search, revocation boundaries, and competing encrypted writes.
 
 ### Declared: One Voice Mail analysis
 

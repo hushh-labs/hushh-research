@@ -12,6 +12,8 @@ export const calendarNoticeSchema = z.object({
   /** A day for an all-day event, else an exact time. */
   start: z.string().nullish(),
   end: z.string().nullish(),
+  /** Names an invitation that can still be answered, the way the calendar names it. An older agent does not say. */
+  invitation: z.string().regex(/^[a-f0-9]{64}$/).nullish().catch(null),
 });
 export type CalendarNotice = z.infer<typeof calendarNoticeSchema>;
 
@@ -32,5 +34,6 @@ export function calendarNoticeLine({ change, start, end }: CalendarNotice, local
 
 /** The row of a calendar email: its event as the subject, and what happened to it below. */
 export function withCalendarNotice<T extends { subject: string; preview: string; notice?: CalendarNotice | null }>({ notice, ...row }: T) {
-  return notice ? { ...row, subject: notice.title, preview: calendarNoticeLine(notice) } : row;
+  if (!notice) return row;
+  return { ...row, subject: notice.title, preview: calendarNoticeLine(notice), ...(notice.invitation ? { invitation: notice.invitation } : {}) };
 }
