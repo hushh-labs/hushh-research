@@ -20,8 +20,8 @@ const ROW = `${brief.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-
 const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
 
 /** Overview, Inbox and Follow-ups, in the top bar. The Inbox tab names the list that is open under it. */
-export function MailTabs({ value, onChange }: { value: MailPlace; onChange?: (place: MailPlace) => void }) {
-  const tabs = useMemo(() => tabsAt(value).map((tab) => ({ ...tab, href: ROUTES.GMAIL })), [value]);
+export function MailTabs({ value, name, onChange }: { value: MailPlace; /** What the open list is called, when that is a label of the owner's. */ name?: string; onChange?: (place: MailPlace) => void }) {
+  const tabs = useMemo(() => tabsAt(value, name).map((tab) => ({ ...tab, href: ROUTES.GMAIL })), [value, name]);
   return (
     <NativeMailReactOnly>
       <TopBarRouteExtension width="agent">
