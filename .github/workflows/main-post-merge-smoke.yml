@@ -127,8 +127,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # This job is the only saver of the Next.js build cache; PR Validation's
       # Web Core lane restores it from main and never saves. The key used to

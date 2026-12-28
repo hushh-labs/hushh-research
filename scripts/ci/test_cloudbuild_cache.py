@@ -39,6 +39,60 @@ class DependencyCacheTest(unittest.TestCase):
                 path = self.repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("lock")
+        self.write_projects("1.0")
+
+    def write_projects(self, version):
+        lock, manifest = (self.repo / name for name in cache.INPUTS["web"])
+        root = {"name": "web", "version": version}
+        dep = {"version": "1.0", "integrity": "sha512-original"}
+        manifest.write_text(json.dumps(dict(root, scripts={"install": "setup"})))
+        lock.write_text(json.dumps(dict(root, packages={"": root, "node_modules/lib": dep})))
+        lock, manifest = (self.repo / name for name in cache.INPUTS["uv"])
+        manifest.write_text(
+            f'[project]\nname = "api"\nversion = "{version}"\ndependencies = ["lib"]'
+        )
+        lock.write_text(
+            f'[[package]]\nname = "api"\nversion = "{version}"\nsource = {{ virtual = "." }}\n'
+            '[[package]]\nname = "api"\nversion = "1.0"\n'
+            'source = { registry = "https://example.org" }'
+        )
+
+    def test_only_dependency_downloads_ignore_project_release(self):
+        # Reason: guards web and uv cache key stability across release version bumps while invalidating build caches and mismatched lockfiles.
+        def key(kind):
+            return cache.object_name(kind, self.repo, ["linux"])
+
+        before = {kind: key(kind) for kind in cache.INPUTS}
+        self.write_projects("2.0")
+        for kind in ("web", "uv"):
+            with self.subTest(kind=kind):
+                self.assertEqual(before[kind], key(kind))
+        for kind in ("next", "gradle", "mypy"):
+            self.assertNotEqual(before[kind], key(kind))
+
+        web_lock, web_manifest = cache.INPUTS["web"]
+        uv_lock, uv_manifest = cache.INPUTS["uv"]
+        for kind, name in (("web", web_lock), ("uv", uv_lock)):
+            with self.subTest(stale_lock=name):
+                path = self.repo / name
+                original = path.read_text()
+                path.write_text(original.replace("2.0", "1.0", 1))
+                with self.assertRaises(ValueError):
+                    key(kind)
+                path.write_text(original)
+        for kind, name, value in (
+            ("web", web_manifest, "setup"),
+            ("web", web_lock, "sha512-original"),
+            ("web", web_lock, "1.0"),
+            ("uv", uv_manifest, "lib"),
+            ("uv", uv_lock, "1.0"),
+        ):
+            with self.subTest(name=name, value=value):
+                path = self.repo / name
+                original = path.read_text()
+                path.write_text(original.replace(value, "changed"))
+                self.assertNotEqual(before[kind], key(kind))
+                path.write_text(original)
 
     def test_key_binds_each_input_runtime_and_app(self):
         keys = set()
@@ -50,9 +104,18 @@ class DependencyCacheTest(unittest.TestCase):
             keys.add(key)
             for name in names:
                 path = self.repo / name
-                path.write_text("changed")
+                original = path.read_text()
+                if kind in {"web", "uv"}:
+                    path.write_text("invalid")
+                    with self.assertRaises(ValueError):
+                        cache.object_name(kind, self.repo, ["linux", "24"])
+                if kind == "web":
+                    changed = json.dumps(dict(json.loads(original), extra=True))
+                else:
+                    changed = original + "\nextra = true"
+                path.write_text(changed)
                 self.assertNotEqual(key, cache.object_name(kind, self.repo, ["linux", "24"]))
-                path.write_text("lock")
+                path.write_text(original)
         self.assertEqual(len(keys), len(cache.INPUTS))
 
     @patch.object(cache, "transfer")
@@ -376,7 +439,7 @@ class DependencyCacheTest(unittest.TestCase):
         seed_cfg = gha.load_yaml(repo_root / "deploy/ci-dependency-cache-seed.cloudbuild.yaml")
         self.assertEqual(seed_cfg["options"]["pool"]["name"], shipped["worker_pool"])
         self.assertIn(f"machine-{shipped['worker_pool_machine_type']}", seed_cfg["tags"])
-        self.assertIn("machine-e2-standard-16", seed_cfg["tags"])
+        self.assertIn("machine-e2-standard-8", seed_cfg["tags"])
         self.assertIn("_CACHE_BUCKET", seed_cfg["substitutions"])
         self.assertEqual(
             seed_cfg["substitutions"]["_KINDS"], "web mcp uv next gradle"

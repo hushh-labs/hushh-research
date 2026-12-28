@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import os from "os";
 import path from "path";
 import { directIconImports } from "./scripts/testing/direct-icon-imports";
+import { localOnlyWebTests } from "./scripts/testing/local-only-web-tests.mjs";
 
 function defaultMaxWorkers(): number {
   // Local shells can set CI=true too. Keep local runs bounded to 2 workers.
@@ -36,7 +37,7 @@ export default defineConfig({
     testTimeout: process.env.HUSSH_CI_COMPUTE === "cloudbuild" ? 15_000 : 5_000,
     setupFiles: ["./__tests__/setup.ts"],
     include: ["__tests__/**/*.test.{ts,tsx}", "lib/**/__tests__/**/*.test.{ts,tsx}", "components/**/__tests__/**/*.test.{ts,tsx}", "app/**/__tests__/**/*.test.{ts,tsx}", "packages/**/__tests__/**/*.test.{ts,tsx}"],
-    exclude: ["node_modules", ".next"],
+    exclude: ["node_modules", ".next", ...localOnlyWebTests()],
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html"],
