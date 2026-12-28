@@ -193,6 +193,28 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await shot("5-loading");
 
+      // Failed picks after bounded retries: Inbox card, retryable failed state, and Earlier picks preserved.
+      await open(page, theme, "state=picks-failed");
+      const inboxCard = page.getByTestId("feed-for-you-inbox");
+      const failedCard = page.getByTestId("feed-for-you-picks-failed");
+      const earlierSection = page.getByTestId("feed-for-you-earlier");
+      await expect(inboxCard).toBeVisible();
+      await expect(failedCard).toBeVisible();
+      await expect(earlierSection).toBeVisible();
+      await expect(page.getByTestId("feed-for-you-picks-preparing")).toHaveCount(0);
+      await expect(page.getByTestId("feed-for-you-caught-up")).toHaveCount(0);
+      for (const boxEl of [inboxCard, failedCard]) {
+        await expectInsideViewport(page, boxEl);
+        const box = (await boxEl.boundingBox())!;
+        expect(Math.abs(box.x - stripBox.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(box.x + box.width - stripBox.x - stripBox.width)).toBeLessThanOrEqual(2);
+      }
+      await expectTouchTargets(page.getByTestId("feed-for-you"));
+      await expectNoSidewaysScroll(page);
+      await shot("6-picks-failed");
+      await failedCard.getByRole("button", { name: "Try again" }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-last-retry", "1");
+
       expect(errors).toEqual([]);
     });
   }

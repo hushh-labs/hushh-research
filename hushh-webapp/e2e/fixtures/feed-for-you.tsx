@@ -22,6 +22,35 @@ const params = new URLSearchParams(window.location.search);
 const state = params.get("state") ?? "cards";
 const props: Record<string, Partial<FeedForYouViewProps>> = {
   cards: { memory: "has-memory", cards, calendar: "connected" },
+  "picks-failed": {
+    memory: "has-memory",
+    cards: cards.slice(0, 1),
+    calendar: "connected",
+    inbox: {
+      count: 2,
+      lines: [
+        { id: "m1", from: "Priya", subject: "Re: Contract draft" },
+        { id: "m2", from: "Sam", subject: "Quarterly plan" },
+      ],
+    },
+    suggestions: [
+      {
+        id: "n1",
+        kind: "news",
+        title: "Yesterday's market recap",
+        summary: "Short recap of key updates.",
+        why: "Because you follow startups",
+        topic: "Startups",
+        url: "https://news.example/recap",
+        source: "news.example",
+      },
+    ],
+    picks: {
+      preparing: false,
+      status: "failed",
+      generatedAt: new Date(now - 20 * 3_600_000).toISOString(),
+    },
+  },
   empty: { memory: "empty", cards: [], calendar: "connected" },
   "caught-up": { memory: "has-memory", cards: [], calendar: "not-connected" },
   loading: { memory: "unknown", cards: [], calendar: "unknown", loading: true },
@@ -52,6 +81,8 @@ function Fixture() {
     onHide: (id) => setHidden((current) => [...current, id]),
     onOpenCalendar: () => document.body.setAttribute("data-last-push", "/one/calendar"),
     onConnectCalendar: () => document.body.setAttribute("data-last-push", "/one/setup/calendar"),
+    onOpenMail: () => document.body.setAttribute("data-last-push", "/one/gmail"),
+    onRetryPicks: () => document.body.setAttribute("data-last-retry", "1"),
     ...props[state],
   };
   return (

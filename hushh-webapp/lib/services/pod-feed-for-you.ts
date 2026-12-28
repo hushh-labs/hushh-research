@@ -82,7 +82,7 @@ export async function getPodForYou(isCurrent?: () => boolean): Promise<PodForYou
 }
 
 /** Asks for today's cards. Returns at once; the sandbox makes them in the background. */
-export async function refreshPodForYou(isCurrent?: () => boolean): Promise<"fresh" | "started" | "running" | null> {
+export async function refreshPodForYou(isCurrent?: () => boolean): Promise<"fresh" | "started" | "running" | "cooldown" | null> {
   let timezone: string | undefined;
   try {
     timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
@@ -98,5 +98,5 @@ export async function refreshPodForYou(isCurrent?: () => boolean): Promise<"fres
   }, false, undefined, undefined, isCurrent);
   if (!response.ok) return null;
   const state = (await response.json().catch(() => null))?.state;
-  return state === "fresh" || state === "started" || state === "running" ? state : null;
+  return state === "fresh" || state === "started" || state === "running" || state === "cooldown" ? state : null;
 }
