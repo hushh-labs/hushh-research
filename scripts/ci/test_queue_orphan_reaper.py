@@ -96,6 +96,8 @@ def test_cancels_absent_and_replaced_refs_while_preserving_live_refs():
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                return _cp(0, json.dumps({"status": "diverged"}))
             if "/actions/runs/" in cmd[2]:
                 rid = int(cmd[2].rsplit("/", 1)[1])
                 return _cp(0, json.dumps(runs_by_id[rid]))
@@ -153,6 +155,8 @@ def test_in_progress_reap_preserves_current_run_and_cancels_owned_cloudbuild(mon
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                return _cp(0, json.dumps({"status": "diverged"}))
             if "/actions/runs/" in cmd[2]:
                 rid = int(cmd[2].rsplit("/", 1)[1])
                 return _cp(0, json.dumps(runs_by_id[rid]))
@@ -227,6 +231,8 @@ def test_paginates_beyond_100_runs_and_skips_ambiguous_refetch():
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                return _cp(0, json.dumps({"status": "diverged"}))
             if cmd[2].endswith("/actions/runs/2001"):
                 return _cp(0, json.dumps(orphan))
             if cmd[2].endswith("/actions/runs/2002"):
@@ -263,6 +269,8 @@ def test_refetch_attempt_mismatch_or_missing_ownership_skips_cancel(monkeypatch)
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                return _cp(0, json.dumps({"status": "diverged"}))
             if cmd[2].endswith("/actions/runs/3001"):
                 # Fresh run moved to attempt 2 while attempt 1 was listed -> refuse cancel.
                 return _cp(0, json.dumps({**listed, "run_attempt": 2}))
@@ -347,6 +355,8 @@ def test_dry_run_never_posts_cancel():
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                return _cp(0, json.dumps({"status": "diverged"}))
             return _cp(0, json.dumps({"workflow_runs": runs if "status=queued" in cmd[2] else []}))
         if "--heads" in cmd:
             return _cp(0, "")
@@ -361,6 +371,107 @@ def test_dry_run_never_posts_cancel():
         "skipped_unproven": [],
         "cancel_failed": [],
     }
+
+
+def test_never_cancels_merged_headgreen_member_or_unproven_compare_and_encodes_slashed_target(monkeypatch):
+    import io
+
+    # Simulate PR #12139 run 52187315263 still in_progress after HEADGREEN deleted its queue ref
+    # and merged its commit into dev (compare status: behind / identical).
+    merged_branch = f"gh-readonly-queue/dev/pr-12139-{SHA_A}"
+    train_branch = f"gh-readonly-queue/integration/pr-train/pr-12140-{SHA_B}"
+    ahead_branch = f"gh-readonly-queue/main/pr-12141-{SHA_C}"
+
+    for compare_result, should_cancel in (
+        (_cp(0, json.dumps({"status": "behind"})), False),
+        (_cp(0, json.dumps({"status": "identical"})), False),
+        (_cp(1, "", "HTTP 500"), False),
+        (_cp(0, "not-json"), False),
+        (_cp(0, json.dumps(["not", "a", "dict"])), False),
+        (_cp(0, json.dumps({})), False),
+        (_cp(0, json.dumps({"status": "unknown"})), False),
+        (OSError("gh unavailable"), False),
+        (_cp(0, json.dumps({"status": "diverged"})), True),
+        (_cp(0, json.dumps({"status": "ahead"})), True),
+    ):
+        run = _run_row(52187315263, merged_branch, SHA_A, status="in_progress")
+        cancelled: list[str] = []
+        cb_calls: list[str] = []
+        compare_paths: list[str] = []
+
+        def fake_cmd(cmd, **kwargs):
+            if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+                if "/compare/" in cmd[2]:
+                    compare_paths.append(cmd[2])
+                    if isinstance(compare_result, Exception):
+                        raise compare_result
+                    return compare_result
+                if cmd[2].endswith("/actions/runs/52187315263"):
+                    return _cp(0, json.dumps(run))
+                return _cp(0, json.dumps({"workflow_runs": [run] if "status=in_progress" in cmd[2] else []}))
+            if "--heads" in cmd:
+                return _cp(0, "")
+            if "--exit-code" in cmd:
+                return _cp(2, "")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                cancelled.append(cmd[4])
+                return _cp(0, "{}")
+            pytest.fail(f"Unexpected command: {cmd}")
+
+        def fake_cb_opener(req):
+            cb_calls.append(req.full_url)
+            tags = ["hussh-ci", "ev-merge_group", "run-52187315263-a1", f"sha-{SHA_A}"]
+            if req.method == "GET":
+                return io.BytesIO(
+                    json.dumps({"builds": [{"id": "cb-12139", "tags": tags, "substitutions": {"_SHA": SHA_A}}]}).encode()
+                )
+            return io.BytesIO(b"{}")
+
+        monkeypatch.setenv("CLOUDSDK_AUTH_ACCESS_TOKEN", "test-token")
+        summary = reaper.reap_orphaned_runs(
+            reaper.REPOSITORY,
+            apply=True,
+            run_cmd=fake_cmd,
+            cloudbuild_opener=fake_cb_opener,
+        )
+        assert compare_paths and compare_paths[0] == f"repos/{reaper.REPOSITORY}/compare/dev...{SHA_A}"
+        if should_cancel:
+            assert summary["cancelled"] == [52187315263]
+            assert summary["skipped_unproven"] == []
+            assert cancelled == [f"repos/{reaper.REPOSITORY}/actions/runs/52187315263/cancel"]
+            assert any(":cancel" in url for url in cb_calls)
+        else:
+            assert summary["cancelled"] == []
+            assert summary["skipped_unproven"] == [52187315263]
+            assert cancelled == []
+            assert cb_calls == []
+
+    # Verify slashed destination branch integration/pr-train is URL-encoded as integration%2Fpr-train.
+    encoded_paths: list[str] = []
+    train_run = _run_row(7001, train_branch, SHA_B, status="queued")
+    main_run = _run_row(7002, ahead_branch, SHA_C, status="queued")
+    by_id = {7001: train_run, 7002: main_run}
+
+    def train_cmd(cmd, **kwargs):
+        if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/compare/" in cmd[2]:
+                encoded_paths.append(cmd[2])
+                return _cp(0, json.dumps({"status": "ahead"}))
+            if "/actions/runs/" in cmd[2]:
+                return _cp(0, json.dumps(by_id[int(cmd[2].rsplit("/", 1)[1])]))
+            return _cp(0, json.dumps({"workflow_runs": [train_run, main_run] if "status=queued" in cmd[2] else []}))
+        if "--heads" in cmd:
+            return _cp(0, "")
+        if "--exit-code" in cmd:
+            return _cp(2, "")
+        if cmd[:4] == ["gh", "api", "--method", "POST"]:
+            return _cp(0, "{}")
+        pytest.fail(f"Unexpected command: {cmd}")
+
+    summary = reaper.reap_orphaned_runs(reaper.REPOSITORY, apply=True, run_cmd=train_cmd)
+    assert summary["cancelled"] == [7001, 7002]
+    assert f"repos/{reaper.REPOSITORY}/compare/integration%2Fpr-train...{SHA_B}" in encoded_paths
+    assert f"repos/{reaper.REPOSITORY}/compare/main...{SHA_C}" in encoded_paths
 
 
 def test_rejects_foreign_repository_and_unsupported_event(monkeypatch):

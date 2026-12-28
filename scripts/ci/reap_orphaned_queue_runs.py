@@ -29,7 +29,7 @@ QUEUE_WORKFLOW_FILE = "queue-validation.yml"
 QUEUE_WORKFLOW_PATH = f".github/workflows/{QUEUE_WORKFLOW_FILE}"
 QUEUE_DESTINATIONS = ("main", "dev", "uat", "uat-isolated", "integration/pr-train")
 QUEUE_BRANCH_RE = re.compile(
-    r"^gh-readonly-queue/(?:"
+    r"^gh-readonly-queue/(?P<target>"
     + "|".join(re.escape(b) for b in QUEUE_DESTINATIONS)
     + r")/pr-[1-9][0-9]*-[0-9a-f]{40}$"
 )
@@ -118,6 +118,48 @@ def _gh_api(
 ) -> subprocess.CompletedProcess[str]:
     cmd = ["gh", "api", path] if method == "GET" else ["gh", "api", "--method", method, path]
     return run_cmd(cmd, capture_output=True, text=True, timeout=30)
+
+
+def extract_queue_target(head_branch: str) -> str | None:
+    """Return the validated target branch from a GitHub merge-queue ref name."""
+    match = QUEUE_BRANCH_RE.fullmatch(head_branch)
+    return match.group("target") if match is not None else None
+
+
+def commit_proven_unmerged_in_target(
+    repository: str,
+    head_branch: str,
+    head_sha: str,
+    *,
+    run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> bool:
+    """Return True only when GitHub Compare positively proves head_sha is not in target.
+
+    Under HEADGREEN merge queues, GitHub deletes gh-readonly-queue/<target>/pr-...
+    as soon as a batch merges, while an earlier member's merge_group run may still
+    be in_progress. Compare status 'identical' or 'behind' proves head_sha is
+    already merged into <target>, so cancellation must be skipped. Any API, JSON,
+    or schema error fails closed (returns False).
+    """
+    target_branch = extract_queue_target(head_branch)
+    if target_branch is None or not SHA_RE.fullmatch(head_sha):
+        return False
+    quoted_target = urllib.parse.quote(target_branch, safe="")
+    path = f"repos/{repository}/compare/{quoted_target}...{head_sha}"
+    try:
+        result = _gh_api(path, run_cmd=run_cmd)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if result.returncode != 0:
+        return False
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    status = payload.get("status")
+    return isinstance(status, str) and status in ("ahead", "diverged")
 
 
 def _positive_attempt(run: Any) -> int | None:
@@ -341,6 +383,11 @@ def reap_orphaned_runs(
         if not ref_is_positively_superseded(remote, head_ref, head_sha, run_cmd=run_cmd):
             summary["skipped_unproven"].append(run_id)
             continue
+        if not commit_proven_unmerged_in_target(
+            repository, run["head_branch"], head_sha, run_cmd=run_cmd
+        ):
+            summary["skipped_unproven"].append(run_id)
+            continue
         if not apply:
             summary["would_cancel"].append(run_id)
             continue
@@ -360,6 +407,11 @@ def reap_orphaned_runs(
             summary["skipped_unproven"].append(run_id)
             continue
         if not ref_is_positively_superseded(remote, head_ref, head_sha, run_cmd=run_cmd):
+            summary["skipped_unproven"].append(run_id)
+            continue
+        if not commit_proven_unmerged_in_target(
+            repository, fresh["head_branch"], head_sha, run_cmd=run_cmd
+        ):
             summary["skipped_unproven"].append(run_id)
             continue
         try:

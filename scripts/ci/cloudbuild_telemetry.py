@@ -101,6 +101,7 @@ def attempt(build, lane, action, machine, region):
         "lane": lane,
         "action": action,
         "status": build.get("status"),
+        "region": region,
         "machine_type": machine,
         "queue_provision_seconds": duration(build, "createTime", "startTime"),
         "execution_seconds": elapsed,
@@ -134,11 +135,22 @@ def report(runs, policy, machine, read_object):
     pending = []
     for run in runs:
         run_region = getattr(run, "region", "") or policy.region
-        run_machine = getattr(run, "machine", None) or machine
-        for action, build in run.attempts:
+        run_machine = getattr(run, "machine", None)
+        targets = getattr(run, "attempt_targets", None) or ()
+        for index, (action, build) in enumerate(run.attempts):
+            if index < len(targets):
+                attempt_region, attempt_machine = targets[index]
+                attempt_region = attempt_region or run_region
+            else:
+                attempt_region = run_region
+                attempt_machine = run_machine
             # Today's pool configuration cannot describe a previously submitted build.
-            model = run_machine if action == "submit" else None
-            row = attempt(build, run.lane.id, action, model, run_region)
+            model = (
+                (attempt_machine if attempt_machine is not None else machine)
+                if action == "submit"
+                else None
+            )
+            row = attempt(build, run.lane.id, action, model, attempt_region)
             pending.append((row, run.payload["sha"]))
 
     def enrich(pair):

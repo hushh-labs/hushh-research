@@ -607,8 +607,39 @@ class CloudBuildApi:
         query = urllib.parse.urlencode(params)
         return self._call("GET", f"{self.base}?{query}")
 
-    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
-        return self._build_page(filter_expr, page_size).get("builds", [])
+    def list_builds(
+        self, filter_expr: str, page_size: int = 50, *, max_pages: int = 20
+    ) -> list[dict[str, Any]]:
+        builds: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_tokens: set[str] = set()
+        page_token = ""
+        for _ in range(max_pages):
+            page = self._build_page(filter_expr, page_size, page_token)
+            if not isinstance(page, Mapping):
+                raise ValueError("Invalid Cloud Build list page response")
+            rows = page.get("builds", [])
+            if not isinstance(rows, list):
+                raise ValueError("Invalid Cloud Build builds list")
+            for row in rows:
+                build_id = row.get("id") if isinstance(row, Mapping) else None
+                if isinstance(build_id, str) and build_id:
+                    if build_id in seen_ids:
+                        continue
+                    seen_ids.add(build_id)
+                builds.append(row)
+            next_token = str(page.get("nextPageToken") or "")
+            if not next_token:
+                return builds
+            if next_token in seen_tokens:
+                raise RuntimeError(
+                    f"Cloud Build list_builds repeated nextPageToken for region {self.region}"
+                )
+            seen_tokens.add(next_token)
+            page_token = next_token
+        raise RuntimeError(
+            f"Cloud Build list_builds truncated after {max_pages} pages for region {self.region}"
+        )
 
     def get(self, build_id: str) -> dict[str, Any]:
         return self._call("GET", f"{self.base}/{build_id}")
@@ -962,6 +993,7 @@ class LaneRun:
     infra_attempts: int = 0
     notes: list[str] = field(default_factory=list)
     attempts: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
+    attempt_targets: list[tuple[str, str | None]] = field(default_factory=list)
     machine: str | None = None
     region: str = ""
     poll_region: str = ""
@@ -1104,6 +1136,7 @@ def submit_attempt(
     run.build_id = target_api.create(body)
     run.status = "QUEUED"
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
+    run.attempt_targets.append((region, machine))
 
 
 def start_lanes(
@@ -1159,22 +1192,14 @@ def start_lanes(
     return machine
 
 
-def start(
+def _search_trusted_builds(
     run: LaneRun,
-    api: CloudBuildApi,
+    lookup_pairs: Sequence[tuple[str, CloudBuildApi]],
     policy: Policy,
     config: Mapping[str, Any],
     *,
-    search_apis: Sequence[tuple[str, CloudBuildApi]] | None = None,
-    submit_region: str | None = None,
-    submit_machine: str | None = None,
-    submit_use_global: bool | None = None,
-) -> None:
-    target_api = api
-    if search_apis is None:
-        lookup_pairs: list[tuple[str, CloudBuildApi]] = [(run.region or policy.region, target_api)]
-    else:
-        lookup_pairs = list(search_apis)
+    primary_api: CloudBuildApi,
+) -> tuple[list[BuildRecord], dict[str, tuple[str, Mapping[str, Any]]]]:
     candidates_by_id: dict[str, tuple[str, Mapping[str, Any]]] = {}
     existing: list[BuildRecord] = []
     seen_record_ids: set[str] = set()
@@ -1183,7 +1208,9 @@ def start(
     for region_name, client in lookup_pairs:
         rows = client.list_builds(f'tags="{run.key}"')
         if not isinstance(rows, list):
-            if (isinstance(CloudBuildApi, type) and isinstance(client, CloudBuildApi)) or client is target_api:
+            if (
+                isinstance(CloudBuildApi, type) and isinstance(client, CloudBuildApi)
+            ) or client is primary_api:
                 raise ValueError(f"invalid Cloud Build list response for region {region_name}")
             continue
         records = trusted_records(
@@ -1201,6 +1228,28 @@ def start(
             existing.append(record)
             if record.id in rows_by_id:
                 candidates_by_id[record.id] = (region_name, rows_by_id[record.id])
+    return existing, candidates_by_id
+
+
+def start(
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    search_apis: Sequence[tuple[str, CloudBuildApi]] | None = None,
+    submit_region: str | None = None,
+    submit_machine: str | None = None,
+    submit_use_global: bool | None = None,
+) -> None:
+    target_api = api
+    if search_apis is None:
+        lookup_pairs: list[tuple[str, CloudBuildApi]] = [(run.region or policy.region, target_api)]
+    else:
+        lookup_pairs = list(search_apis)
+    existing, candidates_by_id = _search_trusted_builds(
+        run, lookup_pairs, policy, config, primary_api=target_api
+    )
     action = decide_adoption(
         existing, run_attempt=run.payload["run_attempt"], max_infra_retries=policy.max_infra_retries
     )
@@ -1225,6 +1274,44 @@ def start(
         run.machine = None
         run.status = selected.get("status", "")
         run.attempts.append((action.kind, selected))
+        run.attempt_targets.append((source_region, None))
+
+
+def _find_replacement_build(
+    run: LaneRun,
+    api: CloudBuildApi,
+    global_client: CloudBuildApi | None,
+    policy: Policy,
+    config: Mapping[str, Any],
+) -> tuple[str, str, Mapping[str, Any]] | None:
+    """Re-query both regions for a live or succeeded replacement before submitting a retry."""
+    lookup_pairs: list[tuple[str, CloudBuildApi]] = [(policy.region, api)]
+    if global_client is not None:
+        lookup_pairs.append((policy.global_pool_region, global_client))
+    existing, candidates_by_id = _search_trusted_builds(
+        run, lookup_pairs, policy, config, primary_api=api
+    )
+    prior_ids = {
+        str(build.get("id"))
+        for _, build in run.attempts
+        if isinstance(build, Mapping) and build.get("id")
+    }
+    if run.build_id:
+        prior_ids.add(run.build_id)
+    ordered = sorted(
+        (rec for rec in existing if rec.id not in prior_ids and rec.id in candidates_by_id),
+        key=lambda rec: rec.create_time,
+        reverse=True,
+    )
+    for rec in ordered:
+        if rec.status == "SUCCESS":
+            source_region, selected = candidates_by_id[rec.id]
+            return "adopt", source_region, selected
+    for rec in ordered:
+        if rec.status in ACTIVE:
+            source_region, selected = candidates_by_id[rec.id]
+            return "attach", source_region, selected
+    return None
 
 
 def wait_all(
@@ -1252,8 +1339,25 @@ def wait_all(
             run.status = build.get("status", "")
             run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
+                failed_status = run.status
                 run.infra_attempts += 1
-                run.notes.append(f"retrying after infrastructure {run.status}")
+                replacement = _find_replacement_build(run, api, global_client, policy, config)
+                if replacement is not None:
+                    action_kind, source_region, selected = replacement
+                    run.build_id = str(selected["id"])
+                    run.poll_region = source_region
+                    run.region = source_region
+                    run.machine = None
+                    run.status = str(selected.get("status", ""))
+                    run.action = action_kind
+                    run.notes.append(
+                        f"{action_kind}ed replacement build {run.build_id[:8]} "
+                        f"after infrastructure {failed_status}"
+                    )
+                    run.attempts.append((action_kind, selected))
+                    run.attempt_targets.append((source_region, None))
+                    continue
+                run.notes.append(f"retrying after infrastructure {failed_status}")
                 retry_api, retry_region, retry_machine, use_global = _resolve_submit_target(
                     run,
                     api,
@@ -1568,37 +1672,62 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if (mode == "cloudbuild" and failed) else 0
 
 
-def _other_active_github_shas(
-    repository: str, token: str, current_run_id: str
-) -> set[str] | None:
-    """Return SHAs actively tested by other non-cancelled workflow runs, or None on API error."""
-    if not repository or not token:
-        return set()
+def _other_active_github_consumers(
+    repository: str, token: str, current_run_id: str, *, max_pages: int = 10
+) -> tuple[set[str], set[str]] | None:
+    """Return active (head_shas, pr_numbers) of other runs, or None on missing auth/error/truncation."""
+    if not repository or not token.strip():
+        return None
     active_shas: set[str] = set()
+    active_prs: set[str] = set()
     try:
         for status in ("in_progress", "queued"):
-            payload = github_get(
-                f"repos/{repository}/actions/runs?status={status}&per_page=100",
-                token,
-            )
-            runs = payload.get("workflow_runs")
-            if not isinstance(runs, list):
-                return None
-            for row in runs:
-                if not isinstance(row, Mapping):
-                    continue
-                if str(row.get("id", "")) == str(current_run_id):
-                    continue
-                sha = row.get("head_sha")
-                if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
-                    active_shas.add(sha)
+            for page in range(1, max_pages + 1):
+                payload = github_get(
+                    f"repos/{repository}/actions/runs?status={status}&per_page=100&page={page}",
+                    token,
+                )
+                if not isinstance(payload, Mapping):
+                    return None
+                runs = payload.get("workflow_runs")
+                if not isinstance(runs, list):
+                    return None
+                for row in runs:
+                    if not isinstance(row, Mapping):
+                        return None
+                    row_id = row.get("id")
+                    if row_id is not None and str(row_id) == str(current_run_id):
+                        continue
+                    sha = row.get("head_sha")
+                    if isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                        active_shas.add(sha.lower())
+                    prs = row.get("pull_requests")
+                    if prs is not None:
+                        if not isinstance(prs, list):
+                            return None
+                        for pr in prs:
+                            if not isinstance(pr, Mapping):
+                                continue
+                            num = pr.get("number")
+                            if type(num) is int and num > 0:
+                                active_prs.add(str(num))
+                            elif isinstance(num, str) and num.isdigit() and int(num) > 0:
+                                active_prs.add(num)
+                if len(runs) < 100:
+                    break
+                if page == max_pages:
+                    return None
     except Exception:
         return None
-    return active_shas
+    return active_shas, active_prs
 
 
 def _build_exclusively_owned_for_cancel(
-    build: Mapping[str, Any], *, expected_tag: str, other_active_shas: set[str]
+    build: Mapping[str, Any],
+    *,
+    expected_tag: str,
+    other_active_shas: set[str],
+    other_active_prs: set[str] | None = None,
 ) -> bool:
     tags = build.get("tags")
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -1609,15 +1738,27 @@ def _build_exclusively_owned_for_cancel(
     if run_tags != [expected_tag]:
         return False
     sha_tags = [t.removeprefix("sha-") for t in tags if t.startswith("sha-")]
-    if len(sha_tags) != 1 or not re.fullmatch(r"[0-9a-f]{40}", sha_tags[0]):
+    if len(sha_tags) != 1 or not re.fullmatch(r"[0-9a-fA-F]{40}", sha_tags[0]):
         return False
-    build_sha = sha_tags[0]
+    build_sha = sha_tags[0].lower()
     if build_sha in other_active_shas:
         return False
+    pr_tags = [t.removeprefix("pr-") for t in tags if t.startswith("pr-")]
+    if len(pr_tags) > 1 or any(not pr.isdigit() or int(pr) <= 0 for pr in pr_tags):
+        return False
+    build_pr = pr_tags[0] if pr_tags else ""
+    if build_pr and other_active_prs and build_pr in other_active_prs:
+        return False
     subs = build.get("substitutions")
-    if isinstance(subs, Mapping) and "_SHA" in subs:
-        if subs.get("_SHA") != build_sha:
-            return False
+    if isinstance(subs, Mapping):
+        if "_SHA" in subs:
+            sub_sha = subs.get("_SHA")
+            if not isinstance(sub_sha, str) or sub_sha.lower() != build_sha:
+                return False
+        sub_pr = subs.get("_PR")
+        if sub_pr not in (None, ""):
+            if str(sub_pr) != build_pr:
+                return False
     return True
 
 
@@ -1628,26 +1769,36 @@ def cmd_cancel(_: argparse.Namespace) -> int:
     run_id = env["GITHUB_RUN_ID"]
     attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
     tag = f"run-{run_id}-a{attempt}"
-    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or ""
-    repository = env.get("GITHUB_REPOSITORY") or policy.repository
-    other_active_shas = _other_active_github_shas(repository, token, run_id) if token else set()
-    if other_active_shas is None:
-        print("Skipping Cloud Build cancel: could not verify active consumer runs.", file=sys.stderr)
+    token = (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
+    repository = (env.get("GITHUB_REPOSITORY") or policy.repository or "").strip()
+    consumers = _other_active_github_consumers(repository, token, run_id)
+    if consumers is None:
+        print(
+            "Skipping Cloud Build cancel: could not verify active consumer runs.",
+            file=sys.stderr,
+        )
         return 0
+    other_active_shas, other_active_prs = consumers
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
     apis = [api]
     global_client = _global_api(api, policy, require_enabled=False)
     if global_client is not None:
         apis.append(global_client)
+    candidates: list[tuple[CloudBuildApi, dict[str, Any]]] = []
     for client in apis:
         for build in client.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
-            if not _build_exclusively_owned_for_cancel(
-                build, expected_tag=tag, other_active_shas=other_active_shas
-            ):
-                print(f"Preserved build {build.get('id', '?')} (shared or unverified ownership)")
-                continue
-            client.cancel(build["id"])
-            print(f"Cancelled {build['id']}")
+            candidates.append((client, build))
+    for client, build in candidates:
+        if not _build_exclusively_owned_for_cancel(
+            build,
+            expected_tag=tag,
+            other_active_shas=other_active_shas,
+            other_active_prs=other_active_prs,
+        ):
+            print(f"Preserved build {build.get('id', '?')} (shared or unverified ownership)")
+            continue
+        client.cancel(build["id"])
+        print(f"Cancelled {build['id']}")
     return 0
 
 

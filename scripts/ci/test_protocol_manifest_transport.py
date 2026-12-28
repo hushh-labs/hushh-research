@@ -11,6 +11,17 @@ import unittest
 from web_ci_lane_fixture import ROOT, _bash
 
 
+def _protocol_python() -> str:
+    """Resolve the consent-protocol virtualenv Python when invoked under bare python3."""
+    for candidate in (
+        ROOT / "consent-protocol/.venv/bin/python",
+        ROOT / "consent-protocol/.venv/Scripts/python.exe",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
 class ProtocolManifestTransportTest(unittest.TestCase):
     def _run_manifest(self, manifest, partition=None, missing=(), shard=None, failure=0):
         with tempfile.TemporaryDirectory(prefix="protocol-manifest-") as temporary:
@@ -504,7 +515,7 @@ esac
             scratch.mkdir()
             base_env = {
                 **os.environ,
-                "PYTHON_BIN": sys.executable,
+                "PYTHON_BIN": _protocol_python(),
                 "ONE_COMMAND_TEST_DATABASE_URL": "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test",
                 "PROTOCOL_TEST_PARTITION": "database",
                 "HUSHH_HOST_CPUS": "8",
@@ -757,7 +768,7 @@ exec("psycopg2.connect(host='127.0.0.1', port=5432, dbname='command_test')", ns)
 assert seen[-1][1]['dbname'] == 'command_test', seen[-1]
 print('CONFTEST_ROUTER_OK')
 """
-        res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        res = subprocess.run([_protocol_python(), "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("CONFTEST_ROUTER_OK", res.stdout)
 

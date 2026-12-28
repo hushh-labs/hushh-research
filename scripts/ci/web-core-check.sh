@@ -269,90 +269,18 @@ PY
   next_dist_dir="${NEXT_DIST_DIR:-.next}"
   tsbuild_cache_dir="$next_dist_dir/cache"
   tsbuild_info_file="$tsbuild_cache_dir/.tsbuildinfo"
-  fast_tsconfig_file="$tsbuild_cache_dir/tsconfig.fast-dev-pr.json"
   mkdir -p "$tsbuild_cache_dir"
-  if [ "$fast_dev_pr_active" -eq 1 ]; then
-    # Fast dev PR mode requires next typegen to succeed and emit its validator.
-    typegen_rc=0
-    printf '\n== Next typegen ==\n'
-    ./node_modules/.bin/next typegen || typegen_rc=$?
-    validation_record "Next typegen" "$typegen_rc"
-    validator_file="$next_dist_dir/types/validator.ts"
-    if [ "$typegen_rc" -eq 0 ]; then
-      if [ ! -f "$validator_file" ]; then
-        printf '\n== Fast dev PR web-core fallback ==\n'
-        printf 'Running full web-core checks (next typegen did not emit %s).\n' "$validator_file"
-        fast_dev_pr_active=0
-      elif ! command -v python3 >/dev/null 2>&1 || [ ! -f ./tsconfig.json ]; then
-        printf '\n== Fast dev PR web-core fallback ==\n'
-        printf 'Running full web-core checks (python3 or tsconfig.json unavailable to verify %s).\n' "$validator_file"
-        fast_dev_pr_active=0
-      else
-        # tsconfig.json excludes ".next", which would cause standalone tsc to
-        # skip next typegen's validator.ts. Emit a disposable extending config
-        # inside the ignored cache dir that keeps every app input AND validates
-        # generated route types without mutating tsconfig.json.
-        if ! python3 - "$WEB_DIR" "$next_dist_dir" "$fast_tsconfig_file" <<'PY'
-import json, os, sys
-from pathlib import Path
-
-web_dir = Path(sys.argv[1]).resolve()
-dist_dir = sys.argv[2]
-out_path = (web_dir / sys.argv[3]).resolve()
-cfg = json.loads((web_dir / "tsconfig.json").read_text(encoding="utf-8"))
-rel_root = os.path.relpath(web_dir, out_path.parent).replace("\\", "/")
-
-def rebase(pattern: str) -> str:
-    cleaned = pattern.removeprefix("./")
-    return f"{rel_root}/{cleaned}" if rel_root != "." else cleaned
-
-raw_include = list(cfg.get("include", []))
-for extra in (f"{dist_dir}/types/**/*.ts", f"{dist_dir}/dev/types/**/*.ts"):
-    if extra not in raw_include:
-        raw_include.append(extra)
-
-dist_norm = dist_dir.rstrip("/")
-raw_exclude = [
-    item for item in cfg.get("exclude", [])
-    if item.rstrip("/") not in {".next", dist_norm}
-]
-
-generated = {
-    "extends": rebase("tsconfig.json"),
-    "include": [rebase(p) for p in raw_include],
-    "exclude": [rebase(p) for p in raw_exclude],
-}
-out_path.parent.mkdir(parents=True, exist_ok=True)
-out_path.write_text(json.dumps(generated, indent=2) + "\n", encoding="utf-8")
-PY
-        then
-          printf '\n== Fast dev PR web-core fallback ==\n'
-          printf 'Running full web-core checks (could not generate fast tsconfig for %s).\n' "$validator_file"
-          fast_dev_pr_active=0
-        fi
-      fi
-    fi
-  elif [ -x ./node_modules/.bin/next ]; then
+  if [ -x ./node_modules/.bin/next ]; then
     # Generate current route types before standalone tsc so Next's build pass
     # reuses the same incremental .tsbuildinfo without weakening typechecking.
     ./node_modules/.bin/next typegen || true
   fi
-  if [ "$fast_dev_pr_active" -eq 1 ] && [ -f "$fast_tsconfig_file" ]; then
-    typecheck_cmd=(
-      npm run typecheck --
-      -p "$fast_tsconfig_file"
-      --declarationMap false
-      --emitDeclarationOnly false
-      --tsBuildInfoFile "$tsbuild_info_file"
-    )
-  else
-    typecheck_cmd=(
-      npm run typecheck --
-      --declarationMap false
-      --emitDeclarationOnly false
-      --tsBuildInfoFile "$tsbuild_info_file"
-    )
-  fi
+  typecheck_cmd=(
+    npm run typecheck --
+    --declarationMap false
+    --emitDeclarationOnly false
+    --tsBuildInfoFile "$tsbuild_info_file"
+  )
   if [ "$fast_dev_pr_active" -eq 1 ]; then
     if [ "${#fast_lint_files[@]}" -eq 0 ]; then
       fast_dev_pr_skip_lint=1
@@ -415,12 +343,8 @@ printf 'typecheck exit %s, lint exit %s\n' "$typecheck_result" "$lint_result"
 validation_record "typecheck" "$typecheck_result"
 validation_record "lint" "$lint_result"
 
-if [ "$fast_dev_pr_active" -eq 1 ]; then
-  printf '\n== Web build ==\n'
-  printf 'Fast dev PR mode: verified complete non-boundary diff; deferring full next build to merge queue.\n'
-else
-  # Standalone tsc writes the shared Next .tsbuildinfo after next typegen so
-  # Next's build TypeScript verification runs incrementally on the same head.
-  validation_check "Web build" bash -e -c 'source "$1"; web_ci_build' _ "$REPO_ROOT/scripts/ci/web-common.sh"
-fi
+# Always run the full Next.js build on ordinary Dev PRs too; standalone tsc
+# already wrote the shared .tsbuildinfo so Next's TypeScript pass stays fast
+# without relying on HEADGREEN merge-group diffs to catch build regressions.
+validation_check "Web build" bash -e -c 'source "$1"; web_ci_build' _ "$REPO_ROOT/scripts/ci/web-common.sh"
 validation_finish

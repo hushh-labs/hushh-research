@@ -458,7 +458,8 @@ esac
             self.assertIn("npm-env NODE_OPTIONS=--max-old-space-size=4096", low_calls)
             self.assertLess(low_order.index("tsc-end"), low_order.index("lint-start"))
 
-            # Fast dev PR mode with safe non-boundary changed files (including spaces!)
+            # Fast dev PR mode with safe non-boundary changed files (including spaces!):
+            # runs next typegen, full tsc writing .tsbuildinfo, changed-file eslint, AND retains full next build!
             changed = root / "changed.json"
             changed.write_text(json.dumps([
                 "hushh-webapp/components/ui/card item.tsx",
@@ -476,34 +477,20 @@ esac
             fast_args = args_log.read_text().splitlines()
             self.assertIn("next typegen", fast_calls)
             self.assertIn(
-                "npm run typecheck -- -p .next/cache/tsconfig.fast-dev-pr.json "
-                "--declarationMap false --emitDeclarationOnly false --tsBuildInfoFile .next/cache/.tsbuildinfo",
+                "npm run typecheck -- --declarationMap false --emitDeclarationOnly false "
+                "--tsBuildInfoFile .next/cache/.tsbuildinfo",
                 fast_calls,
             )
-            fast_ts = json.loads((web / ".next/cache/tsconfig.fast-dev-pr.json").read_text())
-            self.assertIn("../../.next/types/**/*.ts", fast_ts["include"])
-            self.assertNotIn("../../.next", fast_ts["exclude"])
-            self.assertNotIn("npm run build", fast_calls)
+            self.assertIn("npm run build", fast_calls)
+            self.assertLess(fast_calls.index("next typegen"), fast_calls.index("npm run build"))
             self.assertNotIn("npm run lint -- --concurrency 8", fast_calls)
             self.assertIn("arg:--max-warnings=0", fast_args)
             self.assertIn("arg:--", fast_args)
             self.assertIn("arg:components/ui/card item.tsx", fast_args)
             self.assertIn("arg:components/ui/other.tsx", fast_args)
 
-            # Fast dev PR mode MUST fail closed to full build if next typegen emits no validator.ts
-            shutil.rmtree(web / ".next", ignore_errors=True)
-            no_val = run_core({
-                "GITHUB_ACTIONS": "true",
-                "HUSHH_HOST_CPUS": "16",
-                "HUSHH_HOST_MEM_GIB": "62",
-                "WEB_CORE_FAST_DEV_PR": "1",
-                "WEB_CORE_CHANGED_FILES_FILE": str(changed),
-                "SKIP_VALIDATOR_EMIT": "1",
-            })
-            self.assertEqual(no_val.returncode, 0, no_val.stderr)
-            self.assertIn("npm run build", log.read_text().splitlines())
-
-            # Fast dev PR mode with WEB_CORE_BASE_SHA MUST use --no-renames so renamed boundary files fail closed
+            # Fast dev PR mode with WEB_CORE_BASE_SHA MUST use --no-renames so renamed boundary files
+            # fall back to full repo-wide ESLint (and still run full next build).
             git_env = {**env, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
             (web / "app").mkdir(parents=True, exist_ok=True)
             (web / "app/layout.tsx").write_text("export default function Layout() { return null; }\n")
@@ -520,22 +507,12 @@ esac
                 "WEB_CORE_BASE_SHA": base_sha,
             })
             self.assertEqual(renamed.returncode, 0, renamed.stderr)
-            self.assertIn("npm run build", log.read_text().splitlines())
+            renamed_calls = log.read_text().splitlines()
+            self.assertIn("npm run build", renamed_calls)
+            self.assertIn("npm run lint -- --concurrency 8", renamed_calls)
             self.assertIn("boundary or config file changed: hushh-webapp/app/layout.tsx", renamed.stdout)
 
-            # Fast dev PR mode MUST fail hard if next typegen fails (no || true!)
-            bad_typegen = run_core({
-                "GITHUB_ACTIONS": "true",
-                "HUSHH_HOST_CPUS": "16",
-                "HUSHH_HOST_MEM_GIB": "62",
-                "WEB_CORE_FAST_DEV_PR": "1",
-                "WEB_CORE_CHANGED_FILES_FILE": str(changed),
-                "NEXT_EXIT": "1",
-            })
-            self.assertEqual(bad_typegen.returncode, 1)
-            self.assertIn("Next typegen (exit 1)", bad_typegen.stderr)
-
-            # Fast dev PR mode MUST fail closed to full path on boundary/config/unsafe/truncated changes
+            # Fast dev PR mode MUST fail closed to full ESLint + full build on boundary/config/unsafe/truncated changes
             for risky in (
                 ["hushh-webapp/next.config.ts"],
                 ["hushh-webapp/package.json"],

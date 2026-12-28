@@ -23,12 +23,13 @@ names and pass or fail rules.
    `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
    database runs eight shards with a pgvector service.
-5. **High-throughput machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
-   uses a private pool of `e2-standard-16` (16 CPUs, 64 GB), giving 4x parallel xdist/governance
-   throughput and abundant memory headroom. The default pool has
-   no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
-   change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
-   adds `NODE_OPTIONS` to hide it.
+5. **Right-sized machine tiers.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
+   splits lanes by memory profile: lightweight lanes (`Governance`, `MCP Package`, and
+   `Integration`) run on Global default-pool `E2_HIGHCPU_8` (8 CPUs, 8 GB), while
+   memory-heavy lanes (`Web Core`, `Web Unit`, `Web Targeted`, `Protocol`,
+   `Protocol Database`, and `Android Native`) remain on `16 GB`+ regional Cloud Build
+   machines (`e2-standard-8` or `e2-standard-16` in the private pool, or
+   `E2_HIGHCPU_32` without a pool) so `tsc` and multi-worker suites never OOM.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`

@@ -218,3 +218,111 @@ class TelemetryTest(unittest.TestCase):
             self.assertEqual(output["jobs"], {"job": "success"})
             self.assertEqual(output["lanes"], {"job@1/3": "success"})
             self.assertIsNone(output["telemetry"])
+
+    def test_mixed_global_and_regional_attempts_price_each_attempt_independently(self):
+        # Attempt 1 submitted on global E2_HIGHCPU_8 ($0.0156/min for 1.5 min = $0.0234, 12 vCPU-min)
+        # Attempt 2 submitted on us-central1 e2-standard-16 ($0.048/min for 1.5 min = $0.072, 24 vCPU-min)
+        # Total must be $0.0954 and 36 vCPU-min, NOT 2x final attempt ($0.144).
+        run_g_to_r = cb.LaneRun(
+            cb.Lane("repo-governance"),
+            {"sha": "a" * 40},
+            "ck-mixed-1",
+            10,
+            region="us-central1",
+            poll_region="us-central1",
+            machine="e2-standard-16",
+            attempts=[
+                ("submit", dict(BUILD, id="g-first", status="TIMEOUT")),
+                ("submit", dict(BUILD, id="r-retry", status="SUCCESS")),
+            ],
+            attempt_targets=[
+                ("global", "E2_HIGHCPU_8"),
+                ("us-central1", "e2-standard-16"),
+            ],
+        )
+        report_a = telemetry.report([run_g_to_r], POLICY, "e2-standard-16", Mock(return_value=None))
+        self.assertEqual(len(report_a["attempts"]), 2)
+        self.assertEqual(report_a["attempts"][0]["region"], "global")
+        self.assertEqual(report_a["attempts"][0]["machine_type"], "E2_HIGHCPU_8")
+        self.assertEqual(report_a["attempts"][0]["vcpu_minutes"], 12)
+        self.assertAlmostEqual(report_a["attempts"][0]["estimated_usd"], 0.0234, places=6)
+        self.assertEqual(report_a["attempts"][1]["region"], "us-central1")
+        self.assertEqual(report_a["attempts"][1]["machine_type"], "e2-standard-16")
+        self.assertEqual(report_a["attempts"][1]["vcpu_minutes"], 24)
+        self.assertAlmostEqual(report_a["attempts"][1]["estimated_usd"], 0.072, places=6)
+        self.assertEqual(report_a["submitted_totals"]["vcpu_minutes"], 36)
+        self.assertAlmostEqual(report_a["submitted_totals"]["estimated_usd"], 0.0954, places=6)
+
+        # Reverse direction: us-central1 e2-standard-8 ($0.024/min -> $0.036) then global E2_HIGHCPU_8 ($0.0234)
+        run_r_to_g = cb.LaneRun(
+            cb.Lane("repo-governance"),
+            {"sha": "a" * 40},
+            "ck-mixed-2",
+            10,
+            region="global",
+            poll_region="global",
+            machine="E2_HIGHCPU_8",
+            attempts=[
+                ("submit", dict(BUILD, id="r-first", status="TIMEOUT")),
+                ("submit", dict(BUILD, id="g-retry", status="SUCCESS")),
+            ],
+            attempt_targets=[
+                ("us-central1", "e2-standard-8"),
+                ("global", "E2_HIGHCPU_8"),
+            ],
+        )
+        report_b = telemetry.report([run_r_to_g], POLICY, "e2-standard-8", Mock(return_value=None))
+        self.assertEqual(report_b["attempts"][0]["region"], "us-central1")
+        self.assertEqual(report_b["attempts"][0]["machine_type"], "e2-standard-8")
+        self.assertAlmostEqual(report_b["attempts"][0]["estimated_usd"], 0.036, places=6)
+        self.assertEqual(report_b["attempts"][1]["region"], "global")
+        self.assertEqual(report_b["attempts"][1]["machine_type"], "E2_HIGHCPU_8")
+        self.assertAlmostEqual(report_b["attempts"][1]["estimated_usd"], 0.0234, places=6)
+        self.assertEqual(report_b["submitted_totals"]["vcpu_minutes"], 24)
+        self.assertAlmostEqual(report_b["submitted_totals"]["estimated_usd"], 0.0594, places=6)
+
+        # End-to-end through start_lanes -> wait_all -> telemetry.report (global TIMEOUT -> regional SUCCESS).
+        import time
+
+        config = cb.gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        workflow = cb.gha.load_yaml(cb.WORKFLOW_PATH)
+        facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+        runs = cb.prepare(
+            [cb.Lane("repo-governance")], facts, workflow, POLICY, "cfg", origin="github", run_id="55", run_attempt="1"
+        )
+        g_api = Mock()
+        g_api.region = "global"
+        g_api.ongoing.side_effect = [0, 10]  # Free on attempt 1, full on retry -> regional.
+        g_api.list_builds.return_value = []
+        g_api.create.return_value = "g-e2e-1"
+        g_api.get.return_value = dict(BUILD, id="g-e2e-1", status="TIMEOUT")
+        g_api.for_region.side_effect = lambda r: g_api if r == "global" else None
+
+        r_api = Mock()
+        r_api.region = "us-central1"
+        r_api.pool_machine.return_value = "e2-standard-16"
+        r_api.list_builds.return_value = []
+        r_api.create.return_value = "r-e2e-2"
+        r_api.get.return_value = dict(BUILD, id="r-e2e-2", status="SUCCESS")
+        r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
+
+        machine = cb.start_lanes(runs, r_api, POLICY, config)
+        cb.wait_all(runs, r_api, POLICY, config, deadline=time.time() + 60, sleep=lambda _: None)
+        self.assertEqual(
+            runs[0].attempt_targets,
+            [("global", "E2_HIGHCPU_8"), ("us-central1", "e2-standard-16")],
+        )
+        e2e_report = telemetry.report(runs, POLICY, machine, Mock(return_value=None))
+        self.assertEqual(e2e_report["submitted_build_count"], 2)
+        self.assertEqual(e2e_report["attempts"][0]["region"], "global")
+        self.assertEqual(e2e_report["attempts"][0]["machine_type"], "E2_HIGHCPU_8")
+        self.assertAlmostEqual(e2e_report["attempts"][0]["estimated_usd"], 0.0234, places=6)
+        self.assertEqual(e2e_report["attempts"][1]["region"], "us-central1")
+        self.assertEqual(e2e_report["attempts"][1]["machine_type"], "e2-standard-16")
+        self.assertAlmostEqual(e2e_report["attempts"][1]["estimated_usd"], 0.072, places=6)
+        self.assertEqual(e2e_report["submitted_totals"]["vcpu_minutes"], 36)
+        self.assertAlmostEqual(e2e_report["submitted_totals"]["estimated_usd"], 0.0954, places=6)
+
+
+if __name__ == "__main__":
+    unittest.main()
