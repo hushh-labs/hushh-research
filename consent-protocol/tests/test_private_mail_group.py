@@ -295,6 +295,37 @@ async def test_two_devices_at_once_pay_once(monkeypatch, switch):
 
 @joined
 @pytest.mark.asyncio
+async def test_an_email_no_answer_settles_is_asked_about_twice_then_shown_as_not_sure(
+    monkeypatch, switch
+):
+    group, box, log, store = await _ready(monkeypatch)
+    arrive(box, "a")
+    answer = group.model
+
+    async def undecided(prompt):
+        said = await answer(prompt)
+        mail = {row["thread"] for row in json.loads(prompt)["messages"]}
+        return {**said, "attention": [], "threads": [t for t in said["threads"] if t["thread"] not in mail]}  # fmt: skip
+
+    group.model = undecided
+    frames = await look(box, store, NOON + 60, read_now=True)
+    assert frames[-1]["pending"]["count"] == 1 and not frames[-1]["verification"]["threads"]
+    # As after a restart: that it was asked already is saved.
+    store = SealedStore(log, owner="owner", hushh_id="hid")
+    frames = await look(box, store, NOON + 200, read_now=True)
+    assert frames[-1]["pending"]["count"] == 0 and frames[-1]["verification"]["threads"] == 1
+    await look(box, store, NOON + 400, read_now=True)
+    assert len(group.requests) == 2
+    # New mail in it is read like any other.
+    box.add("a2", "t-a", days=(_NOW - NOON - 500) / 86400, text="Synthetic question")
+    group.model = answer
+    frames = await look(box, store, NOON + 600, read_now=True)
+    assert len(group.requests) == 3
+    assert not frames[-1]["pending"]["count"] and not frames[-1]["verification"]["threads"]
+
+
+@joined
+@pytest.mark.asyncio
 async def test_after_a_failure_nothing_repeats_for_an_hour_and_the_count_stays(monkeypatch, switch):
     group, box, _log, store = await _ready(monkeypatch)
     arrive(box, "a")

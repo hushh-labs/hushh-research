@@ -1,3 +1,4 @@
+import { formatLocationClockTime } from "@/lib/agent/main-chat-location-conversation";
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type { LocalActionPreparation } from "@/lib/agent/local-onboarding-actions";
 import type {
@@ -58,7 +59,7 @@ export async function preparePublicLink(input: {
         .slice(0, 30)
         .map((link) => ({
           id: link.id,
-          label: `Link ending ${new Date(link.expiresAt!).toLocaleTimeString()}`,
+          label: `Link ending ${formatLocationClockTime(link.expiresAt!)}`,
         })),
     };
   if (input.action === "location.create_public_link") {

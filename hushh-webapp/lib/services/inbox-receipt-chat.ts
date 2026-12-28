@@ -3,7 +3,7 @@ import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { addMailboxes, monthStart, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
 import { applyAdded, withAdded, type AddedCost } from "@/lib/mail/mail-receipt-added";
 import { receiptNoteStore } from "@/lib/mail/mail-receipt-notes";
-import { findRecurring, RECURRING_MONTHS_BACK } from "@/lib/mail/mail-receipt-recurring";
+import { findRecurring, RECURRING_MONTHS_BACK, savedNames } from "@/lib/mail/mail-receipt-recurring";
 import { formatMinorBigInt } from "@/lib/mail/receipt-money";
 import type { ReceiptAnalysisRequest, ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptStoreGuard, type ReceiptStoreSession } from "@/lib/mail/receipt-store";
@@ -88,11 +88,14 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
 /** The same payments, in the same order, as the Recurring list in Receipts. The range asked for does not narrow it. */
 export function recurringReceiptResult(request: ReceiptAnalysisRequest, month: ReceiptMonthTotal, hidden: readonly string[], bills: readonly AddedCost[], now: Date) {
   const date = calendar(Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const found = withAdded(findRecurring(month, now), bills, now).filter(({ key, added }) => (key === added?.bill.patternKey ? added.bill.status === "tracking" : !hidden.includes(key)));
+  const found = withAdded(findRecurring(month, now), bills, now)
+    // One that only may repeat is asked about in Receipts. Until the owner says yes, One does not name it.
+    .filter((payment) => !payment.maybe && (payment.key === payment.added?.bill.patternKey ? payment.added.bill.status === "tracking" : !savedNames(payment).some((name) => hidden.includes(name))));
   const limit = request.limit ?? 10;
   return { ...base("receipt_spending", request), status: "ok", group_by: "recurring", partial: month.partial, still_reading: Boolean(month.pending),
-    through: date.format(now), truncated: found.length > limit, results: found.slice(0, limit).map(({ shop, every, last, up, rise, nextOn, payments }) => ({
-      merchant: label(shop), every, currency: last.currency, amount: formatMinorBigInt(BigInt(last.minor), last.currency),
+    through: date.format(now), truncated: found.length > limit, results: found.slice(0, limit).map(({ shop, every, last, usual, up, rise, nextOn, payments }) => ({
+      // A payment that covered missed ones is not what it costs each time.
+      merchant: label(shop), every, currency: last.currency, amount: formatMinorBigInt(BigInt((usual ?? last).minor), last.currency),
       last_date: payments[0] ? date.format(new Date(payments[0].received_at)) : null, next_date: nextOn,
       previous_amount: payments[1] ? formatMinorBigInt(BigInt(payments[1].money.minor), payments[1].money.currency) : null, went_up: up !== null,
       percent_above_usual: rise ? rise.percent : null,

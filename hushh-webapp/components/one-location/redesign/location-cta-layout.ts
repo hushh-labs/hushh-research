@@ -32,3 +32,9 @@ export const SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME =
 
 export const SHARE_CONFIRM_SECONDARY_CTA_CLASSNAME =
   "ui-text-button-label h-11 min-h-11 w-full rounded-[14px] bg-transparent text-[color:var(--app-accent)] hover:bg-transparent";
+
+export const INLINE_LINK_COPY_BAR_CLASSNAME =
+  "flex min-w-0 items-center gap-2 rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] pl-3.5 pr-1.5 py-1";
+
+export const INLINE_LINK_COPY_BUTTON_CLASSNAME =
+  "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:opacity-60";

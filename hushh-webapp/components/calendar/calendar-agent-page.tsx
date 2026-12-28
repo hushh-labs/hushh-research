@@ -901,7 +901,7 @@ export function CalendarAgentPage({
                     {connected && status?.calendar_list_access === false && !Capacitor.isNativePlatform() ? (
                       <button
                         type="button"
-                        className={`${presentationStyles.utility} text-[color:var(--app-tint)] underline-offset-4 hover:underline`}
+                        className={`${presentationStyles.utility} text-[color:var(--app-label)] underline underline-offset-4`}
                         disabled={busy}
                         onClick={() => void connect("manage", true)}
                       >

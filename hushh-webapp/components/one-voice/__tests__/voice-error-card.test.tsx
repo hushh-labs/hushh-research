@@ -95,8 +95,11 @@ describe("VoiceErrorCard", () => {
     expect(voiceErrorTitle({ code: "consent_reapproval_required" })).toBe(
       "Approval needed for Voice",
     );
-    expect(voiceErrorTitle({ code: "auth" })).toBe("Sign in or unlock your vault to continue");
-    expect(voiceErrorTitle({ code: "unauthorized" })).toBe("Sign in or unlock your vault to continue");
+    expect(voiceErrorTitle({ code: "auth" })).toBe("Voice needs access");
+    for (const code of ["unauthorized", "voice_session_auth_failed", "pod_admission_failed"]) {
+      expect(voiceErrorTitle({ code })).toBe("Voice couldn't connect");
+    }
+    expect(voiceErrorTitle({ code: "provider_unavailable" })).toBe("Voice is unavailable");
     expect(voiceErrorTitle({ code: "closed_1006" })).toBe(
       "Voice couldn't continue",
     );

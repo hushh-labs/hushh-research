@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
 from hushh_mcp.services.mail_priority import attention_key, owner_acts
+from hushh_mcp.services.mail_search_answer import email_line
 from hushh_mcp.services.mail_source_identity import open_source_id
 from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
 
@@ -224,7 +225,12 @@ def _notes(
     first = [box for box in read if not box.picture["coverage"]["initial_bootstrap_completed"]]
     if first:
         notes.append("I'm still going through your mail, so there may be more.")
-    late = [box.picture["last_synced_at"] for box in read if not box.current and box not in first]
+    # Newer mail that the answer lists itself needs no note.
+    late = [
+        box.picture["last_synced_at"]
+        for box in read
+        if not box.current and box not in first and box.new is None
+    ]
     if late:
         moment = datetime.fromtimestamp(min(at or 0 for at in late), now.tzinfo)
         clock = moment.strftime("%I:%M %p").lstrip("0")
@@ -246,7 +252,8 @@ def _notes(
             notes.append(f"{name} is not included. Open Mail to start checking it.")
     if choices is None:
         notes.append("I couldn't check what you already put away, so some of this may be done.")
-    return notes, not (first or late or unsure) and len(read) == len(boxes)
+    unread = any(box.new for box in read)
+    return notes, not (first or late or unsure or unread) and len(read) == len(boxes)
 
 
 def saved_brief(
@@ -275,13 +282,22 @@ def saved_brief(
             [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
         )
     notes, complete = _notes(boxes, choices, now)
+    other = owed - len(needs)
+    others = (
+        f"{_count(other, 'other thing still needs', 'other things still need')} you"
+        " in [Mail](/one/gmail)."
+    )
+    when = f"since {_day_label(since, today)}" if since and since != today else "from today"
     if needs:
         lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
-    elif owed and complete:
-        when = f"since {_day_label(since, today)}" if since and since != today else "from today"
-        lead = f"Nothing in your mail {when} needs you."
+    elif owed:
+        # One sentence, so the brief never says nothing needs the owner and then that something does.
+        so_far = "" if complete else " so far"
+        lead = f"Nothing {when} needs you{so_far}, but {others}"
     elif complete:
         lead = "Nothing in your mail needs you right now."
+    elif scope != "followups" and any(box.new for box in boxes):
+        lead = "Nothing in the mail I've read needs you."
     else:
         lead = "Nothing needs you in the mail checked so far."
     sections = {
@@ -327,14 +343,31 @@ def saved_brief(
             if more:
                 listed.append(f"\n{more} more in [Mail](/one/gmail).")
             parts.append("\n".join([f"**{title}**", *listed]))
-    if other := owed - len(needs):
-        parts.append(
-            f"{_count(other, 'other thing still needs', 'other things still need')} you"
-            " in [Mail](/one/gmail)."
-        )
+    if scope != "followups" and (fresh := _new_lines(boxes, numbers, slots, now)):
+        parts.append("\n".join(["**New, not read yet**", *fresh]))
+    if other and needs:
+        parts.append(others)
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
+
+
+def _new_lines(
+    boxes: list[SavedMailbox], numbers: dict[str, int], slots: list[str], now: datetime
+) -> list[str]:
+    """Mail newer than what One has read, numbered after the rest. Only who and what about."""
+    came = [(row, box) for box in boxes if box.picture for row in box.new or ()]
+    came.sort(key=lambda found: str(found[0].get("received_at") or ""), reverse=True)
+    lines = []
+    for row, box in came:
+        if row["message_id"] in numbers:
+            continue
+        number = numbers[row["message_id"]] = len(numbers) + 1
+        slots.append(box.slot)
+        lines.append(f"{number}. {email_line(row, number, now.tzinfo, here=True)}")
+    if any(box.more_new for box in boxes):
+        lines.append("\nMore new mail is in your [Inbox](/one/gmail?workspace=inbox).")
+    return lines
 
 
 def day_mail(

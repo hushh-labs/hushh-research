@@ -24,6 +24,7 @@ from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionCapacityRe
 from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
 from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RECEIPT_ANSWER
 from hushh_mcp.one_adk.run_errors import (
+    CALL_LIMIT_RUN_ERROR,
     content_filtered_error,
     is_authored_run_error,
     managed_authority_error,
@@ -84,6 +85,10 @@ def normalize_history_error(event: BaseEvent) -> BaseEvent:
 
 def safe_exception_event(exc: Exception) -> RunErrorEvent:
     """Only fixed, content-free failure messages may cross the browser boundary."""
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+
+    if isinstance(exc, LlmCallsLimitExceededError):
+        return CALL_LIMIT_RUN_ERROR
     if isinstance(exc, ChatHistoryUpdatingError):
         return CHAT_HISTORY_UPGRADING_RUN_ERROR
     if isinstance(exc, CHAT_KEY_ERRORS):

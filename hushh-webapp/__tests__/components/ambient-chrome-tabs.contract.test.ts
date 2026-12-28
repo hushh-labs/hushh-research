@@ -40,6 +40,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(topRule).toContain("--ambient-chrome-top-solid-height");
     expect(topRule).toContain("--ambient-chrome-top-fade-start");
     expect(topRule).toContain("--ambient-chrome-top-fade-span");
+    expect(topRule).toContain("background-color: transparent;");
+    expect(topRule).not.toContain("background-color: var(--background)");
+    expect(topRule).not.toContain("background-clip: content-box");
     expect(topRule).toContain("background-image: none;");
     expect(topRule).toContain("backdrop-filter: none;");
     expect(topRule).toContain("mask-image: none;");
@@ -203,9 +206,115 @@ describe("tabbed ambient chrome contract", () => {
 
   it("contracts the bottom navigation with the scroll-hidden slot and bottom ambient mask", () => {
     const bottomShell = read("components/app-ui/app-bottom-shell.tsx");
+    const styles = read("app/globals.css");
 
     expect(bottomShell).toContain("var(--bottom-chrome-progress, 0)");
     expect(bottomShell).toContain("var(--bottom-nav-travel, 0px)");
     expect(bottomShell).toContain('<AmbientChromeMask edge="bottom"');
+    expect(bottomShell).toContain("--app-bottom-shell-visual-height");
+    expect(bottomShell).toContain(
+      "var(--app-bottom-shell-visual-height, var(--app-bottom-shell-height, 0px))",
+    );
+    expect(styles).toContain(
+      "--app-bottom-shell-visual-height,\n    var(--app-bottom-shell-height, 96px)",
+    );
+    expect(styles).toContain(
+      '[data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after',
+    );
+    expect(styles).not.toContain("--message-bar-floor-feather");
+    expect(styles).toContain("--message-bar-floor-surface");
+    expect(styles).toContain("inset: 0 auto -12rem 50%;");
+    // Mail scopes its crisp top-bar backing without affecting the global transparent dissolve shell.
+    expect(styles).toContain(
+      '[data-app-shell-root="true"]:has(:is([data-mail-hero], [data-mail-line], [data-solid-floor])) .ambient-chrome-mask--top',
+    );
+    // Keep the embedded Chat composer dissolve scroll-driven and theme-mirrored.
+    expect(styles).toContain(
+      '[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before',
+    );
+    expect(styles).toContain(
+      ".dark [data-one-chat-split-section=\"true\"] [data-agent-chat-composer-form=\"embedded\"]::before",
+    );
+    expect(styles).toContain("--bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);");
+    expect(styles).toContain("--bottom-chrome-matte: var(--top-veil-matte-dark, 94%);");
+  });
+
+  it("keeps the bottom dissolve mask visible and tracking the lifted composer across keyboard modes", () => {
+    const styles = read("app/globals.css");
+    const bottomShell = read("components/app-ui/app-bottom-shell.tsx");
+
+    // Keyboard-open mobile web and Android resizing hide the mask ONLY when the shell itself hides.
+    expect(styles).not.toContain(
+      "html.kb-open:not(.native-keyboard-inset) .ambient-chrome-mask--bottom",
+    );
+    expect(styles).not.toContain(
+      "html.kb-open.kb-resizes .ambient-chrome-mask--bottom",
+    );
+    expect(styles).toContain(
+      'html.kb-open:not(.native-keyboard-inset) [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])) .ambient-chrome-mask--bottom',
+    );
+    expect(styles).toContain(
+      'html.kb-open.kb-resizes [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])) .ambient-chrome-mask--bottom',
+    );
+
+    // Mask frame tracks the exact same keyboard lift, dismissal return, and inactive-search hide rules.
+    expect(bottomShell).toContain('data-testid="bottom-app-shell-mask-frame"');
+    // Both motion stack and mask settle on the shared default spring token.
+    expect(bottomShell).not.toContain("duration-[220ms]");
+    expect(styles).toContain(
+      'html.kb-open :is([data-agent-dock-chat], [data-messages-dock], [data-app-bottom-shell]:has([data-voice-mode="typing"])) .ambient-chrome-mask.ambient-chrome-mask--bottom::after',
+    );
+    const nativeLiftSelector =
+      'html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])';
+    expect(styles).toContain(nativeLiftSelector);
+    expect(styles).toContain(
+      'html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
+    );
+    expect(styles).toContain(
+      'html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
+    );
+    expect(styles).toContain(
+      '[data-app-bottom-shell]:has([data-voice-mode="typing"]) :is([data-bottom-shell-motion-stack], [data-testid="bottom-app-shell-mask-frame"])',
+    );
+    expect(styles).toContain(
+      ':is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {\n  visibility: hidden;',
+    );
+
+    // Inspect each @media (prefers-reduced-motion: reduce) block individually so
+    // assertions cannot accidentally match across unrelated media blocks, and
+    // verify equal specificity (:not([data-native-agent-dock])) for native lift.
+    const reducedBlocks: string[] = [];
+    const marker = "@media (prefers-reduced-motion: reduce) {";
+    let cursor = 0;
+    while ((cursor = styles.indexOf(marker, cursor)) !== -1) {
+      let depth = 0;
+      let end = cursor;
+      for (; end < styles.length; end += 1) {
+        if (styles[end] === "{") depth += 1;
+        else if (styles[end] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            end += 1;
+            break;
+          }
+        }
+      }
+      reducedBlocks.push(styles.slice(cursor, end));
+      cursor = end;
+    }
+    expect(
+      reducedBlocks.some(
+        (block) =>
+          block.includes(
+            '[data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after',
+          ) && block.includes("transition: none;"),
+      ),
+    ).toBe(true);
+    expect(
+      reducedBlocks.some(
+        (block) =>
+          block.includes(nativeLiftSelector) && block.includes("transition: none;"),
+      ),
+    ).toBe(true);
   });
 });

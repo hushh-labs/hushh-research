@@ -263,11 +263,21 @@ export function resolveBottomNavActiveKey(
   if (isBottomNavRoute(normalizedPathname, ROUTES.ONE_FEED)) {
     return "feed";
   }
+  if (
+    isBottomNavRoute(normalizedPathname, "/one/finance") ||
+    isBottomNavRoute(normalizedPathname, "/one/kai") ||
+    isBottomNavRoute(normalizedPathname, "/kai")
+  ) {
+    // Finance is a focused sub-agent workspace, not the Dashboard home tab.
+    return "finance";
+  }
   if (isBottomNavRoute(normalizedPathname, ROUTES.PROFILE)) {
     // Profile is reached from One but is not a persistent bottom-bar option.
     // Keep the visible control selected rather than pointing at a removed tab.
     return "dashboard";
   }
+  // Mail is a place of its own: its tab when the bar has one, otherwise none.
+  if (resolveOneNavSlot(normalizedPathname) === "gmail") return "gmail";
 
   return "dashboard";
 }

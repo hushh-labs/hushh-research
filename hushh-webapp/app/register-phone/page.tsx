@@ -13,7 +13,6 @@ import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow";
 import { usePhoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { PhoneVerificationScene } from "@/components/auth/phone-verification-scene";
-import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +25,6 @@ import {
   buildWelcomeRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
-  KAI_MARKET_PATH,
   ROUTES,
 } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -52,24 +50,6 @@ import { resolvePostPhoneOnboardingPhase } from "@/lib/onboarding/onboarding-jou
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 import styles from "./page.module.css";
-
-function requiresVaultUnlockForRedirect(path?: string | null): boolean {
-  const normalizedPath = String(path ?? "").trim();
-  if (!normalizedPath) {
-    return false;
-  }
-
-  return (
-    normalizedPath === KAI_MARKET_PATH ||
-    normalizedPath.startsWith(`${KAI_MARKET_PATH}/`) ||
-    normalizedPath === ROUTES.RIA_HOME ||
-    normalizedPath.startsWith(`${ROUTES.RIA_HOME}/`) ||
-    normalizedPath === ROUTES.CONSENTS ||
-    normalizedPath.startsWith(`${ROUTES.CONSENTS}/`) ||
-    normalizedPath === ROUTES.PROFILE_PKM_AGENT_LAB ||
-    normalizedPath.startsWith(`${ROUTES.PROFILE_PKM_AGENT_LAB}/`)
-  );
-}
 
 export function PhoneMandatePageContent() {
   const router = useRouter();
@@ -217,6 +197,11 @@ export function PhoneMandatePageContent() {
             phoneVerified: AccountIdentityService.hasVerifiedPhone(identity),
           })
         : buildOneChatEntry(redirectPath);
+      // A stale identity read can send us back to this same screen. No
+      // navigation would take place, so let the person retry the handoff.
+      if (normalizeStaticExportPathname(new URL(nextPath, window.location.origin).pathname) === ROUTES.PHONE_MANDATE) {
+        throw new Error("Phone verification could not be synchronized. Please retry.");
+      }
       await PreVaultUserStateService.syncOnboardingJourney({
         userId: owner,
         // A destination is never proof that root onboarding resolved. Only the
@@ -235,9 +220,31 @@ export function PhoneMandatePageContent() {
     [ownerId, redirectPath, refreshUser, router, user, phoneNumber],
   );
 
-  const [verificationStep, setVerificationStep] = useState<
+  // The page owns the route handoff. Keep it across same-owner auth
+  // revalidation, even if a guard temporarily removes the form.
+  const [handoff, setHandoff] = useState<{
+    uid: string;
+    ownerId: string;
+    status: "continuing" | "retry";
+  } | null>(null);
+  const verifiedHandoff = handoff && handoff.uid === user?.uid && handoff.ownerId === ownerId
+    ? handoff.status : undefined;
+  const completeVerification = useCallback(async (verifiedUser?: typeof user) => {
+    if (!user || !ownerId) return;
+    const attempt = { uid: user.uid, ownerId, status: "continuing" } as const;
+    setHandoff(attempt);
+    try {
+      await continueToNextRoute(verifiedUser);
+    } catch (error) {
+      setHandoff(current => current === attempt ? { ...attempt, status: "retry" } : current);
+      throw error;
+    }
+  }, [continueToNextRoute, ownerId, user]);
+
+  const [formStep, setVerificationStep] = useState<
     "phone" | "code" | "linked"
   >("phone");
+  const verificationStep = verifiedHandoff ? "linked" : formStep;
   const codeBackRef = useRef<(() => boolean) | null>(null);
   const setCodeBackHandler = useCallback((handler: (() => boolean) | null) => {
     codeBackRef.current = handler;
@@ -411,7 +418,10 @@ export function PhoneMandatePageContent() {
   if (admission?.userId !== user.uid || admission.status !== "ready") {
     return <HushhLoader stage="phone" label="Checking phone requirement..." />;
   }
-  const shell = (
+  // No vault gate here, whatever comes next. This page opens nothing private,
+  // and every page that does has its own gate. A gate around the form also took
+  // it away on each session re-check, losing the code screen part-way through.
+  return (
     <main className={styles.shell} data-testid="phone-mandate-screen" data-phone-step={verificationStep}>
       <NativeRouteMarker
         routeId={ROUTES.PHONE_MANDATE}
@@ -457,7 +467,10 @@ export function PhoneMandatePageContent() {
         <PhoneVerificationScene step={verificationStep === "code" ? "code" : "phone"} />
         <div className={styles.content}>
           <h1>
-            {verificationStep === "code" ? "Enter your code" : verificationStep === "phone" ? "Enter your phone number" : "Verify your phone number"}
+            {verifiedHandoff ? "Phone verified"
+              : verificationStep === "code" ? "Enter your code"
+              : verificationStep === "phone" ? "Enter your phone number"
+              : "Verify your phone number"}
           </h1>
           <div data-phone-mandate-input-region="true" className={styles.inputRegion}>
             <PhoneVerificationFlow
@@ -469,7 +482,8 @@ export function PhoneMandatePageContent() {
               confirmTransfer={confirmPhoneTransfer}
               confirmLinkedDeletion={confirmPhoneLinkedDeletion}
               {...recoveryHandoff}
-              onCompleted={continueToNextRoute}
+              verifiedHandoff={verifiedHandoff}
+              onCompleted={completeVerification}
               onContinueExisting={continueToNextRoute}
               onStepChange={setVerificationStep}
               onBackStepChange={setCodeBackHandler}
@@ -502,12 +516,6 @@ export function PhoneMandatePageContent() {
       </div>
     </main>
   );
-
-  if (requiresVaultUnlockForRedirect(redirectPath)) {
-    return <VaultLockGuard>{shell}</VaultLockGuard>;
-  }
-
-  return shell;
 }
 
 export default function RegisterPhonePage() {

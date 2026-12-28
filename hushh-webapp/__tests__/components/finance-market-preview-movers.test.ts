@@ -17,6 +17,7 @@ import {
   OneMarketNewsBriefing,
   marketNewsImageUrl,
 } from "@/components/finance/views/finance-market-preview-view";
+import { formatMarketQuoteTime } from "@/lib/finance/market-quote-time";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { withStableOverviewFromCache } from "@/lib/finance/finance-market-home-resource";
 import type { KaiHomeInsightsV2, KaiHomeNewsItem } from "@/lib/services/api-service";
@@ -297,7 +298,7 @@ describe("toMoverGroups", () => {
     const { container, rerender } = render(createElement(OneMarketMovers, { groups: groupsFor([mover("A", 1)], [mover("B", -1, false, later)]) }));
     expect(container.querySelector("[data-market-mover-freshness]")).toBeNull();
     expect([...container.querySelectorAll("time")].map(node => node.textContent)).toEqual(
-      [time, later].map(value => formatLocalDateTime(value, { hour: "numeric", minute: "2-digit" })),
+      [time, later].map(value => formatMarketQuoteTime(value)),
     );
     rerender(createElement(OneMarketMovers, { groups: groupsFor([mover("A", 1)], [mover("B", -1, true, null)]) }));
     expect(screen.queryByText(/Time unavailable/i)).not.toBeInTheDocument();

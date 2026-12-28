@@ -337,6 +337,7 @@ _ACTIVITY_TOOLS = frozenset(
         "list_tasks",
         "create_task",
         "complete_task",
+        "reschedule_task",
         "propose_remove_task",
         "list_feed_activity",
         "dismiss_feed_item",

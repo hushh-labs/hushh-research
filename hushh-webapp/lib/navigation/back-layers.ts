@@ -52,6 +52,20 @@ export function useBackLayer(pathname: string, depth: number, back: () => boolea
   }, [pathname, depth, queryKey]);
 }
 
+let unsaved = 0;
+export function hasUnsavedWork(): boolean { return unsaved > 0; }
+
+/** While true, browser Back leaves the page as it is and lets the overlay ask, and leaving the site asks first. */
+export function useUnsavedWork(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const leaving = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    unsaved++;
+    window.addEventListener("beforeunload", leaving);
+    return () => { unsaved--; window.removeEventListener("beforeunload", leaving); };
+  }, [active]);
+}
+
 /** Dispatch Escape through the owning overlay so dismissal refusal stays authoritative. */
 export function dismissTopmostOverlay(doc: Document = document): boolean {
   const open = doc.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');

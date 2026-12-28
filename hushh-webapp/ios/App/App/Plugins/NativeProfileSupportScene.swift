@@ -179,7 +179,7 @@ enum NativeChatHelp {
         ]),
         Topic(id: "mail", title: "Finding your way in Mail", body: [
             "Overview shows what needs you, what is coming up and what changed.",
-            "Inbox holds your email. The button beside the search box switches between Main, Receipts, Sent and Drafts.",
+            "Inbox holds your email. The button beside the search box switches between Main, Starred, Receipts, Sent, Drafts, Spam and Trash.",
             "Follow-ups shows who you are waiting on.",
             "If your Inbox shows links to Gmail instead of a list, your email opens there.",
         ]),
@@ -193,8 +193,8 @@ enum NativeChatHelp {
             "Read the draft and change what you like. An email goes out only after you confirm it.",
         ]),
         Topic(id: "mailboxes", title: "Switching email accounts", body: [
-            "If you see an address at the top right of Mail, tap it to switch accounts or add one. You can connect up to three.",
-            "To disconnect an account, tap “Manage mailboxes” at the end of the page.",
+            "Tap the mailbox name at the top right of Mail, like Personal or Work, to choose whose mail you see or to add an account. You can connect up to three.",
+            "To rename or disconnect one, tap “Manage mailboxes” in the same menu. If there is no name at the top, it is at the end of the page.",
         ]),
     ]
 }

@@ -119,6 +119,21 @@ describe("UserLocalStateService", () => {
     expect(mocks.clearLiveActivity).toHaveBeenCalledWith("uid-1");
   });
 
+  it("forgets sends on sign-out, and that an email stayed in Drafts only with the account", async () => {
+    window.sessionStorage.setItem("mail_held_send:a", "{}");
+    window.sessionStorage.setItem("mail_send_attempt:a", "{}");
+    window.sessionStorage.setItem("other", "kept");
+    window.localStorage.setItem("mail_waiting_send:1", JSON.stringify({ owner: "uid-1", due: 1 }));
+    window.localStorage.setItem("mail_waiting_send:2", JSON.stringify({ owner: "uid-2", due: 1 }));
+    await UserLocalStateService.clearForUser("uid-1");
+    expect(Object.keys(window.sessionStorage)).toEqual(["other"]);
+    expect(window.localStorage.getItem("mail_waiting_send:1")).not.toBeNull();
+    await UserLocalStateService.clearForUser("uid-1", { deleteDurableReceipts: true });
+    expect(window.localStorage.getItem("mail_waiting_send:1")).toBeNull();
+    expect(window.localStorage.getItem("mail_waiting_send:2")).not.toBeNull();
+    window.sessionStorage.clear();
+  });
+
   it("forgets the remembered location grant and the sealed last-known fix", async () => {
     // These two records are the only user-scoped local state that describes
     // where a person physically was: a sealed coordinate kept for 24h and a

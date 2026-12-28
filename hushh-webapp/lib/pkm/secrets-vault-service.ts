@@ -30,6 +30,7 @@ import {
   CURRENT_READABLE_SUMMARY_VERSION,
   currentDomainContractVersion,
 } from "@/lib/personal-knowledge-model/upgrade-contracts";
+import { parsePasskeyRecord } from "@/lib/pkm/passkey-record";
 import type { SecretFileTo, SecretKind } from "@/lib/pkm/secret-patterns";
 import type { ResolvedSecret, SecretCapture } from "@/lib/pkm/secret-span-guard";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
@@ -519,8 +520,12 @@ export class SecretsVaultService {
     input: ManualSecretInput,
   ): Promise<{ ok: boolean; id: string }> {
     const unlocked = requireUnlocked(context);
-    const label = input.label.trim().slice(0, 128);
-    const value = input.value;
+    const record = input.kind === "passkey" ? parsePasskeyRecord(input.value) : null;
+    if (input.kind === "passkey" && (!record || /-----BEGIN .*PRIVATE KEY-----/.test(input.notes ?? ""))) {
+      throw new WebsiteCredentialError("SECRET_ITEM_INVALID");
+    }
+    const label = record ? 'Passkey · ' + record.rpDomain : input.label.trim().slice(0, 128);
+    const value = record ? JSON.stringify(record) : input.value;
     if (!label || !value || value.length > 16_384 || input.kind === "card_security_code") {
       throw new WebsiteCredentialError("SECRET_ITEM_INVALID");
     }
@@ -535,6 +540,9 @@ export class SecretsVaultService {
       confirmation: { confirmedByUser: true, source: "secrets_vault", surface: "web" },
       mutate: (items) => {
         const existing = items[id];
+        if (existing && existing.kind !== input.kind && (existing.kind === "passkey" || record)) {
+          throw new WebsiteCredentialError("SECRET_ITEM_INVALID");
+        }
         const governance = normalizeVaultGovernance(
           { ...(isRecord(existing?.governance) ? existing.governance : {}), ...(input.governance ?? {}) },
           category,

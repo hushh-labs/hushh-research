@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import type { PhoneVerificationFlowProps } from "@/components/auth/phone-verification-flow";
 import { PhoneMandatePageContent } from "@/app/register-phone/page";
 
 /**
@@ -59,7 +60,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 // Stands in for the real flow. It counts mounts and keeps a piece of local
 // state, which is exactly what a remount destroys.
 vi.mock("@/components/auth/phone-verification-flow", () => ({
-  PhoneVerificationFlow: () => {
+  PhoneVerificationFlow: ({ onStepChange, onCompleted }: PhoneVerificationFlowProps) => {
     const [step, setStep] = useState("phone");
     useEffect(() => {
       mountCount += 1;
@@ -67,9 +68,21 @@ vi.mock("@/components/auth/phone-verification-flow", () => ({
     return (
       <div>
         <p>step: {step}</p>
-        <button type="button" onClick={() => setStep("code")}>
+        <button type="button" onClick={() => {
+          setStep("code");
+          onStepChange?.("code");
+        }}>
           Send code
         </button>
+        {step === "code" && (
+          <button type="button" onClick={() => {
+            setStep("linked");
+            void onCompleted();
+            onStepChange?.("linked");
+          }}>
+            Confirm
+          </button>
+        )}
       </div>
     );
   },
@@ -103,9 +116,9 @@ vi.mock("@/lib/services/post-auth-route-service", () => ({
 }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
   PreVaultUserStateService: {
-    bootstrapState: vi.fn(),
+    bootstrapState: vi.fn().mockResolvedValue(null),
     isSetupResolved: () => false,
-    syncOnboardingJourney: vi.fn(),
+    syncOnboardingJourney: vi.fn().mockResolvedValue(undefined),
   },
 }));
 vi.mock("@/lib/services/phone-mandate-service", () => ({
@@ -152,6 +165,24 @@ describe("the phone mandate page survives an auth re-validation", () => {
     // One mount for the whole cycle. Two means the OTP screen would have been
     // destroyed mid-verification.
     expect(mountCount).toBe(1);
+  });
+
+  it("keeps the verified heading while the new phone routes forward", async () => {
+    let finish!: () => void;
+    const token = new Promise<void>(resolve => { finish = resolve; });
+    const getIdToken = vi.fn().mockReturnValue(token);
+    authState.current = { user: { uid: "fresh-owner", getIdToken }, loading: false };
+    replace.mockClear();
+    render(<PhoneMandatePageContent />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Enter your code");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(getIdToken).toHaveBeenCalledOnce());
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Phone verified$/);
+    await act(async () => { finish(); });
+    await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Phone verified$/);
   });
 
   it("still shows the loader while no user is present", async () => {

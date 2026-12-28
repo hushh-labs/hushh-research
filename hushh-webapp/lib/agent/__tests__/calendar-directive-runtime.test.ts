@@ -59,8 +59,7 @@ describe("runCalendarDirective", () => {
     expect(result).toMatchObject({
       delegate_agent_id: "agent_calendar",
       status: "completed",
-      detail:
-        "Scheduled Planning. Google Meet is being added to the Calendar invite.",
+      detail: "Scheduled Planning.",
     });
   });
 
@@ -116,6 +115,23 @@ describe("runCalendarDirective", () => {
     );
     expect(result.detail).toBe(
       "Scheduled Planning with a Google Meet link. It is ready in the Calendar invite. It is also in your To-do list.",
+    );
+  });
+
+  it.each([
+    { conference_url: "https://meet.google.com/fake" },
+    { conference_url: "https://meet.google.com.example.org/abc-defg-hij" },
+    { conference_url: "https://meet.google.com/abc-defg-hij", conference_status: "pending" },
+  ])("does not announce or copy an unverified conference $conference_url", async (conference) => {
+    vi.mocked(GoogleCalendarService.executeProposal).mockResolvedValue({
+      action: "create",
+      event: { id: "event-1", title: "Planning", ...conference },
+    });
+    vi.mocked(calendarTodoInput).mockReturnValueOnce(null);
+    const result = await runCalendarDirective(directive, "HCT:test", "user-1", "vault-key");
+    expect(result.detail).toBe("Scheduled Planning.");
+    expect(calendarTodoInput).toHaveBeenCalledWith(
+      expect.objectContaining({ conference_url: null, conferenceUrl: null }),
     );
   });
 
@@ -193,10 +209,12 @@ describe("calendarFailureText (R207-12: Add to Calendar names its cause)", () =>
     [new GoogleCalendarError("Google Calendar is rate limited", "calendar_rate_limited", 429), /busy/i],
     [new GoogleCalendarError("Calendar proposal expired, was already used, or needs a new review", null, 409), /prepare/i],
     [new TypeError("Load failed"), /connection/i],
+    [new Error("AGENT_PRIVATE_RUNTIME_REQUIRED"), /your agent didn.t confirm/i],
+    [new Error("BINDING_UNAVAILABLE:STATUS_503"), /your agent didn.t confirm/i],
   ])("explains %s in plain words without codes", (error, cause) => {
     const text = calendarFailureText(error);
     expect(text).toMatch(cause);
-    expect(text).not.toMatch(/calendar_[a-z_]+|\b(401|403|409|429|502)\b|Load failed/);
+    expect(text).not.toMatch(/calendar_[a-z_]+|\b(401|403|409|429|502)\b|Load failed|[A-Z]+_[A-Z]+/);
   });
 
   it("keeps a plain cause the app itself wrote", () => {

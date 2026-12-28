@@ -7,7 +7,7 @@ import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presenta
 import type { NativeDrawerSection } from "@/lib/capacitor/native-drawers";
 import { useNativeDrawerPresentation } from "@/lib/capacitor/use-native-drawer-presentation";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
-import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, historyPinConflict, normalizeTitle } from "./agent-history-sidebar";
+import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, historyPinConflict, normalizeTitle, stripSearchExcerptMarkdown } from "./agent-history-sidebar";
 
 export type HistoryPort = {
   owner: string | null;
@@ -83,8 +83,9 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
       let id = handles.get(key);
       if (!id) { id = `match-${crypto.randomUUID()}`; handles.set(key, id); }
       callbacks.set(id, () => port.selectSearchResult?.(result));
-      return { id, label: result.excerpt || displayConversationLabel(result.conversation),
-        detail: result.excerpt ? [displayConversationLabel(result.conversation), result.createdAt ? formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0) : ""].filter(Boolean).join(" · ") : undefined, enabled };
+      const cleanExcerpt = result.excerpt ? stripSearchExcerptMarkdown(result.excerpt) : "";
+      return { id, label: cleanExcerpt || displayConversationLabel(result.conversation),
+        detail: cleanExcerpt ? [displayConversationLabel(result.conversation), result.createdAt ? formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0) : ""].filter(Boolean).join(" · ") : undefined, enabled };
     });
     const pinnedSections = sections.filter(section => section.id === "pinned");
     sections.splice(0, sections.length, ...pinnedSections, { id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled: createEnabled }] },

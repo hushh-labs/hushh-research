@@ -1639,6 +1639,8 @@ async def _specialist_turn(
         payload["mail_brief"] = result.mail_brief
     if getattr(result, "mail_cards", None):
         payload["mail_cards"] = result.mail_cards
+    if getattr(result, "mail_rows", None):
+        payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
     if getattr(result, "drive_links", None):
@@ -2137,6 +2139,14 @@ def _same_words(request: str, said: Any) -> bool:
     return bool(words) and words == re.findall(r"\w+", asked.casefold())
 
 
+# The specialist reads mail text and never counts these. One must not read their absence as none.
+_MAIL_READ_NOT_COUNTED = (
+    "This read did not count attachments, receipts or invoices. If the owner asked for one and "
+    "the text does not give it, check it with its own tool or say it was not checked. Never say "
+    "zero or none."
+)
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2146,6 +2156,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
     Put at most four questions in one request.
+    Not for how many are unread: this reads a few emails and cannot count. Call load_tools
+    with gmail_insights first, then gmail_mailbox_insights(mode="counts").
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
@@ -2226,6 +2238,8 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
         and _sole_search(invocation, "ask_email_agent")
     ):
         tool_context.actions.skip_summarization = True
+    if result.get("status") == "ok":
+        result["not_counted"] = _MAIL_READ_NOT_COUNTED
     return result
 
 
@@ -2909,6 +2923,12 @@ def _one_roster_tools(
                 RegisteredMcpToolset(authorize_call=review_private_call),
             ]
         )
+    from hushh_mcp.one_adk.tool_scoping import identity_read_available
+
+    if identity_read_available(typed_chat=allow_planning_review):
+        from hushh_mcp.one_adk.identity_verification_tools import read_identity_verification
+
+        tools.append(read_identity_verification)
     if allow_planning_review:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             propose_goal_plan,
@@ -2984,7 +3004,7 @@ def _one_roster_tools(
     tools.extend(
         [
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
-            build_load_tools(),
+            build_load_tools(typed_chat=allow_planning_review),
             CoreFilesToolset(),
             PersonalLedgerToolset(),
             PreferencesToolset(),
@@ -3239,10 +3259,12 @@ def build_one_text_agent(
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
     from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
+    from hushh_mcp.agents.email.plain_results import plain_mail_results_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
+    from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
@@ -3277,16 +3299,24 @@ def build_one_text_agent(
             google_search_model if google_search_model is not None else text_model,
             _one_live_runtime_instruction if is_live_audio else _one_runtime_instruction,
         ),
-        tools=_one_roster_tools(
-            specialist_model=text_model,
-            google_search_model=google_search_model,
-            allow_workspace_tools=allow_workspace_tools,
-            allow_private_mcp=allow_private_mcp,
-            allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
-            memory_available=memory_available,
-            allow_planning_review=execution_mode == "chat",
-            single_memory=single_memory,
-        ),
+        tools=[
+            *_one_roster_tools(
+                specialist_model=text_model,
+                google_search_model=google_search_model,
+                allow_workspace_tools=allow_workspace_tools,
+                allow_private_mcp=allow_private_mcp,
+                allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
+                memory_available=memory_available,
+                allow_planning_review=execution_mode == "chat",
+                single_memory=single_memory,
+            ),
+            # Last, so it sees every declaration the tools above added.
+            *(
+                [LiveToolBehaviorToolset(model_id=resolve_active_live_model())]
+                if is_live_audio
+                else []
+            ),
+        ],
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
@@ -3318,6 +3348,7 @@ def build_one_text_agent(
             # Live audio fixes its tools at connect time, so it keeps the full list.
             scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
             deduplicate_llm_request_tools,
+            plain_mail_results_before_model,
             compact_horizon_before_model,
             heal_unanswered_function_calls_before_model,
             close_unfinished_turns_before_model,

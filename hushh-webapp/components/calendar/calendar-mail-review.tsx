@@ -5,6 +5,7 @@ import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
+import { MailEmailDialog } from "@/components/gmail/mail-email-dialog";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
 import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
@@ -12,7 +13,7 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { MeetingTimeFields } from "./calendar-followup-meeting-review";
-import { RequestDetail, RequestEmail } from "./calendar-followups-dialog";
+import { RequestDetail } from "./calendar-followups-dialog";
 import { InsightsFrame } from "./calendar-insights-sheets";
 import sheet from "./calendar-insights-sheets.module.css";
 
@@ -90,7 +91,7 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
 
   return <>
     {reply ? <MailComposer request={reply} boxes={[box]} onClose={() => setReply(null)} mobilePresentation="dialog" showSender />
-      : view === "email" && source ? <RequestEmail box={box} source={source} sender={request.person} onReply={draft} onClose={() => setView("detail")} />
+      : view === "email" && source ? <MailEmailDialog box={box} source={source} sender={request.person} onReply={draft} onClose={() => setView("detail")} />
       : <InsightsFrame title={action.title} onClose={onClose} plain canvas="card">
         <RequestDetail title={action.title} from={from} quote={request.quote} note={request.detail} failed={failed}
           sendBy={due ? `${waiting ? "Expected by" : request.meeting ? "Reply by" : request.documents ? "Send by" : "Due"} ${due}` : ""}

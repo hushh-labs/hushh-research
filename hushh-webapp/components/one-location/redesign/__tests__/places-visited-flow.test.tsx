@@ -208,4 +208,13 @@ describe("PlacesVisitedFlow", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
+
+  it("offers a direct Check in CTA in the empty state without a duplicate Settings eyebrow", async () => {
+    render(<PlacesVisitedFlow />);
+
+    expect(await screen.findByText("Nothing rated yet")).toBeInTheDocument();
+    expect(screen.queryByText("Settings")).toBeNull();
+    const checkInLink = screen.getByRole("link", { name: "Check in" });
+    expect(checkInLink).toHaveAttribute("href", "/one/location/check-in");
+  });
 });

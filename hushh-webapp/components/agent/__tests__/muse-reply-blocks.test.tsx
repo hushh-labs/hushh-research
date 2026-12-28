@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const { copyTextToClipboardMock } = vi.hoisted(() => ({
   copyTextToClipboardMock: vi.fn().mockResolvedValue(undefined),
@@ -104,7 +104,16 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(screen.getByRole("button", { name: "Like" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Dislike" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete reply" })).toBeInTheDocument();
+    expect(firstMenuBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
+    expect(within(group).getByRole("button", { name: "Copy" }).querySelector(".morphy-ripple-host")).not.toBeNull();
+    const deleteBtn = within(group).getByRole("button", { name: "Delete exchange" });
+    expect(deleteBtn).toBeInTheDocument();
+    expect(deleteBtn).toHaveAttribute(
+      "title",
+      expect.stringContaining("conversation context"),
+    );
+    expect(deleteBtn).toHaveTextContent(/history and context/i);
+    expect(deleteBtn.querySelector(".morphy-ripple-host")).not.toBeNull();
 
     // Outside click closes menu
     fireEvent.pointerDown(document.body);
@@ -132,7 +141,8 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     fireEvent.click(firstMenuBtn);
-    fireEvent.click(screen.getByRole("button", { name: "Delete reply" }));
+    const deleteMenu = screen.getByRole("group", { name: "Actions for section 1" });
+    fireEvent.click(within(deleteMenu).getByRole("button", { name: "Delete exchange" }));
     expect(onDelete).toHaveBeenCalledWith("muse-1");
 
     // Reopen and Escape closes menu
@@ -258,7 +268,8 @@ describe("AgentBubble Muse reply interactions", () => {
     });
 
     fireEvent.click(menuBtn);
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const reopenedGroup = screen.getByRole("group", { name: "Actions for your message" });
+    fireEvent.click(within(reopenedGroup).getByRole("button", { name: "Delete exchange" }));
     expect(onDelete).toHaveBeenCalledWith("muse-user-1");
   });
 });

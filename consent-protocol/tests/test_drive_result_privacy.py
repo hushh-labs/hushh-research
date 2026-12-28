@@ -975,3 +975,19 @@ def test_confirm_prepared_calendar_proposal_status_mapping_is_fail_closed(
         assert "proposal_id" not in trace
     else:
         assert trace["proposal_id"] == "gcal_Confirmed_1234567890"
+
+
+def test_confirm_prepared_calendar_proposal_confirmation_required_is_proposal_ready():
+    from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+
+    trace = extract_safe_adk_trace(
+        "confirm_prepared_calendar_proposal",
+        {
+            "status": "confirmation_required",
+            "reason_code": "calendar_owner_confirmation_required",
+            "proposal_id": "gcal_Pending_1234567890",
+            "message": "Review the Calendar change and tap the confirmation button in the app.",
+        },
+    )
+    assert trace["status"] == "proposal_ready"
+    assert trace["status"] != "failed"

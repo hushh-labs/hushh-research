@@ -81,7 +81,7 @@ export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onAdde
     <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={title} className={styles.mathWindow}>
       {reading ? (
         <>
-          <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back to the math</button>
+          <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back to the list</button>
           <MailReceiptActions row={reading} notes={notes} onRemove={onAnswer && !reading.not_counted ? () => answer(reading, { paid: false, money: null, at: reading.received_at }) : undefined} />
           <MailThread box={reading.box} source={reading.source} subject={reading.subject} sender={reading.sender} receivedAt={reading.received_at} keepOpen />
           {choice(reading)}

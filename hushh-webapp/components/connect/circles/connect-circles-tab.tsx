@@ -23,9 +23,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { KeyRound, Search, Trash2 } from "@/components/icons";
+import { KeyRound, Plus, Trash2 } from "@/components/icons";
 import { customCircleTypeGroups } from "@/lib/one-location/circle-types";
-import { Input } from "@/components/ui/input";
+import { createPortal } from "react-dom";
+import { ConnectSearchField } from "@/app/connect/connect-search-field";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,6 +67,7 @@ import {
   readConnectCircleAction,
   type ConnectCircleAction,
 } from "@/lib/navigation/connect-routes";
+import { systemCircleDetails } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import type { DirectoryPerson } from "@/lib/services/connections-service";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -115,35 +117,6 @@ import {
  * there is right -- it was only ever wrong in front of "name a group".
  */
 
-/** How the two product-managed Circles explain themselves.
- *
- * A description, never a category. Each line answers the only question a
- * Circle the person did not create raises: why are these people in here, and
- * what does this one do.
- *
- * Typed as an exact record rather than `Record<string, …>` so a lookup is
- * total and the call sites need no fallback for a key that cannot exist.
- */
-const SYSTEM_CIRCLE_COPY = {
-  trusted: {
-    title: "Trusted",
-    description: "People you add yourself",
-  },
-  sms: {
-    title: "SMS Circle",
-    description: "Gets your SMS",
-  },
-} as const satisfies Record<
-  SystemCircleKind,
-  { title: string; description: string }
->;
-
-type SystemCircleKind = "trusted" | "sms";
-
-function isSystemCircleKind(value: string | null): value is SystemCircleKind {
-  return value === "trusted" || value === "sms";
-}
-
 function systemKindOf(circle: OneLocationCircleSummary): string | null {
   const kind = String(circle.systemKind || "").trim();
   if (kind) return kind;
@@ -166,31 +139,11 @@ function systemKindOf(circle: OneLocationCircleSummary): string | null {
  */
 export function circleRowDescription(circle: OneLocationCircleSummary): string {
   const count = Math.max(0, Number(circle.memberCount || 0));
-  const kind = systemKindOf(circle);
-  const owns = circle.role === "owner";
-  const people = count === 1 ? "1 person" : `${count} people`;
-
-  // Trusted is provisioned for its owner. Its members are manually curated,
-  // so the description is no longer inferred from the connection graph.
-  if (kind === "trusted" && owns) {
-    return count <= 1
-      ? SYSTEM_CIRCLE_COPY.trusted.description
-      : `${SYSTEM_CIRCLE_COPY.trusted.description} · ${people}`;
-  }
-  if (kind === "sms") {
-    // An SMS Circle appears in the list of everyone ON it, not only its
-    // owner's. "Gets your SMS" is true for exactly one of those readers;
-    // for the rest the line has to say what it means for THEM.
-    const lead = owns
-      ? SYSTEM_CIRCLE_COPY.sms.description
-      : "You'll get their SMS";
-    if (!owns) return lead;
-    const recipientCount = Math.max(0, count - 1);
-    const recipientsLabel = recipientCount === 1 ? "1 person" : `${recipientCount} people`;
-    return recipientCount === 0 ? `${lead} · no one yet` : `${lead} · ${recipientsLabel}`;
-  }
+  const system = systemCircleDetails(circle, count);
+  if (system) return system.description;
   if (count <= 0) return "No members yet";
-  return count === 1 ? "Only you — tap to add people" : people;
+  if (count === 1) return circle.role === "owner" ? "Only you — tap to add people" : "1 person";
+  return `${count} people`;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */
@@ -222,6 +175,7 @@ export function orderCircles(circles: readonly OneLocationCircleSummary[]): {
 
 export function ConnectCirclesTab({
   onStateChange,
+  searchHost,
   onSearchActiveChange,
   currentUserId = null,
   isActive = true,
@@ -239,6 +193,7 @@ export function ConnectCirclesTab({
     selectSurface: NativeConnectModel["selectSurface"];
     render: (model: NativeConnectModel | null, body: ReactNode) => ReactNode;
   };
+  searchHost?: HTMLDivElement | null;
   onSearchActiveChange?: (active: boolean) => void;
   /** Lets the page keep its native beacon and voice metadata truthful without
    *  hoisting circle state into a 2,400-line component. */
@@ -845,7 +800,7 @@ export function ConnectCirclesTab({
         toggle: () => { if (!addPeople.saving) { if (addPeople.selected.includes(person.userId)) addPeople.remove(person.userId); else if (addPeople.selected.length < addPeople.limit) addPeople.add(person.userId); } }, actions: [] })));
     }
     if (!creating && !circleQuery.trim() && ideas.expanded) people.push(...ideas.suggestions.map(starter => ({
-      key: `idea:${starter.id}`, label: starter.label, detail: starter.description, group: "Circle ideas · Optional",
+      key: `idea:${starter.id}`, label: starter.label, detail: starter.description, group: "Circle ideas",
       actions: [
         { key: `setup:${starter.id}`, label: `Setup ${starter.label} circle`, enabled: !ideas.snapshot.loading && !ideas.creating && !ideas.unavailable,
           run: () => ideas.needsSetup ? ideas.onSetupCircles() : ideas.onUseStarter(starter) },
@@ -888,7 +843,7 @@ export function ConnectCirclesTab({
         ...(!vaultOwnerToken ? [{ key: "setup", label: "Finish setting up One", run: () => router.push(ROUTES.ONE_SETUP) }] : []),
         ...(customTypesSupported ? allCustomGroups.map(group => ({ key: `type:${group.label}`, label: `Delete ${group.label} type`, destructive: true, enabled: !busy, run: () => setPendingTypeDraft({ session: listSession, label: group.label }) })) : []),
         ...(!circleQuery.trim() ? [
-          { key: "ideas", label: ideas.expanded ? "Hide Circle ideas" : "Circle ideas · Optional", run: ideas.toggle },
+          { key: "ideas", label: ideas.expanded ? "Hide Circle ideas" : "Circle ideas", run: ideas.toggle },
           ...(ideas.hidden.length ? [{ key: "ideas-restore", label: "Restore hidden", run: ideas.restore }] : []),
           ...(ideas.expanded && ideas.unavailable ? [{ key: "ideas-retry", label: "Retry circles", run: ideas.onRetryCircles }] : []),
           ...(ideas.expanded && ideas.needsSetup ? [{ key: "ideas-setup", label: "Finish setting up One", run: ideas.onSetupCircles }] : []),
@@ -944,6 +899,7 @@ export function ConnectCirclesTab({
   if (vaultOwnerToken && actions && action === "join-circle") {
     return wrapNative((
       <JoinCircleFlow
+        pathname={ROUTES.CONNECT}
         busy={busy}
         initialCode={joinCode}
         // Wrapped, like `onJoin` on the next line. Handed raw, the Preview
@@ -974,6 +930,7 @@ export function ConnectCirclesTab({
   ) {
     return wrapNative((
       <CircleDetailFlow
+        pathname={ROUTES.CONNECT}
         livingCircleExperience
         memberSetup={searchParams.get("circleSetup") === "1"}
         onMemberSetupComplete={finishMemberSetup}
@@ -1156,12 +1113,7 @@ export function ConnectCirclesTab({
 
   const renderCircleRow = (circle: OneLocationCircleSummary) => {
     const kind = systemKindOf(circle);
-    const title =
-      isSystemCircleKind(kind) &&
-      circle.role === "owner" &&
-      circle.name === SYSTEM_CIRCLE_COPY[kind].title
-        ? SYSTEM_CIRCLE_COPY[kind].title
-        : circle.name;
+    const title = circle.name;
     const testId = kind
       ? `connect-circle-${kind}`
       : circle.role === "owner"
@@ -1201,29 +1153,54 @@ export function ConnectCirclesTab({
     ...customGroups.map(group => ({ ...group, custom: true })),
   ].filter(group => group.circles.length > 0);
 
+  const searchField = (
+    <ConnectSearchField
+      label="Search your and joined circles"
+      placeholder="Filter circles"
+      value={circleQuery}
+      onChange={setCircleQuery}
+    />
+  );
   const fallback = (
-    <div className="space-y-4" data-profile-type-scale="circles" data-testid="connect-circles-tab">
+    <div className="min-w-0 max-w-full space-y-4" data-profile-type-scale="circles" data-testid="connect-circles-tab">
       {nativePresentation?.fallbackTabs}
       {vaultOwnerToken ? (
         <>
-          <label className={styles.circleSearch}>
-            <span className="sr-only">Search your and joined circles</span>
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]"
-            />
-            <Input
-              type="search"
-              placeholder="Circle name"
-              value={circleQuery}
-              maxLength={160}
-              onChange={(event) => setCircleQuery(event.target.value.slice(0, 160))}
-            />
-          </label>
+          {searchHost === undefined ? searchField : searchHost && createPortal(searchField, searchHost)}
+          <p className="text-[13px] leading-[1.45] text-muted-foreground">
+            Choose who can see your location or get your safety alert.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="blue"
+              size="compact"
+              className="min-h-11 rounded-full px-3"
+              showRipple
+              onClick={() => go({ action: "create-circle" })}
+              data-testid="connect-circle-create"
+            >
+              <Plus aria-hidden="true" className="mr-1.5 size-4" />
+              <span>Create circle</span>
+            </Button>
+            <Button
+              type="button"
+              variant="muted"
+              size="compact"
+              className="min-h-11 rounded-full px-3"
+              showRipple={false}
+              onClick={() => go({ action: "join-circle" })}
+              data-testid="connect-circle-join"
+            >
+              <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
+              <span>Join with code</span>
+            </Button>
+          </div>
           <ConnectCircleHeading
             title="Your circles"
             count={!loading && !error ? owned.length : undefined}
             action="create"
+            showAction={false}
             onAction={() => go({ action: "create-circle" })}
           />
         </>
@@ -1308,6 +1285,7 @@ export function ConnectCirclesTab({
                 title="Joined circles"
                 count={joined.length}
                 action="join"
+                showAction={false}
                 onAction={() => go({ action: "join-circle" })}
               />
               <div
@@ -1365,22 +1343,6 @@ export function ConnectCirclesTab({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {vaultOwnerToken && !joined.length ? (
-        <div className="flex justify-center py-2">
-          <Button
-            type="button"
-            variant="plain"
-            size="compact"
-            className={`min-h-11 ${styles.utilityAction}`}
-            showRipple={false}
-            onClick={() => go({ action: "join-circle" })}
-            data-testid="connect-circle-join"
-          >
-            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
-            <span>Join with code</span>
-          </Button>
-        </div>
-      ) : null}
       {nativePresentation?.includeIdeas && !circleQuery.trim() ? <CircleDiscoveryCardBody model={nativePresentation.ideas} /> : null}
     </div>
   );

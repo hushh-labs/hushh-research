@@ -667,6 +667,19 @@ jobs:
           put NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
           put NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
           put NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
+          # Public verified Google OAuth Web Client ID configured as the Google
+          # provider across Dev, UAT, and Production Firebase Auth realms. Never
+          # cross-read a UAT secret into Production or Dark Production builds.
+          FB_GOOGLE_WEB_CLIENT_ID="1006304528804-3dnrnqrga1nrv9p823bos2itrg5bra1c.apps.googleusercontent.com"
+          if [ "${BACKEND_TARGET}" = "uat" ]; then
+            UAT_GOOGLE_WEB_CLIENT_ID="$(get NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID)"
+            [ -n "$UAT_GOOGLE_WEB_CLIENT_ID" ] && FB_GOOGLE_WEB_CLIENT_ID="$UAT_GOOGLE_WEB_CLIENT_ID"
+          fi
+          if ! [[ "$FB_GOOGLE_WEB_CLIENT_ID" =~ ^[0-9]{4,32}-[A-Za-z0-9_-]{8,128}\.apps\.googleusercontent\.com$ ]]; then
+            echo "Refusing release: NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID is malformed." >&2
+            exit 1
+          fi
+          put NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID "$FB_GOOGLE_WEB_CLIENT_ID"
           [ -n "$FB_MEASUREMENT" ] && put NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID "$FB_MEASUREMENT"
           put NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
           put NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"

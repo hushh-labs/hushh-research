@@ -1,5 +1,6 @@
 "use client";
 
+import { recordConnectorMemorySaved } from "@/lib/agent/memory-autowriter-telemetry";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { appendMarkdownMemoryFacts, markdownMemoryToAgentContext, peekMarkdownMemory, MAX_MARKDOWN_MEMORY_CHARS } from "@/lib/pkm/markdown-memory";
@@ -75,16 +76,28 @@ export async function commitEmailMemorySave(input: {
   directive: EmailMemorySaveDirective; userId: string; vaultKey: string; vaultOwnerToken: string;
   confirmation: PkmUserConfirmation; isCurrent: () => boolean;
 }): Promise<EmailMemorySaveOutcome> {
+  const started = performance.now();
   const directive = parseEmailMemorySaveDirective(input.directive);
   const owner = snapshotValidatedAuthSessionOwner();
   const epoch = snapshotVaultSessionEpoch();
   const current = () => Boolean(owner && owner.userId === input.userId && directive?.owner_id === input.userId &&
     input.vaultKey && input.vaultOwnerToken && isValidatedAuthSessionOwnerCurrent(owner) &&
     isVaultSessionEpochCurrent(epoch) && input.isCurrent());
-  const unavailable = (code: string): EmailMemorySaveOutcome => ({ status: "unavailable", saved: false, code });
+  const unavailable = (
+    code: string,
+    outcome: "unavailable" | "refused" | "failed" = "unavailable",
+  ): EmailMemorySaveOutcome => {
+    recordConnectorMemorySaved({
+      connector: "gmail",
+      outcome,
+      opsCount: 0,
+      elapsedMs: performance.now() - started,
+    });
+    return { status: "unavailable", saved: false, code };
+  };
   if (!directive || !current() || input.confirmation.confirmedByUser !== true ||
-      "authorizationMode" in input.confirmation) return unavailable("memory_authority_changed");
-  if (await emailMemorySaveDigest(directive) !== directive.digest) return unavailable("memory_directive_invalid");
+      "authorizationMode" in input.confirmation) return unavailable("memory_authority_changed", "unavailable");
+  if (await emailMemorySaveDigest(directive) !== directive.digest) return unavailable("memory_directive_invalid", "refused");
   const scope = `email-memory:${directive.request_id}:${directive.digest}`;
   const planId = pkmPlanIdForIdempotencyScope(scope);
   const assertCurrent = async () => { if (!current()) throw new Error("Memory authority changed."); };
@@ -103,12 +116,36 @@ export async function commitEmailMemorySave(input: {
       vaultOwnerToken: input.vaultOwnerToken, commits: [{ domain: "one_memory", planId }] });
     await assertCurrent();
     if (!receipt?.exists || !Number.isSafeInteger(receipt.dataVersion) || receipt.dataVersion! < 0) {
+      recordConnectorMemorySaved({
+        connector: "gmail",
+        outcome: "pending",
+        opsCount: 0,
+        elapsedMs: performance.now() - started,
+      });
       return { status: "pending_client_commit", saved: false, code: "memory_commit_unconfirmed" };
     }
-    return { status: "committed", saved: true, saved_count: result.success ? result.saved : 0,
+    const savedCount = result.success ? result.saved : 0;
+    recordConnectorMemorySaved({
+      connector: "gmail",
+      outcome: savedCount > 0 ? "saved" : "unchanged",
+      opsCount: savedCount,
+      elapsedMs: performance.now() - started,
+    });
+    return { status: "committed", saved: true, saved_count: savedCount,
       revision: receipt.dataVersion!, receipt_ref: planId, request_id: directive.request_id, digest: directive.digest };
   } catch {
-    if (current() && writeAttempted) return { status: "pending_client_commit", saved: false, code: "memory_commit_unconfirmed" };
-    return unavailable(current() ? "memory_commit_failed" : "memory_authority_changed");
+    if (current() && writeAttempted) {
+      recordConnectorMemorySaved({
+        connector: "gmail",
+        outcome: "pending",
+        opsCount: 0,
+        elapsedMs: performance.now() - started,
+      });
+      return { status: "pending_client_commit", saved: false, code: "memory_commit_unconfirmed" };
+    }
+    return unavailable(
+      current() ? "memory_commit_failed" : "memory_authority_changed",
+      current() ? "failed" : "unavailable",
+    );
   }
 }

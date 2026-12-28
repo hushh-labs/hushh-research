@@ -468,8 +468,13 @@ then creates a one-time `agent_email.send_followup.v1` task whose `parameters` a
 `{proposal, due, review_hash?}` and whose `request_id` is the proposal id. Scheduling uses up that
 approval. The agent checks the mailbox, permission and exact draft again at the chosen time and
 sends once, at most an hour late. An unclear outcome ends as `needs_review` with a last run of
-`outcome_uncertain` and is never sent again. Files are refused, because an agent holds them only
-in memory.
+`outcome_uncertain` and is never sent again. `mail_send_later_files` says the agent can keep the
+email's reviewed files until then: it seals them in the owner's own storage under
+`mail/scheduled-files/` when the email is scheduled, and deletes them once it was sent, cancelled or
+can no longer go out. An email whose files cannot be read back unchanged is not sent. A tracked
+follow-up names its files in `parameters.attachments` as `{id, size, sha256}`.
+`SCHEDULE_MAIL_FILES_EXPIRED` and `SCHEDULE_MAIL_FILES_NOT_KEPT` schedule nothing and leave the
+approval unused.
 
 `GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
 Its task records include an optional `weekdays` selection and up to
@@ -493,6 +498,17 @@ exact action preview. The owner confirms the preview through the private
 connector confirmation contract. `POST /api/one/pod/tasks/continue` requires
 the pending handle, exact revision and occurrence, and the resulting approval
 receipt. Both schedule requests require `pod.act` and `pkm.read`.
+An agent update ends the approval of every active schedule, so the updated agent runs none
+of them by itself. The next due run sends one generic notice where scheduled notices are on. A
+file or One schedule then carries `approval_needed`; a waiting email must be reviewed again. `approve_again` on
+`POST /api/one/pod/tasks/control` requires `confirmed` and the owner's current app session. It
+keeps the work, title, times and end date, never adds access, and offers the next regular run
+without making up missed ones. A one-time schedule whose time has passed runs about a minute
+after approval. While approval is needed, the schedule also carries `approval_model`, the name of
+the model it will run on. Every run reads the linked goal as it stands at that moment, so an edited
+goal is not a reason to refuse. Approving again is refused when the linked goal is no longer active,
+when the file, the AI provider or an AI the owner set up changed, when a run is unfinished or its
+outcome is unknown, and after the end date.
 Session-only lockdown pauses a due offline occurrence before its claim. An
 interrupted active claim requires review. The owner can explicitly resume a
 paused schedule after turning off lockdown.
@@ -932,8 +948,8 @@ version also fences Move and Cancel.
 
 Insights uses Calendar-only overview and history reads. History pages search a
 90-day window across each selected account, including available deleted events.
-Confirmed cancellations retain the person's one-line reason and minimal meeting
-details in the owner-scoped cancellation history. The private agent reads these
+Confirmed cancellations retain the person's one-line reason, when they gave one,
+and minimal meeting details in the owner-scoped cancellation history. The private agent reads these
 receipts from its sealed action log. The Hub keeps the minimized receipt encrypted
 in the existing sealed Calendar review-receipt store and expires the executable plan.
 Reconnecting the same Google identity preserves access to its receipts. Switching

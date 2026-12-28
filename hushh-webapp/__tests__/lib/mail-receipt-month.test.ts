@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { applyAnswers } from "@/lib/mail/mail-receipt-answers";
-import { addMailboxes, receiptMath, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
+import { addMailboxes, countedCopy, monthTotalCopy, receiptMath, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 
 type Row = ReceiptMonth["rows"][number];
 const work = { account: "work", connection: "work", address: "work@example.test" };
@@ -81,6 +81,23 @@ describe("a cost the owner removes", () => {
   });
 });
 
+describe("an answer given while only one mailbox was shown", () => {
+  const at = "2026-12-20T12:00:00Z";
+  it("still speaks for the purchase when both are, and is the one that Undo takes back", () => {
+    const unclear = { subject: "Invoice", not_counted: "amount" } as const;
+    const total = add([row(unclear)], [row({ ...unclear, source: "ms1.receipt-seen-at-home" })]);
+    const answered = applyAnswers(total, { "ms1.receipt-seen-at-home": { paid: true, money: { currency: "USD", minor: 2823 }, at } });
+    expect(answered).toMatchObject({ counted: 1, not_counted: 0, net: [{ currency: "USD", minor: 2823 }], rows: [{ source: "ms1.receipt-seen-at-home", box: home, answer: "paid", emails: 2 }] });
+    expect(applyAnswers(total, {})).toEqual(total);
+  });
+
+  it("leaves a purchase out of both when the owner removed it in one", () => {
+    const paid = { numbers: ["FE1"] };
+    const total = add([row(paid)], [row({ ...paid, source: "ms1.receipt-seen-at-home" })]);
+    expect(applyAnswers(total, { "ms1.receipt-seen-at-home": { paid: false, money: null, at } })).toMatchObject({ counted: 0, net: [{ minor: 0 }], rows: [{ source: "ms1.receipt-seen-at-home", box: home, answer: "left_out" }] });
+  });
+});
+
 describe("two purchases stay two", () => {
   it.each([
     ["other numbers", { numbers: ["FE1"] }, { numbers: ["FE2"] }],
@@ -99,4 +116,25 @@ describe("two purchases stay two", () => {
     expect(add([row(part), row(part)], [row(part), row(part)]).counted).toBe(2);
     expect(add([row(part)], [row(part), row(part)]).counted).toBe(2);
   });
+});
+
+it("says how many receipts are there when none of them is counted", () => {
+  const unclear = () => row({ not_counted: "amount" });
+  expect(monthTotalCopy(add([], []))).toBe("No payments");
+  expect(monthTotalCopy(add([unclear()], []))).toBe("1 receipt, not counted");
+  const two = add([unclear(), unclear()], []);
+  expect([monthTotalCopy(two), countedCopy(two)]).toEqual(["2 receipts, none counted", "See why 2 aren’t counted"]);
+  const paid = add([row(), unclear()], []);
+  expect([monthTotalCopy(paid), countedCopy(paid)]).toEqual(["$28.23", "See why 1 isn’t counted"]);
+  expect(countedCopy(add([row()], []))).toBe("See what’s counted");
+});
+
+it("says there were no payments only when the whole month was read", () => {
+  const empty = add([], []);
+  expect(monthTotalCopy(empty)).toBe("No payments");
+  expect(monthTotalCopy({ ...empty, pending: 3 })).toBe("None counted yet");
+  expect(monthTotalCopy({ ...empty, partial: true })).toBe("None counted yet");
+  // The costs the owner added are part of the month too.
+  expect(monthTotalCopy(empty, false)).toBe("None counted yet");
+  expect(monthTotalCopy({ ...empty, not_counted: 1, pending: 3 })).toBe("1 receipt, not counted");
 });

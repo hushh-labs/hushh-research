@@ -403,9 +403,10 @@ function MailboxFollowups({
       if (saved && current()) setItems(saved.tasks);
     };
     let back = task;
-    dismissWithUndo(change === "Done" ? "Marked done." : change === "Dismiss" ? "Dismissed. One stopped tracking this."
-      : change instanceof Date ? `Snoozed until ${whenLabel(change)}.`
-      : change === "To Do" ? "Moved to needs you." : "Moved to in progress.", {
+    const said = change === "Done" ? "Marked done" : change === "Dismiss" ? "Dismissed"
+      : change instanceof Date ? `Snoozed until ${whenLabel(change)}`
+      : change === "To Do" ? "Moved to needs you" : "Moved to in progress";
+    dismissWithUndo(`${said}: ${task.title}`, {
       hide: () => put(task, ahead),
       show: () => put(ahead, back),
       remove: () => save(() => change === "Done" ? tasks.setStatus({ ...session, task, status: "done", isCurrent: current })
@@ -560,7 +561,7 @@ function MailboxFollowups({
           if (saved) setItems(saved.tasks);
           return Boolean(saved);
         },
-        schedule: canSend ? { at: sendTime, send: (draft, when, signal) => scheduleSend(box, task, draft, when, signal) } : false,
+        schedule: canSend ? { at: sendTime, files: schedules?.mail_send_later_files, send: (draft, when, signal) => scheduleSend(box, task, draft, when, signal) } : false,
       } } : {}),
     });
   }
@@ -769,7 +770,7 @@ function MailboxFollowups({
       {view === "board" ? null : (
         <AdaptiveDetailSurface open onOpenChange={(open) => {
           if (!open) { cancel(); setView("board"); }
-        }} title={view === "plan" ? (activeTask?.status === "done" || activeTask?.mailFollowup?.arrived ? "Review document" : "Next step") : view === "write" ? (answering ? "Draft reply" : "Draft follow-up") : shown?.explain ? "Why this?" : "Conversation"}
+        }} title={view === "plan" ? (activeTask?.status === "done" || activeTask?.mailFollowup?.arrived ? "Review document" : "Next step") : view === "write" ? (answering ? "Draft reply" : "Draft follow-up") : shown?.explain ? "Why am I seeing this?" : "Conversation"}
           mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[560px]"
           surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${reviewStyles.surface}`} bodyClassName={ui.body}
           footer={view === "evidence" && shown?.reply && (

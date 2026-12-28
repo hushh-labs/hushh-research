@@ -1111,7 +1111,12 @@ async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_tota
     # INR: pending invoice separated cleanly!
     assert res["totals_by_currency"]["INR"]["pending_invoices_total"] == "12500.00"
     assert res["counts"]["pending_invoices"] == 1
-    assert res["pending_invoices"][0]["due_date"] == "Nov 30, 2026"
+    assert "coverage_note" not in res
+    # The answer copies these names into its table, so none of them may look like code.
+    invoice = res["pending_invoices"][0]
+    assert (invoice["type"], invoice["due"]) == ("Unpaid", "Nov 30, 2026")
+    names = {name for item in res["items"] for name in item} - {"source_ref"}
+    assert not [name for name in names if "_" in name]
 
     # Zero raw Gmail provider IDs or pagination tokens leaked into tool output!
     serialized = json.dumps(res)
@@ -2008,10 +2013,17 @@ async def test_spam_search_counts_and_min_age_days_contracts(monkeypatch):
 
     counts_res = await chat_tools.gmail_mailbox_insights(ctx, mode="counts")
     assert counts_res["status"] == "ok"
-    assert counts_res["total_unread_messages"] == 17
-    assert counts_res["inbox_unread_messages"] == 9
-    assert counts_res["today_unread_count"] == 1
-    assert counts_res["today_unread_exact"] is True
+    # The Inbox screen counts conversations, so that number leads and emails sit apart.
+    numbers = [key for key, value in counts_res.items() if type(value) is int]
+    assert numbers == ["inbox_unread_conversations"]
+    assert counts_res["inbox_unread_conversations"] == 7
+    assert counts_res["other_unread_counts"] == {
+        "inbox_unread_emails": 9,
+        "all_mail_unread_conversations": 12,
+        "all_mail_unread_emails": 17,
+        "today_unread_emails": 1,
+        "today_unread_exact": True,
+    }
 
     seen_queries.clear()
     needs = await chat_tools.gmail_list_needs_reply(ctx, limit=5, min_age_days=3)
@@ -2612,6 +2624,7 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
         "main": _FakeGmailService(account="sub-work", email=work),
         "other": _FakeGmailService(account="sub-home", email=home),
     }
+    failed = {"Uber": 0, "Lyft": 0}
 
     class _ScanReader:
         def __init__(self, *, gmail: Any, **_: Any) -> None:
@@ -2635,7 +2648,8 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
                 ],
                 "message_ids": [self._shop],
                 "thread_ids": [self._shop],
-                "all_matches_scanned": True,
+                "failed_count": failed[self._shop],
+                "all_matches_scanned": not failed[self._shop],
             }
 
     extra = {"account_id": "acct-home", "google_email": home}
@@ -2644,9 +2658,59 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
     monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda *_: services["other"])
     monkeypatch.setattr(chat_tools, "GmailMetadataReader", _ScanReader)
     result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
-    assert {(i["merchant"], i["account_email"]) for i in result["items"]} == {
+    assert {(i["from"], i["mailbox"]) for i in result["items"]} == {
         ("Uber", work),
         ("Lyft", home),
     }
     assert {card["account_email"] for card in result["live_sources"]} == {work, home}
     assert result["accounts_checked"] == [work, home]
+    assert "coverage_note" not in result
+
+    # Emails that could not be read in the second mailbox count too.
+    failed["Lyft"] = 3
+    result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
+    assert result["scan_coverage"]["failed_to_load"] == 3
+    assert "never give a count of 0 as none" in result["coverage_note"]
+
+
+def test_an_email_not_checked_for_files_is_never_counted_as_having_none():
+    rows = [
+        {"subject": "opened", "body": "Hi"},
+        {"subject": "file", "body": "Hi", "attachments": ["plan.pdf"]},
+        {"subject": "headers only"},
+    ]
+    note = chat_tools._mark_attachments(rows, all_have_files=False)
+    assert note.startswith("1 of these emails were not checked for attachments")
+    assert rows[0]["attachments"] == [] and "attachments" not in rows[2]
+
+    assert chat_tools._mark_attachments(rows, all_have_files=True) is None
+    assert rows[2]["has_attachment"] is True
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("from:alex has:attachment", True),
+        ("(plan OR draft) has:attachment", True),
+        ("from:alex", False),
+        ("-has:attachment", False),
+        ("invoice OR has:attachment", False),
+        ("(invoice OR has:attachment)", False),
+        ('subject:"weekly plan" has:attachment', True),
+        ("from:(alex OR sam) HAS:attachment", True),
+        ('subject:"has:attachment"', False),
+        ('"how to use has:attachment in search"', False),
+        ('"(" has:attachment ")"', True),
+        ('from:alex "has:attachment', False),
+        ("subject:(plan has:attachment)", False),
+        ("((plan OR draft) OR has:attachment)", False),
+        ("-(plan (draft) has:attachment)", False),
+        ("{(plan) has:attachment}", False),
+        ("- has:attachment", False),
+        ("NOT has:attachment", False),
+        ("subject: has:attachment", False),
+        ("has:attachment-list", False),
+    ],
+)
+def test_only_a_search_for_files_proves_every_result_has_one(query, expected):
+    assert chat_tools.asks_for_files(query) is expected

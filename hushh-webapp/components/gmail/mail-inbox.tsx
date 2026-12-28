@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
-import { Archive, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
+import { Archive, ArchiveRestore, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersInAddress, type MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
-import { MailInboxChanges, type ChangeOutcome } from "@/lib/mail/mail-inbox-changes";
+import type { MailForward } from "@/lib/mail/mail-forward";
+import { MailInboxChanges, type ChangeOutcome, type ChangeTarget } from "@/lib/mail/mail-inbox-changes";
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
-import { MailInboxList, type InboxItem, type KnownMail } from "@/lib/mail/mail-inbox-list";
+import { MailInboxList, type InboxItem, type InboxListState, type KnownMail } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import type { ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { applyAdded, reminderItem } from "@/lib/mail/mail-receipt-added";
@@ -18,13 +19,16 @@ import { mailItemTaskId } from "@/lib/mail/mail-reminder-model";
 import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
-import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
+import { MAIL_CHOICE_MAX, MAIL_PAGE_SIZE, undoOf, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
+import { dueSoon, recurringChecks, recurringHint } from "@/lib/mail/mail-receipt-checks";
+import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, searchWords, type MailSearch } from "@/lib/mail/mail-search-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MailInboxNotAvailableError } from "@/lib/services/mail-inbox-service";
 import { whenLabel } from "./mail-brief-menu";
+import { MailBulkBar, MailBulkQuestion, useMailBulk, type BulkAsked } from "./mail-bulk";
 import { MailFilterRow } from "./mail-filter-row";
 import type { MailboxUnread } from "./mail-header";
 import { MailInboxBanner } from "./mail-inbox-frame";
@@ -40,15 +44,20 @@ import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
-import { useDraftCount } from "./use-mail-inbox-counts";
+import { MAIL_NOTICE, failedNotice, sessionGuard, startTurn, undoNotice } from "./mail-undo";
+import { useFolderCounts, useMailMenu, type OwnLabel } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
-import { useMailListView } from "./mail-view-toggle";
+import { useHiddenPreviews, useMailListView } from "./mail-view-toggle";
+import { useSpellingHelp } from "./use-spelling-help";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import styles from "./mail-inbox.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
 const FRESH_MS = 2 * 60_000;
+/** Deleting this many at once asks first. Fewer are one Undo away. */
+const ASK_BEFORE_DELETING = 10;
 
 export type MailInboxProps = {
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
@@ -59,7 +68,9 @@ export type MailInboxProps = {
   section?: MailPlace;
   onSection?: (place: MailPlace, leave?: LeaveMailPlace) => void;
   /** Opens the reviewed reply. Nothing is sent from here. */
-  onReply: (item: InboxItem) => void;
+  onReply: (item: InboxItem, all?: boolean) => void;
+  /** Opens the reviewed forward of an open email. */
+  onForward?: (item: InboxItem, prefill: MailForward) => void;
   onCompose: () => void;
   /** Opens a draft in the mail window. `opener` gives what takes the focus back, though the draft may be gone. */
   onDraft?: (item: InboxItem, remove: boolean, opener: () => HTMLElement | null) => void;
@@ -69,8 +80,8 @@ export type MailInboxProps = {
   onAllowChanges: (box: FollowupMailbox) => void;
   /** The owner's saved Tasks, which hold the snoozes. */
   tasks?: readonly TodoItem[];
-  /** Saves a snooze, or ends it with null. Without it there is no Snooze. */
-  onSnooze?: (item: InboxItem, until: Date | null) => Promise<void>;
+  /** Saves a snooze, or ends it with null, only while the session it was asked in lasts. Without it there is no Snooze. */
+  onSnooze?: (item: InboxItem, until: Date | null, isCurrent: () => boolean) => Promise<void>;
   /** Where the owner's answers about unclear receipts are kept. Without it they are not asked. */
   answers?: ReceiptAnswerStore;
   /** Where the owner's categories, filed receipts and "not recurring" are kept. */
@@ -81,7 +92,24 @@ export type MailInboxProps = {
 
 const NO_TASKS: readonly TodoItem[] = [];
 const NO_FILTERS: MailFilters = {};
-const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft" };
+/** One of the owner's labels, as the address names it. Its name is Gmail's, and known once the labels were read. */
+type LabelAt = { account: string; id: string; name?: string };
+const labelInAddress = (address: URLSearchParams): LabelAt | null => {
+  // A label's own id never has a dot, so the last one ends the mailbox.
+  const [, account, id] = /^(.+)\.([^.]+)$/.exec(address.get("label") ?? "") ?? [];
+  return account && id ? { account, id } : null;
+};
+/** A label whose mailboxes are still to be read, and one that none of them has. */
+const NOT_READ: InboxListState = {
+  status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0,
+};
+const NO_LABEL: InboxListState = { ...NOT_READ, status: "ready", pages: [[]] };
+/** Picked in the list: rows of the page by their source, and conversations beyond it, which were never read. */
+type Choice = ChangeTarget & { unread: boolean };
+type Chosen = { sources: ReadonlySet<string>; beyond: readonly Choice[] };
+const NONE_CHOSEN: Chosen = { sources: new Set(), beyond: [] };
+
+const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft", spam: "spam", trash: "trash" };
 
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
@@ -95,11 +123,17 @@ type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 /** Each section's own list, and its filtered one, so going back to it shows it as it was. */
 function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new Map<string, KnownMail>()) {
   const lists = new Map<string, MailInboxList>();
-  const keyOf = (name: MailSection, filters: MailFilters) => (isFiltered(filters) ? `${name} ${JSON.stringify(filters)}` : name);
-  return Object.assign((name: MailSection, filters: MailFilters = {}) => {
-    const key = keyOf(name, filters);
+  const keyOf = (name: MailSection, filters: MailFilters, label?: OwnLabel | null) => [name, label && label.name.toLowerCase(), isFiltered(filters) && JSON.stringify(filters)].filter(Boolean).join(" ");
+  return Object.assign((name: MailSection, filters: MailFilters = {}, label?: OwnLabel | null) => {
+    const key = keyOf(name, filters, label);
     let list = lists.get(key);
-    if (!list) lists.set(key, list = new MailInboxList(boxes, { ...mailSection(name)!.list!, filters }, read, known.get(key)));
+    // Another mailbox turned out to have this label too. What was read of the others stays.
+    if (list && label && JSON.stringify(list.input.labels) !== JSON.stringify(label.ids)) {
+      known.set(key, list.read());
+      list.stop();
+      list = undefined;
+    }
+    if (!list) lists.set(key, list = new MailInboxList(label ? boxes.filter(({ account }) => label.ids[account]) : boxes, { ...mailSection(name)!.list!, filters, ...(label && { labels: label.ids }) }, read, known.get(key)));
     return list;
   }, {
     stop: () => lists.forEach((list) => list.stop()),
@@ -115,16 +149,17 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
       }
     },
     /** Another filter was chosen. The whole section stays; the narrowed list it replaces does not. */
-    drop: (name: MailSection, filters: MailFilters) => {
-      const key = keyOf(name, filters);
-      if (key === name) return;
+    drop: (name: MailSection, filters: MailFilters, label?: OwnLabel | null) => {
+      if (!isFiltered(filters)) return;
+      const key = keyOf(name, filters, label);
       lists.get(key)?.stop();
       lists.delete(key);
     },
   });
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+  const { fullOf } = useMailboxNames();
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
@@ -134,24 +169,39 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const listed = mailList(section) ?? "inbox";
   /** Overview or Follow-ups is on screen, and none of the lists. */
   const elsewhere = !mailList(section);
-  const filterable = section === "sent" || section === "drafts" ? section : null;
+  const filterable = section === "sent" || section === "drafts" || section === "label" ? section : null;
+  const [labelAt, setLabelAt] = useState(() => (section === "label" ? labelInAddress(new URLSearchParams(window.location.search)) : null));
+  const menu = useMailMenu(boxes, section === "label");
+  const label = section !== "label" || !labelAt ? null
+    : menu.labels.find(({ name, ids }) => (labelAt.name ? name.toLowerCase() === labelAt.name.toLowerCase() : ids[labelAt.account] === labelAt.id)) ?? null;
+  // Its name stays known when the mailbox it was found in is switched off.
+  if (label && labelAt && !labelAt.name) setLabelAt({ ...labelAt, name: label.name });
   const [narrowed, setNarrowed] = useState<Partial<Record<MailPlace, MailFilters>>>(() =>
     (filterable ? { [filterable]: filtersInAddress(new URLSearchParams(window.location.search)) } : {}));
   const filters = (filterable && narrowed[filterable]) || NO_FILTERS;
   const inbox = listOf("inbox");
   // A search is another list over the same mail. The section stays as it was underneath it.
   const [search, setSearch] = useState<MailSearch | null>(null);
-  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
+  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.rows(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
   const [searching, setSearching] = useState(false);
-  const own = useMemo(() => listOf(listed, filters), [listOf, listed, filters]);
+  /** Words in the search box that were not searched yet. */
+  const [typed, setTyped] = useState<MailSearch | null>(null);
+  const unlisted = section === "label" && !label ? (menu.settled ? NO_LABEL : NOT_READ) : null;
+  const own = useMemo(() => (unlisted ? inbox : listOf(listed, filters, label)), [listOf, listed, filters, label, unlisted, inbox]);
   const list = results ?? own;
   const kind = (!search && KINDS[section]) || "mail";
-  const state = useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
+  const listState = useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
+  const state = (!results && unlisted) || listState;
   const inboxState = useSyncExternalStore(inbox.subscribe, inbox.snapshot, inbox.snapshot);
   useSyncExternalStore(changes.subscribe, changes.snapshot, changes.snapshot);
   const [view, setView] = useMailListView("hushh:mail-inbox-view");
   const [now, setNow] = useState(() => new Date());
-  const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
+  const [hidePreviews, setHidePreviews] = useHiddenPreviews("hushh:mail-hide-previews");
+  const [chosen, setChosen] = useState<Chosen | null>(null);
+  /** Reading what is beyond the page: under way, or not something this agent can do. */
+  const [reaching, setReaching] = useState<"reading" | "unable" | null>(null);
+  const reachJob = useRef<AbortController | null>(null);
+  const [asking, setAsking] = useState<BulkAsked | null>(null);
   const [opened, setOpened] = useState<InboxItem | null>(null);
   const [blocked, setBlocked] = useState<FollowupMailbox | null>(null);
   const [checking, setChecking] = useState(false);
@@ -164,6 +214,14 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [showRecurring, setShowRecurring] = useState<{ first: string | null } | null>(null);
   // After the month itself, so the total never waits for the year behind it.
   const recurring = useReceiptRecurring(boxes, section === "receipts" && (showRecurring !== null || !receipts.current || (receipts.state?.status === "ready" && !receipts.state.month.pending)), receipts.answers, notes.hidden, notes.bills);
+  const { current } = receipts;
+  const hint = useMemo(() => {
+    const state = recurring.state;
+    // Not while there are receipts to read, or choices of the owner's to learn: it would say too little or ask again.
+    if (!current || !notes.ready || state.status !== "ready" || state.reading) return null;
+    const now = new Date();
+    return recurringHint(dueSoon(state.found, state.rows, now).length, recurringChecks(state.found, state.rows, now).filter(({ id }) => !notes.hidden.includes(id)).length);
+  }, [recurring.state, current, notes.ready, notes.hidden]);
   const reminders = useMemo(() => onRemind && {
     of: (payment: RecurringPayment, box: FollowupMailbox) => {
       const id = mailItemTaskId({ account: box.account, connection: box.connection, subject: "reminder", item: reminderItem(payment.key) });
@@ -178,14 +236,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const { start, month } = receipts.state;
     return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), recurring.state.status === "ready" ? recurring.state.rows : []) };
   }, [receipts.state, notes.bills, recurring.state]);
-  const drafts = useDraftCount(boxes, true, draftsChanged);
+  const { drafts, sent } = useFolderCounts(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
-  const started = useRef(new Set<MailInboxList>());
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
-      if (started.current.has(each) && each.snapshot().status !== "failed") continue;
-      started.current.add(each);
-      void each.load();
+      if (!each.started || each.snapshot().status === "failed") void each.load();
     }
   }, [inbox, own]);
   const drafted = useRef(draftsChanged);
@@ -193,16 +248,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (drafted.current === draftsChanged) return;
     drafted.current = draftsChanged;
     // The whole list, and the narrowed one when that is what is on screen.
-    if (section !== "drafts" && !started.current.has(listOf("drafts"))) listOf.forget("drafts");
+    if (section !== "drafts" && !listOf("drafts").started) listOf.forget("drafts");
     else for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
-      if (started.current.has(written)) void written.reload();
+      if (written.started) void written.reload();
     }
     void results?.reload();
   }, [draftsChanged, listOf, own, results, section]);
-  useEffect(() => {
-    const lists = started.current;
-    return () => { listOf.stop(); lists.clear(); };
-  }, [listOf]);
+  useEffect(() => listOf.stop, [listOf]);
   useEffect(() => {
     if (!results) return;
     void results.load();
@@ -218,13 +270,27 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     setSearching(false);
     setChosen(null);
   }
-  useEffect(() => changeMailAddress((address) => putFiltersInAddress(address, filters)), [filters, section]);
+  useEffect(() => changeMailAddress((address) => {
+    putFiltersInAddress(address, filters);
+    if (section === "label" && labelAt) address.set("label", `${labelAt.account}.${labelAt.id}`);
+    else address.delete("label");
+  }), [filters, section, labelAt]);
+  // Mail remembers that a label was open, but only the address says which.
+  const lost = section === "label" && !labelAt;
+  useEffect(() => { if (lost) onSection?.("inbox"); }, [lost, onSection]);
+  const bulk = useMailBulk(changes, ({ why, failed }) => {
+    if (why === "permission") setBlocked(failed[0]?.box ?? null);
+    void list.reload();
+  });
+  // Gmail's limit is for everything asked of a mailbox, so nothing looks for new mail while many change.
+  const { running: changingMany } = bulk;
 
   // Coming back to a list that has been sitting looks for newer mail, and keeps what is on screen.
   useEffect(() => {
     const look = () => {
       if (document.visibilityState !== "visible") return;
       setNow(new Date());
+      if (changingMany) return;
       for (const each of new Set([inbox, own])) {
         const { checkedAt } = each.snapshot();
         if (checkedAt && Date.now() - checkedAt >= FRESH_MS) void each.check();
@@ -242,7 +308,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       document.removeEventListener("visibilitychange", look);
       window.removeEventListener("online", online);
     };
-  }, [inbox, own, list]);
+  }, [inbox, own, list, changingMany]);
 
   // What was just snoozed or brought back here counts before its Task is read again.
   const [snoozedHere, setSnoozedHere] = useState<ReadonlyMap<string, Snoozed | null>>(new Map());
@@ -257,9 +323,20 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
     return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
-  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail") ?? []));
+  const starred = !search && section === "starred";
+  // A label keeps its mail when that leaves the Inbox.
+  const keeps = kind !== "mail" || starred || (!search && section === "label");
+  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, keeps, kind === "trash", starred) ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
-  const rows = visible(pages[page]);
+  const rows = search ? matchesFirst(visible(pages[page]), search.text) : visible(pages[page]);
+  // What Gmail itself found, not what is left of it here: deleting the last result is no misspelling.
+  const nothing = Boolean(search && state.status === "ready" && !pages[0]?.length && !state.hasNext && !page && !state.unread.length);
+  const spelled = search && nothing && isPlainSearch(search) ? people.spelled(search.text) : null;
+  if (search && spelled?.clear && !search.typed && !search.exact && !isFiltered(search.filters)) setSearch({ ...search, text: spelled.texts[0]!, typed: search.text.trim() });
+  const spelling = useSpellingHelp(boxes, people, search && spelled && !spelled.texts.length && !search.typed && !search.exact && !people.near(search.text).length ? search : null);
+  const near = search && !search.person && state.status === "ready" && !rows.length && !state.hasNext && !page ? people.near(search.typed ?? search.text) : [];
+  const alike = spelled?.texts.filter((text) => !near.some(({ name }) => name.toLowerCase() === text.toLowerCase())) ?? [];
+  const foundBy = useMemo(() => (search ? { words: searchWords(search), explain: !search.person } : undefined), [search]);
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
   const gone = pages.reduce((sum, read) => sum + read.length - visible(read).length, 0);
   const total = state.total === null ? null : Math.max(0, state.total - gone);
@@ -281,37 +358,42 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   }
   // A group change reaches the whole conversation, so a draft among the results would take its emails along.
   const pickable = rows.filter((item) => !item.draft);
-  const picked = chosen ? pickable.filter((item) => chosen.has(item.source)) : [];
+  const pickedHere = chosen ? pickable.filter((item) => chosen.sources.has(item.source)) : [];
+  const picked: Choice[] = [...pickedHere, ...chosen?.beyond ?? []];
 
-  const change = useCallback((action: MailInboxAction, items: readonly InboxItem[], quiet = false) => {
+  const change = useCallback((action: MailInboxAction, items: readonly ChangeTarget[], quiet = false) => {
     if (!items.length) return;
-    const id = `mail-change-${crypto.randomUUID()}`;
+    let id: string | undefined;
     const report = (made: MailInboxAction, outcome: ChangeOutcome) => {
       if (!outcome.why) return;
       if (outcome.why === "permission") {
         // The notice in the list says why and holds the one button that fixes it.
-        toast.dismiss(id);
+        if (id) toast.dismiss(id);
         setBlocked(outcome.failed[0]?.box ?? null);
         return;
       }
       // Gmail did not say which of them changed, so the list is read again rather than guessed at.
       if (outcome.why === "unknown") void list.reload();
-      if (!quiet) toast.error(changeFailureCopy(made, outcome.why, outcome.failed.length), { id, action: undefined });
+      if (!quiet) failedNotice(changeFailureCopy(made, outcome.why, outcome.failed.length), id);
     };
     const run = changes.run(action, items);
     void run.then((outcome) => report(action, outcome));
-    const said = quiet ? null : changeCopy(action, items.length);
-    if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
-      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action, outcome));
-    } } });
-  }, [changes, list]);
+    // In Starred the row leaves with its star. Everywhere else the star itself shows what changed.
+    const said = quiet ? null : action === "unstar" && starred ? "Star removed" : changeCopy(action, items.length);
+    if (said) id = undoNotice(said, () => {
+      void changes.undo(action, items, run).then((outcome) => report(undoOf[action], outcome));
+    });
+  }, [changes, list, starred]);
 
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
     // The Inbox is where it hides, so it is tied to the message the Inbox shows, wherever it was snoozed.
     const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
-    const id = `mail-snooze-${key}`;
+    const turn = startTurn(JSON.stringify(["snooze", item.box.account, item.box.connection, key]));
+    // Undo keeps the credentials of the session that offered it, so it ends with that session.
+    const isCurrent = sessionGuard();
+    let id: string | undefined;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
       const next = new Map(old);
       if (value === undefined) next.delete(key);
@@ -322,18 +404,27 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       setNow(new Date());
       put(to && { item, until: to });
       try {
-        await onSnooze(item, to);
+        await onSnooze(item, to, isCurrent);
         return true;
       } catch {
+        // A newer snooze of this email, or bringing it back, already says what happens to it.
+        // After a lock or an account change there is no list here to put it back in.
+        if (!turn.current() || !isCurrent()) return false;
         put(undefined);
-        toast.error(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", { id, action: undefined });
+        failedNotice(to ? "Couldn’t snooze this email. Back in the list." : "Couldn’t bring this email back. Try again.", id);
         return false;
       }
     };
     const saving = save(until);
-    // Undo waits for the save it takes back.
-    if (until) toast(`Snoozed until ${whenLabel(until)}`, { id, action: { label: "Undo", onClick: () => { void saving.then((saved) => saved && save(null)); } } });
-    else toast("Back in your inbox", { id, action: undefined });
+    // Undo waits for the save it takes back, and by then the email may have been snoozed again.
+    if (until) {
+      id = undoNotice(`Snoozed until ${whenLabel(until)}`, () => void saving.then((saved) => {
+        if (!saved || !turn.current()) return;
+        if (isCurrent()) void save(null);
+        else failedNotice("Couldn’t bring this email back. Try again.", id);
+      }));
+      turn.offers(id);
+    } else toast("Back in your inbox", MAIL_NOTICE);
   }, [onSnooze]);
   // A new message ends a snooze early, so its Task must not remind the owner later as well.
   const woken = useRef(new Set<string>());
@@ -344,7 +435,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
       if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
       woken.current.add(held.item.source);
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
-      void onSnooze(held.item, null).catch(() => undefined);
+      void onSnooze(held.item, null, sessionGuard()).catch(() => undefined);
     }
   }, [inside, onSnooze, pages, page, saved, now]);
 
@@ -406,9 +497,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     onDeleteDraft: (item) => write(item, true),
     onSnooze: onSnooze && setSnoozing,
     onSelect: (item) => setChosen((old) => {
-      const next = new Set(old);
-      if (!next.delete(item.source)) next.add(item.source);
-      return next;
+      const sources = new Set(old?.sources);
+      if (!sources.delete(item.source)) sources.add(item.source);
+      return { sources, beyond: old?.beyond ?? [] };
     }),
   }), [open, onReply, write, change, onSnooze]);
 
@@ -421,15 +512,20 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     scrollAppToTop();
   };
   const narrow = (next: MailFilters) => {
+    const words = typed;
+    // A filter chosen while words wait in the search box is a search for those words.
+    if (words?.text.trim() && isFiltered(next)) return find({ ...words, filters: { ...words.filters, ...next } });
     if (search) return find(mailSearchQuery(search) || isFiltered(next) ? { ...search, filters: next } : null);
     if (!filterable) return;
-    listOf.drop(filterable, filters);
+    listOf.drop(filterable, filters, label);
     setNarrowed((old) => ({ ...old, [filterable]: next }));
     setChosen(null);
     scrollAppToTop();
   };
   // The place already open is a way out of a choice or a search. For another one, the place to come back to is the list's, not the email's or the results' on screen now.
   const goTo = (next: MailPlace) => {
+    // A star or a delete made in another list changes these, so they are read again each time they are opened.
+    if (next !== section && (next === "starred" || next === "spam" || next === "trash")) listOf.forget(next);
     if (next !== section) return onSection?.(next, { place: search ? 0 : opened ? place.current.top : undefined });
     if (!search && !opened && !chosen) return;
     if (search && own.snapshot().status === "failed") void own.load();
@@ -449,7 +545,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   });
 
   const turn = (step: () => void | Promise<void>) => {
-    setChosen((old) => old && new Set());
+    setChosen((old) => old && NONE_CHOSEN);
     void Promise.resolve(step()).then(() => {
       if (list.snapshot().page === page) return;
       scrollAppToTop();
@@ -465,14 +561,66 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     setNow(new Date());
     setChecking(false);
   };
-  const act = (action: MailInboxAction, items: readonly InboxItem[]) => {
+  const act = (action: MailInboxAction, items: readonly Choice[]) => {
+    if (!chosen) return;
+    if (chosen?.beyond.length) return setAsking({ action, items, many: true });
+    if (action === "trash" && items.length >= ASK_BEFORE_DELETING) return setAsking({ action, items, many: false });
     change(action, items);
     setChosen(null);
+  };
+  const openLabel = (name: string) => {
+    const next = menu.labels.find((each) => each.name === name);
+    if (!next) return;
+    if (section === "label" && label?.name === name) return goTo("label");
+    const [account, id] = Object.entries(next.ids)[0]!;
+    listOf.forget("label");
+    setLabelAt({ account, id, name });
+    setNarrowed((old) => ({ ...old, label: undefined }));
+    if (section !== "label") return onSection?.("label", { place: search ? 0 : opened ? place.current.top : undefined, top: 0 });
+    setSearch(null);
+    setOpened(null);
+    setChosen(null);
+    setSearching(false);
+    scrollAppToTop();
+  };
+  // Another page, another list or Done ends what was being read for a choice.
+  const choosing = chosen !== null;
+  useEffect(() => () => {
+    reachJob.current?.abort();
+    setReaching((now) => (now === "unable" ? now : null));
+  }, [list, page, choosing]);
+  /** Adds what the list holds beyond this page, up to 500 in all. The number is said before anything can be done with it. */
+  const reach = async () => {
+    const controller = new AbortController();
+    reachJob.current = controller;
+    setReaching("reading");
+    try {
+      const found = await list.choose(controller.signal);
+      const known = new Map(list.snapshot().pages.flat().map((item) => [item.thread_ref, item]));
+      const now = new Date().toISOString();
+      const all = found.flatMap((item): Choice[] => {
+        const row = known.get(item.thread_ref);
+        // One that is snoozed, a draft, or already changed here is not in the list the owner sees.
+        const [seen] = row ? visible([row]) : [];
+        if (row) return seen && !seen.draft ? [seen] : [];
+        const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
+        return snooze && snooze.until > new Date() ? [] : [{ ...item, received_at: now }];
+      });
+      const here = new Set(pickable.map((item) => item.thread_ref));
+      const beyond = all.filter((item) => !here.has(item.thread_ref)).slice(0, MAIL_CHOICE_MAX - pickable.length);
+      setChosen((old) => old && { sources: new Set(pickable.map((item) => item.source)), beyond });
+      setReaching(null);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const outdated = error instanceof MailInboxNotAvailableError;
+      setReaching(outdated ? "unable" : null);
+      toast.error(outdated ? "Your agent needs an update to select more." : "Couldn’t select more. Try again.");
+    }
   };
 
   const allow = blocked ? (
     <div role="alert" className={styles.notice}>
-      <p>One can read {boxes.length > 1 ? blocked.address : "your mail"}, but not change it.</p>
+      <p>One can read {boxes.length > 1 ? fullOf(blocked.address) : "your mail"}, but not change it.</p>
       <button type="button" className={styles.link} onClick={() => { setBlocked(null); onAllowChanges(blocked); }}>Allow changes</button>
     </div>
   ) : null;
@@ -492,43 +640,63 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
               change(action, [openedNow]);
-              if (action !== "star" && action !== "unstar") close();
-            }} />
+              if (action === "archive" || action === "trash" || action === "untrash") close();
+            }} onForward={onForward && ((prefill) => onForward(openedNow, prefill))} />
         </>
       ) : null}
       <section ref={frame} tabIndex={-1} aria-label={search ? "Results" : elsewhere ? undefined : placeLabel(listed)} className={styles.place}
         hidden={Boolean(opened) || elsewhere}
         onKeyDown={(event) => { if (event.key === "Escape" && chosen && !event.defaultPrevented) setChosen(null); }}>
-        <MailInboxBanner place={search ? null : listed} heading={heading} unread={unread} checkedAt={inboxState.checkedAt} checking={checking} onCheck={state.status === "loading" ? undefined : () => void refresh()} />
+        <MailInboxBanner place={search ? null : listed} label={label?.name} heading={heading} unread={unread} checkedAt={inboxState.checkedAt} checking={checking} onCheck={state.status === "loading" ? undefined : () => void refresh()} />
         {elsewhere ? null : <>
-        <MailControls value={search ? null : listed} onChange={goTo} counts={{ inbox: unread, drafts }}
+        <MailControls value={search ? null : listed} onChange={goTo} counts={{ inbox: unread, drafts, sent, receipts: menu.receipts }}
+          labels={{ list: menu.labels, open: label?.name ?? null, onOpen: openLabel }} onMenu={menu.open}
           unreadIn={section === "inbox" && !search ? unreadIn : undefined}
           snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
-          onCheck={state.status === "loading" ? undefined : () => void refresh()}
+          hidden={{ on: hidePreviews, onChange: setHidePreviews }}
           compose={<MailComposeButton boxes={boxes} onCompose={onCompose} className={styles.compose} />}
-          tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length} onClick={() => setChosen(new Set())} />}
+          tools={kind === "draft" ? null : <MailControl label="Select" icon={CheckCircle2} disabled={!pickable.length || changingMany} onClick={() => { bulk.close(); setChosen(NONE_CHOSEN); }} />}
           choosing={chosen ? <>
+            {pickedHere.length === pickable.length && !chosen.beyond.length && (state.hasNext || page > 0) && reaching !== "unable" ? (
+              <button type="button" className={styles.link} disabled={reaching === "reading"} onClick={() => void reach()}>
+                {reaching ? "Selecting…" : `${total !== null && total <= MAIL_CHOICE_MAX ? `Select all ${total.toLocaleString()}` : `Select up to ${MAIL_CHOICE_MAX}`} in ${search ? "Results" : section === "label" ? "this label" : placeLabel(listed)}`}
+              </button>
+            ) : null}
             <button type="button" className={styles.link} disabled={!pickable.length}
-              onClick={() => setChosen(new Set(picked.length === pickable.length ? [] : pickable.map((item) => item.source)))}>
-              {picked.length === pickable.length && pickable.length ? "Clear all" : "Select all"}
+              onClick={() => setChosen(picked.length && pickedHere.length === pickable.length ? NONE_CHOSEN : { sources: new Set(pickable.map((item) => item.source)), beyond: chosen.beyond })}>
+              {pickedHere.length === pickable.length && pickable.length ? "Clear all" : `Select all ${pickable.length} on this page`}
             </button>
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
-          <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
-            onSearch={find} onClear={() => find(null)} onOpenMail={open} />
+          {/* Words typed and not searched stay with the list they were typed over. */}
+          <MailSearchBox key={section} boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
+            onSearch={find} onClear={() => find(null)} onOpenMail={open} onTyped={setTyped} />
         </MailControls>
         {search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} backDepth={opened ? 0 : inner + 2} onChange={narrow} />
           </div>
         ) : null}
-        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
-        <div className={styles.browse}>
+        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} hint={hint} withoutAdded={notes.failed} addedRead={!receiptNotes || notes.ready} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
+        {/* Words that wait in the box have no results yet, so the rows of the list under it are not shown as if they were. */}
+        <div className={styles.under}>
+        {typed?.text.trim() ? (
+          <div className={`${styles.card} ${styles.empty}`}>
+            <button type="button" className={styles.link} onClick={() => { setSearching(false); find(typed); }}>Search for “{typed.text.trim()}”</button>
+          </div>
+        ) : null}
+        <div className={styles.browse} style={typed?.text.trim() ? { visibility: "hidden" } : undefined}>
         {allow}
+        {search?.typed ? (
+          <div role="status" className={styles.notice}>
+            <p>{nothing ? `No results for ${search.text} either` : <>Showing results for <b>{search.text}</b></>}</p>
+            <button type="button" className={styles.link} onClick={() => find({ text: search.typed!, person: null, filters: search.filters, exact: true })}>Search only for “{search.typed}”</button>
+          </div>
+        ) : null}
         {state.unread.length ? (
           <div role="alert" className={styles.notice}>
-            <p>Couldn’t load {state.unread.map((box) => box.address).join(" or ")}.</p>
+            <p>Couldn’t load {state.unread.map((box) => fullOf(box.address)).join(" or ")}.</p>
             <button type="button" className={styles.link} onClick={() => void list.load()}>Try again</button>
           </div>
         ) : null}
@@ -538,7 +706,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           </button>
         ) : null}
         <div className={styles.card}>
-          {state.status === "loading" ? <MailMessageListSkeleton message={search ? "Searching your mail" : copy.loading} view={view} /> : null}
+          {state.status === "loading" ? <MailMessageListSkeleton message={search ? "Searching your mail" : copy.loading} view={view} previews={!hidePreviews} /> : null}
           {state.status === "failed" || state.status === "offline" ? (
             <div role="alert" className={styles.empty}>
               <p>{state.status === "offline" ? "You’re offline. Your mail loads when you’re back." : search ? "Couldn’t search your mail." : copy.failed}</p>
@@ -548,19 +716,26 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           {state.status === "outdated" ? (
             <div role="alert" className={styles.empty}>
               <p>{copy.outdated}</p>
-              <button type="button" className={styles.link} onClick={() => openGmailInbox(boxes[0]?.address, mailSection(listed)!.gmail)}>Open Gmail</button>
+              <button type="button" className={styles.link} onClick={() => openGmailInbox(boxes[0]?.address, label ? `label/${encodeURIComponent(label.name)}` : mailSection(listed)!.gmail)}>Open Gmail</button>
             </div>
           ) : null}
           {state.status === "ready" ? (rows.length ? (
-            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen} on={on} />
+            <MailMessageList items={rows} label="Conversations" view={view} now={now} multiple={boxes.length > 1} kind={kind} selected={chosen?.sources ?? null} foundBy={foundBy} previews={!hidePreviews} on={on} />
           ) : (
             <div role="status" className={styles.empty}>
-              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? "No emails match." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              <p>{state.hasNext || page > 0 ? "Nothing left on this page." : search ? state.unread.length ? "No emails match in the mailboxes that loaded." : spelling ? "No emails match. Checking the spelling…" : "No emails match." : unlisted ? "This label isn’t in the mailboxes shown." : copy.empty}{isFiltered(narrowing) ? ` Filters on: ${filterNames(narrowing).join(", ")}.` : ""}</p>
+              {search && isPlainSearch(search) && !state.hasNext && !page ? <p>Search looks for whole words, and not in Spam or Trash.</p> : null}
+              {near.map((person) => (
+                <button key={person.address} type="button" className={styles.link} onClick={() => find({ text: "", person, filters: search!.filters })}>Did you mean {person.name}?</button>
+              ))}
+              {alike.map((text) => (
+                <button key={text} type="button" className={styles.link} onClick={() => find({ text, person: null, filters: search!.filters })}>Did you mean {text}?</button>
+              ))}
               {isFiltered(narrowing) && !state.hasNext && !page ? <button type="button" className={styles.link} onClick={() => narrow({})}>Clear filters</button> : null}
             </div>
           )) : null}
           {state.filling ? (
-            <MailMessageListSkeleton message="Loading more emails" view={view} rows={Math.max(0, Math.min(MAIL_PAGE_SIZE, state.total ?? MAIL_PAGE_SIZE) - rows.length)} />
+            <MailMessageListSkeleton message="Loading more emails" view={view} previews={!hidePreviews} rows={Math.max(0, Math.min(MAIL_PAGE_SIZE, state.total ?? MAIL_PAGE_SIZE) - rows.length)} />
           ) : state.status === "ready" ? (
             <PaginatedListFooter page={page + 1} limit={MAIL_PAGE_SIZE} total={total} hasMore={state.hasNext} pending={state.turning}
               range={rangeCopy(before, rows.length, total)} buttonSize="action" className={styles.pages}
@@ -574,20 +749,31 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           </div>
         ) : null}
         </div>
+        </div>
         </>}
         {chosen ? (
           <div role="group" aria-label="Selected emails" className={styles.selection}>
-            <p role="status">{picked.length} selected</p>
-            {kind === "sent" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
-            {kind === "sent" ? null : picked.length && picked.every((item) => !item.unread) ? (
+            <p role="status">{picked.length.toLocaleString()} selected</p>
+            {kind !== "mail" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
+            {kind === "sent" || kind === "trash" ? null : picked.length && picked.every((item) => !item.unread) ? (
               <button type="button" onClick={() => act("mark_unread", picked)}><MailOpen aria-hidden="true" />Unread</button>
             ) : (
               <button type="button" disabled={!picked.length} onClick={() => act("mark_read", picked.filter((item) => item.unread))}><MailOpen aria-hidden="true" />Read</button>
             )}
-            <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+            {kind === "trash" ? (
+              <button type="button" disabled={!picked.length} onClick={() => act("untrash", picked)}><ArchiveRestore aria-hidden="true" />Restore</button>
+            ) : (
+              <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+            )}
           </div>
-        ) : null}
+        ) : bulk.bulk ? <MailBulkBar bulk={bulk.bulk} onStop={bulk.stop} onClose={bulk.close} onUndo={(action, items) => bulk.start(action, items, true)} /> : null}
       </section>
+      <MailBulkQuestion asked={asking} onClose={() => setAsking(null)} onYes={({ action, items, many }) => {
+        setAsking(null);
+        setChosen(null);
+        if (many) bulk.start(action, items);
+        else change(action, items);
+      }} />
       <MailSnoozeDialog item={snoozing} onClose={() => setSnoozing(null)} onPick={(item, until) => {
         setSnoozing(null);
         if (opened && !search) close();

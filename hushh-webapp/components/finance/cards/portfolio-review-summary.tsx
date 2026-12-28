@@ -5,6 +5,8 @@ interface PortfolioReviewSummaryProps {
   totalValue?: string;
   unrealizedGainLoss?: string;
   holdingCount: number;
+  nonCashHoldingCount?: number;
+  hasCashPosition?: boolean;
   riskBucket: string;
   cashBalance?: string;
   loading?: boolean;
@@ -14,10 +16,23 @@ interface PortfolioReviewSummaryProps {
   preview?: { totalValue?: number | null; cashBalance?: number | null; positionsFound?: number; currency?: string | null };
 }
 
+function formatInvestorRiskLabel(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return "";
+  if (normalized === "conservative" || normalized === "careful") return "Careful";
+  if (normalized === "moderate" || normalized === "balanced") return "Balanced";
+  if (normalized === "aggressive" || normalized === "growth" || normalized === "growth-oriented") {
+    return "Growth-oriented";
+  }
+  return raw;
+}
+
 export function PortfolioReviewSummary({
   totalValue,
   unrealizedGainLoss,
   holdingCount,
+  nonCashHoldingCount,
+  hasCashPosition,
   riskBucket,
   cashBalance,
   loading = false,
@@ -33,11 +48,15 @@ export function PortfolioReviewSummary({
     gainLossEligibleCount > gainLossCoveredCount
       ? ` (covers ${gainLossCoveredCount} of ${gainLossEligibleCount} investments)`
       : "";
+  const positionCountText =
+    typeof nonCashHoldingCount === "number" && hasCashPosition && nonCashHoldingCount < holdingCount
+      ? `${nonCashHoldingCount.toLocaleString()} + cash`
+      : holdingCount.toLocaleString();
   const facts = [
     { label: "Portfolio value", value: totalValue, partial: formatImportNumber(preview?.totalValue, preview?.currency) },
-    { label: loading && preview ? "Positions found" : "Positions", value: holdingCount.toLocaleString(), partial: preview?.positionsFound?.toLocaleString() },
+    { label: loading && preview ? "Positions found" : "Positions", value: positionCountText, partial: preview?.positionsFound?.toLocaleString() },
     { label: "Cash", value: cashBalance, partial: formatImportNumber(preview?.cashBalance, preview?.currency) },
-    { label: "Portfolio risk", value: riskBucket, className: "capitalize" },
+    { label: "Investing style", value: formatInvestorRiskLabel(riskBucket), className: "" },
   ];
   return (
     <Card variant="none" preset="surface">

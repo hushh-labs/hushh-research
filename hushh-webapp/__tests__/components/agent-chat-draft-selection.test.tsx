@@ -35,7 +35,8 @@ async function openSavedChat() {
       id: "answer-" + conversationId, role: "assistant", status: "complete", conversation_id: conversationId,
       content: conversationId === row.id ? "QA saved answer" : "QA Main answer",
     }] }));
-  const composer = () => screen.getByRole("textbox", { name: "Message One" });
+  // An attachment opens the second row, which renames the same box.
+  const composer = () => screen.getByRole("textbox", { name: /^(Expanded m|M)essage One$/ });
   const expectDraftEmpty = (empty: boolean) => {
     const group = screen.getByRole("group", { name: empty ? "Message composer, empty" : "Message composer, in use" });
     expect(group).toContainElement(composer());

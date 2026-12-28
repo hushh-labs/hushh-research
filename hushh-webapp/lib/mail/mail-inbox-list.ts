@@ -1,11 +1,12 @@
 import type { MailFilters } from "./mail-filters";
 import type { FollowupMailbox } from "./mail-followup-model";
-import { MAIL_PAGE_SIZE, type MailFolder, type MailInboxRow } from "./mail-inbox-model";
+import { MAIL_CHOICE_MAX, MAIL_PAGE_SIZE, type MailChoice, type MailFolder, type MailInboxRow } from "./mail-inbox-model";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import {
   MailInboxNotAvailableError,
   MailInboxService,
   MailPageExpiredError,
+  type MailListAsked,
 } from "@/lib/services/mail-inbox-service";
 
 /** A conversation and the mailbox it is in. `source` names it alone: it is sealed to one mailbox. */
@@ -58,6 +59,8 @@ export class MailInboxList {
   private ahead: Promise<boolean> | null = null;
   /** The first read has mail to go on from. */
   private seeded: boolean;
+  /** It was asked for, and not stopped since. */
+  started = false;
   private checking = false;
   private controller = new AbortController();
   private listeners = new Set<() => void>();
@@ -67,7 +70,8 @@ export class MailInboxList {
 
   constructor(
     private readonly boxes: readonly FollowupMailbox[],
-    private readonly input: { folder: MailFolder; query?: string; filters?: MailFilters },
+    /** `labels` is the id one label has in each mailbox, by its account. */
+    readonly input: { folder: MailFolder; query?: string; filters?: MailFilters; labels?: Readonly<Record<string, string>> },
     /** Told about the conversations each time some are put in the list, and when their read began. */
     private readonly onRead?: (items: readonly InboxItem[], startedAt: number) => void,
     /** Mailboxes already read. They are shown at once, and only the others are asked for. */
@@ -78,6 +82,23 @@ export class MailInboxList {
     const rows = this.reading.streams.flatMap((stream) => stream.rows);
     if (rows.length) this.state = { ...this.state, status: "ready", pages: [rows.sort(newestFirst).slice(0, MAIL_PAGE_SIZE)], checkedAt: this.reading.startedAt, filling: true };
   }
+
+  /** How one mailbox is asked for this list. */
+  private asked(box: FollowupMailbox): MailListAsked {
+    const { labels, ...input } = this.input;
+    return { ...input, ...(labels && { label: labels[box.account] }) };
+  }
+
+  /** The newest conversations of the whole list by name, up to 500: as many of each mailbox as fit. */
+  readonly choose = async (signal: AbortSignal) => {
+    const each = await Promise.all(this.boxes.map(async (box) =>
+      (await MailInboxService.choose(box, this.asked(box), signal)).items.map((item) => ({ ...item, box }))));
+    const chosen: (MailChoice["items"][number] & { box: FollowupMailbox })[] = [];
+    for (let at = 0; chosen.length < MAIL_CHOICE_MAX && each.some((items) => items.length > at); at += 1) {
+      chosen.push(...each.flatMap((items) => items[at] ?? []));
+    }
+    return chosen.slice(0, MAIL_CHOICE_MAX);
+  };
 
   /** Everything read so far by mailbox, with the ones this list was given but does not show. */
   readonly read = (): KnownMail => {
@@ -97,6 +118,7 @@ export class MailInboxList {
   /** Reads the first page again and shows it from the top. */
   readonly load = async (): Promise<void> => {
     this.stop();
+    this.started = true;
     const { signal } = this.controller;
     // The first read goes on from what is known. A later one is the owner asking for all of it again.
     const seeded = this.seeded && !this.reading.pages.length;
@@ -201,6 +223,7 @@ export class MailInboxList {
   };
 
   readonly stop = () => {
+    this.started = false;
     this.controller.abort();
     this.controller = new AbortController();
     this.ahead = null;
@@ -307,7 +330,8 @@ export class MailInboxList {
     const used = new Set(page);
     for (const stream of reading.streams) stream.rows = stream.rows.filter((item) => !used.has(item));
     if (!page.length && reading.pages.length) return false;
-    if (under) reading.pages.push([...reading.pages.pop()!, ...page]);
+    // Gmail orders by the message that matched, which is not always the one shown, so the two parts are put in one order.
+    if (under) reading.pages.push([...reading.pages.pop()!, ...page].sort(newestFirst));
     else reading.pages.push(page);
     if (reading === this.reading) this.onRead?.(page, reading.startedAt);
     return true;
@@ -315,7 +339,7 @@ export class MailInboxList {
 
   private async fill(reading: Reading, stream: Stream, enough: number, size: number, signal: AbortSignal) {
     do {
-      const page = await MailInboxService.page(stream.box, { ...this.input, cursor: stream.cursor, ...(size < MAIL_PAGE_SIZE && { limit: size }) }, signal);
+      const page = await MailInboxService.page(stream.box, { ...this.asked(stream.box), cursor: stream.cursor, ...(size < MAIL_PAGE_SIZE && { limit: size }) }, signal);
       signal.throwIfAborted();
       const items = page.items.filter((row) => !reading.seen.has(row.source)).map((row) => ({ ...row, box: stream.box }));
       for (const item of items) reading.seen.add(item.source);

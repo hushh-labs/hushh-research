@@ -1,0 +1,101 @@
+.card {
+  --inset: 12px;
+  --control-radius: max(6px, calc(var(--app-card-radius-feature) - var(--inset)));
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--inset);
+  border-radius: var(--app-card-radius-feature);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  text-align: start;
+}
+
+.header,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.title,
+.label {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.title {
+  flex: 1 1 auto;
+}
+
+.summary,
+.value {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8125rem;
+  color: color-mix(in srgb, var(--card-foreground) 80%, var(--card));
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px;
+}
+
+.card .button {
+  flex: 1 1 auto;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding: 10px 12px;
+  border-radius: var(--control-radius);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.card .option {
+  display: flex;
+  align-items: start;
+  justify-content: start;
+  gap: 6px;
+  text-align: start;
+}
+
+.card .danger {
+  background: var(--critical-soft-bg);
+  color: var(--critical-soft-text);
+}
+
+.alert {
+  color: var(--critical-soft-text);
+}
+
+.card .button:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+.card .button:active:enabled {
+  transition-duration: 0ms;
+  background-color: color-mix(in srgb, var(--secondary) 86%, var(--secondary-foreground));
+  color: var(--secondary-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card .button {
+    transition: none;
+  }
+}

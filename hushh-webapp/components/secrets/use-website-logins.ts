@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { nativePrivacyObservation, subscribeNativePrivacyObservation } from "@/lib/capacitor/session-privacy";
-import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
+import { SecretsVaultService, type ManualSecretInput } from "@/lib/pkm/secrets-vault-service";
 import { forgetBrowserSignIn } from "@/lib/services/computer-use-client";
 import { parseWebsiteLoginCsv } from "@/lib/pkm/website-login-csv-import";
 import { WebsiteCredentialError, websiteLoginInput, type WebsiteLoginInput, type WebsiteLoginSummary } from "@/lib/pkm/website-credential";
@@ -25,7 +25,7 @@ const EMPTY: View = { items: [], loading: false, failed: false, busy: false, unc
 
 /** One unlocked presentation owns every read and mutation. Credentials and
  * drafts never survive lock, identity replacement or a private-screen exit. */
-export function useWebsiteLogins() {
+export function useWebsiteLogins({ loadList = true } = {}) {
   const { userId } = useAuth();
   const { vaultKey, getVaultKey, getVaultOwnerToken } = useVault();
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
@@ -66,7 +66,7 @@ export function useWebsiteLogins() {
     return { userId, vaultKey, vaultOwnerToken, beforeEffect };
   }, [current, userId, vaultKey, getVaultOwnerToken, beforeEffect]);
   const refresh = useCallback(async () => {
-    if (!current() || owner.pending) return;
+    if (!loadList || !current() || owner.pending) return;
     const read = ++owner.reads;
     setView(previous => ({ ...previous, loading: true, failed: false }));
     try {
@@ -75,7 +75,7 @@ export function useWebsiteLogins() {
     } catch {
       if (current() && owner.reads === read) setView(previous => ({ ...previous, loading: false, failed: true }));
     }
-  }, [current, owner, context, setView]);
+  }, [loadList, current, owner, context, setView]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const mutate = async (operation: () => Promise<unknown>, success: string): Promise<boolean> => {
@@ -101,8 +101,10 @@ export function useWebsiteLogins() {
         WEBSITE_CSV_HEADERS_UNSUPPORTED: "CSV headers must include URL/Website, Username, and Password columns.",
         WEBSITE_CSV_NO_HTTPS_ROWS: "No valid HTTPS logins were found to import (non-HTTPS and incomplete rows were skipped).",
       };
-      if (current()) setView(previous => ({ ...previous, uncertain: !preflight[code],
-        message: preflight[code] ?? "The change was not confirmed. Refresh before trying again." }));
+      if (current()) setView(previous => ({ ...previous, uncertain: loadList && !preflight[code],
+        message: preflight[code] ?? (loadList
+          ? "The change was not confirmed. Refresh before trying again."
+          : "The change was not confirmed. Check Vault before trying again.") }));
     } finally {
       owner.pending = false;
       if (current()) setView(previous => ({ ...previous, busy: false }));
@@ -172,6 +174,9 @@ export function useWebsiteLogins() {
       if (committed && current()) await refresh();
       return committed && current();
     },
+    addManual: (input: ManualSecretInput) => mutate(
+      async () => (await SecretsVaultService.saveManualSecret(context(), { ...input, id: undefined })).ok,
+      "Saved to Vault."),
     save: (input: WebsiteLoginInput, existing?: WebsiteLoginSummary) => mutate(
       () => SecretsVaultService.saveWebsiteLogin(context(), websiteLoginInput(input), existing),
       existing ? "Website login updated." : "Website login saved."),

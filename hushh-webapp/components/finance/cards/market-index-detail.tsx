@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, XAxis, YAxis } from "recharts";
 import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, CHART_TOOLTIP_TRIGGER } from "@/components/ui/chart";
@@ -31,8 +31,17 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
   isLive?: boolean;
 }) {
   const chartId = `index-${useId().replace(/:/g, "")}`;
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const seriesLength = series?.length ?? 0;
+  useEffect(() => {
+    setSelectedIndex((prev) => (prev !== null && prev < seriesLength ? prev : null));
+  }, [seriesLength]);
+
   const validPoints = points && series && points.length === series.length && points.every((point, index) => Number.isFinite(new Date(point.t * 1000).getTime()) && point.p === series[index]) ? points : undefined;
   const formatTime = (index: number) => validPoints?.[index] ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(new Date(validPoints[index]!.t * 1000)) : "";
+  const formatDateTime = (index: number) => validPoints?.[index]
+    ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(validPoints[index]!.t * 1000))
+    : "";
   const first = series?.[0];
   if (!series || series.length < 2 || first === undefined) {
     return <svg className="mt-2 block w-full text-muted-foreground opacity-50" viewBox="0 0 100 20"
@@ -48,14 +57,40 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
   const split = flat ? 0 : (high - first) / (high - low);
   const up = "var(--index-chart-up)";
   const down = "var(--index-chart-down)";
+  const lastIndex = series.length - 1;
+  const midIndex = Math.floor(lastIndex / 2);
+  const xTicks = Array.from(new Set([0, midIndex, lastIndex]));
+  const activePointValue = selectedIndex !== null ? series[selectedIndex] : null;
+  const activePointTime = selectedIndex !== null ? (formatDateTime(selectedIndex) || `Point ${selectedIndex + 1}`) : null;
 
-  return <div className={cn("mt-2 w-full", marketStyles.indexChart)} aria-hidden={expanded ? undefined : true}
-    role={expanded ? "region" : undefined} aria-label={expanded ? "Intraday index history" : undefined}
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!expanded || series.length < 2) return;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setSelectedIndex((prev) => (prev === null ? lastIndex : Math.max(0, prev - 1)));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setSelectedIndex((prev) => (prev === null ? 0 : Math.min(lastIndex, prev + 1)));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSelectedIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setSelectedIndex(lastIndex);
+    } else if (event.key === "Escape") {
+      setSelectedIndex(null);
+    }
+  };
+
+  return <div className={cn("mt-2 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", marketStyles.indexChart)} aria-hidden={expanded ? undefined : true}
+    role={expanded ? "region" : undefined} aria-label={expanded ? "Intraday index history. Use left and right arrow keys to inspect levels." : undefined}
+    tabIndex={expanded ? 0 : undefined}
+    onKeyDown={expanded ? handleKeyDown : undefined}
     data-no-route-swipe={expanded ? true : undefined} data-index-chart-tone={tone}>
     <ChartContainer config={{ value: { label: "Index level", color: "currentColor" } }}
       className="aspect-auto w-full" style={{ height }}>
       <AreaChart data={series.map((value, index) => ({ index, value }))} accessibilityLayer={expanded}
-        margin={{ top: 6, right: 2, left: 2, bottom: 2 }}>
+        margin={{ top: 6, right: expanded ? 8 : 2, left: 2, bottom: 2 }}>
         {!flat && <defs>
           <linearGradient id={`${chartId}-line`} x1="0" y1="0" x2="0" y2="1">
             <stop offset={split} stopColor={split === 0 ? down : up} />
@@ -69,8 +104,17 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
           </linearGradient>
         </defs>}
         {expanded ? <CartesianGrid vertical={false} strokeOpacity={0.3} /> : null}
-        <XAxis dataKey="index" hide={!expanded || !validPoints} tickLine={false} axisLine={false} minTickGap={32} tickFormatter={formatTime} />
-        <YAxis hide={!expanded} orientation="right" width={expanded ? 62 : 0} tickCount={4} tickLine={false} axisLine={false}
+        <XAxis
+          dataKey="index"
+          hide={!expanded || !validPoints}
+          tickLine={false}
+          axisLine={false}
+          ticks={xTicks}
+          interval={0}
+          padding={{ left: 6, right: 6 }}
+          tickFormatter={formatTime}
+        />
+        <YAxis hide={!expanded} orientation="right" width={expanded ? 64 : 0} tickCount={4} tickLine={false} axisLine={false}
           tickFormatter={value => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(value))}
           domain={([min, max]: [number, number]) => {
             const padding = Math.max((max - min) * 0.12, max * 0.0001);
@@ -81,14 +125,23 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
           cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }}
           content={<ChartTooltipContent hideIndicator labelFormatter={(_, payload) => {
             const index = payload?.[0]?.payload?.index;
-            return typeof index === "number" && Number.isFinite(index) ? formatTime(index) || `Observed point ${index + 1}` : "Index level";
+            return typeof index === "number" && Number.isFinite(index) ? formatDateTime(index) || `Observed point ${index + 1}` : "Index level";
           }}
             formatter={value => `${indexLevel(Number(value))} points`} />} /> : null}
         <Area type="linear" dataKey="value" baseValue={first} strokeWidth={2}
           stroke={flat ? "var(--muted-foreground)" : `url(#${chartId}-line)`}
           fill={flat ? "none" : `url(#${chartId}-area)`} fillOpacity={1} dot={false}
           activeDot={expanded ? { r: 3, fill: "var(--foreground)", stroke: "var(--background)", strokeWidth: 2 } : false} isAnimationActive={false} />
-        {isLive && series.length >= 2 ? (
+        {expanded && selectedIndex !== null && typeof activePointValue === "number" ? (
+          <ReferenceDot
+            x={selectedIndex}
+            y={activePointValue}
+            r={4.5}
+            fill="var(--foreground)"
+            stroke="var(--background)"
+            strokeWidth={2}
+          />
+        ) : isLive && series.length >= 2 ? (
           <ReferenceDot
             x={series.length - 1}
             y={series[series.length - 1]!}
@@ -100,9 +153,20 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
         ) : null}
       </AreaChart>
     </ChartContainer>
-    {expanded ? <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
-      Guide: first observed level {indexLevel(first)} points · Tap a point or use arrow keys to inspect
-    </p> : null}
+    {expanded ? (
+      <>
+        <p className="mt-2 text-xs leading-[18px] text-muted-foreground" data-testid="index-chart-guide">
+          {selectedIndex !== null && typeof activePointValue === "number"
+            ? `Selected: ${activePointTime} · ${indexLevel(activePointValue)} points (first observed ${indexLevel(first)})`
+            : `Guide: first observed level ${indexLevel(first)} points · Tap a point or use arrow keys to inspect`}
+        </p>
+        <span className="sr-only" aria-live="polite">
+          {selectedIndex !== null && typeof activePointValue === "number"
+            ? `${activePointTime}: ${indexLevel(activePointValue)} points`
+            : ""}
+        </span>
+      </>
+    ) : null}
   </div>;
 }
 
@@ -162,7 +226,15 @@ export function MarketIndexDetailSurface({
       </div>
       {metric.sparkline && metric.sparkline.length >= 2 ? <div>
         <p className="text-xs text-muted-foreground">
-          Intraday · {metric.chartTimeZone === "Asia/Kolkata" ? "IST (NSE/BSE)" : "ET (NYSE/NASDAQ)"}
+          {(() => {
+            const tz = metric.chartTimeZone || "America/New_York";
+            const lastPt = metric.sparklinePoints?.[metric.sparklinePoints.length - 1];
+            const sessionDate = lastPt && Number.isFinite(lastPt.t)
+              ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: tz }).format(new Date(lastPt.t * 1000))
+              : null;
+            const zoneLabel = tz === "Asia/Kolkata" ? "IST (NSE/BSE)" : "ET (NYSE/NASDAQ)";
+            return sessionDate ? `Intraday · ${sessionDate} · ${zoneLabel}` : `Intraday · ${zoneLabel}`;
+          })()}
         </p>
         <IndexSparkline tone={metric.tone} series={metric.sparkline} points={metric.sparklinePoints} timeZone={metric.chartTimeZone} height={200} expanded isLive={isLive} />
       </div> : null}

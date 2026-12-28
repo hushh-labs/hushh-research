@@ -52,25 +52,53 @@ def _statement_period(account_info: dict[str, Any]) -> dict[str, Any]:
 
 
 def _allocation_mix_from_holdings(
-    holdings: list[dict[str, Any]], total_value: float
+    holdings: list[dict[str, Any]],
+    total_value: float,
+    *,
+    cash_balance: float | None = None,
+    pending_receivables: float | None = None,
 ) -> list[dict[str, Any]]:
+    from hushh_mcp.finance_import.asset_classification import classify_holding_asset_bucket
+
     buckets: dict[str, float] = {
         "cash_equivalent": 0.0,
         "equity": 0.0,
         "fixed_income": 0.0,
         "real_asset": 0.0,
+        "receivables": 0.0,
         "other": 0.0,
     }
+    bucket_map = {
+        "cash_equivalent": "cash_equivalent",
+        "equities": "equity",
+        "fixed_income": "fixed_income",
+        "real_assets": "real_asset",
+        "receivables": "receivables",
+        "other": "other",
+    }
     for row in holdings:
-        bucket = _to_text(row.get("instrument_kind")).lower() or "other"
-        if bucket not in buckets:
-            bucket = "other"
+        canonical = classify_holding_asset_bucket(
+            symbol=str(row.get("symbol") or ""),
+            name=str(row.get("name") or ""),
+            asset_type=str(row.get("asset_type") or ""),
+            asset_class=str(row.get("asset_class") or ""),
+            sector=str(row.get("sector") or ""),
+            is_cash_equivalent=bool(row.get("is_cash_equivalent")),
+        )
+        bucket = bucket_map.get(canonical, "other")
         buckets[bucket] += _to_num(row.get("market_value")) or 0.0
+
+    if cash_balance is not None and cash_balance > buckets["cash_equivalent"]:
+        buckets["cash_equivalent"] = cash_balance
+    if pending_receivables is not None and pending_receivables > 0:
+        buckets["receivables"] = max(buckets["receivables"], pending_receivables)
 
     out: list[dict[str, Any]] = []
     denom = total_value if total_value > 0 else sum(buckets.values())
     denom = denom if denom > 0 else 1.0
     for key, value in buckets.items():
+        if key == "receivables" and value <= 0:
+            continue
         out.append(
             {
                 "bucket": key,
@@ -140,7 +168,14 @@ def build_financial_analytics_v2(
 ) -> dict[str, Any]:
     holdings = _as_list(canonical_portfolio_v2.get("holdings"))
     total_value = _to_num(canonical_portfolio_v2.get("total_value")) or 0.0
-    allocation_mix = _allocation_mix_from_holdings(holdings, total_value)
+    account_summary = _as_dict(canonical_portfolio_v2.get("account_summary"))
+    allocation_mix = _allocation_mix_from_holdings(
+        holdings,
+        total_value,
+        cash_balance=_to_num(canonical_portfolio_v2.get("cash_balance"))
+        or _to_num(account_summary.get("cash_balance")),
+        pending_receivables=_to_num(account_summary.get("pending_receivables")),
+    )
 
     investable = [row for row in holdings if bool(row.get("is_investable"))]
     sector_counter: dict[str, float] = {}

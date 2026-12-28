@@ -212,6 +212,45 @@ for (const width of [320, 393, 768]) {
   });
 }
 
+for (const dark of [false, true]) test(`the Feed count is read in words and moves nothing (${dark ? "dark" : "light"})`, async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const nav = page.locator(".kai-bottom-nav-pill");
+  for (const width of [320, 390, 1280]) {
+    await open(page, width, dark, { name: "nothing unread", html: {} }, errors);
+    const quiet = nav.getByRole("radio", { name: "Feed", exact: true });
+    const before = (await quiet.boundingBox())!;
+    for (const [unread, shown] of [["3", "3"], ["12", "12"], ["128", "99+"]] as const) {
+      await open(page, width, dark, { name: "unread", html: { unread } }, errors);
+      const feed = nav.getByRole("radio", { name: `Feed, ${unread} unread`, exact: true });
+      const badge = feed.getByText(shown, { exact: true });
+      await expect(badge).toBeVisible();
+      const frame = (await feed.boundingBox())!, mark = (await badge.boundingBox())!;
+      for (const edge of ["x", "y", "width", "height"] as const) expect(Math.abs(frame[edge] - before[edge])).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+      expect(mark.x).toBeGreaterThanOrEqual(frame.x);
+      expect(mark.x + mark.width).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(mark.y).toBeGreaterThanOrEqual(frame.y);
+      // The count never sits on the word it counts for.
+      const word = await feed.evaluate(element => {
+        const text = [...element.querySelectorAll("span")].flatMap(span => [...span.childNodes]).find(node => node.nodeType === Node.TEXT_NODE && node.textContent === "Feed")!;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        return { left, right, top, bottom };
+      });
+      const across = Math.min(word.right, mark.x + mark.width) - Math.max(word.left, mark.x);
+      const down = Math.min(word.bottom, mark.y + mark.height) - Math.max(word.top, mark.y);
+      expect(across > 1 && down > 3, `${shown} covers the label at ${width}px`).toBe(false);
+      const shotDir = process.env.BOTTOM_CHROME_SHOT_DIR;
+      if (shotDir) {
+        fs.mkdirSync(shotDir, { recursive: true });
+        await nav.screenshot({ path: path.join(shotDir, `feed-${unread}-${width}-${dark ? "dark" : "light"}.png`), animations: "disabled" });
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 for (const dark of [false, true]) test(`shared dock retains mode materials and input identity with aligned edges and keyboard clearance (${dark ? "dark" : "light"})`, async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

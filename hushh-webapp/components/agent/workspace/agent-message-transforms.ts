@@ -76,6 +76,7 @@ export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import type { CalendarUndo } from "@/lib/agent/calendar-undo";
 import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
 
@@ -150,6 +151,10 @@ export type AgentMessage = {
   actionArea?: string;
   /** Sent without asking because of this "Always allow" choice. Shown with a way to turn it off. */
   autoAllowed?: AlwaysAllowCategory;
+  /** The Calendar change this line reports can still be put back with one tap. */
+  calendarUndo?: CalendarUndo;
+  /** The owner's calendar changed after the schedule in this message was read. */
+  calendarOutdated?: boolean;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   calendarReplyLookup?: unknown;
@@ -346,6 +351,8 @@ export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   slot?: number;
   /** The answer its words came from, so deleting that answer deletes them here too. */
   from?: readonly string[];
+  /** Opened from Mail, so a draft that comes back still offers the way back. */
+  fromMail?: boolean;
 };
 
 export type AgentDebugEvent = {
@@ -1597,6 +1604,7 @@ export function formatNow(): string {
   return new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   }).format(new Date());
 }
 
@@ -1607,6 +1615,7 @@ export function stampNow(): { timestamp: string; sentAtMs: number } {
     timestamp: new Intl.DateTimeFormat(undefined, {
       hour: "numeric",
       minute: "2-digit",
+      hour12: true,
     }).format(new Date(sentAtMs)),
     sentAtMs,
   };
@@ -1796,6 +1805,7 @@ export function storedMessageToAgentMessage(
         ? new Intl.DateTimeFormat(undefined, {
             hour: "numeric",
             minute: "2-digit",
+            hour12: true,
           }).format(createdAt)
         : formatNow(),
     ...(createdAt && !Number.isNaN(createdAt.getTime())

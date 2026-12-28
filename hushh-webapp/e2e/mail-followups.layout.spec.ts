@@ -3,7 +3,7 @@ import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 
 let fixture: Awaited<ReturnType<typeof buildMailWorkspaceFixture>>;
 test.beforeAll(async () => {
-  fixture = await buildMailWorkspaceFixture(true);
+  fixture = await buildMailWorkspaceFixture(true, { aliases: { "@/lib/mail/mail-saved-drafts": "e2e/fixtures/mail-followups-saved-drafts.ts" } });
 });
 test.afterAll(() => fixture?.dispose());
 async function open(page: Page, width: number, journey: string, attrs = "", theme: "light" | "dark" = "light") {
@@ -123,7 +123,7 @@ for (const width of [360, 390, 768, 1280]) {
       await page.screenshot({ path: info.outputPath(`list-${width}-${theme}.png`), fullPage: true });
       await page.getByRole("button", { name: /^Actions for/ }).first().click();
       const items = page.getByRole("menuitem");
-      await expect(items).toHaveText(["View conversation", "Why this?", "Plan follow-up", "Move to in progress", "Snooze", "Mark done", "Dismiss"]);
+      await expect(items).toHaveText(["View conversation", "Why am I seeing this?", "Plan follow-up", "Move to in progress", "Snooze", "Mark done", "Dismiss"]);
       for (const box of await items.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).offsetHeight))) expect(box).toBeGreaterThanOrEqual(44);
       if (width === 390 || width === 1280) await page.screenshot({ path: info.outputPath(`menu-${width}-${theme}.png`) });
       await items.filter({ hasText: "Snooze" }).click();
@@ -237,9 +237,12 @@ for (const width of [393, 1280]) {
     const send = page.getByRole("button", { name: "Confirm and send", exact: true });
     await expect(send).toBeVisible();
     await send.dblclick();
-    await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    // It waits 30 seconds with Undo, and goes out once.
+    await expect(page.getByText(/^Sending in \d+ seconds/)).toBeVisible();
+    expect(await page.locator("html").getAttribute("data-sends")).toBeNull();
     await expect(page.getByText(/did not finish/i)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`draft-sending-${width}.png`), fullPage: true });
+    await page.clock.fastForward(32_000);
     await page.clock.fastForward(2000);
     await expect(page.locator("html")).toHaveAttribute("data-sends", "1");
     await page.clock.fastForward(3000);

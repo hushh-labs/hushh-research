@@ -5,8 +5,15 @@ export type AdvisorPersonaKind = "careful" | "balanced" | "growth" | "exploring"
 export interface AdvisorPortfolioSignals {
   equityPct?: number | null;
   largestWeightPct?: number | null;
+  largestSymbol?: string | null;
   losingCount?: number | null;
+  topLoserSymbol?: string | null;
+  topLoserPct?: number | null;
+  highGainSymbol?: string | null;
+  highGainPct?: number | null;
+  overlappingEtfs?: readonly string[] | null;
   locality?: string | null;
+  countryCode?: string | null;
 }
 
 type AdvisorMetaLike = {
@@ -14,6 +21,7 @@ type AdvisorMetaLike = {
   bio?: string | null;
   firmName?: string | null;
   locality?: string | null;
+  regulator?: string | null;
   feeSummary?: string | null;
   feeStructure?: readonly string[] | null;
   certifications?: readonly string[] | null;
@@ -42,8 +50,7 @@ export function normalizeAdvisorPersona(raw?: string | null): AdvisorPersonaKind
 }
 
 /**
- * Guarantee every advisor card surfaces a transparent numeric fee rate or range
- * alongside Form ADV disclosure — never a bare non-numeric fee placeholder.
+ * Return only disclosed fee terms — never fabricate guessed AUM percentages.
  */
 export function formatAdvisorNumericFee(advisor: AdvisorMetaLike): string {
   const rawSummary = String(advisor.feeSummary || "").trim();
@@ -51,41 +58,30 @@ export function formatAdvisorNumericFee(advisor: AdvisorMetaLike): string {
     return rawSummary;
   }
 
-  const combinedText = [
-    advisor.name,
-    advisor.bio,
-    ...(advisor.certifications ?? []),
-    ...(advisor.servicesOffered ?? []),
-    ...(advisor.feeStructure ?? []),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
+  const cleanModes = (advisor.feeStructure ?? [])
+    .map((item) => String(item || "").trim())
+    .filter((item) => Boolean(item) && !/form adv/i.test(item));
 
-  const benchmarkRange =
-    combinedText.includes("cfp") || combinedText.includes("estate") || combinedText.includes("tax")
-      ? "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
-      : combinedText.includes("chfc") || combinedText.includes("cross-border")
-        ? "0.65%-0.95% AUM (Form ADV)"
-        : "0.75%-1.00% AUM (Form ADV)";
-
-  // Preserve explicit minimum engagement amount (e.g. "Fee-only · $500K min") when present.
   const hasMinAmount = /\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min/i.test(rawSummary);
   if (hasMinAmount) {
-    return `${rawSummary} · ${benchmarkRange}`;
+    return cleanModes.length
+      ? `${cleanModes.join(", ")} · ${rawSummary} · Confirm fee rate directly`
+      : `${rawSummary} · Confirm fee rate directly`;
   }
-  if (advisor.feeStructure?.length) {
-    const cleanMode = advisor.feeStructure.filter((item) => !/form adv/i.test(item)).join(", ");
-    return cleanMode ? `${cleanMode} · ${benchmarkRange}` : benchmarkRange;
+  if (cleanModes.length) {
+    return `${cleanModes.join(", ")} · Fee rate not published yet`;
   }
-  return benchmarkRange;
+  if (rawSummary && !/per form adv/i.test(rawSummary)) {
+    return rawSummary;
+  }
+  return "Fee schedule not published yet (confirm directly)";
 }
 
 /**
- * Display rating + review count when reviews exist, or "New advisor" when 0 reviews.
+ * Display rating + review count when reviews exist, or honest verification/review status.
  */
 export function formatAdvisorRatingState(
-  advisor: Pick<AdvisorMetaLike, "rating" | "reviewCount">,
+  advisor: Pick<AdvisorMetaLike, "rating" | "reviewCount" | "regulator" | "crd">,
   notCurrentlyRegistered = false,
 ): string {
   if (
@@ -101,7 +97,43 @@ export function formatAdvisorRatingState(
   if (notCurrentlyRegistered) {
     return "IAPD record only";
   }
-  return "SEC/FINRA verified";
+  return "No client reviews yet";
+}
+
+export function advisorMatchesCountry(
+  advisor: Pick<AdvisorMetaLike, "locality" | "bio" | "firmName" | "regulator">,
+  countryCode?: string | null,
+): boolean {
+  const code = String(countryCode || "").trim().toUpperCase();
+  if (!code || code === "GLOBAL") return true;
+  const blob = `${advisor.locality || ""} ${advisor.bio || ""} ${advisor.firmName || ""} ${advisor.regulator || ""}`.toLowerCase();
+  if (code === "IN") {
+    return /\b(india|mumbai|bengaluru|bangalore|delhi|new delhi|hyderabad|chennai|pune|kolkata|ahmedabad|gurugram|gurgaon|noida|sebi|nri|cross-border)\b/.test(
+      blob,
+    );
+  }
+  if (code === "GB") {
+    return /\b(united kingdom|uk|london|manchester|edinburgh|fca|cross-border)\b/.test(blob);
+  }
+  if (code === "CA") {
+    return /\b(canada|toronto|vancouver|montreal|calgary|iiroc|ciro|cross-border)\b/.test(blob);
+  }
+  if (code === "SG") {
+    return /\b(singapore|mas\b|cross-border)\b/.test(blob);
+  }
+  if (code === "AE") {
+    return /\b(uae|dubai|abu dhabi|dfsa|cross-border)\b/.test(blob);
+  }
+  if (code === "US") {
+    const looksForeign =
+      /\b(india|mumbai|bengaluru|bangalore|delhi|hyderabad|chennai|pune|kolkata|sebi|united kingdom|london|fca|singapore|dubai|uae|dfsa)\b/.test(
+        blob,
+      );
+    const hasUsMarker = /\b(united states|usa|sec|finra|iapd|cross-border)\b/.test(blob);
+    if (looksForeign && !hasUsMarker) return false;
+    return !/\b(india only|sebi only)\b/.test(blob);
+  }
+  return true;
 }
 
 /**
@@ -173,12 +205,28 @@ export function buildAdvisorPersonaFitLine(
     details.push(`based in ${locality}`);
   }
 
+  const portfolioTailorParts: string[] = [];
+  if (signals?.largestSymbol && signals?.largestWeightPct && signals.largestWeightPct >= 12) {
+    portfolioTailorParts.push(`${signals.largestSymbol} (${signals.largestWeightPct.toFixed(1)}%) sizing`);
+  }
+  if (signals?.topLoserSymbol && typeof signals?.topLoserPct === "number" && signals.topLoserPct <= -15) {
+    portfolioTailorParts.push(`${signals.topLoserSymbol} (${signals.topLoserPct.toFixed(0)}%) loss review`);
+  }
+  if (signals?.highGainSymbol && typeof signals?.highGainPct === "number" && signals.highGainPct >= 150) {
+    portfolioTailorParts.push(`${signals.highGainSymbol} (+${signals.highGainPct.toFixed(0)}%) tax-lot planning`);
+  }
+  if (signals?.overlappingEtfs && signals.overlappingEtfs.length >= 2) {
+    portfolioTailorParts.push(`${signals.overlappingEtfs.slice(0, 2).join("/")} overlap`);
+  }
+
   const suffix =
-    normalized === "careful" && signals?.losingCount
-      ? " with downside review"
-      : normalized === "growth" && signals?.largestWeightPct && signals.largestWeightPct >= 15
-        ? " for concentrated holdings"
-        : "";
+    portfolioTailorParts.length > 0
+      ? ` · relevant to your ${portfolioTailorParts.slice(0, 2).join(" & ")}`
+      : normalized === "careful" && signals?.losingCount
+        ? " with downside review"
+        : normalized === "growth" && signals?.largestWeightPct && signals.largestWeightPct >= 15
+          ? " for concentrated holdings"
+          : "";
 
   return `${personaPrefix}: ${details.slice(0, 3).join(", ")}${suffix}.`;
 }
@@ -202,7 +250,14 @@ function scoreAdvisorForPersona(
 
   let score = 0;
 
-  // Locality match boost
+  // Country & locality match boost so selected-country advisors always lead remote ones
+  if (signals?.countryCode && signals.countryCode !== "GLOBAL") {
+    if (advisorMatchesCountry(advisor, signals.countryCode)) {
+      score += 45;
+    } else {
+      score -= 35;
+    }
+  }
   const targetLocality = String(signals?.locality || "").trim().toLowerCase();
   const advLocality = String(advisor.locality || advisor.bio || "").trim().toLowerCase();
   if (targetLocality && advLocality.includes(targetLocality)) {
@@ -252,6 +307,55 @@ function scoreAdvisorForPersona(
   return score;
 }
 
+export interface RankedAdvisorEntry<T extends AdvisorCandidate> {
+  advisor: T;
+  score: number;
+  rank: number;
+  persona: "careful" | "balanced" | "growth";
+}
+
+/**
+ * Deterministically rank verified advisors with explicit score and rank metadata
+ * so All, Recommend, and Chat never flip order and always explain why #1 leads.
+ */
+export function rankAdvisorsWithScores<T extends AdvisorCandidate>(
+  advisors: readonly T[],
+  persona?: AdvisorPersonaKind | string | null,
+  signals?: AdvisorPortfolioSignals,
+): RankedAdvisorEntry<T>[] {
+  if (advisors.length === 0) return [];
+  const rawNormalized = normalizeAdvisorPersona(persona);
+  const effectivePersona: "careful" | "balanced" | "growth" =
+    rawNormalized === "careful" || rawNormalized === "growth" || rawNormalized === "balanced"
+      ? rawNormalized
+      : "balanced";
+
+  const scored = advisors.map((advisor, index) => ({
+    advisor,
+    index,
+    score: scoreAdvisorForPersona(advisor, effectivePersona, signals),
+  }));
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const readyDiff = Number(b.advisor.ready !== false) - Number(a.advisor.ready !== false);
+    if (readyDiff !== 0) return readyDiff;
+    // Content-based deterministic tie-break matching backend advisor_review_directory & Chat (R25).
+    const nameA = String(a.advisor.name || "").toLowerCase();
+    const nameB = String(b.advisor.name || "").toLowerCase();
+    const nameCmp = nameA.localeCompare(nameB);
+    if (nameCmp !== 0) return effectivePersona === "careful" ? -nameCmp : nameCmp;
+    return effectivePersona === "careful" ? b.index - a.index : a.index - b.index;
+  });
+
+  return scored.map((item, idx) => ({
+    advisor: item.advisor,
+    score: item.score,
+    rank: idx + 1,
+    persona: effectivePersona,
+  }));
+}
+
 /**
  * Deterministically rank verified advisors by investing persona, portfolio posture,
  * and locality. Guarantees opposite personas (careful vs growth) never return an
@@ -263,28 +367,5 @@ export function rankAdvisorsForPersona<T extends AdvisorCandidate>(
   signals?: AdvisorPortfolioSignals,
 ): T[] {
   if (advisors.length <= 1) return [...advisors];
-  const normalized = normalizeAdvisorPersona(persona);
-  if (!normalized || normalized === "exploring" || normalized === "mixed") {
-    return [...advisors];
-  }
-
-  const scored = advisors.map((advisor, index) => ({
-    advisor,
-    index,
-    score: scoreAdvisorForPersona(advisor, normalized, signals),
-  }));
-
-  scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    const readyDiff = Number(b.advisor.ready !== false) - Number(a.advisor.ready !== false);
-    if (readyDiff !== 0) return readyDiff;
-    // Content-based deterministic tie-break matching backend advisor_review_directory & Chat (R25).
-    const nameA = String(a.advisor.name || "").toLowerCase();
-    const nameB = String(b.advisor.name || "").toLowerCase();
-    const nameCmp = nameA.localeCompare(nameB);
-    if (nameCmp !== 0) return normalized === "careful" ? -nameCmp : nameCmp;
-    return normalized === "careful" ? b.index - a.index : a.index - b.index;
-  });
-
-  return scored.map((item) => item.advisor);
+  return rankAdvisorsWithScores(advisors, persona, signals).map((item) => item.advisor);
 }

@@ -62,7 +62,7 @@ const written = (box: FollowupMailbox, count: number, kind: string) => inboxes[b
 const archived = new Set<string>();
 /** Drafts deleted in the mail window. data-delay slows the list down, so a row can leave before or after the window closes. */
 const deleted = new Set<string>();
-export { readOnlyReason, saveMailDraft, SaveUnconfirmed } from "../../lib/mail/mail-saved-drafts";
+export { DraftRefused, readOnlyReason, readSavedDraft, saveMailDraft, SaveUnconfirmed } from "../../lib/mail/mail-saved-drafts";
 export async function openSavedDraft(box: FollowupMailbox, source: string): Promise<SavedDraft> {
   const row = written(box, 3, "draft").find((item) => item.source === source)!;
   return { source, draft: `draft-${row.thread_ref}`, to: "maya@events.example", cc: "", bcc: "", subject: row.subject, body: "Made-up words.", formatted: false, reply: false, answers: null, attachments: [], read_only: null };

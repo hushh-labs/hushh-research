@@ -32,7 +32,8 @@
     "local_start_at": "2030-01-17T14:00:00+05:30",
     "local_end_at": "2030-01-17T14:30:00+05:30",
     "time_zone_label": "IST",
-    "add_meet": true
+    "add_meet": true,
+    "offer_undo": true
   },
   "conflicts": [],
   "directive": {
@@ -70,9 +71,10 @@
       "recurringEventId": null,
       "originalStartTime": null,
       "locationCleared": false,
-      "descriptionCleared": false
+      "descriptionCleared": false,
+      "also": []
     }
   },
   "confirm_label": "Add to Calendar",
-  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. A Google Meet link will be added after scheduling. Say who is invited by name: the card already shows the address."
+  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. Google will be asked to create a Meet link after confirmation. No link is available yet. Say who is invited by name: the card already shows the address."
 }

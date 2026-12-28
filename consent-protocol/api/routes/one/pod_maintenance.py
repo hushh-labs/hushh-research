@@ -56,7 +56,7 @@ async def pod_tick(
         if email.strip()
     )
     try:
-        identity = verify_scheduler_request(
+        verify_scheduler_request(
             authorization_header=authorization,
             audience=audience,
             allowed_emails=allowed,
@@ -84,8 +84,7 @@ async def pod_tick(
             wake_payload = None
     background = await background_prep_job(wake_payload=wake_payload)
     logger.info(
-        "pod_maintenance.tick email=%s memory_bank_rebuild=%s background_prep=%s",
-        getattr(identity, "email", "<none>"),
+        "pod_maintenance.tick memory_bank_rebuild=%s background_prep=%s",
         report.get("outcome"),
         background.get("status"),
     )
@@ -103,12 +102,22 @@ async def pod_tick(
     }
 
 
-async def background_prep_job(*, wake_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+async def background_prep_job(
+    *,
+    wake_payload: dict[str, Any] | None = None,
+    candidates: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Run bounded, quarantined Stage 2a background preparation when woken."""
     from hushh_mcp.services.pod_background_prep import run_pod_background_prep  # noqa: PLC0415
 
     try:
-        return dict(await run_pod_background_prep(wake_payload=wake_payload))
+        return dict(
+            await run_pod_background_prep(
+                wake_payload=wake_payload,
+                candidates=candidates,
+                require_candidates=True,
+            )
+        )
     except Exception as exc:  # noqa: BLE001 - tick never fails closed past auth on prep error
         logger.warning("pod_maintenance.background_prep_failed reason=%s", type(exc).__name__)
         return {"status": "failed", "reason": type(exc).__name__, "quarantineActive": True}

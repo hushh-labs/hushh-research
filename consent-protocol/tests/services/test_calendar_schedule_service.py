@@ -728,6 +728,32 @@ def test_provider_expands_recurring_instances_and_preserves_real_event_and_meeti
 
 
 @pytest.mark.parametrize(
+    ("status", "url", "accepted"),
+    [
+        (None, None, False),
+        (None, "https://meet.google.com/fake", False),
+        ("success", "https://meet.google.com.example.org/abc-defg-hij", False),
+        ("pending", "https://meet.google.com/abc-defg-hij", False),
+        ("failure", "https://meet.google.com/abc-defg-hij", False),
+        ("success", "https://meet.google.com/abc-defg-hij", True),
+    ],
+)
+def test_booking_receipts_require_provider_conference_fields(status, url, accepted):
+    event = {
+        "id": "event",
+        "description": '<a href="https://meet.google.com/xyz-abcd-xyz">Join</a>',
+        "location": "https://meet.google.com/xyz-abcd-xyz",
+        "conferenceData": {
+            "entryPoints": [{"entryPointType": "video", "uri": url}],
+            "createRequest": {"status": {"statusCode": status}},
+        },
+    }
+    summary = GoogleCalendarService._event_summary(event, provider_only=True)
+    assert summary["conference_url"] == (url if accepted else None)
+    assert summary["conference_name"] == ("Google Meet" if accepted else None)
+
+
+@pytest.mark.parametrize(
     ("details", "url", "provider"),
     [
         (

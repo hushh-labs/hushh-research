@@ -11,6 +11,9 @@ export type FinanceShareContext = {
   userId: string; vaultKey: string; vaultOwnerToken: string;
   getIdToken: () => Promise<string>; isCurrent: () => boolean;
   isSessionCurrent?: () => boolean;
+  viewerEmail?: string | null;
+  viewerPhone?: string | null;
+  viewerDisplayName?: string | null;
 };
 export class FinanceSharingError extends Error {
   constructor(readonly code: string, readonly status: number) {

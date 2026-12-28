@@ -59,6 +59,7 @@ import {
   type DirectoryPersonMatch,
 } from "@/lib/agent/location-people-resolution";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
+import { formatLocationClockTime } from "@/lib/agent/main-chat-location-conversation";
 import { buildInviteToOneShare } from "@/lib/connect/invite-to-one";
 import { shareLink } from "@/lib/share/share-link";
 
@@ -117,6 +118,10 @@ type Props = {
 
 function normalizeLabel(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+}
+
+function compactLabel(value: string): string {
+  return normalizeLabel(value).replace(/[^a-z0-9]/g, "");
 }
 
 function mergeLocationRecipients(
@@ -420,7 +425,7 @@ function LocationControlReview({
           throw new Error("Emergency stop was not confirmed");
         }
         clearSosIncident();
-        const safeClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const safeClock = formatLocationClockTime(new Date().toISOString());
         const resolvedNotifiedNames = Array.from(
           new Set(
             [
@@ -1152,18 +1157,29 @@ export function LocationChatE2eActions({
           const unclear: { name: string; peers: OneLocationRecipient[] }[] = [];
           for (const rawName of rawPeople) {
             const query = normalizeLabel(rawName);
+            const compactQuery = compactLabel(rawName);
             let matches = allRecipients.filter((rec) => {
               const norm = normalizeLabel(rec.displayName ?? "");
-              return norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query);
+              if (norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query)) {
+                return true;
+              }
+              if (compactQuery.length >= 3) {
+                const compactNorm = compactLabel(rec.displayName ?? "");
+                if (compactNorm === compactQuery || compactNorm.startsWith(compactQuery)) {
+                  return true;
+                }
+              }
+              return false;
             });
-            // Safe unique-prefix fallback (e.g. "Roopman" -> "ROOPMANN V") when
-            // exact/whole-word matching found nothing; never guesses on ties.
+            // Safe prefix fallback (e.g. "Roopman" -> "ROOPMANN V") when
+            // exact/whole-word/compact matching found nothing; multiple matches
+            // surface disambiguation below rather than guessing.
             if (matches.length === 0 && query.length >= 3) {
               const prefixMatches = allRecipients.filter((rec) => {
                 const words = normalizeLabel(rec.displayName ?? "").split(" ");
                 return words.some((word) => word.startsWith(query));
               });
-              if (prefixMatches.length === 1) {
+              if (prefixMatches.length > 0) {
                 matches = prefixMatches;
               }
             }
@@ -1877,7 +1893,7 @@ export function LocationChatE2eActions({
             try {
               const stopRes = await OneLocationService.stopEmergencySos(token);
               clearSosIncident();
-              const stopTime = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+              const stopTime = formatLocationClockTime(new Date().toISOString());
               const stopNames = Array.from(
                 new Set(
                   [
@@ -1981,7 +1997,7 @@ export function LocationChatE2eActions({
               durationHours,
             });
             announce();
-            const sentClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+            const sentClock = formatLocationClockTime(new Date().toISOString());
             const confirmedNames = Array.from(new Set(resolvedNames.length ? resolvedNames : emergencyRecipientNames));
             const msg = confirmedNames.length
               ? `SMS alert sent to ${confirmedNames.join(", ")} at ${sentClock}. Live location is active for ${formatDurationMinutes(result.durationHours)}.`
@@ -2466,14 +2482,14 @@ export function LocationChatE2eActions({
                 choices: activeLinks.map((link, idx) => ({
                   id: link.id,
                   label: formatLinkTitle(link, idx),
-                  detail: link.expiresAt ? `Expires ${new Date(link.expiresAt).toLocaleTimeString()}` : "Active",
+                  detail: link.expiresAt ? `Expires ${formatLocationClockTime(link.expiresAt)}` : "Active",
                 })),
               }
             : {
                 facts: targets.slice(0, 5).map((link, idx) => ({
                   label: formatLinkTitle(link, idx),
                   value: link.expiresAt
-                    ? `Expires ${new Date(link.expiresAt).toLocaleTimeString()}`
+                    ? `Expires ${formatLocationClockTime(link.expiresAt)}`
                     : "Active",
                 })),
               }),
@@ -3441,6 +3457,75 @@ export function LocationChatE2eActions({
         );
       }
       const showCreatedRetry = Boolean(createdCircle && (!busy || error));
+      const inviteShare = unmatchedPeople.length > 0 ? buildInviteToOneShare() : null;
+      const createRecoveryActions =
+        unmatchedPeople.length > 0
+          ? [
+              ...directoryTargets.choose.map((m) => ({
+                id: `choose:${m.userId}`,
+                label: `I mean ${directoryPersonLabel(m)}`,
+                variant: "secondary" as const,
+              })),
+              ...directoryTargets.connect
+                .filter((m) => !sentConnectUserIds.includes(m.userId))
+                .map((m) => ({
+                  id: `connect:${m.userId}`,
+                  label:
+                    sendingConnectUserId === m.userId
+                      ? "Sending request…"
+                      : `Send connection request to ${directoryPersonLabel(m)}`,
+                  variant: "secondary" as const,
+                })),
+              ...(inviteShare &&
+              (notOnHusshPeople.length > 0 ||
+                (directoryMatches.length === 0 && uncheckedPeople.length === 0))
+                ? [
+                    {
+                      id: "copy-invite",
+                      label: inviteCopiedNotice ? "Invite link copied" : "Copy invite link",
+                      variant: "secondary" as const,
+                    },
+                  ]
+                : []),
+            ]
+          : [];
+      const unmatchedFacts: { label: string; value: string }[] = [];
+      if (unmatchedPeople.length > 0) {
+        for (const m of directoryMatches) {
+          unmatchedFacts.push({
+            label: directoryPersonLabel(m),
+            value:
+              sentConnectUserIds.includes(m.userId) || m.relationship === "pending_outgoing"
+                ? "Connection request sent"
+                : "On Hussh (not connected yet)",
+          });
+        }
+        if (notOnHusshPeople.length > 0) {
+          unmatchedFacts.push({
+            label: "Not found",
+            value: notOnHusshPeople.join(", "),
+          });
+        }
+        if (uncheckedPeople.length > 0) {
+          unmatchedFacts.push({
+            label: "Not found",
+            value: uncheckedPeople.join(", "),
+          });
+        }
+        if (unmatchedFacts.length === 0 && unmatchedLabels) {
+          unmatchedFacts.push({ label: "Not found", value: unmatchedLabels });
+        }
+      }
+      const createUnmatchedNote =
+        unmatchedPeople.length === 0
+          ? ""
+          : inviteCopiedNotice
+            ? ` ${inviteCopiedNotice}`
+            : directoryMatches.length > 0
+              ? directoryTargets.choose.length
+                ? ` ${directoryMatchNote(directoryMatches, " but not connected yet.")}`
+                : ` ${directoryMatches.map(directoryPersonLabel).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below, and add them to ${targetName} once they accept.`
+              : `${unmatchedNotice}${inviteShare ? " You can share an invite link below." : ""}`;
       return (
         <LocationChatActionCard
           model={{
@@ -3453,28 +3538,72 @@ export function LocationChatE2eActions({
             facts: [
               { label: "Circle name", value: targetName },
               ...(personLabels ? [{ label: "Add", value: personLabels }] : []),
-              ...(unmatchedLabels ? [{ label: "Not found", value: unmatchedLabels }] : []),
+              ...unmatchedFacts,
             ],
             description: existingOwnedCircle
               ? personLabels
-                ? `You already have a ${targetName} circle. Add ${personLabels} without creating a duplicate Circle.${unmatchedNotice}`
-                : `You already have a ${targetName} circle.${unmatchedNotice}`
+                ? `You already have a ${targetName} circle. Add ${personLabels} without creating a duplicate Circle.${createUnmatchedNote}`
+                : `You already have a ${targetName} circle.${createUnmatchedNote}`
               : showCreatedRetry
-                ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${unmatchedNotice}`
+                ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${createUnmatchedNote}`
                 : personLabels
-                  ? `Creates ${targetName} and adds ${personLabels}.${unmatchedNotice} No live location is shared automatically.`
+                  ? `Creates ${targetName} and adds ${personLabels}.${createUnmatchedNote} No live location is shared automatically.`
                   : unmatchedLabels
-                    ? `Creates a new Location Circle named ${targetName}.${unmatchedNotice}`
+                    ? `Creates a new Location Circle named ${targetName}.${createUnmatchedNote}`
                     : `Creates a new Location Circle named ${targetName}.`,
             confirmLabel: existingOwnedCircle
               ? `Add to ${targetName}`
               : showCreatedRetry
                 ? "Retry adding members"
                 : "Create Circle",
+            ...(createRecoveryActions.length > 0 ? { actions: createRecoveryActions } : {}),
             error,
           }}
-          busy={busy}
+          busy={busy || sendingConnectUserId !== null}
           onDismiss={dismiss}
+          onRecover={
+            createRecoveryActions.length > 0
+              ? (actionId) => {
+                  if (actionId.startsWith("choose:")) {
+                    setChosenMatchIds((prev) => [...prev, actionId.slice("choose:".length)]);
+                    return;
+                  }
+                  if (actionId.startsWith("connect:")) {
+                    const targetId = actionId.slice("connect:".length);
+                    const match = directoryMatches.find((m) => m.userId === targetId);
+                    if (!match) return;
+                    setSendingConnectUserId(targetId);
+                    setError(undefined);
+                    void sendChatConnectionRequest({ ownerId, addresseeUserId: targetId })
+                      .then(() => {
+                        setSentConnectUserIds((prev) => [...prev, targetId]);
+                        const msg = `Connection request sent to ${match.displayName}. Once they accept, you can add them to ${targetName}.`;
+                        setInviteCopiedNotice(msg);
+                        onConversationText?.(msg);
+                      })
+                      .catch((err) => {
+                        setError(
+                          err instanceof Error
+                            ? err.message
+                            : `Could not send connection request to ${match.displayName}.`,
+                        );
+                      })
+                      .finally(() => setSendingConnectUserId(null));
+                    return;
+                  }
+                  if (actionId === "copy-invite" && inviteShare) {
+                    void navigator.clipboard
+                      ?.writeText(inviteShare.url)
+                      .then(() => {
+                        const msg = `Invite link copied (${inviteShare.url}).`;
+                        setInviteCopiedNotice(msg);
+                        onConversationText?.(msg);
+                      })
+                      .catch(() => shareLink(inviteShare).catch(() => undefined));
+                  }
+                }
+              : undefined
+          }
           onConfirm={async (_, event) => {
             if (!event.nativeEvent.isTrusted) return;
             setBusy(true);

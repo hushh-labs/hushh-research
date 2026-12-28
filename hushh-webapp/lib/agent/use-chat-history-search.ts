@@ -28,7 +28,11 @@ export function useChatHistorySearch(input: {
   }>({ owner: input.owner, epoch: input.epoch, query: "", results: [], pending: false,
     error: false, incomplete: false, cursor: null });
   const latest = useRef(input);
-  useLayoutEffect(() => { latest.current = input; });
+  const stateRef = useRef(state);
+  useLayoutEffect(() => {
+    latest.current = input;
+    stateRef.current = state;
+  });
   const request = useRef<AbortController | null>(null);
   const nextCursor = useRef<string | null>(null);
   const unavailable = useRef<{ owner: string | null; epoch: number } | null>(null);
@@ -80,6 +84,9 @@ export function useChatHistorySearch(input: {
     const timer = window.setTimeout(() => {
       void (async () => {
         let continuation = cursor;
+        const seenConversations = new Set(
+          cursor ? stateRef.current.results.map(row => row.conversation.id) : [],
+        );
         do {
           const token = latest.current.token();
           if (!current()) return;
@@ -88,14 +95,26 @@ export function useChatHistorySearch(input: {
             vaultOwnerToken: token, vaultKey: key, signal: controller.signal });
           if (!current()) return;
           continuation = page.nextCursor;
+          const added: AgentChatSearchResult[] = [];
+          for (const row of page.results) {
+            if (seenConversations.has(row.conversation.id)) continue;
+            seenConversations.add(row.conversation.id);
+            added.push(row);
+          }
           setState(previous => {
-            const seen = new Set(previous.results.map(row => `${row.conversation.id}:${row.messageId ?? "title"}`));
-            const results = [...previous.results, ...page.results.filter(row => !seen.has(`${row.conversation.id}:${row.messageId ?? "title"}`))];
-            return { ...previous, results: results.slice(0, 200), pending: !!continuation && page.results.length === 0,
+            const seen = new Set(previous.results.map(row => row.conversation.id));
+            const uniqueNew: AgentChatSearchResult[] = [];
+            for (const row of added) {
+              if (seen.has(row.conversation.id)) continue;
+              seen.add(row.conversation.id);
+              uniqueNew.push(row);
+            }
+            const results = [...previous.results, ...uniqueNew];
+            return { ...previous, results: results.slice(0, 200), pending: !!continuation && uniqueNew.length === 0,
               cursor: continuation, incomplete: previous.incomplete || page.incomplete };
           });
-          // Empty scan pages are continuation, never a false "no matches".
-          if (page.results.length) break;
+          // Empty scan pages (or pages containing only already-matched chats) continue scanning, never a false "no matches".
+          if (added.length > 0) break;
         } while (continuation && current());
       })().catch(error => {
         if (!current()) return;

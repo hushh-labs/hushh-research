@@ -31,6 +31,7 @@ export const VaultService = {
   getWrapperByMethod: (_state: unknown, method: string) => method === "passphrase" ? passphraseWrapper : null,
   getPrimaryWrapper: () => passphraseWrapper,
   setVaultCheckCache: () => undefined,
+  getOrIssueVaultOwnerToken: async () => ({ token: "fixture-owner-token", expiresAt: Date.now() + 3_600_000 }),
 };
 
 export const VaultBootstrapService = {

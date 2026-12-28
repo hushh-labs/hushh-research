@@ -1,5 +1,6 @@
 """Source-bound tracking and delivery contracts, using synthetic messages only."""
 
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,7 +8,12 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from hushh_mcp.services import mail_group_read
 from hushh_mcp.services import pod_mail_followups as mail
+from hushh_mcp.services.gmail_metadata_reader import (
+    _extract_attachment_details,
+    _public_attachment_details,
+)
 from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, ScheduleRequest
@@ -685,7 +691,7 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
         )
 
 
-async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None):
+async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None, files=None):
     """Run the scheduled send with a step that fails before, or at, the Gmail send."""
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -694,13 +700,21 @@ async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None)
     from hushh_mcp.services.gmail_delivery_service import GmailReplyContext
 
     request = {**REQUEST, "due": 1800000000, "address": "c@example.test", "draft": DRAFT}
+    kept = {"files": "kept"} if files else {}
+    if files:
+        request["attachments"] = files
     row = {
         "repeat": "once",
         "first_run_at": request["due"],
         "next_run_at": request["due"],
         "revision": 2,
         "last_run": {},
-        "terms": {"request": request, "fingerprint": "source-proof", "model": {"id": "bound"}},
+        "terms": {
+            "request": request,
+            "fingerprint": "source-proof",
+            "model": {"id": "bound"},
+            **kept,
+        },
     }
 
     async def change(edit, **_kwargs):
@@ -728,7 +742,12 @@ async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None)
     )
     monkeypatch.setattr(scheduled, "resolve_request_secret", lambda _: "synthetic")
     monkeypatch.setattr(scheduled, "run_mail", AsyncMock(return_value={"source": None}))
-    held = SimpleNamespace(account_subject="subject-c", credential_id="slot-c", status="connected")
+    held = SimpleNamespace(
+        account_subject="subject-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="mailbox-lineage-c",
+        status="connected",
+    )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
     )
@@ -810,6 +829,93 @@ async def test_wrong_mailbox_cannot_settle_the_obligation():
         )
     assert rejected.value.status_code == 409
     reader.read_threads.assert_not_called()
+
+
+def _part(mime, name, size):
+    return {"mimeType": mime, "filename": name, "body": {"attachmentId": "a1", "size": size}}
+
+
+LOGO = {"mimeType": "multipart/related", "parts": [_part("image/png", "logo.png", 900)]}
+PDF = _part("application/pdf", "plan.pdf", 100)
+
+
+def details_of(*parts):
+    """The file list the mail reader gives for an email made of these parts."""
+    payload = {"mimeType": "multipart/mixed", "parts": list(parts)}
+    return _public_attachment_details(_extract_attachment_details(payload))
+
+
+@pytest.mark.parametrize(
+    "parts,named",
+    [
+        ([PDF], ["plan.pdf"]),
+        ([_part("application/pdf", "plan.pdf", None)], ["plan.pdf"]),
+        ([_part("application/pdf", "plan.pdf", 0)], []),
+        ([_part("image/jpeg", "scan.jpg", None)], ["scan.jpg"]),
+        ([LOGO], []),
+        ([LOGO, PDF], ["plan.pdf"]),
+        ([], []),
+    ],
+    ids=["file", "unknown-size", "empty", "attached-picture", "logo", "logo-and-file", "none"],
+)
+async def test_a_step_on_an_attached_file_needs_a_file_on_the_email(monkeypatch, parts, named):
+    quote = "Please review the attached plan."
+    message = row("mail:1", quote, "2026-11-26T11:00:00Z")
+    message["attachment_details"] = details_of(*parts)
+    promise = dict(
+        title="Review the plan",
+        reason="The plan needs your review.",
+        participant="Lab",
+        debtor="lab@example.test",
+        waiting_on="owner",
+        quote=quote,
+        fulfilment="Review the plan",
+        needs_attached_file=True,
+    )
+    gene = AsyncMock(return_value={"promise": promise})
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        offered_thread_ids=lambda: ("cafe",),
+        require_current=AsyncMock(),
+    )
+
+    async def track():
+        return await mail.assess_mail(
+            "track",
+            mail.Track(account="c", connection="slot-c", source=SOURCE, expectation="anything"),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "c@example.test",
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    if not named:
+        with pytest.raises(HTTPException) as refused:
+            await track()
+        assert refused.value.detail == {"code": "MAIL_ATTACHMENT_MISSING"}
+    else:
+        assert "needs_attached_file" not in await track()
+    asked = json.loads(gene.await_args.kwargs["prompt"])["untrusted_message"]["attached_files"]
+    assert asked == named
+
+
+def test_a_logo_in_the_text_is_never_the_promised_document():
+    reply = row("r1", "Here it is.", "2026-11-26T11:00:00Z")
+    reply["attachment_details"] = details_of(LOGO)
+    candidates = {"r1": ("m1", reply)}
+    logo = mail.Match(ref="r1", quote="Here it is.", filename="logo.png")
+    assert mail.verified_match(logo, candidates, "plan") is None
+    assert mail_group_read.file_from(candidates) is None
+
+    reply["attachment_details"] = details_of(LOGO, PDF)
+    plan = mail.Match(ref="r1", quote="Here it is.", filename="plan.pdf")
+    assert mail.verified_match(plan, candidates, "plan") == "m1"
+    assert mail_group_read.file_from(candidates) == ("m1", "plan.pdf")
 
 
 async def test_professor_promise_preserves_source_due_day_and_no_time(monkeypatch):
@@ -924,9 +1030,80 @@ async def test_an_opened_email_lists_its_attachments_by_name_and_size():
     )
     assert result["files"] == ["Timesheet.pdf", "Invoice.xlsx"]
     assert result["file_details"] == [
-        {"name": "Timesheet.pdf", "size": 100},
-        {"name": "Invoice.xlsx", "size": None},
+        {"name": "Timesheet.pdf", "size": 100, "type": None, "index": None},
+        {"name": "Invoice.xlsx", "size": None, "type": None, "index": None},
     ]
+
+
+@pytest.mark.parametrize(
+    ("second", "listed"),
+    [(b"same bytes", [1, 3]), (b"other byte", [1, 2, 3]), (None, [1, 2, 3])],
+)
+async def test_a_file_attached_twice_is_listed_once_and_a_second_file_never_hides(second, listed):
+    files = [
+        {"index": n, "filename": name, "mime_type": "application/pdf", "size_bytes": size}
+        for n, name, size in ((1, "Plan.pdf", 10), (2, "Plan.pdf", 10), (3, "Plan.pdf", 11))
+    ]
+    stored = {1: b"same bytes", 2: second}
+
+    async def content(*, message_id, attachment_index):
+        assert message_id == "abcd"
+        if stored[attachment_index] is None:
+            raise mail.GmailMetadataError("retryable")
+        return {"status": "ok", "content": stored[attachment_index]}
+
+    found = await mail.files_once(
+        [{"attachment_details": files}],
+        ("abcd",),
+        lambda: SimpleNamespace(get_attachment_bytes=content),
+    )
+    assert [file["index"] for file in found["abcd"]] == listed
+
+
+@pytest.mark.parametrize(
+    ("headers", "others"),
+    [
+        ({"from": "Alex <alex@example.test>", "to": "Me@example.test"}, False),
+        ({"from": "Alex <alex@example.test>", "to": "me@example.test, Jo <jo@example.test>"}, True),
+        ({"from": "alex@example.test", "to": "me@example.test", "cc": "jo@example.test"}, True),
+        ({"from": "me@example.test", "to": "alex@example.test"}, False),
+        ({}, False),
+    ],
+)
+def test_reply_all_is_offered_only_when_it_reaches_someone_else(headers, others):
+    assert mail._has_others({"headers_metadata": headers}, "me@example.test") is others
+
+
+async def test_files_with_one_name_open_by_their_place():
+    asked = AsyncMock(
+        return_value={
+            "status": "ok",
+            "filename": "Plan.pdf",
+            "content": b"second",
+            "attachments": [{"filename": "Plan.pdf"}, {"filename": "Plan.pdf"}],
+        }
+    )
+    reader = SimpleNamespace(get_attachment_bytes=asked, require_current=AsyncMock())
+
+    def document(**place):
+        return mail.assess_mail(
+            "document",
+            mail.Document(
+                account="c", connection="slot-c", source=SOURCE, filename="Plan.pdf", **place
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "",
+            consent_token=None,
+            model_factory=lambda: None,
+        )
+
+    assert base64.b64decode((await document(index=2))["content"]) == b"second"
+    asked.assert_awaited_once_with(message_id="abcd", attachment_index=2)
+    with pytest.raises(HTTPException):
+        await document()
 
 
 @pytest.mark.asyncio
@@ -1004,7 +1181,7 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
         new_reader=lambda: next(readers),
         credential_id=selection.connection,
         key_resolver=lambda: KEY,
-        owner_address=None,
+        owner_address=lambda: "",
         consent_token=None,
         model_factory=None,
     )
@@ -1032,6 +1209,7 @@ def elsewhere_row(
     body="Signed agreement attached.",
     date="2026-11-21T09:00:00Z",
     files=("agreement.pdf",),
+    logo=False,
     truncated=False,
 ):
     return dict(
@@ -1041,7 +1219,9 @@ def elsewhere_row(
         received_at=date,
         body=body,
         body_truncated=truncated,
-        attachment_details=[{"filename": name, "size_bytes": 100} for name in files],
+        attachment_details=details_of(LOGO)
+        if logo
+        else [{"filename": name, "size_bytes": 100} for name in files],
     )
 
 
@@ -1167,6 +1347,7 @@ async def test_a_promised_document_that_arrives_in_another_conversation_is_shown
         dict(sender="Lab <lab@example.test>, Other <x@example.test>"),
         dict(date="2026-11-18T09:00:00Z"),
         dict(files=()),
+        dict(logo=True),
         dict(truncated=True),
     ],
 )
@@ -1567,10 +1748,58 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mailbox", ["mailbox-c", "mailbox-other"])
+async def test_unchecked_conversations_are_named_only_for_their_own_mailbox(monkeypatch, mailbox):
+    held = SimpleNamespace(
+        credential_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        gmail_mailbox_id="mailbox-c",
+        status="connected",
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda _slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    row = {
+        "message_id": "aa02",
+        "thread_id": "cafe01",
+        "subject": "Lunch",
+        "sender": "Maya",
+        "received_at": "2026-12-18T00:00:00+00:00",
+    }
+    rows = AsyncMock(return_value=[row])
+    monkeypatch.setattr(mail.GmailMetadataReader, "conversation_rows", rows)
+    asked = mail.seal_source_id(
+        key=KEY, owner_user_id="owner", account=mailbox, message_id="cafe01"
+    )
+    run = mail.run_mail(
+        "recent",
+        mail.RecentSelection.model_validate(
+            {"account": "mail-c", "connection": "slot-c", "conversations": [asked]}
+        ),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=None,
+    )
+    if mailbox != held.gmail_mailbox_id:
+        with pytest.raises(HTTPException) as error:
+            await run
+        assert error.value.detail["code"] == "MAIL_ACCOUNT_CHANGED"
+        return rows.assert_not_awaited()
+    (item,) = (await run)["items"]
+    rows.assert_awaited_once_with(["cafe01"])
+    assert item["conversation"] == asked and item["sender"] == "Maya"
+    assert "cafe01" not in str(item) and "aa02" not in str(item)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation,query,asked",
-    # Recent is the Inbox alone; a search covers all mail.
-    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+    # Recent is the Inbox without bulk and no-reply mail; a search covers all mail.
+    [
+        ("recent", {}, ("INBOX", mail._FROM_PEOPLE)),
+        ("search", {"query": "priya"}, (None, "priya")),
+    ],
 )
 async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     monkeypatch, operation, query, asked
@@ -1617,3 +1846,28 @@ async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
     assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
     assert "cafe01" not in str(result) and "beef02" not in str(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("readable", [True, False])
+async def test_a_tracked_follow_up_goes_out_with_its_files_or_not_at_all(monkeypatch, readable):
+    from hushh_mcp.services import mail_scheduled_files
+    from hushh_mcp.services.mail_attachment_staging import AttachmentRefused
+
+    refs = [{"id": "att_" + "a" * 24, "size": 3, "sha256": "0" * 64}]
+    contents = [("Terms.pdf", "application/pdf", b"pdf")]
+    take = AsyncMock(return_value=contents)
+    if not readable:
+        take.side_effect = AttachmentRefused("GMAIL_ATTACHMENT_EXPIRED", 409)
+    drop = AsyncMock()
+    monkeypatch.setattr(mail_scheduled_files, "take", take)
+    monkeypatch.setattr(mail_scheduled_files, "drop", drop)
+    runtime, lease, delivery = await _scheduled_send(monkeypatch, files=refs)
+    if readable:
+        assert await runtime.run_claimed(lease) == "completed"
+        assert delivery.await_args.kwargs["files"] == contents
+    else:
+        assert await runtime.run_claimed(lease) == "needs_review"
+        delivery.assert_not_awaited()
+    assert take.await_args.kwargs == {"owner": "owner", "key": "kept", "refs": refs}
+    drop.assert_awaited_once_with(runtime.log, "kept")

@@ -48,33 +48,38 @@ export function NetworkPersonRow({ person, onOpen, onRemember, onConnect, connec
     } catch { if (current(generation)) setError("Could not open mutual connections. Please try again."); }
     finally { if (current(generation)) { pending.current = false; setBusy(false); } }
   };
-  const trailingClassName = cn(
-    "col-span-full justify-self-end @min-[19rem]:col-span-1 @min-[19rem]:col-start-2 @min-[19rem]:row-start-1",
-    (person.mutualConnectionCount ?? 0) > 0 && "@min-[19rem]:row-span-2",
-  );
-  return <li className="@container grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 py-2 sm:gap-x-4 sm:px-4">
-    <button
-      type="button"
-      data-network-person={person.publicPersonRef}
-      aria-label={`Open ${name}'s profile`}
-      aria-describedby={person.suggestionReason ? suggestionId : undefined}
-      className="group/network-person col-span-full row-start-1 grid min-h-11 min-w-0 grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg py-1 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:opacity-80 @min-[19rem]:col-span-1 sm:grid-cols-[2.5rem_minmax(0,1fr)] sm:gap-x-3"
-      onClick={event => onOpen(event.currentTarget)}
-    >
-      <ConnectionPersonAvatar label={name} photoUrl={person.photoUrl} size="list" className="!size-9 sm:!size-10" />
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-        <span data-connect-role="name" dir="auto" className="min-w-0 text-[14px] leading-snug font-medium group-hover/network-person:text-[color:var(--app-accent)] [overflow-wrap:anywhere]">{name}</span>
-        {person.suggestionReason ? <span id={suggestionId} className="basis-full text-xs leading-snug text-muted-foreground">
-          Suggested · {person.suggestionReason === "verified_advisor" ? "Verified advisor" : person.suggestionReason === "name_match" ? "Name match" : "Discover someone new"}
-        </span> : null}
-      </span>
-    </button>
-    <DirectoryMutualLine
-      person={person}
-      networkPersonRef={person.publicPersonRef}
-      className="ui-text-row-description col-span-full row-start-2 ms-[2.875rem] min-h-11 justify-self-start text-xs leading-snug text-muted-foreground @min-[19rem]:col-span-1 sm:ms-[3.25rem]"
-      onOpenMutual={element => void openMutual(element)}
-    />
+  const hasMutuals = (person.mutualConnectionCount ?? 0) > 0;
+  const trailingClassName = "col-span-full mb-2 justify-self-end @min-[17rem]:mb-0 @min-[17rem]:col-span-1 @min-[17rem]:col-start-2 @min-[17rem]:row-start-1";
+  return <li className="@container grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 sm:gap-x-4 sm:px-4">
+    <div className={cn("relative col-span-full min-w-0 @min-[17rem]:col-span-1", !hasMutuals && "py-2")}>
+      <button
+        type="button"
+        data-network-person={person.publicPersonRef}
+        aria-label={`Open ${name}'s profile`}
+        aria-describedby={person.suggestionReason ? suggestionId : undefined}
+        className={cn(
+          "group/network-person flex min-h-11 w-full min-w-0 items-center rounded-lg py-1 ps-[2.875rem] text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:opacity-80 sm:ps-[3.25rem]",
+          hasMutuals && "items-end pt-2 pb-0.5",
+        )}
+        onClick={event => onOpen(event.currentTarget)}
+      >
+        <span className="absolute start-0 top-1/2 -translate-y-1/2">
+          <ConnectionPersonAvatar label={name} photoUrl={person.photoUrl} size="list" className="!size-9 sm:!size-10" />
+        </span>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <span data-connect-role="name" dir="auto" className="min-w-0 text-[14px] leading-snug font-medium group-hover/network-person:text-[color:var(--app-accent)] [overflow-wrap:anywhere]">{name}</span>
+          {person.suggestionReason ? <span id={suggestionId} className="basis-full text-xs leading-snug text-muted-foreground">
+            Suggested · {person.suggestionReason === "verified_advisor" ? "Verified advisor" : person.suggestionReason === "name_match" ? "Name match" : "Discover someone new"}
+          </span> : null}
+        </span>
+      </button>
+      <DirectoryMutualLine
+        person={person}
+        networkPersonRef={person.publicPersonRef}
+        className="ui-text-row-description ms-[2.875rem] items-start pt-0.5 pb-2 text-xs leading-snug text-muted-foreground sm:ms-[3.25rem]"
+        onOpenMutual={element => void openMutual(element)}
+      />
+    </div>
     {status === "none" ? <Button variant="none" effect="fade" size="compact" type="button" data-network-person={person.publicPersonRef} data-network-focus="connect" aria-label={`Connect with ${name}`} disabled={busy || connecting} data-connect-role="action" className={cn(CONNECT_ROW_ACTION_CLASSNAME, trailingClassName)} onClick={onConnect}><span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>{connecting ? "Sending…" : "Connect"}</span></Button>
       : status === "pending_incoming" ? <Button variant="none" effect="fade" size="compact" type="button" data-network-person={person.publicPersonRef} data-network-focus="request" data-connect-role="action" className={cn(CONNECT_ROW_ACTION_CLASSNAME, trailingClassName)} onClick={event => onOpen(event.currentTarget)}><span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>View request</span></Button>
       : status === "connected" || status === "pending_outgoing" ? <span data-connect-role="description" className={cn("w-20 text-end text-xs leading-snug text-muted-foreground sm:w-24", trailingClassName)}>{status === "connected" ? "Connected" : "Request sent"}</span> : null}

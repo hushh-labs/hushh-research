@@ -231,18 +231,62 @@ export function useFinanceShareFlow({
             FinanceSharingService.activeRecipientRefs(context),
           ]);
           if (disposed || !context.isCurrent()) return;
-          const items = result.items.filter(
-            (person) =>
-              (!verifiedAdvisorsOnly || person.isFinanceAdvisor === true) &&
-              (!person.publicPersonRef || !alreadyShared.has(person.publicPersonRef)),
-          );
+          const viewerEmail = (context.viewerEmail ?? "").trim().toLowerCase();
+          const viewerEmailLocal = viewerEmail.includes("@")
+            ? viewerEmail.split("@")[0] ?? ""
+            : "";
+          const viewerPhoneDigits = (context.viewerPhone ?? "").replace(/\D+/g, "");
+          const viewerPhoneTail4 =
+            viewerPhoneDigits.length >= 4 ? viewerPhoneDigits.slice(-4) : "";
+          const viewerName = (context.viewerDisplayName ?? "").trim().toLowerCase();
+          const seenPersonKeys = new Set<string>();
+          const items = result.items.filter((person) => {
+            if (person.userId === context.userId) return false;
+            const personName = (person.displayName ?? "").trim().toLowerCase();
+            const personPhoneDigits = (person.maskedPhone ?? "").replace(/\D+/g, "");
+            const personPhoneTail4 =
+              personPhoneDigits.length >= 4 ? personPhoneDigits.slice(-4) : "";
+            // Client-side defense-in-depth self-exclusion for multi-UID accounts.
+            if (viewerEmail && personName === viewerEmail) return false;
+            if (viewerEmailLocal && viewerEmailLocal.length >= 4 && personName === viewerEmailLocal) {
+              return false;
+            }
+            if (
+              viewerPhoneTail4 &&
+              personPhoneTail4 &&
+              viewerPhoneTail4 === personPhoneTail4 &&
+              viewerName &&
+              personName === viewerName
+            ) {
+              return false;
+            }
+            if (verifiedAdvisorsOnly && person.isFinanceAdvisor !== true) return false;
+            if (person.publicPersonRef && alreadyShared.has(person.publicPersonRef)) {
+              return false;
+            }
+            // Deduplicate multiple accounts belonging to the same person.
+            const dedupeKey = person.publicPersonRef
+              ? `ref:${person.publicPersonRef.trim().toLowerCase()}`
+              : personPhoneTail4 && personName
+                ? `np:${personName}:${personPhoneTail4}`
+                : `uid:${person.userId}`;
+            if (seenPersonKeys.has(dedupeKey)) return false;
+            seenPersonKeys.add(dedupeKey);
+            return true;
+          });
           setPeople((previous) =>
             page === 1
               ? items
               : [
                   ...previous,
                   ...items.filter(
-                    (p) => !previous.some((old) => old.userId === p.userId),
+                    (p) =>
+                      !previous.some(
+                        (old) =>
+                          old.userId === p.userId ||
+                          (Boolean(old.publicPersonRef) &&
+                            old.publicPersonRef === p.publicPersonRef),
+                      ),
                   ),
                 ],
           );

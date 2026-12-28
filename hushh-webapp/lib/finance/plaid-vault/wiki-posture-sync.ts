@@ -13,6 +13,7 @@ import { SharedWikiKnowledgeWriter } from "@/lib/files/wiki/writer";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { ApiService } from "@/lib/services/api-service";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { recordConnectorMemorySaved } from "@/lib/agent/memory-autowriter-telemetry";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { summarizePlaidVaultProjection, formatPlaidUsd } from "./projection-summary";
 import type { AccountRecord, FinancialDomain } from "./types";
@@ -328,7 +329,9 @@ export async function syncPlaidPostureToPersonalWiki(input: {
   const financialPayload = input.financial ?? cachedFinancial;
   const summary = buildPlaidWikiPostureSummary(financialPayload);
   if (!summary) return false;
+  const started = performance.now();
   const mirrorPages = buildPlaidWikiMirrorPages(financialPayload);
+  const opsCount = 1 + mirrorPages.length;
   const fullMarkdown = [
     summary.markdown,
     ...mirrorPages.map((page) => `## ${page.title}\n${page.bullets.map((line) => `- ${line}`).join("\n")}`),
@@ -352,7 +355,15 @@ export async function syncPlaidPostureToPersonalWiki(input: {
         },
         false,
       );
-      if (response.ok) return true;
+      if (response.ok) {
+        recordConnectorMemorySaved({
+          connector: "plaid",
+          outcome: "saved",
+          opsCount,
+          elapsedMs: performance.now() - started,
+        });
+        return true;
+      }
     } catch {
       // Pod files disabled (`503 FILES_NOT_ENABLED`) or transient timeout: fall
       // through to the owner-encrypted Personal Wiki library so Wiki & hot.md
@@ -367,49 +378,73 @@ export async function syncPlaidPostureToPersonalWiki(input: {
       vaultKey: input.vaultKey,
       vaultOwnerToken: input.vaultOwnerToken,
     });
-  if (!wiki) return false;
+  if (!wiki) {
+    recordConnectorMemorySaved({
+      connector: "plaid",
+      outcome: "unavailable",
+      opsCount: 0,
+      elapsedMs: performance.now() - started,
+    });
+    return false;
+  }
 
-  const observedAt = new Date().toISOString();
-  const contentSha = await sha256Hex(fullMarkdown);
-  const sourceId = `wsr_${(await sha256Hex(`plaid:sync:${contentSha}:${observedAt}`)).slice(0, 16)}`;
-  const source: WikiSourceRef = {
-    source_id: sourceId,
-    kind: "pkm_record",
-    locator: PLAID_WIKI_SOURCE_LOCATOR,
-    content_sha256: contentSha,
-    observed_at: observedAt,
-  };
-  await wiki.registerSource(source, `plaid-src:${contentSha.slice(0, 24)}:${Date.now()}`);
+  try {
+    const observedAt = new Date().toISOString();
+    const contentSha = await sha256Hex(fullMarkdown);
+    const sourceId = `wsr_${(await sha256Hex(`plaid:sync:${contentSha}:${observedAt}`)).slice(0, 16)}`;
+    const source: WikiSourceRef = {
+      source_id: sourceId,
+      kind: "pkm_record",
+      locator: PLAID_WIKI_SOURCE_LOCATOR,
+      content_sha256: contentSha,
+      observed_at: observedAt,
+    };
+    await wiki.registerSource(source, `plaid-src:${contentSha.slice(0, 24)}:${Date.now()}`);
 
-  const idempotencyBase = `plaid-wiki:${contentSha.slice(0, 24)}:${Date.now()}`;
-  await upsertSharedWikiPage({
-    wiki,
-    pageKey: "plaid:connected_financial_accounts:v1",
-    idempotencyKey: `${idempotencyBase}:overview`,
-    title: PLAID_WIKI_PAGE_TITLE,
-    tldr: summary.tldr,
-    statusAsOf: summary.statusAsOf,
-    bullets: summary.claims.map((claim) => claim.statement),
-    sourceId,
-    observedAt,
-  });
-
-  for (const page of mirrorPages) {
+    const idempotencyBase = `plaid-wiki:${contentSha.slice(0, 24)}:${Date.now()}`;
     await upsertSharedWikiPage({
       wiki,
-      pageKey: `plaid:mirror:${page.slug}:v1`,
-      idempotencyKey: `${idempotencyBase}:${page.slug}`,
-      title: page.title,
-      tldr: page.tldr,
+      pageKey: "plaid:connected_financial_accounts:v1",
+      idempotencyKey: `${idempotencyBase}:overview`,
+      title: PLAID_WIKI_PAGE_TITLE,
+      tldr: summary.tldr,
       statusAsOf: summary.statusAsOf,
-      bullets: page.bullets,
+      bullets: summary.claims.map((claim) => claim.statement),
       sourceId,
       observedAt,
     });
-  }
 
-  await new SharedWikiKnowledgeWriter(wiki).refreshHotDigest();
-  return true;
+    for (const page of mirrorPages) {
+      await upsertSharedWikiPage({
+        wiki,
+        pageKey: `plaid:mirror:${page.slug}:v1`,
+        idempotencyKey: `${idempotencyBase}:${page.slug}`,
+        title: page.title,
+        tldr: page.tldr,
+        statusAsOf: summary.statusAsOf,
+        bullets: page.bullets,
+        sourceId,
+        observedAt,
+      });
+    }
+
+    await new SharedWikiKnowledgeWriter(wiki).refreshHotDigest();
+    recordConnectorMemorySaved({
+      connector: "plaid",
+      outcome: "saved",
+      opsCount,
+      elapsedMs: performance.now() - started,
+    });
+    return true;
+  } catch (error) {
+    recordConnectorMemorySaved({
+      connector: "plaid",
+      outcome: "failed",
+      opsCount: 0,
+      elapsedMs: performance.now() - started,
+    });
+    throw error;
+  }
 }
 
 export async function syncPlaidPostureToPersonalWikiBestEffort(input: {

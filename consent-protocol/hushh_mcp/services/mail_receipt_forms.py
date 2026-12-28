@@ -106,8 +106,8 @@ _PAID_AFTER = re.compile(
 )
 # The payment is over, in words.
 _PAID_WORDS = re.compile(
-    r"\b(?:payment|transaction) (?:status:? ?)?(?:was|is|has been) (?:successful\w*|completed?|received|processed)\b"
-    r"|\bpayment has been completed\b|\bstatus:? paid\b|\bpaid (?:with|via):? \w"
+    r"\b(?:payment|transaction|instal+ment) (?:status:? ?)?(?:was|is|has been) (?:successful\w*|completed?|received|processed)\b"
+    r"|\bpayment has been completed\b|\bhas been received towards\b|\bstatus:? paid\b|\bpaid (?:with|via):? \w"
     r"|\byour purchase is (?:confirmed|complete)\b|\breceived your (?:auto ?pay )?payment\b",
     re.I,
 )
@@ -149,6 +149,76 @@ _NUMBERED = re.compile(
     r"\border\b[^.\d]{0,20}#[ :]?\w*\d{4,}|\border (?:(?:id|number):? ?#?\w*\d{4,}|\d{6,})", re.I
 )
 _IF = re.compile(r"\bif\b[^.\n]{0,200}", re.I)
+
+# One installment of a plan the owner pays a shop, like a jeweller's monthly gold plan. The word alone
+# is also in reminders, offers and an order that is "paid in 4 installments".
+_INSTALLMENT = re.compile(r"\binstal+ments?\b", re.I)
+_SENTENCE = re.compile(r"\n|(?<=[.!?])\s+(?=[^\s\d])")
+# These lines are about another installment, or about all of them so far.
+_OTHER_INSTALLMENT = re.compile(
+    r"\b(?:next|following|remaining|future|(?:till|to) date|so far|total (?:amount )?paid)\b", re.I
+)
+_INSTALLMENT_PAID = re.compile(
+    r"\b(?:payment|instal+ment|(?:[₹$€£]|Rs\.?|INR) ?\d[\d.,]*(?:/-)?)(?: [^.!?\n]{1,80}?)? (?:(?:has|have) been|was|is) "
+    r"(?:successfully )?(?:paid|received|processed|credited|completed|debited|deducted|successful)\b"
+    r"|\b(?:payment|instal+ment) (?:received|paid|success(?:ful)?)\b|\bstatus\s*:?\s*(?:paid|success(?:ful)?)\b"
+    r"|\bwe(?:['’]ve| have)? (?:successfully )?received (?:your|the|a|an|[₹$€£]|Rs|INR)"
+    r"|\breceived with thanks\b|\byou(?:['’]ve| have)? (?:successfully )?paid\b"
+    r"|\bthanks? (?:you )?for (?:your|the) (?:[\w ]{1,30} )?(?:payment|instal+ment)\b(?! (?:details|info\w*|method|plan|options?))",
+    re.I,
+)
+_INSTALLMENT_OPEN = re.compile(
+    r"\b(?:due|overdue|pending|unpaid|outstanding|missed|reminder|upcoming|await\w*|(?:please|kindly) pay|pay now|yet to|on hold"
+    r"|ensure|make sure|paid by us|we(?:['’]ll| will)? pay|(?:enrol\w*|join|start) (?:now|today|your)"
+    r"|(?:not|never|\w+n['’]t) (?:\w+ ){0,3}(?:paid|received|processed|credited|completed|debited|successful)"
+    r"|(?:will|to|can|must|should|may) be (?:\w+ )?(?:paid|made|received|processed|credited|completed|charged|debited|deducted|collected)"
+    r"|(?:being|under) process\w*|been (?:cancel\w*|revers\w*|refund\w*)|(?:in|into|over) \w+ (?:[\w-]+ )?instal+ments)\b",
+    re.I,
+)
+# Paid to a lender or a fund, or for a purchase that is counted already.
+_NOT_A_SHOP_PLAN = re.compile(
+    r"\b(?:loans?|emis?|mortgage|mutual funds?|sip|folio|(?:recurring|fixed) deposit"
+    r"|for (?:your|the) (?:order|purchase))\b",
+    re.I,
+)
+_PAY_LATER = re.compile(r"\b(?:clearpay|sezzle|zilch|zip|lazypay|simpl|zestmoney)\b", re.I)
+_INSTALLMENT_AMOUNT = re.compile(
+    r"(?:^|[\n|])[ \t]*(?i:(?:(?:instal+ment|payment|transaction|monthly|paid) )?amount(?: paid| received)?|instal+ment|total)"
+    r"[ \t]*(?:\([^)\n]{1,12}\))?[\s:|]*" + money()
+)
+
+
+def _installment(evidence: dict[str, Any]) -> tuple[Decimal, str] | None:
+    """The installment an email says was paid. Only an amount beside those words, or in the row that is
+    named for it, and only when there is one."""
+    subject, sender = evidence["subject"], evidence["from_name"] or ""
+    # "Rs. 5,000" and "account no. 12" do not end a sentence.
+    plain = re.sub(r"\bRs\b\.? ?(?=\d)", "Rs ", unwrapped(evidence["email_body"]), flags=re.I)
+    lines = _SENTENCE.split(re.sub(r"\b(no|a/c|mr|mrs|ms|dr)\.", r"\1", plain, flags=re.I))
+    body = "\n".join(
+        line for line in lines if not _OTHER_INSTALLMENT.search(line) and not line.endswith("?")
+    )
+    text = f"{subject}\n{body}"
+    if (
+        not _INSTALLMENT.search(f"{subject}\n{evidence['email_body']}")
+        or _INSTALLMENT_OPEN.search(_IF.sub("", text))
+        or _NOT_A_SHOP_PLAN.search(text)
+        or _LENDER.search(sender)
+        or _PAY_LATER.search(sender)
+        or _NOT_BOUGHT.search(subject)
+        or _BANK.search(f"{sender} {re.sub(r'(?i)savings (?=plan|scheme)', '', subject)}")
+        or any(c["excerpt"].casefold().startswith("order") for c in evidence["order_candidates"])
+    ):
+        return None
+    said = [line for line in _MAYBE.sub("", text).split("\n") if _INSTALLMENT_PAID.search(line)]
+    if not said and not re.search(r"\breceipt\b", subject, re.I):
+        return None
+    found = {read_money(match) for line in said for match in _ANY_MONEY.finditer(line)}
+    found |= {read_money(match) for match in _INSTALLMENT_AMOUNT.finditer(text)}
+    found.discard(None)
+    return found.pop() if len(found) == 1 else None
+
+
 # The next charge of a plan says nothing about this one.
 _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
@@ -301,6 +371,16 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
         known[0][1],
         frozenset(("order", order) for order in totals),
     )
+
+
+def ordered_total(
+    subject: str, body: str
+) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None:
+    """What an "Ordered ..." email says was bought, unless some of it is still to be paid."""
+    if not _ORDERED.search(subject):
+        return None
+    plain = re.sub(r"\bestimated (?=grand total\b)", "", _owed_terms(body), flags=re.I)
+    return None if _OWED.search(plain) else _orders(body)
 
 
 # A line that starts with paid is a sentence of its own, unless the one above runs into it
@@ -508,9 +588,13 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         numbers = frozenset({("payment", number.group(1).casefold())}) if number else frozenset()
         return Stated(*paid, match["shop"], "payment_confirmation", numbers) if paid else None
 
+    if paid := _installment(evidence):
+        # The shop's receipt and its note that the payment went through are two emails about one.
+        receipt = re.search(r"\breceipt\b", subject, re.I)
+        return Stated(*paid, sender, "receipt" if receipt else "payment_confirmation")
+
     if _ORDERED.search(subject):
-        plain = re.sub(r"\bestimated (?=grand total\b)", "", terms, flags=re.I)
-        found = None if _OWED.search(plain) else _orders(body)
+        found = ordered_total(subject, body)
         return Stated(found[0], found[1], sender, "order_confirmation", found[2]) if found else None
 
     one = next(iter(totals)) if len(totals) == 1 and total else None
@@ -556,6 +640,7 @@ __all__ = [
     "is_charged_later",
     "unwrapped",
     "only_amount",
+    "ordered_total",
     "pays_a_lender",
     "read_money",
     "stated_payment",

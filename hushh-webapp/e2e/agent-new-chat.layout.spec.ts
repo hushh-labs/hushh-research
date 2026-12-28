@@ -787,16 +787,15 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await settle();
     await expect(notice).toHaveCount(0);
     await expect(mic).toBeVisible();
-    if (width < 640) await expect(send).toBeHidden();
-    else await expect(send).toBeVisible();
+    await expect(send).toBeHidden();
     const idle = (await card.boundingBox())!;
-    expect(idle.height).toBeLessThan(width < 640 ? 65 : 120);
+    expect(idle.height).toBeLessThan(65);
     const seat = (await mic.boundingBox())!;
     const box = (await field.boundingBox())!;
     const addBox = (await add.boundingBox())!;
     expect(seat.x).toBeLessThan(addBox.x);
-    if (width < 640) expect(seat.x + seat.width).toBeLessThanOrEqual(box.x);
-    else expect(seat.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+    expect(seat.x + seat.width).toBeLessThanOrEqual(box.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(addBox.x);
     await page.screenshot({ path: info.outputPath("idle.png"), animations: "disabled" });
     // The bar on the other screens holds the microphone in the same seat.
     const route = () => page.evaluate(() => window.dispatchEvent(new Event("fixture-route")));
@@ -820,7 +819,7 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await field.evaluate(node => { (node as HTMLElement).dataset.kept = "yes"; });
     await field.focus();
     await settle();
-    if (width < 640) {
+    {
       // Focus alone moves nothing. One line of text stays beside the actions.
       expect(await card.boundingBox()).toEqual(idle);
       await expect(send).toBeHidden();
@@ -848,7 +847,8 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
         watch();
       });
       await page.keyboard.type("the rest of ");
-      await page.keyboard.type("a very long and busy ");
+      const long = "a very long and busy ".repeat(width < 640 ? 1 : 6);
+      await page.keyboard.type(long);
       await settle();
       await expect(card).toHaveAttribute("data-one-editor", "expanded");
       await expect(field).toBeFocused();
@@ -858,17 +858,14 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
         Math.max(Math.abs(x - seat.x), Math.abs(y - seat.y), Math.abs(height - seat.height))));
       await info.attach("mic-drift", { body: String(drift) });
       expect(drift).toBeLessThanOrEqual(2);
-      await expect(field).toHaveValue("Planthe rest of a very long and busy  my day");
-      expect(await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(37);
+      await expect(field).toHaveValue(`Planthe rest of ${long} my day`);
+      expect(await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(16 + long.length);
       // Shorter text stays open. Only an empty box closes it.
       await field.fill("Hi");
       await settle();
       await expect(card).toHaveAttribute("data-one-editor", "expanded");
       expect((await mic.boundingBox())!.x).toBe(seat.x);
       await page.screenshot({ path: info.outputPath("latched.png"), animations: "disabled" });
-      await field.fill(" ");
-      await settle();
-      await expect(card).toHaveAttribute("data-one-editor", "expanded");
       await field.fill("");
       await settle();
       expect(await mic.boundingBox()).toEqual(seat);
@@ -879,7 +876,7 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
       await expect(card).toHaveAttribute("data-one-editor", "expanded");
       await field.fill("Hi");
       await settle();
-    } else await expect(send).toBeDisabled();
+    }
     await expect(send).toBeVisible();
     const blank = (await field.boundingBox())!;
     expect(blank.width).toBeGreaterThan(idle.width - 32);
@@ -905,15 +902,18 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await expect(field).toHaveAttribute("data-kept", "yes");
     await field.blur();
     await expect(send).toBeVisible();
+    await page.getByRole("button", { name: "Open One profile" }).click();
     await picker.click();
     const hydrogen = page.getByRole("option", { name: /Gemini 4 Hydrogen/ });
     await expect(hydrogen).toBeEnabled();
     await page.screenshot({ path: info.outputPath("hydrogen.png"), animations: "disabled" });
     await hydrogen.click();
-    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache");
+    await expect(picker).toHaveAccessibleName("Model and runtime, Gemini 4 Hydrogen");
+    await page.getByRole("button", { name: "Close One profile" }).click();
+    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.");
     await expect(notice.getByText(width < 640
-      ? "Gemini 4 Hydrogen · Same thread, fresh cache"
-      : "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache", { exact: true })).toBeVisible();
+      ? "Gemini 4 Hydrogen · May reread this chat"
+      : "Switched to Gemini 4 Hydrogen · Same chat. The new model may reread earlier messages.", { exact: true })).toBeVisible();
     expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect((await notice.boundingBox())!.y).toBeGreaterThan(420);
     await expect(notice).toHaveCSS("font-size", "12px");

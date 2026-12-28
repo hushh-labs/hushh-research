@@ -556,6 +556,22 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         except Exception:  # noqa: BLE001 - storage failure never leaks store details
             return "unavailable"
 
+    async def mail_places(
+        self, *, user_id: str, require_access: Any, emails: list[tuple[str, str]]
+    ) -> list[dict[str, Any] | None]:
+        """Where the app opens each `(mailbox, message id)`, and the files on it."""
+        from hushh_mcp.services.pod_mail_places import mail_places
+
+        async def check() -> None:
+            self.require_owner_session()
+            await require_access()
+
+        if user_id != self._owner:
+            raise PermissionError("Email owner mismatch")
+        return await mail_places(
+            self._owner, emails, main=self._connection._credential, require_access=check
+        )
+
     async def saved_mailboxes(
         self,
         *,

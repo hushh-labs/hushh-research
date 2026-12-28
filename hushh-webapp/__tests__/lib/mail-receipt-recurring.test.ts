@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MonthReceipt } from "@/lib/mail/mail-receipt-month";
-import { findRecurring, whenCopy } from "@/lib/mail/mail-receipt-recurring";
+import { findRecurring, savedNames, whenCopy } from "@/lib/mail/mail-receipt-recurring";
 
 const box = { account: "work", connection: "work", address: "work@example.test" };
 const NOW = new Date(2026, 11, 24, 12);
@@ -59,6 +59,16 @@ describe("a payment with little to go on", () => {
     const dates = ["2026-08-12", "2026-09-12", "2026-11-12", "2026-12-12"];
     expect(find(...on(dates, [199, 199, 199, 199]))[0]).toMatchObject({ every: "monthly", nextOn: "2027-01-12" });
     expect(find(...on(["2026-09-12", "2026-11-12", "2026-12-12"], [199, 299, 249]))).toEqual([]);
+  });
+});
+
+describe("three app store payments with a month missing", () => {
+  it("may repeat when the price is the same, and not when it differs or two months are missing", () => {
+    const on = (months: string[], amounts = [299, 299, 299], shop = "Apple") => find(...months.map((month, index) => paid(shop, `2026-${month}-12`, amounts[index]!))).map(({ maybe }) => maybe);
+    expect(on(["09", "11", "12"])).toEqual([true]);
+    expect(on(["09", "11", "12"], [290, 299, 299])).toEqual([]);
+    expect(on(["08", "11", "12"])).toEqual([]);
+    expect(on(["09", "11", "12"], undefined, "Oak Barber")).toEqual([]);
   });
 });
 
@@ -122,7 +132,6 @@ describe("Google and Google Play", () => {
 
 describe("what is not a repeating payment", () => {
   it.each([
-    ["two payments", monthly("Notely", [999, 999])],
     ["purchases on no rhythm", ["2026-09-01", "2026-09-19", "2026-11-30", "2026-12-04"].map((on) => paid("Oak Lane", on, 2500))],
     ["a weekly shop that costs something else each time", ["2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22"].map((on, index) => paid("Green Basket", on, 5000 + index * 731))],
     ["amounts that have nothing in common", monthly("Oak Lane", [500, 18_900, 2400, 700])],
@@ -136,6 +145,48 @@ describe("what is not a repeating payment", () => {
   it("a price in one currency is never compared with another", () => {
     const rows = monthly("Notely", [999, 999, 999]);
     rows[2] = { ...rows[2]!, money: { currency: "EUR", minor: 999 } };
-    expect(find(...rows)).toEqual([]);
+    expect(find(...rows).filter(({ maybe }) => !maybe)).toEqual([]);
+  });
+});
+
+describe("a payment that may repeat", () => {
+  const on = (shop: string, dates: readonly string[], amounts: readonly number[]) => dates.map((date, index) => paid(shop, date, amounts[index]!, { money: { currency: "INR", minor: amounts[index]! } }));
+  const plan = () => on("Alder Gold", ["2026-11-05", "2026-12-07"], [500_000, 500_000]);
+
+  it("is asked about after two, and never told as certain", () => {
+    const [one, ...rest] = find(...plan());
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ shop: "Alder Gold", maybe: true, last: { currency: "INR", minor: 500_000 } });
+    expect(whenCopy(one!, NOW)).toBe("Paid Nov 5 and Dec 7");
+  });
+
+  it.each([
+    ["nearly the same amount", on("Alder Gold", ["2026-11-05", "2026-12-07"], [500_000, 510_000])],
+    ["paid by hand on other days each month", on("Alder Gold", ["2026-10-01", "2026-11-07", "2026-12-14"], [500_000, 500_000, 500_000])],
+    ["beside one other purchase at the shop", [...plan(), ...on("Alder Gold", ["2026-11-20"], [1_250_000])]],
+  ])("%s", (_, rows) => expect(find(...rows)).toMatchObject([{ maybe: true }]));
+
+  it.each([
+    ["another amount", on("Oak Lane", ["2026-11-05", "2026-12-07"], [500_000, 590_000])],
+    ["two on one day", on("Oak Lane", ["2026-12-07", "2026-12-07"], [500, 500])],
+    ["two weeks apart", on("Oak Lane", ["2026-11-20", "2026-12-07"], [500, 500])],
+    ["a habit of every week", on("Oak Cafe", ["2026-11-09", "2026-11-17", "2026-11-25", "2026-12-07"], [450, 450, 450, 450])],
+    ["the same price again in a month of visits", on("Oak Cafe", ["2026-11-07", "2026-11-19", "2026-12-07"], [450, 450, 450])],
+    ["a shop that mostly sells other things", on("Green Basket", ["2026-11-03", "2026-11-07", "2026-11-21", "2026-11-29", "2026-12-07"], [3100, 2500, 7800, 4120, 2500])],
+    ["one that has lapsed", on("Old Gym", ["2026-10-01", "2026-11-01"], [3000, 3000])],
+    ["a shop that gave money back", [...plan(), paid("Alder Gold", "2026-12-09", -500_000, { refund: true })]],
+    ["emails that do not say they were paid", plan().map((row) => ({ ...row, not_counted: "amount" as const }))],
+  ])("is not %s", (_, rows) => expect(find(...rows)).toEqual([]));
+
+  it("keeps the owner's answer when more payments come and the shop sells something else", () => {
+    const [asked] = find(...plan());
+    const third = on("Alder Gold", ["2027-01-06"], [500_000]);
+    const january = new Date(2027, 0, 10, 12);
+    const more = findRecurring({ rows: [...plan(), ...third] }, january);
+    const beside = findRecurring({ rows: [...plan(), ...third, ...on("Alder Gold", ["2026-12-20"], [90_000])] }, january);
+    for (const [now] of [more, beside]) {
+      expect(now!.maybe).toBeUndefined();
+      expect(savedNames(now!)).toContain(asked!.key);
+    }
   });
 });

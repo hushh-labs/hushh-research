@@ -308,6 +308,41 @@ def test_create_request_rejects_self():
     assert exc.value.code == "CONNECTION_NO_SELF"
 
 
+def test_verified_self_identity_is_excluded_in_request_insert():
+    from hushh_mcp.services.directory_candidate_statement import DIRECTORY_VIEWER_SELF_EXCLUSION_SQL
+
+    service = _svc()
+    db = _RecordingDB([[], []])
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        with pytest.raises(ConnectionsError) as exc:
+            service.create_request("viewer", addressee_user_id="alternate")
+    assert exc.value.code == "CONNECTION_UNAVAILABLE"
+    sql, params = db.calls[-1]
+    assert "INSERT INTO connection_requests" in sql
+    assert DIRECTORY_VIEWER_SELF_EXCLUSION_SQL.replace(":owner_user_id", ":requester") in sql
+    assert params["requester"] == "viewer" and params["addressee"] == "alternate"
+
+
+@pytest.mark.parametrize("more", [False, True, None])
+def test_request_requires_a_complete_unambiguous_directory_match(more):
+    first = {"userId": "first", "displayName": "Sharukhan"}
+    second = {"userId": "second", "displayName": "Sharu Khan"}
+    service = ConnectionsService(
+        directory_search=lambda *_args, **_kwargs: {
+            "items": [{"userId": "viewer"}, first, first] + ([second] if more is False else []),
+            "hasMore": more,
+        },
+    )
+    db = _RecordingDB([])
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        with pytest.raises(ConnectionsError) as exc:
+            service.create_request("viewer", query="Sharukhan")
+    assert exc.value.code == "CONNECTION_IDENTITY_UNRESOLVED"
+    expected = ["first", "second"] if more is False else ["first"]
+    assert [candidate["userId"] for candidate in exc.value.candidates] == expected
+    assert not any("INSERT INTO connection_requests" in sql for sql, _ in db.calls)
+
+
 def test_create_request_requires_identifier():
     svc = _svc()
     with pytest.raises(ConnectionsError) as exc:
@@ -3016,6 +3051,9 @@ def test_nearby_alias_request_atomically_revalidates_versions_and_inserts():
     assert "viewer.version = :requester_presence_version" in normalized_mutation_sql
     assert "target.version = :target_presence_version" in normalized_mutation_sql
     assert "target.owner_user_id = :target_user_id" in normalized_mutation_sql
+    assert "viewer_identity.user_id = :requester_user_id" in normalized_mutation_sql
+    assert "viewer_identity.email_verified = true" in normalized_mutation_sql
+    assert "viewer_identity.phone_verified = true" in normalized_mutation_sql
     assert "insert into connection_requests" in normalized_mutation_sql
     assert "target.allow_connection_requests" in normalized_mutation_sql
     assert "'pending', null" in normalized_mutation_sql

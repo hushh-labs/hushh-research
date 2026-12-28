@@ -7,6 +7,10 @@ describe("Calendar-scoped Join", () => {
     const url = "https://meet.google.com/meet/abc-defg-hij?foo=bar&authuser=0#details";
     const view = render(<CalendarJoinLink url={url} accountEmail=" account-b@example.com " />);
     const join = screen.getByRole("link", { name: "Join meeting" });
+    expect(join).toHaveClass("rounded-full");
+    expect(screen.getByText("Join")).toBeVisible();
+    expect(join).toHaveAttribute("title", "Join meeting");
+    expect(join.querySelector("svg")).toBeInTheDocument();
     const handoff = new URL((join as HTMLAnchorElement).href);
     expect(handoff.origin + handoff.pathname).toBe("https://accounts.google.com/AccountChooser");
     expect(handoff.searchParams.get("Email")).toBe("account-b@example.com");

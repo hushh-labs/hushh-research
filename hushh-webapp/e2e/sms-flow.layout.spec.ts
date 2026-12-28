@@ -218,8 +218,10 @@ for (const dark of [false, true]) {
       await page.setContent(`<html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body data-readiness="empty"><div id="root"></div></body></html>`);
       await mountBrowserFixtureModule(page, script);
       await awaitProductFont(page);
-      const title = page.getByRole("heading", { name: "Save My Soul", level: 1 });
+      const title = page.getByRole("heading", { name: "SMS", exact: true, level: 1 });
       const add = page.getByRole("button", { name: "Add emergency contacts" });
+      await expect(page.getByText(/Safe preview\. No alert will be sent/)).toBeVisible();
+      await expect(page.locator('a[href^="tel:"]')).toHaveCount(0); // No verified country in this fixture.
       const measured = await page.evaluate(() => {
         const values = (element: Element) => {
           const style = getComputedStyle(element);
@@ -234,7 +236,7 @@ for (const dark of [false, true]) {
       });
       await expect(title).toBeVisible();
       await expect(add).toBeVisible();
-      expect(measured.title).toMatchObject({ size: "28px", line: "36px", weight: "600" });
+      expect(measured.title).toMatchObject({ size: "16px", line: "22px", weight: "600" });
       expect(measured.title.family).toContain("Google Sans Flex");
       expect(measured.add).toMatchObject({ size: "12px", line: "18px", weight: "550" });
       expect(measured.addHeight).toBeGreaterThanOrEqual(52);
@@ -301,7 +303,7 @@ for (const dark of [false, true]) {
       await awaitProductFont(page);
       expect(errors).toEqual([]);
       const summary = page.getByTestId("sos-recipient-summary");
-      await expect(summary).toHaveText("Your SMS circle will receive an alert");
+      await expect(summary).toHaveText("Send an alert to your SMS Circle");
       const edit = page.getByRole("button", { name: "Edit emergency contacts" });
       const geometry = await summary.evaluate(node => {
         const box = node.getBoundingClientRect();
@@ -312,7 +314,7 @@ for (const dark of [false, true]) {
       expect(await edit.evaluate(node => node.getBoundingClientRect().left)).toBeGreaterThanOrEqual(geometry.right);
       await edit.click();
       await expect(page.locator("body")).toHaveAttribute("data-edited-contacts", "true");
-      await expect(page.getByText("Alert Contact 1 and 19 more with your live location.", { exact: true })).toBeVisible();
+      await expect(page.getByText("Alert Contact 1, Contact 2, Contact 3, and 17 more with your live location.", { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("sms-recipient-summary.png"), fullPage: true });
       // The fixture uses local callbacks only; no emergency alert is sent.
       const hold = page.getByRole("button", { name: /Press and hold for two seconds/ });
@@ -320,9 +322,9 @@ for (const dark of [false, true]) {
       await page.keyboard.down("Space");
       await expect(page.locator("body")).toHaveAttribute("data-sent-count", "1", { timeout: 4_000 });
       await page.keyboard.up("Space");
-      await expect(page.getByTestId("sos-status-label")).toHaveText("SMS alert sent to Contact 1 and 19 more.");
+      await expect(page.getByTestId("sos-status-label")).toHaveText("SMS alert sent to Contact 1, Contact 2, Contact 3, and 17 more.");
       await page.getByRole("button", { name: "Stop SMS alert" }).click();
-      await expect(page.getByRole("alertdialog")).toHaveAccessibleName("Stop SMS alert and stop sharing location with Contact 1 and 19 more?");
+      await expect(page.getByRole("alertdialog")).toHaveAccessibleName("Stop SMS alert and stop sharing location with Contact 1, Contact 2, Contact 3, and 17 more?");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     });
   }

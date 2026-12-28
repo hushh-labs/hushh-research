@@ -65,6 +65,7 @@ type LocationChatActionReview = {
   currentEndAt?: string | null;
   endAt?: string | null;
   canDecline?: boolean;
+  actions?: readonly LocationChatActionRecovery[];
 };
 
 type LocationChatActionReceipt = {
@@ -126,7 +127,7 @@ function EndTime({ value }: { value: string | null }) {
     <time dateTime={date.toISOString()}>
       {new Intl.DateTimeFormat(undefined, {
         month: "short", day: "numeric", year: "numeric",
-        hour: "numeric", minute: "2-digit", timeZoneName: "short",
+        hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short",
       }).format(date)}
     </time>
   );
@@ -399,7 +400,7 @@ export function LocationChatActionCard({
     ? model.untilStopped ? null : model.endAt
     : undefined;
   const updatedAt = isReceipt && parseTimestamp(model.updatedAt) !== null ? model.updatedAt : undefined;
-  const actions = isReview ? undefined : model.actions;
+  const actions = model.actions;
   const stop = isReceipt && model.canStop ? onStop : undefined;
   const hasActionLinks = Boolean(actions?.some((action) => Boolean(action.href)));
   const showActions = !!(actions?.length && (onRecover || hasActionLinks)) || !!stop || (!isReview && !!onDismiss);
@@ -460,7 +461,7 @@ export function LocationChatActionCard({
         ) : null}
         {showActions ? (
           <div className={ACTIONS_CLASS}>
-            {onDismiss ? (
+            {!isReview && onDismiss ? (
               <Button size="compact" variant="ghost" className={BUTTON_CLASS} disabled={busy} onClick={onDismiss}>Dismiss</Button>
             ) : null}
             {stop ? <DeclineOrStopButton label={isReceipt && model.stopLabel ? model.stopLabel : "Stop sharing"} busy={busy} onClick={stop} /> : null}

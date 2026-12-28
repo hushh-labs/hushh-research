@@ -1,0 +1,88 @@
+.card {
+  container: delegation / inline-size;
+  --delegation-inset: 12px;
+  --delegation-radius: var(--app-card-radius-feature);
+  --delegation-inner: max(6px, calc(var(--delegation-radius) - var(--delegation-inset)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--delegation-inset);
+  width: 100%;
+  max-width: 36rem;
+  min-width: 0;
+  padding: var(--delegation-inset);
+  border-radius: var(--delegation-radius);
+  color: var(--app-label);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: inset 0 0 0 1px var(--app-card-border-standard);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: var(--delegation-inset);
+  border-radius: var(--delegation-inner);
+  background: var(--app-neutral-fill);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card .control {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 8px 12px;
+  border-radius: var(--delegation-inner);
+  background: var(--app-neutral-fill);
+  color: var(--app-label);
+}
+
+.card .control[aria-pressed="true"],
+.card .control[data-tone="primary"] {
+  background: var(--app-label);
+  color: var(--app-card-surface-default-solid);
+}
+
+.card .control[data-tone="danger"] {
+  background: var(--app-destructive-tint);
+}
+
+.card .control:focus-visible {
+  outline: 2px solid var(--app-label);
+  outline-offset: 2px;
+}
+
+.card .control:active:not(:disabled) {
+  opacity: 0.82;
+}
+
+.lease {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.card .control:active {
+  transition-duration: 0ms;
+}
+
+@container delegation (min-width: 26rem) {
+  .lease {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--delegation-inset);
+  }
+
+  .lease > .panel,
+  .lease > [role] {
+    grid-column: 1 / -1;
+  }
+}

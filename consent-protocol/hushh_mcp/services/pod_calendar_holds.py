@@ -31,6 +31,7 @@ from urllib.parse import quote
 from hushh_mcp.services.calendar_holds import (
     HOLD_MARKER,
     CalendarHoldService,
+    at_held_time,
     hold_hours,
     hold_identity,
     holds_enabled,
@@ -360,10 +361,11 @@ class PodCalendarHolds:
                 and organizer_digest(organizer) == private.get(_ORGANIZER)
                 and own is not None
                 and own.get("response_status") == "accepted"
-                and instant(str((other.get("start") or {}).get("dateTime")))
-                == instant(str(hold["start"]["dateTime"]))
-                and instant(str((other.get("end") or {}).get("dateTime")))
-                == instant(str(hold["end"]["dateTime"]))
+                and at_held_time(
+                    other,
+                    instant(str(hold["start"]["dateTime"])),
+                    instant(str(hold["end"]["dateTime"])),
+                )
             )
         except (TypeError, ValueError, KeyError):
             return False

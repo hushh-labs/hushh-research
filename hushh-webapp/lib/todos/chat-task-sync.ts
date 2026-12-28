@@ -239,6 +239,62 @@ export async function syncChatCompletedTaskToTodoList(
 }
 
 /**
+ * Changes a saved task or reminder the way Chat did (`tasks.reschedule`): its time, title or
+ * notes. A field the owner did not mention stays as it is.
+ */
+export async function syncChatRescheduledTaskToTodoList(
+  input: ChatTaskSessionParams & {
+    taskId?: string | null;
+    title?: string | null;
+    dueAt?: string | null;
+    newTitle?: string | null;
+    notes?: string | null;
+  },
+): Promise<SyncChatCompletedTaskResult> {
+  const persistence = resolvePersistence(input);
+  if (!persistence) {
+    return { synced: false, reason: "vault_locked" };
+  }
+  const newTitle = cleanText(input.newTitle), notes = cleanText(input.notes);
+  const { date, time } = parseChatTaskDue(input.dueAt);
+  if (!date && (cleanText(input.dueAt) || !(newTitle || notes))) {
+    return { synced: false, reason: "invalid_due" };
+  }
+  try {
+    const state = await TodoListPkmService.load(persistence);
+    const matched = findMatchingTodo(state.tasks, {
+      taskId: input.taskId,
+      title: input.title,
+    });
+    if (!matched) {
+      return { synced: false, reason: "not_found" };
+    }
+    const update = {
+      ...(date ? { date, time } : {}),
+      ...(newTitle ? { title: newTitle } : {}),
+      ...(notes ? { notes } : {}),
+    };
+    const moved = { ...matched, ...update };
+    if (Object.entries(update).every(([field, value]) => (matched[field as keyof TodoItem] ?? null) === value)) {
+      return { synced: true, todo: moved };
+    }
+    const result = await TodoListPkmService.update({
+      ...persistence,
+      taskId: matched.id,
+      update,
+    });
+    return result.success
+      ? { synced: true, todo: moved }
+      : { synced: false, reason: "pkm_write_failed" };
+  } catch (error) {
+    return {
+      synced: false,
+      reason: error instanceof Error && error.message ? error.message : "pkm_write_error",
+    };
+  }
+}
+
+/**
  * Removes a confirmed personal task/reminder (`tasks.remove`) from the owner's
  * encrypted `one_todos` PKM domain. Returns `removed: true` strictly when a
  * matching task was located and the encrypted removal write succeeded.

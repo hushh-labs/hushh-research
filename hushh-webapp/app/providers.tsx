@@ -200,15 +200,13 @@ const AppDomainProviders = memo(function AppDomainProviders({
   children,
 }: ProvidersProps) {
   return (
-    <CacheProvider>
-      <PersonaProvider>
-        <RiaSurfaceScopeSync />
-        <VaultProvider>
-          <DirectCallingProvider>
-          {/* Mail's mailbox check lives above every route, as it did before the tab deck:
-              the Mail screens, the receipt sync and the header all read it. Without it
-              every owner is shown the shared layout. */}
-          <PrivateMailSessionProvider>
+    <>
+      <RiaSurfaceScopeSync />
+      <DirectCallingProvider>
+        {/* Mail's mailbox check lives above every route, as it did before the tab deck:
+            the Mail screens, the receipt sync and the header all read it. Without it
+            every owner is shown the shared layout. */}
+        <PrivateMailSessionProvider>
           <OneLocationInteractionSurfaceProvider>
             <AgentRuntimeStateProvider>
               <OneVoiceReadinessProvider>
@@ -267,11 +265,9 @@ const AppDomainProviders = memo(function AppDomainProviders({
               <CalendarReminderHost />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
-          </PrivateMailSessionProvider>
-          </DirectCallingProvider>
-        </VaultProvider>
-      </PersonaProvider>
-    </CacheProvider>
+        </PrivateMailSessionProvider>
+      </DirectCallingProvider>
+    </>
   );
 });
 
@@ -751,6 +747,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         (pathname === ROUTES.HOME || routeLayout.route === ROUTES.ONE_MESSAGES),
       retainedChatHeightScoped: retainedDeckEnabled && activeRetainedSlot !== null,
       includeComposerHeight: routeLayout.route === ROUTES.ONE_MESSAGES,
+      solidFloor: routeLayout.route === ROUTES.GMAIL,
       voiceSlotSuppressed: productionVoiceSlotSuppressed,
       hidden: bottomChromeHidden,
     }),
@@ -1211,8 +1208,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
+                  {/* infinity-scroll-edge stamps active/edge attributes imperatively
+                      from AmbientChromeController before suspended routes finish hydrating. */}
                   <div
                     className="flex flex-col flex-1 min-h-0"
+                    suppressHydrationWarning
                     data-infinity-scroll-stage={
                       !isCanonicalChatRoute &&
                       !hideGlobalChrome &&
@@ -1271,13 +1271,22 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
                     enabled={retainedDeckEnabled}
                     activeSlot={activeRetainedSlot}
+                    ownerId={userId ?? null}
+                    chatReturnTo={
+                      activeRetainedSlot === "chat"
+                        ? (searchParams?.get("return_to") ?? null)
+                        : null
+                    }
                     showFeedNotificationBanner={showShellNotificationBanner}
                     showNotificationPermissionDialog={showNotificationPermissionDialog}
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
+                    /* infinity-scroll-edge stamps active/edge attributes imperatively
+                       from AmbientChromeController before suspended routes finish hydrating. */
                     <div
                       className="flex flex-col flex-1 min-h-0"
+                      suppressHydrationWarning
                       data-infinity-scroll-stage={
                         !isCanonicalChatRoute &&
                         !hideGlobalChrome &&
@@ -1379,15 +1388,22 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
               this refreshes the identity cache and Firebase user so the
               header and Account agree without the name editor mounted. */}
           <ProfileIdentityVoiceRefresh />
-          {/* Keep the outer Suspense boundary above the route-aware shell frame
-              so static and native builds can pre-render every route cleanly. */}
-          <Suspense fallback={null}>
-            <RenderPerfProfiler>
-              <AppDomainProviders>
-                <AppShellFrame enableRetainedPrimaryTabs={enableRetainedPrimaryTabs}>{children}</AppShellFrame>
-              </AppDomainProviders>
-            </RenderPerfProfiler>
-          </Suspense>
+          {/* Keep VaultProvider (in-memory BYOK key custody) above the route
+              Suspense boundary so route-level search-param suspensions never
+              unmount VaultProvider and drop the user's in-memory vault key. */}
+          <CacheProvider>
+            <PersonaProvider>
+              <VaultProvider>
+                <Suspense fallback={null}>
+                  <RenderPerfProfiler>
+                    <AppDomainProviders>
+                      <AppShellFrame enableRetainedPrimaryTabs={enableRetainedPrimaryTabs}>{children}</AppShellFrame>
+                    </AppDomainProviders>
+                  </RenderPerfProfiler>
+                </Suspense>
+              </VaultProvider>
+            </PersonaProvider>
+          </CacheProvider>
         </AuthProvider>
         <Toaster visibleToasts={2} closeButton />
       </StepProgressProvider>

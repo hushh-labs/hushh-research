@@ -1016,13 +1016,6 @@ export function KaiAnalysisPageContent() {
   const loadAnalysisHistory = useStockHistoryLoader(
     showWorkspace && activeTicker ? userId || null : null,
   );
-  const activeDecisionAction = useMemo<"Buy" | "Hold" | "Sell" | null>(() => {
-    const raw = String(activeEntry?.decision || "").trim().toLowerCase();
-    if (raw === "buy" || raw === "strong_buy") return "Buy";
-    if (raw === "sell" || raw === "reduce") return "Sell";
-    if (raw === "hold") return "Hold";
-    return null;
-  }, [activeEntry?.decision]);
   const activeCompanyName = [
     typeof activeRawCard.company_name === "string" ? activeRawCard.company_name.trim() : "",
     typeof activeSnapshotRaw?.company_name === "string" ? activeSnapshotRaw.company_name.trim() : "",
@@ -1264,7 +1257,7 @@ export function KaiAnalysisPageContent() {
               }
           />
           <AppPageContentRegion className="min-w-0 max-w-full">
-            <div ref={workspaceTopRef} className="min-w-0 max-w-full scroll-mt-[var(--app-top-content-offset)]">
+            <div ref={workspaceTopRef} className="min-w-0 max-w-full scroll-mt-[calc(var(--top-shell-reserved-height)+var(--top-shell-extension-h,0px)+var(--app-top-mask-tail-clearance))]">
               <SurfaceStack compact className="min-w-0 max-w-full">
             <SurfaceCard>
               <SurfaceCardContent className="px-4 py-3">
@@ -1335,17 +1328,7 @@ export function KaiAnalysisPageContent() {
                         : null
                     }
                     enableLiveIntraday={false}
-                    decision={
-                      activeDecisionAction
-                        ? {
-                            action: activeDecisionAction,
-                            detail:
-                              typeof activeEntry?.final_statement === "string"
-                                ? activeEntry.final_statement
-                                : undefined,
-                          }
-                        : null
-                    }
+                    decision={null}
                   />
                 </SurfaceCardContent>
               </SurfaceCard>

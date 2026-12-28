@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { within, act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -14,11 +14,27 @@ describe("AgentMarkdown", () => {
     expect(screen.queryByText(/\*\*Gmail\*\*/)).not.toBeInTheDocument();
   });
 
-  it("keeps a wide answer table readable in its own horizontal scroller", () => {
-    render(<AgentMarkdown text={"| Holding | Quantity | Price | Value |\n| --- | ---: | ---: | ---: |\n| Example | 120 | $32 | $3,840 |"} />);
-    const scroller = screen.getByRole("region", { name: "Table" });
-    expect(scroller).toHaveClass("overflow-x-auto", "max-w-full");
-    expect(scroller.querySelector("table")).toHaveClass("min-w-max");
+  it("shows a table as labelled rows only in a box too small for it", () => {
+    const table = (cells: string[]) =>
+      `| ${cells.map((_, i) => `Name ${i + 1}`).join(" | ")} |\n|${" --- |".repeat(cells.length)}\n| ${cells.join(" | ")} |`;
+    const stackOf = (cells: string[]) => {
+      const view = render(<AgentMarkdown text={table(cells)} />);
+      const stack = within(view.container).getByRole("region", { name: "Table" }).dataset.stack;
+      view.unmount();
+      return stack;
+    };
+    expect(stackOf(["Gold plan", "$1,240.00"])).toBeUndefined();
+    expect(stackOf(["TAP Air Portugal", "1 stop only", "$842.60"])).toBe("phone");
+    expect(stackOf(["Dec 20, 2026", "Pure Gold", "Receipt for the pure gold plan", "Open in Gmail"])).toBe("narrow");
+    expect(stackOf(["Dec 20, 2026", "owner.with.a.long.name@example.test", "notifications@long-company-name.example", "Receipt", "Open in Gmail"])).toBe("always");
+  });
+
+  it("names every value, and lets an address wrap only between its words", () => {
+    render(<AgentMarkdown text={"| Sender | Link |\n| --- | --- |\n| first.last@example.test | [Open in Gmail](https://mail.example.test/1) |"} />);
+    const [sender, link] = screen.getAllByRole("cell");
+    expect([sender!.dataset.label, link!.dataset.label]).toEqual(["Sender", "Link"]);
+    expect(sender!.querySelector("a")!.innerHTML).toBe("first.<wbr>last<wbr>@example.test");
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Sender", "Link"]);
   });
 
   it("gives each answer its own source ids, so a citation never jumps to another answer's sources", () => {

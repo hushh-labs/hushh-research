@@ -61,6 +61,25 @@ function invitePayload(
 }
 
 describe("PublicLocationViewPageClient", () => {
+  it.each(["revoked","expired"])("terminal link %s has no live claims", async (status)=>{
+    const data=invitePayload(3600000);
+    data.invite.status=status;
+    mocks.resolvePublicInvite.mockResolvedValueOnce(data);
+    render(<PublicLocationViewPageClient/>);
+    expect(await screen.findByText("Link "+status)).toBeTruthy();
+    expect(screen.queryByText(/live location/i)).toBeNull();
+    expect(screen.queryByTitle("Live location map")).toBeNull();
+    expect(screen.queryByText(/Shared securely/)).toBeNull();
+  });
+  it("no live label on malformed coordinates",async()=>{
+    const data=invitePayload(3600000);
+    data.publicLocation.latitude=100;
+    mocks.resolvePublicInvite.mockResolvedValueOnce(data);
+    render(<PublicLocationViewPageClient/>);
+    await screen.findByText(/no location has been attached/);
+    expect(screen.queryByText("Live")).toBeNull();
+  });
+
   beforeEach(() => {
     mocks.token = "public-token";
     mocks.resolvePublicInvite.mockResolvedValue(

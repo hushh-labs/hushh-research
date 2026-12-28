@@ -8,6 +8,9 @@ import logging
 import math
 import re
 import time
+import unicodedata
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
@@ -125,6 +128,21 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
     "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
     "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
 }
+# The Calendar cards a turn can ask the app to show for the owner to act on.
+_CALENDAR_READ_TOOLS = frozenset({"calendar_summary", "calendar_events"})
+# Tools that prepare or follow an answer and never show the owner something of their own.
+_HELPER_TOOLS = frozenset(
+    {
+        "calendar_calendars",
+        "get_current_time",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
+        "load_tools",
+        "react_to_message",
+        FOLLOW_UP_TOOL_NAME,
+    }
+)
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
         "people.profile.connect",
@@ -309,6 +327,36 @@ def _validate_client_directive(
 def client_directives(event: Event) -> list[dict[str, Any]]:
     """The reviewed actions this event asks the app to show, live or read back from history."""
     return _read_directives(event)[0]
+
+
+@dataclass(frozen=True)
+class HeldSchedule:
+    """A schedule table waiting for the end of the turn, and the events it lists."""
+
+    frame: bytes
+    titles: tuple[str, ...]
+
+
+def _letters(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
+
+
+def schedule_to_show(
+    held: Sequence[HeldSchedule], *, answer: str, tools: Collection[str]
+) -> list[bytes]:
+    """The one schedule table this answer still needs, if any.
+
+    An answer shows the calendar once. A reply that names an event is already that view, and a
+    turn that went on to do something else read the calendar only to prepare it.
+    """
+    said = _letters(answer)
+    if (
+        not held
+        or set(tools) - _CALENDAR_READ_TOOLS - _HELPER_TOOLS
+        or any((title := _letters(name)) and title in said for one in held for name in one.titles)
+    ):
+        return []
+    return [max(reversed(held), key=lambda one: len(one.titles)).frame]
 
 
 def unshown_card(event: Event) -> str | None:
@@ -639,6 +687,8 @@ def _should_emit_matched_mail_card(tool_name: str, payload: dict[str, Any]) -> b
         return False
     if "totals_by_currency" in payload or "scan_coverage" in payload:
         return False
+    if payload.get("mail_rows"):
+        return False  # The answer lists these emails itself, each with its own actions.
     raw_coverage = payload.get("coverage")
     coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
     raw_intent = payload.get("presentation_intent") or coverage.get("presentation_intent")
@@ -1016,7 +1066,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name in {"calendar_summary", "calendar_events"} and status == "ok":
+        if tool_name in _CALENDAR_READ_TOOLS and status == "ok":
             if payload.get("suppress_surface") is True or payload.get("silent") is True:
                 return []
             raw_events = payload.get("events") or payload.get("items")
@@ -1425,23 +1475,23 @@ def _finance_tool_a2ui_surfaces(
                 raw_price = row.get("price")
                 raw_chg = row.get("change_percent_today")
                 price_points: list[dict[str, Any]] | None = None
-                if (
-                    isinstance(raw_price, (int, float))
-                    and not isinstance(raw_price, bool)
-                    and math.isfinite(raw_price)
-                    and float(raw_price) > 0
-                    and isinstance(raw_chg, (int, float))
-                    and not isinstance(raw_chg, bool)
-                    and math.isfinite(raw_chg)
-                    and (1.0 + float(raw_chg) / 100.0) > 0.0
-                ):
-                    latest_val = round(float(raw_price), 2)
-                    prior_val = round(latest_val / (1.0 + float(raw_chg) / 100.0), 2)
-                    if prior_val > 0:
-                        price_points = [
-                            {"label": "Prior close", "value": prior_val},
-                            {"label": "Latest", "value": latest_val},
-                        ]
+                raw_history = row.get("history") or row.get("sparkline_points")
+                if isinstance(raw_history, list) and len(raw_history) >= 3:
+                    parsed_points: list[dict[str, Any]] = []
+                    for pt in raw_history:
+                        if not isinstance(pt, dict):
+                            continue
+                        val = pt.get("value") if pt.get("value") is not None else pt.get("p")
+                        lbl = pt.get("label") or pt.get("date") or ""
+                        if (
+                            isinstance(val, (int, float))
+                            and not isinstance(val, bool)
+                            and math.isfinite(val)
+                            and float(val) > 0
+                        ):
+                            parsed_points.append({"label": str(lbl), "value": round(float(val), 2)})
+                    if len(parsed_points) >= 3:
+                        price_points = parsed_points
                 surfaces.append(
                     build_stock_preview_surface(
                         ticker=str(row["ticker"]),
@@ -2228,8 +2278,34 @@ def _scrub_finance_chat_jargon(text: str) -> str:
     return out
 
 
-def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
-    """Project an admitted One event without exposing provider or session state."""
+def _output_frame(event: Event, parts: list[dict[str, Any]]) -> str:
+    return (
+        "data: "
+        + json.dumps(
+            {
+                "id": event.id,
+                "author": "one",
+                "partial": event.partial is True,
+                "content": {"parts": parts},
+            },
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        + "\n\n"
+    )
+
+
+def encode_native_chat_output(
+    event: Event,
+    *,
+    location_chat_review: bool = False,
+    held_schedules: list[HeldSchedule] | None = None,
+) -> bytes:
+    """Project an admitted One event without exposing provider or session state.
+
+    A schedule table goes to ``held_schedules`` when the caller passes it: only the whole turn
+    shows whether the answer still needs it (``schedule_to_show``).
+    """
     if event.author != "one":
         return b""
 
@@ -2334,14 +2410,25 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 _enriched_tool_a2ui_surfaces(response.name, response.response), response, event.id
             )
             if enriched:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": enriched},
-                        }
+                part_out = {
+                    "functionResponse": {
+                        "name": A2UI_TOOL_NAME,
+                        "response": {"validated_a2ui_json": enriched},
                     }
-                )
+                }
+                if held_schedules is None or response.name not in _CALENDAR_READ_TOOLS:
+                    parts.append(part_out)
+                else:
+                    held = _output_frame(event, [part_out])
+                    if not any(marker in held for marker in current_chat_key_markers()):
+                        titles = tuple(
+                            row[1]
+                            for message in enriched
+                            for part in message["createSurface"]["components"]
+                            if part.get("component") == "DataTable"
+                            for row in part["rows"]
+                        )
+                        held_schedules.append(HeldSchedule(held.encode(), titles))
             continue
         messages = (response.response or {}).get("validated_a2ui_json")
         if not isinstance(messages, list) or not 0 < len(messages) <= 24:
@@ -2362,20 +2449,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
         )
     if parts:
-        frames.append(
-            "data: "
-            + json.dumps(
-                {
-                    "id": event.id,
-                    "author": "one",
-                    "partial": event.partial is True,
-                    "content": {"parts": parts},
-                },
-                allow_nan=False,
-                separators=(",", ":"),
-            )
-            + "\n\n"
-        )
+        frames.append(_output_frame(event, parts))
     frames.extend(_client_directive_frames(event))
     payload = "".join(frames)
     if not payload or any(marker in payload for marker in current_chat_key_markers()):

@@ -61,6 +61,19 @@ EMAIL_DRAFT_SCHEMA: dict[str, Any] = {
         "subject": {"type": "STRING"},
         "body": {"type": "STRING"},
         "missing_details": {"type": "ARRAY", "items": {"type": "STRING"}},
+        # Optional: which field a missing address belongs in, so a question goes once it is answered.
+        "missing_recipients": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "field": {"type": "STRING", "enum": ["to", "cc", "bcc"]},
+                    "name": {"type": "STRING"},
+                    "question": {"type": "STRING"},
+                },
+                "required": ["field", "name", "question"],
+            },
+        },
     },
     "required": ["to", "cc", "bcc", "subject", "body", "missing_details"],
 }

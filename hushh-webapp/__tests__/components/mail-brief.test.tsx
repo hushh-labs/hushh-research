@@ -179,17 +179,31 @@ describe("Needs your attention", () => {
     // The owner's own come first, then what waits on someone else.
     const cards = [...waiting, mine!];
     expect(cards).toHaveLength(3);
-    expect(within(cards[0]!).getByText("IIT KGP · Follow-up")).toBeVisible();
+    expect(within(cards[0]!).getByText("Maya Rao · IIT KGP")).toBeVisible();
     expect(within(cards[0]!).getByRole("heading", { name: "Get the signed document" })).toBeVisible();
-    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
+    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Received Nov 19 · Promised Nov 20");
     expect(within(cards[0]!).getByRole("button", { name: "Draft follow-up" })).toBeVisible();
-    // Without a stated context the label is the person.
+    // Without a stated context the label is only the person.
     expect(within(cards[1]!).getByText("Maya Rao")).toBeVisible();
     rerender(at("overview"));
     expect(within(cards[2]!).getByTestId("attention-meta")).toHaveTextContent("30 to 45 days");
     expect(within(cards[2]!).getByRole("button", { name: "Draft reply" })).toBeVisible();
     // One list, so one kind of button: none is louder than the next.
     expect(new Set(cards.map((card) => within(card).getByTestId("attention-action").className)).size).toBe(1);
+  });
+
+  it("offers the email, not a draft, while a promise is not due or the owner was only copied", () => {
+    const onWhy = vi.fn();
+    const at = (item: AttentionItem, view: "overview" | "followups") => <MailBriefSections {...props({ view, onWhy, brief: part(briefOf([item])) })} />;
+    const promised = attention("a", { due: { date: "2026-12-02", role: "promised", label: "Promised 2 December" } });
+    const { rerender } = render(at(promised, "followups"));
+    expect(screen.queryByRole("button", { name: "Draft follow-up" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View email: Task a" }));
+    expect(onWhy).toHaveBeenCalledWith(expect.objectContaining({ title: "Task a", openFirst: true }));
+    expect(openDetail().getByRole("button", { name: "Draft follow-up" })).toBeVisible();
+    closeDetail();
+    rerender(at(attention("b", { kind: "reply", obligations: [], askedRole: "cc_only", action: { kind: "draft_reply", sourceId: sid("b"), draft: null } }), "overview"));
+    expect(screen.getByRole("button", { name: "View email: Task b" })).toBeVisible();
   });
 
   it("shows at most four, and the rest in place with the real count", () => {
@@ -201,7 +215,7 @@ describe("Needs your attention", () => {
     expect(screen.getAllByTestId("attention-card")).toHaveLength(6);
   });
 
-  it("opens the chosen card’s email and reveals the fifth private suggestion in place", () => {
+  it("opens the chosen card’s email and has every follow-up on screen from the start", () => {
     const onWhy = vi.fn();
     const onDraft = vi.fn();
     const items = ["a", "b", "c", "d", "e"].map(name => attention(name));
@@ -211,7 +225,6 @@ describe("Needs your attention", () => {
     fireEvent.click(within(screen.getByTestId("attention-detail")).getByRole("button", { name: "View conversation" }));
     expect(onWhy).toHaveBeenCalledWith({title: "Task b", evidence: items[1]!.evidence, openFirst: true});
     expect(onDraft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", {name: "Show all 5"}));
     fireEvent.click(within(screen.getAllByTestId("attention-card")[4]!).getByTestId("attention-action"));
     expect(onDraft).toHaveBeenCalledWith({key: "att_e", sourceId: sid("e"), draft: null});
   });
@@ -225,6 +238,20 @@ describe("Needs your attention", () => {
     expect(screen.queryByTestId("attention-detail")).toBeNull();
     fireEvent.click(screen.getByTestId("attention-open"));
     expect(screen.getByTestId("attention-detail")).toBeVisible();
+  });
+
+  it("says how far back it looked when nothing waits, and that some may be missing when it did not finish", () => {
+    const empty = briefOf([]);
+    const at = (coverage: Partial<MailBrief["coverage"]>) =>
+      <MailBriefSections {...props({ view: "followups", brief: part({ ...empty, coverage: { ...empty.coverage, windowDays: 30, mayBePartial: false, ...coverage } }) })} />;
+    const { rerender } = render(at({}));
+    const section = screen.getByTestId("mail-followups");
+    expect(section).toHaveTextContent("Nothing is waiting on someone else. One checked the last 30 days of mail.");
+    rerender(at({ mixedWindows: true }));
+    expect(section).not.toHaveTextContent("days of mail");
+    rerender(at({ mayBePartial: true }));
+    expect(section).toHaveTextContent("Some mail has not been checked yet, so follow-ups may be missing.");
+    expect(section).not.toHaveTextContent("Nothing is waiting");
   });
 
   it("offers no Show all when everything is already on screen", () => {
@@ -266,7 +293,7 @@ describe("Needs your attention", () => {
     expect(onWhy).toHaveBeenCalledWith({
       title: "Task a",
       reason: expect.stringContaining("They promised it and it has not arrived."),
-      lines: [{ label: "Owed", text: "Task a" }, expect.objectContaining({ label: "Due" })],
+      lines: [{ label: "What to do", text: "Task a" }, expect.objectContaining({ label: "Due" })],
       evidence: item.evidence,
     });
   });
@@ -282,7 +309,7 @@ describe("one card for a conversation with several requests", () => {
     const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(["open", "open", "resolved"]);
     expect(rows[0]).toHaveTextContent("Confirm the Birch quote");
-    expect(rows[1]).toHaveTextContent("Needed by 6 December");
+    expect(rows[1]).toHaveTextContent("Needed by Dec 6");
     expect(rows[2]).toHaveTextContent("Send the signed NDA");
     expect(rows[2]).toHaveTextContent("Done");
   });
@@ -294,7 +321,7 @@ describe("one card for a conversation with several requests", () => {
     const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows[2]).toHaveTextContent("Withdrawn");
     expect(rows[2]).not.toHaveTextContent("Done");
-    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why am I seeing this?" })).toBeVisible();
   });
 
   it("opens the proof of one request, including what settled it, without opening the others", () => {
@@ -324,7 +351,7 @@ describe("one card for a conversation with several requests", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([attention("solo", { due: { date: "2026-11-21", role: "promised", label: "Promised 21 November" } })])) })} />);
     const detail = openDetail();
     expect(detail.queryByTestId("attention-obligations")).toBeNull();
-    expect(detail.getByTestId("attention-due")).toHaveTextContent("Promised 21 November");
+    expect(detail.getByTestId("attention-due")).toHaveTextContent("Promised Nov 21");
   });
 });
 
@@ -701,8 +728,8 @@ describe("what matters most", () => {
       const target = onWhy.mock.calls[0]![0];
       expect(target.reason).toContain("Maya Rao asked you directly.");
       expect(target.lines).toEqual([
-        { label: "Owed", text: "Confirm Atlas demo time" },
-        { label: "Due", text: "Needed by 9 December. That was yesterday." },
+        { label: "What to do", text: "Confirm Atlas demo time" },
+        { label: "Due", text: "Needed by Dec 9. That was yesterday." },
       ]);
     });
   });

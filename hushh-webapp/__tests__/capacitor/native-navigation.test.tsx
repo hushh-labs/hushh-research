@@ -98,6 +98,13 @@ describe("native navigation presentation boundary", () => {
     expect(bridge.setState).toHaveBeenCalled();
     view.unmount();
   });
+  it.each([[true, "none"], [undefined, "dashboard"]])("marks no tab only in an app that can (%s)", async (emptySelection, sent) => {
+    bridge.getCapabilities.mockResolvedValue({ contractVersion: 3, columnLayout: true, supported: true, emptySelection, contentHeight: 49, bottomInset: 34 });
+    const view = renderHook(() => useNativeNavigation({ ...options, selected: "none", onSelect: vi.fn() }));
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(lastState().selected).toBe(sent);
+    view.unmount();
+  });
   it("projects shared scroll without React rerenders only after native capability and state admission", async () => {
     bridge.getCapabilities.mockResolvedValue({ contractVersion: 3, columnLayout: true, supported: true, synchronizedBottomScroll: true,
       wholeNativeDrawers: true, interactionIsolation: true, contentHeight: 49, bottomInset: 34 });

@@ -3,7 +3,6 @@
 import { referralDisplayName } from "@/lib/referral/leaderboard-presentation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { ShareNetworkIcon as Share2 } from "@/components/icons";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import {
   InviteFriendsProfileIcon,
@@ -397,7 +396,6 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
           variant="muted"
           onClick={() => void onShare()}
         >
-          <Share2 className="size-4" aria-hidden="true" />
           Share
         </Button>
       </div>

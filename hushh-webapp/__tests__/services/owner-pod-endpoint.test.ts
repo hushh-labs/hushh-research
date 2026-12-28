@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ownerPodRequest } from "@/lib/services/pod-app-access";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import * as ownerPod from "@/lib/services/owner-pod-endpoint";
 import { endpointBody, FakeWorld, json, POD_URL, USER, verifyDer } from "../fixtures/owner-pod";
 
@@ -160,6 +161,123 @@ describe("owner pod endpoint", () => {
       expect(hub).toHaveBeenCalledTimes(4);
     } finally {
       publishValidatedAuthSessionOwner(null);
+    }
+  });
+
+  it("applies bounded exponential backoff (10s -> 20s -> 40s -> 60s) on if-missing POD_DIRECT_NOT_READY and 404 refusals", async () => {
+    world.now = 1_000_000;
+    const hub = vi.fn(async () =>
+      json({ detail: { code: "POD_DIRECT_NOT_READY" } }, 409),
+    );
+    const discover = () =>
+      ownerPod.refreshEndpointFromHub(USER, { ...world.transport(), hub }, "if-missing");
+
+    // Attempt 1 -> 10s backoff
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(1);
+
+    // Suppressed throughout [0, 10_000) ms
+    world.now += 9_999;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(1);
+
+    // Attempt 2 at +10s -> 20s backoff
+    world.now += 1;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(2);
+    world.now += 19_999;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(2);
+
+    // Attempt 3 at +20s -> 40s backoff
+    world.now += 1;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(3);
+    world.now += 39_999;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(3);
+
+    // Attempt 4 at +40s -> 60s backoff
+    world.now += 1;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(4);
+    world.now += 59_999;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(4);
+
+    // Attempt 5 at +60s -> stays capped at 60s
+    world.now += 1;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(5);
+    world.now += 59_999;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(5);
+    world.now += 1;
+    await expect(discover()).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+    expect(hub).toHaveBeenCalledTimes(6);
+
+    // 404 endpoint-not-found uses the same negative-cache suppression
+    await ownerPod.forgetOwnerPodState(USER);
+    const hub404 = vi.fn(async () => json({}, 404));
+    const discover404 = () =>
+      ownerPod.refreshEndpointFromHub(USER, { ...world.transport(), hub: hub404 }, "if-missing");
+    await expect(discover404()).rejects.toThrow("ENDPOINT_UNAVAILABLE:404");
+    await expect(discover404()).rejects.toThrow("ENDPOINT_UNAVAILABLE:404");
+    expect(hub404).toHaveBeenCalledTimes(1);
+  });
+
+  it("bypasses and resets negative-cache backoff on explicit refresh, state clears, session changes, and separate users", async () => {
+    world.now = 2_000_000;
+    const hub409 = vi.fn(async () =>
+      json({ detail: { code: "POD_DIRECT_NOT_READY" } }, 409),
+    );
+    const discover409 = (id = USER) =>
+      ownerPod.refreshEndpointFromHub(id, { ...world.transport(), hub: hub409 }, "if-missing");
+
+    publishValidatedAuthSessionOwner(USER);
+    try {
+      // Seed backoff for USER
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(1);
+
+      // Different user is isolated and probes immediately
+      await expect(discover409("other-owner")).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(2);
+      await ownerPod.forgetOwnerPodState("other-owner");
+
+      // Explicit mode="refresh" bypasses backoff immediately and admits when pod becomes ready
+      const pinned = await ownerPod.refreshEndpointFromHub(USER, world.transport(), "refresh");
+      expect(pinned.url).toBe(POD_URL);
+
+      // clearPinnedPodEndpoint clears backoff immediately
+      await ownerPod.clearPinnedPodEndpoint(USER);
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(3);
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(3);
+      await ownerPod.clearPinnedPodEndpoint(USER);
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(4);
+
+      // forgetOwnerPodState clears backoff immediately
+      await ownerPod.forgetOwnerPodState(USER);
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(5);
+
+      // Auth session change clears backoff immediately
+      publishValidatedAuthSessionOwner(null);
+      publishValidatedAuthSessionOwner(USER);
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(6);
+
+      // Vault session epoch advance clears backoff immediately
+      advanceVaultSessionEpoch();
+      await expect(discover409(USER)).rejects.toThrow("ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY");
+      expect(hub409).toHaveBeenCalledTimes(7);
+    } finally {
+      publishValidatedAuthSessionOwner(null);
+      await ownerPod.forgetOwnerPodState("other-owner");
     }
   });
 

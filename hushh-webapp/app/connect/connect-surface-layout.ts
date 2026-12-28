@@ -31,7 +31,7 @@ export const CONNECT_SWIPE_CLIP_GUARD_CLASSNAME =
 // that otherwise cross into Circles. Clip only the inactive pane horizontally;
 // `clip` preserves the app scroll root and the active search's sticky behavior.
 export const CONNECT_SWIPE_PANE_INSET_CLASSNAME =
-  "px-[var(--app-bottom-shell-inline-inset)] [[role=tabpanel][aria-hidden=true]_&]:overflow-x-clip";
+  "min-w-0 max-w-full px-[var(--app-bottom-shell-inline-inset)] [[role=tabpanel][aria-hidden=true]_&]:overflow-x-clip";
 
 /** Let identities use the room a responsive row gives them instead of cutting
  * meaningful names and masked contact details behind an ellipsis. */

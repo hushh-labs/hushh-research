@@ -112,9 +112,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
         if (workspace === "followups") {
           await expect(page.getByTestId("followups-list").getByTestId("attention-card")).toHaveCount(2);
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
-          const hero = page.locator('[data-mail-hero="followups"]');
+          const hero = page.locator('[data-mail-line="followups"]');
           await expect(hero.getByRole("heading")).toHaveText("2 waiting on someone else");
-          await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
+          await expect(hero.getByRole("heading")).toHaveCSS("font-size", "14px");
         }
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-${theme}.png`) });
@@ -136,9 +136,11 @@ for (const width of [390, 1280]) {
           body: `<!doctype html><html class="${theme}" data-workspace="${workspace}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
         }));
         await page.goto("http://localhost/mail-workspace");
-        const hero = page.locator(`[data-mail-hero="${workspace}"]:visible`);
+        const hero = page.locator(`[data-mail-${workspace === "overview" ? "hero" : "line"}="${workspace}"]:visible`);
         await expect(hero).toHaveCount(1);
         await awaitProductFont(page);
+        const tabs = page.getByRole("tablist", { name: "Mail" });
+        expect((await tabs.boundingBox())?.height, "Mail uses the shared compact tab strip").toBe(36);
         const layer = page.locator(".ambient-chrome-mask--top");
         const box = (await hero.boundingBox())!;
         const reach = (await layer.boundingBox())!;
@@ -435,8 +437,8 @@ test("Mail Overview: a card's evidence is the exact message, and 'Review follow-
   page.on("request", request => { if (/email\/(prepare|send)/.test(request.url())) sends.push(request.url()); });
 
   const first = page.getByTestId("followups-list").getByTestId("attention-card").first();
-  await expect(first).toContainText("IIT KGP · Follow-up");
-  await expect(first.getByTestId("attention-meta")).toHaveText("Promised 20 November");
+  await expect(first).toContainText("Prof. Sen · IIT KGP");
+  await expect(first.getByTestId("attention-meta")).toContainText("Promised 20 Nov");
   await first.getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
   await page.getByTestId("attention-detail").getByTestId("why-this").click();
   await expect(page.getByTestId("attention-detail")).toHaveCount(0);
@@ -830,7 +832,7 @@ for (const width of [360, 1024]) {
         body: `<!doctype html><html class="light" data-workspace="${workspace}" data-stress="long"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
       }));
       await page.goto("http://localhost/mail-stress");
-      await expect(page.locator(`[data-mail-hero="${workspace}"]:visible`)).toHaveCount(1);
+      await expect(page.locator(`[data-mail-${workspace === "overview" ? "hero" : "line"}="${workspace}"]:visible`)).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-long.png`) });
     });
@@ -904,7 +906,7 @@ test("Mail avatar touch hold exposes identity after release in the details of a 
   await expect(label).toBeVisible();
 });
 
-test("every Mail banner is on screen in the same moment its place is chosen", async ({ page }, info) => {
+test("every Mail title is on screen in the same moment its place is chosen", async ({ page }, info) => {
   await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
   await expect(page.getByTestId("attention-card").first()).toBeVisible();
   // A normal motion preference must also place the pane immediately.
@@ -915,7 +917,7 @@ test("every Mail banner is on screen in the same moment its place is chosen", as
     [mailTab(page, "Inbox"), "inbox"],
   ] as const) {
     const elapsed = await tab.evaluate((button, variant) => {
-      const banner = () => document.querySelector('[data-mail-hero="' + variant + '"]');
+      const banner = () => document.querySelector('[data-mail-' + (variant === "overview" ? "hero" : "line") + '="' + variant + '"]');
       // Overview and Follow-ups stay mounted. The Inbox's banner is drawn by the press itself.
       if (variant !== "inbox" && !banner()) throw new Error("Banner was not retained");
       const start = performance.now();
@@ -926,7 +928,7 @@ test("every Mail banner is on screen in the same moment its place is chosen", as
     }, name);
     times.push(elapsed);
     expect(elapsed).toBeLessThan(100);
-    const inView = await page.locator('[data-mail-hero="' + name + '"]').evaluate(
+    const inView = await page.locator('[data-mail-' + (name === "overview" ? "hero" : "line") + '="' + name + '"]').evaluate(
       hero => new Promise<boolean>(resolve => requestAnimationFrame(() => {
         const { left, right } = hero.getBoundingClientRect();
         resolve(left >= -1 && right <= window.innerWidth + 1);

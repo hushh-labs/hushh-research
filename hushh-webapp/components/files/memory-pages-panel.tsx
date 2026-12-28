@@ -17,6 +17,7 @@ import {
   CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, isUnwrittenCoreFile, loadCoreAgentMarkdownFile,
   peekCoreAgentMarkdownFile, saveMemoryPage,
 } from "@/lib/pkm/agent-core-markdown-files";
+import { memoryChangeSummary } from "@/lib/agent/memory-save-receipt";
 import { loadMemoryUploads, loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import {
   MEMORY_IMPORT_MAX_CHARS, downloadMemoryMarkdown, groupMemoryPages, memoryPageFilename, memoryPagePreview,
@@ -365,7 +366,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       </div>
 
       {historyOpen ? (
-        <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border">
+        <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border [&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]">
           <p className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground">Version history · last 20</p>
           {revisions === null ? (
             <p role="status" className="px-3 py-3 text-xs text-muted-foreground">Opening versions…</p>
@@ -373,13 +374,42 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
             <p className="px-3 py-3 text-xs text-muted-foreground">No earlier versions yet. One is kept each time your memory changes.</p>
           ) : revisions.map((revision, index) => {
             const count = memoryPages(revision.markdown).length;
+            const nextMarkdown =
+              index === 0
+                ? (ownerId ? peekMarkdownMemory(ownerId)?.markdown : undefined) ?? null
+                : revisions[index - 1]?.markdown ?? null;
+            const diffLines = nextMarkdown
+              ? memoryChangeSummary(revision.markdown, nextMarkdown, 6).split("\n").filter(Boolean)
+              : [];
+            const summaryPreview = diffLines[0] ?? null;
             return (
-              <div key={`${revision.saved_at}:${index}`} className="flex items-start justify-between gap-3 px-3 py-2">
-                <details className="min-w-0 flex-1 text-xs">
+              <div key={`${revision.saved_at}:${index}`} className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-3 py-2">
+                <details className="min-w-0 flex-1 basis-40 break-words text-xs">
                   <summary className="cursor-pointer">
                     <span className="font-medium">{formatSavedAt(revision.saved_at)}</span>
                     <span className="text-muted-foreground"> · {revisionLabel(revision.reason)} · {count} {count === 1 ? "page" : "pages"}</span>
+                    {summaryPreview ? (
+                      <span
+                        data-testid="memory-revision-summary"
+                        className="mt-0.5 block truncate text-[11px] text-muted-foreground"
+                      >
+                        {summaryPreview}
+                      </span>
+                    ) : null}
                   </summary>
+                  {diffLines.length > 0 ? (
+                    <div
+                      data-testid="memory-revision-diff"
+                      className="mt-2 space-y-0.5 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 text-xs text-foreground"
+                    >
+                      <p className="text-[11px] font-medium text-muted-foreground">What changed</p>
+                      <ul className="list-disc space-y-0.5 pl-4">
+                        {diffLines.map((line, lineIndex) => (
+                          <li key={lineIndex} className="break-words">{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/30 p-2 font-mono text-xs">
                     {memoryPages(revision.markdown).map((page) => page.body).filter(Boolean).join("\n\n")}
                   </pre>
@@ -392,8 +422,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
               </div>
             );
           })}
-          <div className="flex items-center justify-between gap-3 px-3 py-2">
-            <p className="text-xs text-muted-foreground">Notes from before your memory became pages are still stored.</p>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-3 py-2">
+            <p className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">Notes from before your memory became pages are still stored.</p>
             <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={lookForOlderNotes}>
               Find older notes
             </Button>

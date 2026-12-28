@@ -1048,3 +1048,673 @@ async def test_browser_screenshot_window_plugin_trims_outgoing_only_and_app_wire
     assert app.context_cache_config is not None
     assert any(isinstance(p, BrowserRecoveryPlugin) for p in app.plugins)
     assert any(isinstance(p, BrowserScreenshotWindowPlugin) for p in app.plugins)
+
+
+async def test_browser_redirects_ignores_aborted_subresource_redirects_but_fails_main_document():
+    """Cancelled read-only subresource redirects are ignored; main-frame and write redirects fail closed."""
+    from hushh_mcp.services.pod_browser.contracts import BrowserResponse
+    from hushh_mcp.services.pod_browser.playwright_interception import BrowserRedirects
+
+    redirects = BrowserRedirects()
+    # Read-only subresource GET/HEAD/OPTIONS redirects aborted on form submit settle cleanly.
+    for method in ("GET", "HEAD", "OPTIONS"):
+        redirects.begin_action()
+        redirects.prepare(
+            {
+                "requestId": f"fetch-xhr-{method}",
+                "networkId": f"net-xhr-{method}",
+                "resourceType": "XHR",
+                "frameId": "main-frame",
+                "request": {
+                    "url": "https://en.wikipedia.org/w/api.php?action=opensearch",
+                    "method": method,
+                },
+            },
+            BrowserResponse(status=302, headers=(("Location", "/w/api.php?next=1"),), body=b""),
+            None,
+            "main-frame",
+        )
+        redirects.finished({"requestId": f"net-xhr-{method}"}, failed=True)
+        await redirects.settle(set())
+
+    # Subframe read-only Document GET redirect aborted: non-main-frame read-only settles cleanly.
+    redirects.begin_action()
+    redirects.prepare(
+        {
+            "requestId": "fetch-sub-1",
+            "networkId": "net-sub-1",
+            "resourceType": "Document",
+            "frameId": "sub-frame",
+            "request": {"url": "https://en.wikipedia.org/iframe", "method": "GET"},
+        },
+        BrowserResponse(status=302, headers=(("Location", "/iframe-next"),), body=b""),
+        None,
+        "main-frame",
+    )
+    redirects.finished({"requestId": "net-sub-1"}, failed=True)
+    await redirects.settle(set())
+
+    # Non-idempotent subresource write redirects (POST/PUT/PATCH/DELETE) MUST fail closed.
+    for write_method in ("POST", "PUT", "PATCH", "DELETE"):
+        redirects.begin_action()
+        redirects.prepare(
+            {
+                "requestId": f"fetch-write-{write_method}",
+                "networkId": f"net-write-{write_method}",
+                "resourceType": "XHR",
+                "frameId": "main-frame",
+                "request": {
+                    "url": "https://example.com/api/checkout",
+                    "method": write_method,
+                },
+            },
+            BrowserResponse(status=307, headers=(("Location", "/api/checkout-v2"),), body=b""),
+            None,
+            "main-frame",
+        )
+        redirects.finished({"requestId": f"net-write-{write_method}"}, failed=True)
+        with pytest.raises(BrowserRefused, match="^BROWSER_ACTION_FAILED$"):
+            await redirects.settle(set())
+
+    # Main-frame Document redirect failure MUST still fail settle() even for GET.
+    redirects.begin_action()
+    redirects.prepare(
+        {
+            "requestId": "fetch-doc-1",
+            "networkId": "net-doc-1",
+            "resourceType": "Document",
+            "frameId": "main-frame",
+            "request": {
+                "url": "https://en.wikipedia.org/w/index.php?search=liverpool",
+                "method": "GET",
+            },
+        },
+        BrowserResponse(status=302, headers=(("Location", "/wiki/Liverpool"),), body=b""),
+        None,
+        "main-frame",
+    )
+    redirects.finished({"requestId": "net-doc-1"}, failed=True)
+    with pytest.raises(BrowserRefused, match="^BROWSER_ACTION_FAILED$"):
+        await redirects.settle(set())
+
+
+async def test_browser_recovery_plugin_returns_none_when_uncertain_and_guides_action_failures():
+    """Plugin must never raise BROWSER_UNCERTAIN inside ADK PluginManager; guides recoverable codes."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_browser.adk_plugins import BrowserRecoveryPlugin
+
+    authority = Authority(approved=True)
+    driver = Executor()
+    runtime = control(auth=authority, driver=driver)
+    await runtime.initialize()
+    plugin = BrowserRecoveryPlugin(control=runtime, max_recoverable_errors=3)
+    tool = SimpleNamespace(name="type_text_at", description="Type text")
+    ctx = SimpleNamespace(invocation_id="inv-1")
+
+    try:
+        # Healthy control: recoverable BROWSER_ACTION_FAILED & BROWSER_NAVIGATION_TIMEOUT yield guidance.
+        first = await plugin.on_tool_error_callback(
+            tool=tool,  # type: ignore[arg-type]
+            tool_args={},
+            tool_context=ctx,  # type: ignore[arg-type]
+            error=BrowserRefused("BROWSER_ACTION_FAILED"),
+        )
+        assert first is not None
+        assert first["code"] == "BROWSER_ACTION_FAILED"
+        assert first["retry_attempt"] == 1
+
+        second = await plugin.on_tool_error_callback(
+            tool=tool,  # type: ignore[arg-type]
+            tool_args={},
+            tool_context=ctx,  # type: ignore[arg-type]
+            error=BrowserRefused("BROWSER_NAVIGATION_TIMEOUT"),
+        )
+        assert second is not None
+        assert second["code"] == "BROWSER_NAVIGATION_TIMEOUT"
+        assert second["retry_attempt"] == 2
+
+        # Owner takeover pauses model observation: must return None cleanly, never raise.
+        await runtime.take_control()
+        paused_result = await plugin.on_tool_error_callback(
+            tool=tool,  # type: ignore[arg-type]
+            tool_args={},
+            tool_context=ctx,  # type: ignore[arg-type]
+            error=BrowserRefused("BROWSER_ACTION_FAILED"),
+        )
+        assert paused_result is None
+
+        # Uncertain control: must return None cleanly, never raise BROWSER_UNCERTAIN.
+        runtime._outcome_uncertain = True
+        runtime._mode = "uncertain"
+        uncertain_result = await plugin.on_tool_error_callback(
+            tool=tool,  # type: ignore[arg-type]
+            tool_args={},
+            tool_context=ctx,  # type: ignore[arg-type]
+            error=BrowserRefused("BROWSER_OUTCOME_UNCERTAIN"),
+        )
+        assert uncertain_result is None
+    finally:
+        await runtime.stop()
+
+
+async def test_browser_control_partial_type_and_post_dispatch_ambiguity_stay_uncertain(
+    caplog,
+):
+    """Unconfirmed effectful failures stay uncertain; pre-dispatch & read-only stay recoverable."""
+    import logging
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+    from hushh_mcp.services.pod_browser.control import BrowserControl
+    from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor
+    from tests.helpers.pod_browser import binding
+
+    # 1. Partial type + Enter TimeoutError via real PlaywrightExecutor -> BROWSER_NAVIGATION_TIMEOUT
+    # MUST settle journal as uncertain and prevent blind replay.
+    inserted_texts: list[str] = []
+    clicked_before_invalid = False
+
+    async def _run_partial_type_case(enter_exc: Exception, expected_code: str) -> None:
+        inserted_texts.clear()
+
+        async def _insert(text: str) -> None:
+            inserted_texts.append(text)
+
+        async def _press(key: str) -> None:
+            if key == "Enter":
+                raise enter_exc
+
+        page = SimpleNamespace(
+            is_closed=lambda: False,
+            mouse=SimpleNamespace(click=AsyncMock()),
+            keyboard=SimpleNamespace(insert_text=_insert, press=_press),
+            viewport_size={"width": 1280, "height": 720},
+            url="https://en.wikipedia.org/wiki/Main_Page",
+        )
+        pw_driver = PlaywrightExecutor(
+            network=SimpleNamespace(fetch=AsyncMock()), chromium_sandbox=True
+        )
+        pw_driver._page = page
+        pw_driver._cdp = SimpleNamespace(send=AsyncMock())
+        auth = Authority(approved=True)
+        rt = BrowserControl(
+            binding=binding(expires_at=int(time.time()) + 600),
+            readiness=readiness(),
+            executor=pw_driver,
+            authority=auth,
+            wall_clock=time.time,
+        )
+        rt._initialized = True
+        try:
+            with pytest.raises(BrowserRefused, match=f"^{expected_code}$"):
+                await rt.execute(
+                    BrowserAction(
+                        operation="type",
+                        sequence=rt.next_sequence,
+                        control_epoch=rt.control_epoch,
+                        x=200,
+                        y=100,
+                        text="liverpool",
+                        press_enter=True,
+                    )
+                )
+            assert inserted_texts == ["liverpool"]
+            assert rt.outcome_uncertain is True
+            assert rt.control_owner == "uncertain"
+            assert auth.journal == [(1, "dispatch"), (1, "uncertain")]
+            # Blind replay MUST be refused once uncertain.
+            with pytest.raises(BrowserRefused, match="^BROWSER_UNCERTAIN$"):
+                await rt.execute(
+                    BrowserAction(
+                        operation="type",
+                        sequence=rt.next_sequence,
+                        control_epoch=rt.control_epoch,
+                        x=200,
+                        y=100,
+                        text="liverpool",
+                        press_enter=True,
+                    )
+                )
+        finally:
+            await rt.stop()
+
+    await _run_partial_type_case(TimeoutError("enter-timeout"), "BROWSER_NAVIGATION_TIMEOUT")
+    await _run_partial_type_case(RuntimeError("enter-runtime-error"), "BROWSER_ACTION_FAILED")
+
+    # 2. Pre-dispatch validation in perform_action: type with missing text never clicks mouse.
+    async def _track_click(*_args, **_kwargs) -> None:
+        nonlocal clicked_before_invalid
+        clicked_before_invalid = True
+
+    invalid_page = SimpleNamespace(
+        is_closed=lambda: False,
+        mouse=SimpleNamespace(click=_track_click),
+        keyboard=SimpleNamespace(insert_text=AsyncMock(), press=AsyncMock()),
+        viewport_size={"width": 1280, "height": 720},
+        url="https://example.com/",
+    )
+    pw_invalid = PlaywrightExecutor(
+        network=SimpleNamespace(fetch=AsyncMock()), chromium_sandbox=True
+    )
+    pw_invalid._page = invalid_page
+    pw_invalid._cdp = SimpleNamespace(send=AsyncMock())
+    pre_auth = Authority(approved=True)
+    pre_rt = BrowserControl(
+        binding=binding(expires_at=int(time.time()) + 600),
+        readiness=readiness(),
+        executor=pw_invalid,
+        authority=pre_auth,
+        wall_clock=time.time,
+    )
+    pre_rt._initialized = True
+    try:
+        with pytest.raises(BrowserRefused, match="^BROWSER_ACTION_INVALID$"):
+            await pre_rt.execute(
+                BrowserAction.model_construct(
+                    operation="type",
+                    sequence=pre_rt.next_sequence,
+                    control_epoch=pre_rt.control_epoch,
+                    x=100,
+                    y=100,
+                    text=None,
+                    focus_existing=False,
+                    clear_before_typing=False,
+                    press_enter=True,
+                )
+            )
+        assert clicked_before_invalid is False
+        assert pre_rt.outcome_uncertain is False
+        assert pre_rt.control_owner == "agent"
+        assert pre_auth.journal == [(1, "dispatch"), (1, "settled")]
+    finally:
+        await pre_rt.stop()
+
+    class _ScriptedExecutor(Executor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.next_error: Exception | None = None
+
+        async def execute(self, action, *, scope=None):
+            if self.next_error is not None:
+                err, self.next_error = self.next_error, None
+                raise err
+            return await super().execute(action, scope=scope)
+
+    # 3. Click-then-navigation-timeout & lost IPC fail closed to uncertain=True.
+    for op, err_code in (
+        ("click", "BROWSER_NAVIGATION_TIMEOUT"),
+        ("click", "BROWSER_ACTION_FAILED"),
+        ("click", "BROWSER_TRANSPORT_UNAVAILABLE"),
+        ("click", "BROWSER_OUTCOME_UNCERTAIN"),
+    ):
+        auth = Authority(approved=True)
+        driver = _ScriptedExecutor()
+        rt = control(auth=auth, driver=driver)
+        await rt.initialize()
+        try:
+            driver.next_error = BrowserRefused(err_code)
+            with pytest.raises(BrowserRefused, match=f"^{err_code}$"):
+                await rt.execute(
+                    BrowserAction(
+                        operation=op,
+                        sequence=rt.next_sequence,
+                        control_epoch=rt.control_epoch,
+                        x=100,
+                        y=100,
+                    )
+                )
+            assert rt.outcome_uncertain is True
+            assert rt.control_owner == "uncertain"
+            assert auth.journal == [(1, "dispatch"), (1, "uncertain")]
+        finally:
+            await rt.stop()
+
+    # 4. Failed journal settlement on an explicit pre-dispatch refusal STILL fails closed.
+    class _FailingSettleAuthority(Authority):
+        async def settle_dispatch(self, binding, action, *, uncertain):
+            del binding, action, uncertain
+            raise RuntimeError("ledger-write-failed")
+
+    fail_auth = _FailingSettleAuthority(approved=True)
+    fail_driver = _ScriptedExecutor()
+    fail_rt = control(auth=fail_auth, driver=fail_driver)
+    await fail_rt.initialize()
+    try:
+        fail_driver.next_error = BrowserRefused("BROWSER_ACTION_INVALID")
+        with pytest.raises(BrowserRefused, match="^BROWSER_ACTION_INVALID$"):
+            await fail_rt.execute(
+                BrowserAction(
+                    operation="click",
+                    sequence=fail_rt.next_sequence,
+                    control_epoch=fail_rt.control_epoch,
+                    x=100,
+                    y=100,
+                )
+            )
+        assert fail_rt.outcome_uncertain is True
+        assert fail_rt.control_owner == "uncertain"
+    finally:
+        await fail_rt.stop()
+
+    # 5. Pre-dispatch refusals & read-only observation controls stay non-uncertain & retryable.
+    ok_auth = Authority(approved=True)
+    ok_driver = _ScriptedExecutor()
+    ok_rt = control(auth=ok_auth, driver=ok_driver)
+    await ok_rt.initialize()
+    try:
+        for pre_code in (
+            "BROWSER_ACTION_INVALID",
+            "BROWSER_COORDINATES_INVALID",
+            "BROWSER_NATIVE_ACTION_UNSUPPORTED",
+            "BROWSER_WAIT_LIMIT",
+        ):
+            ok_driver.next_error = BrowserRefused(pre_code)
+            with pytest.raises(BrowserRefused, match=f"^{pre_code}$"):
+                await ok_rt.execute(
+                    BrowserAction(
+                        operation="click",
+                        sequence=ok_rt.next_sequence,
+                        control_epoch=ok_rt.control_epoch,
+                        x=100,
+                        y=100,
+                    )
+                )
+            assert ok_rt.outcome_uncertain is False
+            assert ok_rt.control_owner == "agent"
+            assert ok_auth.journal[-1][1] == "settled"
+
+        # Read-only observe/scroll hitting BROWSER_ACTION_FAILED or BROWSER_NAVIGATION_TIMEOUT
+        # never writes an uncertain effect and emits content-free diagnostics.
+        caplog.clear()
+        ok_driver.next_error = BrowserRefused("BROWSER_NAVIGATION_TIMEOUT")
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(BrowserRefused, match="^BROWSER_NAVIGATION_TIMEOUT$"):
+                await ok_rt.execute(
+                    BrowserAction(
+                        operation="observe",
+                        sequence=ok_rt.next_sequence,
+                        control_epoch=ok_rt.control_epoch,
+                    )
+                )
+        assert ok_rt.outcome_uncertain is False
+        assert ok_rt.control_owner == "agent"
+        assert any(
+            "pod_browser.control.execute_error" in rec.message
+            and "op=observe" in rec.message
+            and "actor=agent" in rec.message
+            and "exc_type=BrowserRefused" in rec.message
+            and (
+                "reason=BROWSER_NAVIGATION_TIMEOUT" in rec.message
+                or "reason=[REDACTED]" in rec.message
+            )
+            and "uncertain=False" in rec.message
+            and "https://" not in rec.message
+            for rec in caplog.records
+        )
+        # Follow-up read-only observe succeeds cleanly.
+        frame = await ok_rt.execute(
+            BrowserAction(
+                operation="observe",
+                sequence=ok_rt.next_sequence,
+                control_epoch=ok_rt.control_epoch,
+            )
+        )
+        assert frame.sequence == 6
+    finally:
+        await ok_rt.stop()
+
+
+async def test_connected_worker_preserves_recoverable_action_errors_without_closing_chromium():
+    """Allowlisted non-uncertain action codes cross IPC without killing the live worker."""
+    import socket
+    from unittest.mock import AsyncMock, Mock
+
+    from hushh_mcp.services.pod_browser.connected_executor import (
+        ConnectedBrowserExecutor,
+        ConnectedBrowserWorker,
+    )
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+    from tests.helpers.pod_browser import binding
+
+    class _ActionErrorDriver(Executor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_code: str | None = None
+            self.raise_runtime_error = False
+
+        async def execute(self, action, *, scope=None):
+            if self.fail_code is not None:
+                code, self.fail_code = self.fail_code, None
+                raise BrowserRefused(code)
+            if self.raise_runtime_error:
+                self.raise_runtime_error = False
+                raise RuntimeError("sensitive-page-detail-never-leaked")
+            return await super().execute(action, scope=scope)
+
+    left, right = socket.socketpair()
+    terminated = False
+
+    async def terminate() -> None:
+        nonlocal terminated
+        terminated = True
+
+    broker = Mock(check_observation=AsyncMock(), close=AsyncMock())
+    worker = ConnectedBrowserWorker(binding())
+    driver = _ActionErrorDriver()
+    serving = asyncio.create_task(worker.serve(right, driver))
+    host = await ConnectedBrowserExecutor.connect(
+        left, binding=binding(), broker=broker, terminate=terminate
+    )
+    try:
+        await host.initialize()
+        driver.fail_code = "BROWSER_ACTION_FAILED"
+        with pytest.raises(BrowserRefused, match="^BROWSER_ACTION_FAILED$"):
+            await host.execute(BrowserAction(operation="observe", sequence=1, control_epoch=1))
+        assert terminated is False
+        assert host._shutdown is None
+
+        # Follow-up action still works on the SAME open Chromium worker.
+        ok = await host.execute(BrowserAction(operation="observe", sequence=2, control_epoch=1))
+        assert ok.sequence == 2
+
+        # Unexpected RuntimeError still fails closed as BROWSER_EXECUTOR_REFUSED and closes worker.
+        driver.raise_runtime_error = True
+        with pytest.raises(BrowserRefused, match="^BROWSER_EXECUTOR_REFUSED$"):
+            await host.execute(BrowserAction(operation="observe", sequence=3, control_epoch=1))
+        assert terminated is True
+    finally:
+        await host.close()
+        await asyncio.wait_for(serving, 2)
+
+
+@pytest.mark.parametrize("code", ["BROWSER_ACTION_FAILED", "BROWSER_NAVIGATION_TIMEOUT"])
+async def test_browser_lifecycle_keeps_live_page_open_for_owner_on_recoverable_action_pause(
+    monkeypatch, code
+):
+    """Exhausted recoverable action/timeout errors pause under owner control with live page open."""
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+    from hushh_mcp.services.pod_browser.task_findings import plain_reason
+    from tests.helpers.pod_browser import task_runtime_fixture
+
+    class _ExhaustedActionModel:
+        model_name = readiness().model_name
+        transport = readiness().model_transport
+
+        async def run(self, *, control, processing, goal):
+            del processing, goal
+            await control.execute(
+                BrowserAction(
+                    operation="observe",
+                    sequence=control.next_sequence,
+                    control_epoch=control.control_epoch,
+                )
+            )
+            raise BrowserRefused(code)
+
+        async def release_task(self, binding):
+            del binding
+
+    fx = task_runtime_fixture(monkeypatch, model=_ExhaustedActionModel())
+    started = await fx.runtime.start(fx.owner, fx.request)
+    task_id = started.binding.task_id
+    task = fx.runtime._tasks[task_id]
+    receipt = "synthetic-owner-receipt-" + "x" * 32
+    try:
+        await task.worker
+        status = await fx.runtime.read(fx.owner, task_id)
+        await fx.runtime.confirm_review(fx.owner, task_id, status.review.review_id, receipt)
+        await asyncio.wait_for(task.worker, 3)
+        paused = await fx.runtime.read(fx.owner, task_id)
+        assert paused.phase == "needs_owner"
+        assert paused.code == code
+        assert paused.control_owner == "owner"
+        assert task.closed is False
+        assert task.control is not None and task.control.latest_frame is not None
+        assert "open" in plain_reason(paused).lower()
+    finally:
+        await fx.runtime.drain()
+
+
+@pytest.mark.parametrize("code", ["BROWSER_ACTION_FAILED", "BROWSER_NAVIGATION_TIMEOUT"])
+async def test_browser_plain_reason_never_claims_open_on_closed_negative_paths(monkeypatch, code):
+    """No-frame, failed-takeover, idle-expiry, revocation, and uncertain paths never claim open."""
+    from hushh_mcp.services.pod_browser.contracts import BrowserAction
+    from hushh_mcp.services.pod_browser.task_findings import plain_reason
+    from tests.helpers.pod_browser import task_runtime_fixture
+
+    receipt = "synthetic-owner-receipt-" + "x" * 32
+
+    class _ScriptedModel:
+        model_name = readiness().model_name
+        transport = readiness().model_transport
+
+        def __init__(self, *, emit_frame: bool, break_takeover: bool = False) -> None:
+            self._emit_frame = emit_frame
+            self._break_takeover = break_takeover
+
+        async def run(self, *, control, processing, goal):
+            del processing, goal
+            if self._emit_frame:
+                await control.execute(
+                    BrowserAction(
+                        operation="observe",
+                        sequence=control.next_sequence,
+                        control_epoch=control.control_epoch,
+                    )
+                )
+            if self._break_takeover:
+
+                async def _fail_take_control(*_args, **_kwargs):
+                    raise BrowserRefused("BROWSER_STOPPED")
+
+                control.take_control = _fail_take_control
+            raise BrowserRefused(code)
+
+        async def release_task(self, binding):
+            del binding
+
+    # 1. No-frame path: closes unavailable, must NOT claim browser stayed open.
+    no_frame_fx = task_runtime_fixture(monkeypatch, model=_ScriptedModel(emit_frame=False))
+    started = await no_frame_fx.runtime.start(no_frame_fx.owner, no_frame_fx.request)
+    task_id = started.binding.task_id
+    task = no_frame_fx.runtime._tasks[task_id]
+    try:
+        await task.worker
+        status = await no_frame_fx.runtime.read(no_frame_fx.owner, task_id)
+        await no_frame_fx.runtime.confirm_review(
+            no_frame_fx.owner, task_id, status.review.review_id, receipt
+        )
+        await asyncio.wait_for(task.worker, 3)
+        closed = await no_frame_fx.runtime.read(no_frame_fx.owner, task_id)
+        assert closed.phase == "unavailable"
+        assert closed.code == code
+        assert closed.control_owner == "stopped"
+        assert task.closed is True
+        assert "open" not in plain_reason(closed).lower()
+    finally:
+        await no_frame_fx.runtime.drain()
+
+    # 2. Failed-takeover path: closes unavailable, must NOT claim browser stayed open.
+    takeover_fx = task_runtime_fixture(
+        monkeypatch, model=_ScriptedModel(emit_frame=True, break_takeover=True)
+    )
+    started = await takeover_fx.runtime.start(takeover_fx.owner, takeover_fx.request)
+    task_id = started.binding.task_id
+    task = takeover_fx.runtime._tasks[task_id]
+    try:
+        await task.worker
+        status = await takeover_fx.runtime.read(takeover_fx.owner, task_id)
+        await takeover_fx.runtime.confirm_review(
+            takeover_fx.owner, task_id, status.review.review_id, receipt
+        )
+        await asyncio.wait_for(task.worker, 3)
+        closed = await takeover_fx.runtime.read(takeover_fx.owner, task_id)
+        assert closed.phase == "unavailable"
+        assert closed.code == code
+        assert closed.control_owner == "stopped"
+        assert task.closed is True
+        assert "open" not in plain_reason(closed).lower()
+    finally:
+        await takeover_fx.runtime.drain()
+
+    # 3. Idle-expiry path: live paused session later closed by close_if_idle -> timed out, not open.
+    idle_fx = task_runtime_fixture(monkeypatch, model=_ScriptedModel(emit_frame=True))
+    started = await idle_fx.runtime.start(idle_fx.owner, idle_fx.request)
+    task_id = started.binding.task_id
+    task = idle_fx.runtime._tasks[task_id]
+    try:
+        await task.worker
+        status = await idle_fx.runtime.read(idle_fx.owner, task_id)
+        await idle_fx.runtime.confirm_review(
+            idle_fx.owner, task_id, status.review.review_id, receipt
+        )
+        await asyncio.wait_for(task.worker, 3)
+        assert task.closed is False and task.control is not None
+        task.control._last_activity -= 601.0
+        assert await task.control.close_if_idle() is True
+        await idle_fx.runtime._lifecycle.close(
+            task, phase="unavailable", code="BROWSER_IDLE_CLOSED"
+        )
+        expired = await idle_fx.runtime.read(idle_fx.owner, task_id)
+        assert expired.phase == "unavailable"
+        assert expired.code == "BROWSER_IDLE_CLOSED"
+        assert task.closed is True
+        assert "open" not in plain_reason(expired).lower()
+        assert "timed out" in plain_reason(expired).lower()
+    finally:
+        await idle_fx.runtime.drain()
+
+    # 4. Revocation path: live paused session revoked -> cancelled, must NOT claim browser open.
+    revoke_fx = task_runtime_fixture(monkeypatch, model=_ScriptedModel(emit_frame=True))
+    started = await revoke_fx.runtime.start(revoke_fx.owner, revoke_fx.request)
+    task_id = started.binding.task_id
+    task = revoke_fx.runtime._tasks[task_id]
+    try:
+        await task.worker
+        status = await revoke_fx.runtime.read(revoke_fx.owner, task_id)
+        await revoke_fx.runtime.confirm_review(
+            revoke_fx.owner, task_id, status.review.review_id, receipt
+        )
+        await asyncio.wait_for(task.worker, 3)
+        assert task.closed is False
+        await revoke_fx.runtime._lifecycle.close(
+            task, phase="cancelled", code="BROWSER_AUTHORIZATION_ENDED"
+        )
+        revoked = await revoke_fx.runtime.read(revoke_fx.owner, task_id)
+        assert revoked.phase == "cancelled"
+        assert revoked.code == "BROWSER_AUTHORIZATION_ENDED"
+        assert task.closed is True
+        assert "open" not in plain_reason(revoked).lower()
+
+        # 5. outcome_uncertain snapshot with timeout/action code reports uncertainty, never open.
+        uncertain_snap = revoked.model_copy(
+            update={"phase": "outcome_uncertain", "code": code, "control_owner": "stopped"}
+        )
+        reason = plain_reason(uncertain_snap).lower()
+        assert "uncertain" in reason
+        assert "open" not in reason
+    finally:
+        await revoke_fx.runtime.drain()

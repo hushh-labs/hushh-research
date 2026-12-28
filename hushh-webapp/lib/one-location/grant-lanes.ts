@@ -92,6 +92,11 @@ export function groupGrantsByCounterpart(
   const byCounterpart = new Map<string, OneLocationGrant[]>();
 
   grants.forEach((grant, index) => {
+    const ownerId = grant.ownerUserId?.trim() ?? "";
+    const recipientId = grant.recipientUserId?.trim() ?? "";
+    if (ownerId && recipientId && ownerId === recipientId) {
+      return;
+    }
     const counterpartUserId =
       (side === "owner" ? grant.recipientUserId : grant.ownerUserId) ||
       `grant:${grant.id || index}`;

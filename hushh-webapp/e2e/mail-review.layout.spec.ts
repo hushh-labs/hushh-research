@@ -96,8 +96,13 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
   await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toHaveCSS("font-size", "12px");
   await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toHaveCSS("border-radius", "9999px");
   await expect(editor.getByLabel("Subject")).toHaveValue(draft.subject);
-  await expect(editor.getByLabel("To", { exact: true })).toHaveValue(draft.to);
+  await expect(editor.getByRole("list", { name: "To recipients" })).toContainText(draft.to);
   expect(await messageTop()).toBe(top);
+  // On a short screen the form scrolls, and a long subject still fits in its own row.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 420 });
+  expect(await editor.getByLabel("Subject").evaluate(element => element.closest("div:has(> label)")!.clientHeight - element.offsetHeight)).toBeGreaterThanOrEqual(0);
+  await page.setViewportSize({ width, height });
   await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath("draft-" + source + ".png") });
   await editor.getByRole("button", { name: "Attach files", exact: true }).click({ trial: true, timeout: 2000 });
@@ -177,7 +182,7 @@ for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
 
     await page.getByRole("button", { name: "View sent email" }).click();
     const conversation = page.getByRole("dialog", { name: "Conversation" });
-    const attachment = conversation.getByRole("button", { name: "Pricing-sheet.txt" });
+    const attachment = conversation.getByRole("button", { name: "Download Pricing-sheet.txt" });
     await expect(attachment).toBeVisible();
     await expect(conversation.getByRole("heading", { name: "Pricing for the launch" })).toBeVisible();
     await checkFit(conversation);

@@ -36,7 +36,8 @@ class TextModelChoice:
     is_default: bool
 
 
-def _label_for(model_id: str) -> str:
+def text_model_label(model_id: str) -> str:
+    """The name a person sees, or the id itself for a model outside the catalog."""
     return _LABELS.get(model_id, model_id)
 
 
@@ -75,13 +76,13 @@ def selectable_text_models() -> tuple[TextModelChoice, ...]:
     default = deployment_default_text_model()
     choices = [
         TextModelChoice(
-            model_id=model_id, label=_label_for(model_id), is_default=model_id == default
+            model_id=model_id, label=text_model_label(model_id), is_default=model_id == default
         )
         for model_id in FLEET_TEXT_MODEL_CHOICES
         if is_selectable_text_model(model_id)
     ]
     if default and not any(choice.model_id == default for choice in choices):
         choices.append(
-            TextModelChoice(model_id=default, label=_label_for(default), is_default=True)
+            TextModelChoice(model_id=default, label=text_model_label(default), is_default=True)
         )
     return tuple(choices)

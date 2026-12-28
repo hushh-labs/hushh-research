@@ -1345,7 +1345,7 @@ describe("ProfileReceiptsPage", () => {
 
   it("opens a link to Receipts under the Inbox, and starts no scan", () => {
     render(<ProfileReceiptsPage forceWorkspace="receipts" />);
-    expect(mailTab("Inbox")).toHaveAttribute("aria-selected", "true");
+    expect(mailTab("Receipts")).toHaveAttribute("aria-selected", "true");
     expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
   });
 
@@ -1794,8 +1794,8 @@ describe("ProfileReceiptsPage", () => {
 
     // 1. The card says who, what and when. It waits on Maya, so it is a follow-up.
     const followups = within(screen.getByTestId("mail-followups"));
-    expect(followups.getByText("IIT KGP · Follow-up")).toBeVisible();
-    expect(followups.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
+    expect(followups.getByText("Maya Rao · IIT KGP")).toBeVisible();
+    expect(followups.getByTestId("attention-meta")).toHaveTextContent("Promised Nov 20");
 
     // 2. Why this? opens the exact message the card rests on, with the quoted words marked.
     fireEvent.click(followups.getByTestId("attention-open"));

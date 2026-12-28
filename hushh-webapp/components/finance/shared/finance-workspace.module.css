@@ -91,7 +91,8 @@
 }
 .portfolioTotals {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 14px;
   margin-block-start: 7px;
   padding-block-start: 10px;
   border-top: 1px solid var(--app-card-border-standard);
@@ -126,7 +127,7 @@
   height: 34px;
   border-radius: 11px;
   background: color-mix(in oklab, var(--app-indigo) 11%, var(--card));
-  color: var(--app-indigo);
+  color: var(--app-accent);
 }
 .portfolioReviewTakeaway { font-size: 0.875rem; line-height: 1.45; font-weight: 550; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .portfolioBriefingLink {
@@ -134,7 +135,7 @@
   align-items: center;
   gap: 6px;
   margin-block-start: auto;
-  color: var(--app-indigo);
+  color: var(--app-accent);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 650;
@@ -142,7 +143,7 @@
 
 .portfolioCarousel { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .portfolioCarousel .portfolioBriefingLink { flex: none; margin: 0; margin-inline-start: auto; min-height: 30px; padding-inline: 1px; font-size: var(--one-type-action-size); white-space: nowrap; }
-.portfolioSlideStage { height: 6.25rem; overflow: hidden; min-width: 0; }
+.portfolioSlideStage { min-height: 6.25rem; height: auto; overflow-x: hidden; overflow-y: visible; min-width: 0; }
 .portfolioSlideTrack {
   display: flex;
   height: 100%;
@@ -207,19 +208,19 @@
   font-weight: 600;
 }
 .portfolioSlideOptions > button[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--app-indigo) 9%, transparent);
+  background: color-mix(in oklab, var(--app-accent) 9%, transparent);
   color: var(--foreground);
 }
 .portfolioSlideOptions .portfolioSlidePlayback { width: 30px; padding: 0; }
 .portfolioSlidePlayback:hover { background: var(--muted); color: var(--foreground); }
 .portfolioSlideOptions > button:focus-visible, .portfolioCarousel .portfolioBriefingLink:focus-visible {
-  outline: 2px solid var(--app-indigo);
+  outline: 2px solid var(--app-accent);
   outline-offset: 2px;
 }
 
 @media (width < 900px) {
   .portfolioBriefingContent { gap: 7px; padding-block: 12px; }
-  .portfolioSlideStage { flex: none; height: 7rem; }
+  .portfolioSlideStage { flex: none; min-height: 7rem; height: auto; }
   .portfolioSlideStage:not([data-portfolio-review-swipe]) { height: auto; }
   .portfolioSlideStage:not([data-portfolio-review-swipe]) .portfolioSlide { padding-block: 8px; }
   .portfolioScenarioSlide { row-gap: 4px; }
@@ -236,7 +237,7 @@
 
 .portfolioSharingCard {
   background:
-    radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--app-teal) 15%, transparent), transparent 72%),
+    radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--app-accent) 11%, transparent), transparent 72%),
     var(--app-card-surface-default-solid);
 }
 .portfolioSharingBody { display: grid; align-items: center; gap: 10px; padding: 14px 16px; }
@@ -249,20 +250,20 @@
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(145deg, #186d80, #17445f);
-  color: white;
-  box-shadow: 0 3px 9px color-mix(in srgb, var(--app-teal) 24%, transparent);
+  background: color-mix(in oklab, var(--app-accent) 14%, var(--card));
+  color: var(--app-accent);
+  box-shadow: none;
 }
 .portfolioSharingHeader :global([data-ui-role]) { color: var(--foreground); }
 .portfolioSharingActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .portfolioSharingActions > span { min-width: 0; }
 .portfolioSharingActions > span > button { width: 100%; height: auto; min-height: 44px; padding: 8px; }
 .portfolioSharingActions .portfolioSharingPrimary {
-  border-color: color-mix(in oklab, var(--app-teal) 28%, var(--border));
-  background: color-mix(in oklab, var(--app-teal) 17%, var(--app-card-surface-default-solid));
+  border-color: color-mix(in oklab, var(--app-accent) 30%, var(--border));
+  background: color-mix(in oklab, var(--app-accent) 14%, var(--app-card-surface-default-solid));
 }
 .portfolioSharingActions .portfolioSharingPrimary:hover {
-  background: color-mix(in oklab, var(--app-teal) 23%, var(--app-card-surface-default-solid));
+  background: color-mix(in oklab, var(--app-accent) 20%, var(--app-card-surface-default-solid));
 }
 .portfolioSharingStatus { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--one-type-caption-size); line-height: 18px; }
 @media (min-width: 768px) {
@@ -365,8 +366,8 @@
     inset: -8px 0;
     pointer-events: none;
     background:
-      radial-gradient(ellipse 54% 56% at 27% 46%, color-mix(in oklab, var(--app-indigo) 19%, transparent), transparent),
-      radial-gradient(ellipse 55% 55% at 73% 48%, color-mix(in oklab, var(--app-teal) 14%, transparent), transparent);
+      radial-gradient(ellipse 54% 56% at 27% 46%, color-mix(in oklab, var(--app-accent) 16%, transparent), transparent),
+      radial-gradient(ellipse 55% 55% at 73% 48%, color-mix(in oklab, var(--app-accent) 10%, transparent), transparent);
     mask-image: linear-gradient(to right, transparent, #000 6% 94%, transparent);
   }
   .portfolioLeadRight { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; }
@@ -383,12 +384,12 @@
   .portfolioLead .portfolioHeroReportAction { width: 34px; height: 34px; background: var(--app-neutral-fill); border-color: var(--app-card-border-standard); color: var(--app-label); }
   .portfolioLead .portfolioHeroReportAction:hover { background: var(--app-neutral-fill-strong); }
   .portfolioLeadRight .portfolioSharingCard {
-    background: color-mix(in oklab, var(--app-teal) 8%, var(--app-card-surface-default-solid));
+    background: color-mix(in oklab, var(--app-accent) 6%, var(--app-card-surface-default-solid));
   }
-  .portfolioLeadRight .portfolioSharingBody { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 6px; }
+  .portfolioLeadRight .portfolioSharingBody { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px; }
   .portfolioLeadRight .portfolioSharingHeader { display: none; }
-  .portfolioLeadRight .portfolioSharingActions { gap: 6px; }
-  .portfolioLeadRight .portfolioSharingActions > span > button { min-height: 34px; padding: 6px 8px; }
+  .portfolioLeadRight .portfolioSharingActions { gap: 8px; }
+  .portfolioLeadRight .portfolioSharingActions > span > button { min-height: 44px; padding: 8px 10px; }
   .portfolioExploreRows > div > button { align-content: space-between; min-height: 102px; padding: 16px; row-gap: 12px; }
   .portfolioExploreRows > .portfolioExploreMix > button { grid-template-rows: auto 1fr; }
   .portfolioExploreMix :global([data-slot="settings-row-description"]) { align-self: center; }
@@ -396,7 +397,7 @@
   .portfolioExploreRows :global([data-slot="settings-row-chevron"]) { display: none; }
   .portfolioExploreRows :global([data-slot="settings-row-title"]) { grid-column: 1; grid-row: 1; }
   .portfolioExploreRows :global([data-slot="settings-row-description"]) { grid-row: 2; }
-  .portfolioExploreRows .portfolioExploreLink { display: inline-flex; align-items: center; gap: 4px; color: var(--app-indigo); font-size: 12px; font-weight: 650; }
+  .portfolioExploreRows .portfolioExploreLink { display: inline-flex; align-items: center; gap: 4px; color: var(--app-accent); font-size: 12px; font-weight: 650; }
   .portfolioMixFacts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
   .portfolioMixFacts .portfolioExploreFact { justify-content: flex-start; gap: 7px; }
   .portfolioMixCategory .allocationDot { display: none; }
@@ -564,23 +565,25 @@ button.interactiveRow::before {
   font-variant-numeric: tabular-nums;
 }
 .reviewTable th:nth-child(1) { width: 31%; }
-.reviewTable th:nth-child(2) { width: 19%; }
-.reviewTable th:nth-child(3) { width: 20%; }
-.reviewTable th:nth-child(4) { width: 30%; padding-inline-end: calc(max(10px, var(--data-table-cell-px) - 2px) + 48px); }
+.reviewTable th:nth-child(2) { width: 18%; }
+.reviewTable th:nth-child(3) { width: 19%; }
+.reviewTable th:nth-child(4) { width: 22%; }
+.reviewTable th:nth-child(5) { width: 10%; }
 .reviewTable :is(th, td) {
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.reviewTable td:first-child { max-width: 14rem; overflow: hidden; }
+.reviewTable td:first-child { max-width: 15rem; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 .reviewTable :is(th, td):not(:first-child) { text-align: end; }
 .reviewTable td[colspan] { text-align: center; }
 @media (max-width: 639px) {
-  .reviewTable { min-width: 30rem; }
-  .reviewTable th:nth-child(1) { width: 27%; }
+  .reviewTable { min-width: 31rem; }
+  .reviewTable th:nth-child(1) { width: 29%; }
   .reviewTable th:nth-child(2) { width: 18%; }
-  .reviewTable th:nth-child(3) { width: 21%; }
-  .reviewTable th:nth-child(4) { width: 34%; padding-inline-end: 52px; }
-  .reviewTable :is(th, td) { padding-inline: 4px; font-size: var(--one-type-caption-size); }
+  .reviewTable th:nth-child(3) { width: 19%; }
+  .reviewTable th:nth-child(4) { width: 23%; }
+  .reviewTable th:nth-child(5) { width: 11%; }
+  .reviewTable :is(th, td) { padding-inline: 6px; font-size: var(--one-type-caption-size); }
   .reviewTable :is(th, td):first-child { padding-inline-start: 8px; }
   .reviewTable td { padding-block: 5px; }
 }

@@ -1,0 +1,12 @@
+/* Named, and set apart from the buttons that take nothing away. The repeated class outweighs the bar's square buttons. */
+.named.named.named {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  margin-inline-start: 8px;
+  padding-inline: 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}

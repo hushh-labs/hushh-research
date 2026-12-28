@@ -3,9 +3,10 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { machineStateSentence, ModelScopeDialog, type ModelScope, type PuppyMachineState } from "@/components/agent/puppy-remote-model-picker";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { usePuppyCatalog, type PuppyCatalog } from "@/lib/agent/use-puppy-catalog";
 
@@ -38,9 +39,12 @@ export function PuppyMenuModels({
   onChatModel?: (model: string, catalogVersion: string) => void;
   onGlobalModel?: (previousDefault: string, catalog: PuppyCatalog) => void;
 }) {
-  const { open, picked } = usePuppyModelMenu(menu);
+  const { open, picked, pickedFor } = usePuppyModelMenu(menu);
   const source = useRef({});
-  const [choice, setChoice] = useState<string | null>(null);
+  const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
+  const scope = JSON.stringify([generation, hushhId, deviceId]);
+  const [choice, setChoice] = useState<{ model: string; scope: string } | null>(null);
+  const live = machineState === "live" && Boolean(hushhId && deviceId && vaultOwnerToken);
   // From One, the computer is asked only once the menu is open.
   const enabled = onScreen ? ready : open;
   const { catalog, loading, error, noLocalModel, connectionMessage, pending, load, applyGlobal } = usePuppyCatalog({
@@ -57,9 +61,9 @@ export function PuppyMenuModels({
       : machineState !== "live" ? machineStateSentence(machineState, machine)
       : selected && catalog && !models.some(({ id }) => id === selected) ? `This chat uses ${selected}, which is no longer on ${machine}.` : "");
   const offer = useMemo(() => ({
-    models: models.map(({ id }) => id), selected, locked: busy || (onScreen && !ready), loading, note,
+    deviceId, scope, models: models.map(({ id }) => id), selected, locked: busy || (onScreen && !ready), loading, note,
     retry: error && !loading ? () => void load() : null,
-  }), [models, selected, busy, onScreen, ready, loading, note, error, load]);
+  }), [deviceId, scope, models, selected, busy, onScreen, ready, loading, note, error, load]);
   useEffect(() => { menu.offer(source.current, offer); }, [menu, offer]);
   useEffect(() => {
     const from = source.current;
@@ -67,21 +71,29 @@ export function PuppyMenuModels({
   }, [menu]);
 
   useEffect(() => {
-    if (!onScreen || !ready || open || !picked || !catalog) return;
+    if (!picked) return;
+    if (!live || pickedFor !== scope) {
+      menu.pick(null);
+      return;
+    }
+    if (!onScreen || !ready || open || !catalog) return;
     menu.pick(null);
-    if (picked !== selected) setChoice(picked);
-  }, [onScreen, ready, open, picked, catalog, selected, menu]);
-  useEffect(() => { if (!onScreen) setChoice(null); }, [onScreen]);
+    if (picked !== selected && catalog.models.some(({ id }) => id === picked)) {
+      setChoice({ model: picked, scope });
+    }
+  }, [onScreen, ready, open, picked, pickedFor, scope, live, catalog, selected, menu]);
+  const current = onScreen && ready && live && choice?.scope === scope ? choice.model : null;
+  useEffect(() => { if (!current) setChoice(null); }, [current]);
 
-  function confirm(scope: ModelScope) {
-    const model = choice;
+  function confirm(target: ModelScope) {
+    const model = current;
     setChoice(null);
-    if (!ready || !model || !catalog?.models.some(({ id }) => id === model)) return;
-    if (scope === "chat") onChatModel?.(model, catalog.catalogVersion);
+    if (!model || !catalog?.models.some(({ id }) => id === model)) return;
+    if (target === "chat") onChatModel?.(model, catalog.catalogVersion);
     else if (onGlobalModel) void applyGlobal(model, onGlobalModel);
   }
 
   return onScreen ? (
-    <ModelScopeDialog choice={choice} hasTurns={hasTurns} pending={pending} onCancel={() => setChoice(null)} onConfirm={confirm} />
+    <ModelScopeDialog choice={current} hasTurns={hasTurns} pending={pending} onCancel={() => setChoice(null)} onConfirm={confirm} />
   ) : null;
 }

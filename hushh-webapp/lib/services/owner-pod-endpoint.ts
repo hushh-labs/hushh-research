@@ -11,8 +11,14 @@ import { forgetDirectAdmission, observedConnection, recordDirectAdmission } from
 import type { OwnerPodConnection, PinnedEndpoint, PodSessionRecord } from "./owner-pod-connection";
 export type { OwnerPodConnection, PinnedEndpoint, PodSessionRecord } from "./owner-pod-connection";
 
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
-import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  getAuthSessionGeneration,
+  subscribeAuthSessionGeneration,
+} from "@/lib/auth/session-owner";
+import {
+  snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { serializeOwnerPodOperation, withOwnerPodSessionLock } from "./owner-pod-session-lock";
 import { isPrivatePodBinding } from "@/lib/one/owner-cloud";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
@@ -809,30 +815,134 @@ export function decodePodSessionClaims(session: string): Record<string, unknown>
 
 // Authority mutations share the owner lock; internal composition never re-enters it.
 // Cold callers can all see the same missing pin before joining the owner lock.
-// Share only pending discovery. The verified pin remains the sole settled cache.
+// Share pending discovery and apply bounded exponential backoff for non-ready
+// hub endpoint refusals (POD_DIRECT_NOT_READY / 404) on background "if-missing"
+// checks so multi-provider reads do not hammer /api/one/personal-agent/endpoint.
+const ENDPOINT_UNREADY_BACKOFF_MS = [10_000, 20_000, 40_000, 60_000] as const;
+const BACKOFF_ENDPOINT_CODES = new Set<string>([
+  "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY",
+  "ENDPOINT_UNAVAILABLE:404",
+]);
+
+type EndpointUnavailableBackoff = {
+  generation: number | null;
+  epoch: number;
+  code: string;
+  attempts: number;
+  retryAfterMs: number;
+};
+
 const discoveries = new Map<string, {
   generation: number | null;
   epoch: number;
   work: Promise<PinnedEndpoint>;
 }>();
+const unavailableBackoffs = new Map<string, EndpointUnavailableBackoff>();
+const backoffResetVersions = new Map<string, number>();
+let globalBackoffResetVersion = 0;
+let backoffListenersBound = false;
+
+function currentBackoffResetVersion(userId: string): string {
+  return `${globalBackoffResetVersion}:${backoffResetVersions.get(userId) ?? 0}`;
+}
+
+function resetEndpointBackoffForUser(userId: string): void {
+  unavailableBackoffs.delete(userId);
+  backoffResetVersions.set(userId, (backoffResetVersions.get(userId) ?? 0) + 1);
+}
+
+function resetAllEndpointBackoffs(): void {
+  unavailableBackoffs.clear();
+  globalBackoffResetVersion += 1;
+}
+
+function ensureBackoffSessionListeners(): void {
+  if (backoffListenersBound) return;
+  backoffListenersBound = true;
+  subscribeAuthSessionGeneration(resetAllEndpointBackoffs);
+  subscribeVaultSessionEpoch(resetAllEndpointBackoffs);
+}
 
 export function refreshEndpointFromHub(
   userId: string,
   transport: OwnerPodTransport,
   mode: "refresh" | "if-missing" = "refresh",
 ): Promise<PinnedEndpoint> {
+  ensureBackoffSessionListeners();
   if (mode === "refresh") {
     discoveries.delete(userId);
-    return withOwnerPodSessionLock(userId, () => refreshEndpointFromHubUnlocked(userId, transport));
+    resetEndpointBackoffForUser(userId);
+    return withOwnerPodSessionLock(userId, async () => {
+      const endpoint = await refreshEndpointFromHubUnlocked(userId, transport);
+      unavailableBackoffs.delete(userId);
+      return endpoint;
+    });
   }
   const generation = getAuthSessionGeneration();
   const epoch = snapshotVaultSessionEpoch();
   const pending = discoveries.get(userId);
   if (pending && pending.generation === generation && pending.epoch === epoch) return pending.work;
 
+  const now = (transport.now ?? Date.now)();
+  const cachedFailure = unavailableBackoffs.get(userId);
+  if (cachedFailure) {
+    if (cachedFailure.generation !== generation || cachedFailure.epoch !== epoch) {
+      unavailableBackoffs.delete(userId);
+    } else if (now < cachedFailure.retryAfterMs) {
+      return Promise.reject(new OwnerPodError(cachedFailure.code));
+    }
+  }
+
+  const resetToken = currentBackoffResetVersion(userId);
   const work = withOwnerPodSessionLock(userId, async () => {
     // Another caller or tab may have admitted the endpoint while we waited.
-    return (await loadPinnedEndpoint(userId)) ?? refreshEndpointFromHubUnlocked(userId, transport);
+    const existing = await loadPinnedEndpoint(userId);
+    if (existing) {
+      unavailableBackoffs.delete(userId);
+      return existing;
+    }
+    const latestFailure = unavailableBackoffs.get(userId);
+    const lockNow = (transport.now ?? Date.now)();
+    if (
+      latestFailure &&
+      latestFailure.generation === generation &&
+      latestFailure.epoch === epoch &&
+      lockNow < latestFailure.retryAfterMs
+    ) {
+      throw new OwnerPodError(latestFailure.code);
+    }
+    try {
+      const endpoint = await refreshEndpointFromHubUnlocked(userId, transport);
+      unavailableBackoffs.delete(userId);
+      return endpoint;
+    } catch (error) {
+      if (
+        error instanceof OwnerPodError &&
+        BACKOFF_ENDPOINT_CODES.has(error.code) &&
+        currentBackoffResetVersion(userId) === resetToken &&
+        getAuthSessionGeneration() === generation &&
+        snapshotVaultSessionEpoch() === epoch
+      ) {
+        const prior = unavailableBackoffs.get(userId);
+        const attempts =
+          prior && prior.generation === generation && prior.epoch === epoch
+            ? prior.attempts + 1
+            : 1;
+        const delayMs =
+          ENDPOINT_UNREADY_BACKOFF_MS[
+            Math.min(attempts - 1, ENDPOINT_UNREADY_BACKOFF_MS.length - 1)
+          ]!;
+        const settledAt = (transport.now ?? Date.now)();
+        unavailableBackoffs.set(userId, {
+          generation,
+          epoch,
+          code: error.code,
+          attempts,
+          retryAfterMs: settledAt + delayMs,
+        });
+      }
+      throw error;
+    }
   }).finally(() => {
     if (discoveries.get(userId)?.work === work) discoveries.delete(userId);
   });
@@ -893,10 +1003,12 @@ export const clearPendingRevocation = serializeOwnerPodOperation(clearPendingRev
 // Stop sharing before queuing the reset, so a later discovery waits behind it.
 export function clearPinnedPodEndpoint(userId: string): Promise<void> {
   discoveries.delete(userId);
+  resetEndpointBackoffForUser(userId);
   return withOwnerPodSessionLock(userId, () => clearPinnedPodEndpointUnlocked(userId));
 }
 
 export function forgetOwnerPodState(userId: string): Promise<void> {
   discoveries.delete(userId);
+  resetEndpointBackoffForUser(userId);
   return withOwnerPodSessionLock(userId, () => forgetOwnerPodStateUnlocked(userId));
 }

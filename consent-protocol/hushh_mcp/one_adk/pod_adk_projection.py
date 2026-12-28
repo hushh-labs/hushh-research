@@ -4,12 +4,27 @@ import json
 from typing import Any
 
 
+def encoded_bytes(row: dict) -> int:
+    """What one row adds to the encoded list of all rows, with its separator."""
+    return len(json.dumps(row).encode()) + 2
+
+
 class SessionFold:
-    def __init__(self, *, owner: str, hushh_id: str, baseline: dict):
+    """``baseline_bytes`` is the ``encoded_bytes`` total of ``baseline``, when known."""
+
+    def __init__(
+        self, *, owner: str, hushh_id: str, baseline: dict, baseline_bytes: int | None = None
+    ):
+        from hushh_mcp.one_adk.pod_adk_session_repository import _count_live_and_tombstone
+
         self.owner, self.hushh_id = owner, hushh_id
         self.baseline = baseline
         self.latest: dict = {}
         self.expected: dict = {}
+        self.live, self.tombstones = _count_live_and_tombstone(baseline)
+        self.bytes = (
+            sum(map(encoded_bytes, baseline.values())) if baseline_bytes is None else baseline_bytes
+        )
 
     def visit(self, record: dict) -> None:
         from hushh_mcp.one_adk.pod_adk_session_repository import (
@@ -61,8 +76,18 @@ class SessionFold:
                 raise PodAdkSessionUnavailable("Pod conversation revision invalid.")
         else:
             self.latest[key] = row
+            self._count(row, 1)
+            if key in self.baseline:
+                self._count(self.baseline[key], -1)
             self._check_capacity()
         self.expected[key] = p["previous"]
+
+    def _count(self, row: dict, change: int) -> None:
+        self.bytes += change * encoded_bytes(row)
+        if row.get("deleted") is True:
+            self.tombstones += change
+        else:
+            self.live += change
 
     def _check_capacity(self):
         from hushh_mcp.one_adk.pod_adk_session_repository import (
@@ -70,15 +95,12 @@ class SessionFold:
             _MAX_SESSIONS,
             _MAX_TOMBSTONES,
             PodAdkSessionCapacityReached,
-            _count_live_and_tombstone,
         )
 
-        entries = {**self.baseline, **self.latest}
-        live_count, tombstone_count = _count_live_and_tombstone(entries)
         if (
-            live_count > _MAX_SESSIONS
-            or tombstone_count > _MAX_TOMBSTONES
-            or len(json.dumps(list(entries.values())).encode()) > _MAX_PROJECTION_BYTES
+            self.live > _MAX_SESSIONS
+            or self.tombstones > _MAX_TOMBSTONES
+            or self.bytes > _MAX_PROJECTION_BYTES
         ):
             raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
 

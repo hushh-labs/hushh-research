@@ -10,7 +10,10 @@ let css: string;
 let disposeFixture: (() => void) | undefined;
 
 test.beforeAll(async () => {
-  const fixture = await buildMailWorkspaceFixture(false, { entry: "e2e/fixtures/mail-mailbox-menu.tsx" });
+  const fixture = await buildMailWorkspaceFixture(false, {
+    entry: "e2e/fixtures/mail-mailbox-menu.tsx",
+    aliases: { "@/lib/mail/private-mail-session": "e2e/fixtures/mail-mailbox-menu-session.ts" },
+  });
   script = fixture.script;
   css = fixture.css;
   disposeFixture = fixture.dispose;
@@ -34,7 +37,7 @@ async function rgba(page: Page, value: string): Promise<[number, number, number,
 
 for (const theme of ["light", "dark"] as const) {
   for (const width of [393, 1024]) {
-    test(`The mailbox menu is clear glass and keeps its words readable on hover, ${theme} at ${width}px`, async ({ page }, testInfo) => {
+    test(`The mailbox menu is solid and keeps its words readable on hover, ${theme} at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
@@ -50,21 +53,18 @@ for (const theme of ["light", "dark"] as const) {
       const menu = page.getByRole("menu");
       await expect(menu).toBeVisible();
 
-      // Glass: the page behind shows through a heavy blur, and the veil itself is translucent.
-      const surface = await menu.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return {
-          blur: style.backdropFilter || (style as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter || "",
-          background: style.backgroundColor,
-          image: style.backgroundImage,
-        };
-      });
-      expect(surface.blur).toContain("blur(");
-      // The veil is a gradient of clear white over a faint tint: neither layer is opaque.
-      const layers = surface.image.match(/(?:rgba?|color)\([^)]*\)/g) ?? [];
+      // Name first, then the whole address. A name at full length is cut inside its row, and every row is a full touch target.
+      await expect(menu.getByRole("menuitemcheckbox")).toHaveText([/^Personal.*neha.sample@gmail\.com$/, /^Work.*neha@northwind\.example$/, /^W{24}33 need you.*neha.a.very.long.name@studio\.example\.com$/]);
+      for (const row of await menu.getByRole("menuitemcheckbox").all()) {
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      }
+
+      // Solid: it opens over a list of mail, and no row of that list may show through its words.
+      const image = await menu.evaluate((element) => getComputedStyle(element).backgroundImage);
+      const layers = image.match(/(?:rgba?|color)\([^)]*\)/g) ?? [];
       expect(layers.length).toBeGreaterThan(0);
-      for (const layer of layers) expect((await rgba(page, layer))[3]).toBeLessThan(0.8);
-      expect((await rgba(page, surface.background))[3]).toBeLessThan(0.6);
+      for (const layer of layers) expect((await rgba(page, layer))[3]).toBe(1);
 
       // Hover: the row lights up as a lighter pill and its words keep their colour. They never go white
       // on the light veil (the base menu item turns its words to the accent foreground on focus).

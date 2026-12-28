@@ -244,6 +244,9 @@ async def list_tasks(
             # Any approved email, not only a tracked follow-up reply.
             "mail_send_later": code is None
             and "agent_email.send_followup.v1" in runtime.capabilities,
+            # An older agent holds files in memory only, and refuses to schedule them.
+            "mail_send_later_files": code is None
+            and "agent_email.send_followup.v1" in runtime.capabilities,
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
             "recurrence_controls_available": recurrence_available,
@@ -354,6 +357,7 @@ class Control(StrictContract):
         "reschedule_next",
         "skip_occurrence",
         "reschedule_occurrence",
+        "approve_again",
     ]
     confirmed: bool = False
     run_at: int | None = Field(default=None, gt=0, le=253402300799)

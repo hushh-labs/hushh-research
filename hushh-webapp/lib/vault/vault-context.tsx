@@ -34,6 +34,7 @@ import React, {
   useState,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   ReactNode,
@@ -198,6 +199,17 @@ export function VaultProvider({ children }: VaultProviderProps) {
   );
   const [vaultUserId, setVaultUserId] = useState<string | null>(null);
   const currentUserId = applicationOwnerId;
+  // A queued handoff may exist before unlock. Clear it on owner departure
+  // even when there are no vault credentials for auto-lock.
+  const conversationOwnerRef = useRef(currentUserId);
+  useLayoutEffect(() => {
+    const previousOwner = conversationOwnerRef.current;
+    conversationOwnerRef.current = currentUserId;
+    if (previousOwner && previousOwner !== currentUserId) {
+      useOneConversationSession.getState().clearPrivatePayloads();
+    }
+  }, [currentUserId]);
+
   const vaultIdentityMatches = Boolean(
     currentUserId && vaultUserId === currentUserId,
   );
@@ -274,9 +286,9 @@ export function VaultProvider({ children }: VaultProviderProps) {
     lockKeptEmailDrafts();
     const lockedOwnerToken = storedVaultOwnerTokenRef.current;
     sessionEpochRef.current += 1;
+    // Retire private chat state before epoch subscribers observe the lock.
+    useOneConversationSession.getState().clearPrivatePayloads();
     advanceVaultSessionEpoch();
-    // Erase the unsent private draft even when the Chat route is unmounted.
-    useOneConversationSession.getState().clearComposerDraft();
     renewalRef.current = null;
     storedVaultKeyRef.current = null;
     storedVaultOwnerTokenRef.current = null;
@@ -380,17 +392,22 @@ export function VaultProvider({ children }: VaultProviderProps) {
 
   // Auto-lock on sign-out or account switch. The public context is already
   // fail-closed during the render where the UID changes; this effect erases the
-  // stale material and identity-bound route latch from memory.
+  // stale material and identity-bound route latch from memory. An explicit
+  // account switch (currentUserId && currentUserId !== vaultUserId) always
+  // clears immediately, even during authLoading; only a transient null UID
+  // during initial auth hydration waits for !authLoading.
   useEffect(() => {
+    const confirmedOwnerMismatch = Boolean(
+      vaultUserId && currentUserId && currentUserId !== vaultUserId,
+    );
+    const signedOutAfterHydration = Boolean(
+      !authLoading && vaultUserId && !currentUserId,
+    );
     if (
-      vaultUserId &&
-      currentUserId !== vaultUserId &&
+      (confirmedOwnerMismatch || signedOutAfterHydration) &&
       (storedVaultKey || storedVaultOwnerToken)
     ) {
-      const priorVaultUserId = vaultUserId;
-      const confirmedOwnerMismatch = Boolean(
-        currentUserId && currentUserId !== priorVaultUserId,
-      );
+      const priorVaultUserId = vaultUserId!;
       console.log(
         "🔒 [VaultProvider] Auth identity changed - clearing vault memory...",
       );
@@ -402,6 +419,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
       }
     }
   }, [
+    authLoading,
     currentUserId,
     lockVault,
     storedVaultKey,
@@ -636,14 +654,15 @@ export function VaultProvider({ children }: VaultProviderProps) {
         userId?: string;
       }>;
 
-      if (
+      const nowMs = Date.now();
+      const canAttemptSilentRenewal =
         typeof customEvent.detail?.path === "string" &&
         storedVaultKeyRef.current &&
         storedVaultOwnerTokenRef.current &&
         vaultUserIdRef.current === authStateRef.current.ownerId &&
         tokenExpiresAtRef.current !== null &&
-        Date.now() >= tokenExpiresAtRef.current
-      ) {
+        nowMs >= tokenExpiresAtRef.current;
+      if (canAttemptSilentRenewal) {
         updateTokenClock((value) => value + 1);
         void retryOwnerTokenRenewal();
         return;
@@ -1069,6 +1088,10 @@ export function useVault(): VaultContextType {
     throw new Error("useVault must be used within a VaultProvider");
   }
   return context;
+}
+
+export function useOptionalVault(): VaultContextType | null {
+  return useContext(VaultContext);
 }
 
 /**

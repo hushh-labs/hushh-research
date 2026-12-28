@@ -671,3 +671,23 @@ def test_nearby_ignores_malformed_action_and_prior_batch() -> None:
     )
     result = loc.propose_location_action(**nearby.args, tool_context=ctx)
     assert loc.location_chat_proposal_from_result(result) is not None
+
+
+def test_location_help_is_a_menu_only_without_a_target_or_action() -> None:
+    ctx = SimpleNamespace(state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True})
+    propose = location_chat_proposal.propose_location_action
+    help_card = propose(
+        action="share_options", terms_check="as_requested", tool_context=ctx, show_shortcuts=True
+    )
+    assert help_card["showShortcuts"] is True
+    assert "autoExecute" not in help_card
+    assert "showShortcuts" not in propose(
+        action="share_options", terms_check="as_requested", tool_context=ctx
+    )
+    for params in ({"action": "share_options", "people": ["Test"]}, {"action": "manage_places"}):
+        assert (
+            propose(**params, terms_check="as_requested", tool_context=ctx, show_shortcuts=True)[
+                "status"
+            ]
+            == "invalid_proposal"
+        )

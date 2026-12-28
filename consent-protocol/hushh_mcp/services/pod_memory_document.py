@@ -36,7 +36,7 @@ from datetime import UTC, date, datetime
 from functools import cached_property, lru_cache
 from typing import Any, Final
 
-from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation, record_memory_event
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +282,9 @@ class MemoryDeletionFence:
             return bool(text)
         if not text or not self.entries:
             return False
-        text_hashes = _hash_tokens(self.hushh_id, _extract_all_tokens(text))
+        from hushh_mcp.one_adk.memory_page_tools import symbol_words
+
+        text_hashes = _hash_tokens(self.hushh_id, _extract_all_tokens(text) | symbol_words(text))
         if self.key_ids - {""}:
             text_hashes.update(_keyed(self.key, text_hashes))
         by_hash = self._entries_by_hash
@@ -585,6 +587,8 @@ def _compute_next_deletion_fence(
     next_markdown: str | None,
     prev_fence: MemoryDeletionFence | None = None,
 ) -> MemoryDeletionFence:
+    from hushh_mcp.one_adk.memory_page_tools import symbol_words
+
     prev_fence = prev_fence or _extract_fence_from_record(
         previous_record or {}, hushh_id=hushh_id, owner_user_id=owner_user_id
     )
@@ -601,7 +605,13 @@ def _compute_next_deletion_fence(
     #: Which lines say each word, before and after, and the latter by fingerprint.
     said_before, said = _lines_by_word(prev_lines), _lines_by_word(next_lines)
     written = _written_tokens("\n".join(next_lines))
-    said_hashes = {_hash_token(hushh_id, word): ats for word, ats in said.items()}
+    symbols: dict[str, set[int]] = {}
+    for at, line in enumerate(next_lines):
+        for word in symbol_words(line):
+            symbols.setdefault(word, set()).add(at)
+    said_hashes = {
+        _hash_token(hushh_id, word): ats for word, ats in [*said.items(), *symbols.items()]
+    }
     if prev_fence.key_ids - {""}:
         keyed = _keyed(prev_fence.key, said_hashes)
         said_hashes |= dict(zip(keyed, said_hashes.values(), strict=True))
@@ -628,6 +638,12 @@ def _compute_next_deletion_fence(
     for line in prev_lines:
         if _norm(line) in unfenced:
             continue
+        # "A+" corrected to "A-" has no other word that changed. Hidden only next to its subject.
+        for word in sorted(symbol_words(line) - symbols.keys()):
+            own = _meaningful_tokens(word)
+            subject = [token for token in _meaningful_tokens(line) if token not in own]
+            entries.append(fingerprint([word], [], 1, subject[:12]))
+            changed = True
         correction = _old_and_about(line, next_lines, said_before, said, added)
         if correction is not None:
             old, about = correction
@@ -697,8 +713,11 @@ def _only_deletes(prev_markdown: str | None, next_markdown: str | None) -> bool:
     if next_markdown is None:
         return False
 
+    from hushh_mcp.one_adk.memory_page_tools import symbol_words
+
     def words(line: str) -> set[str]:
-        return {_stem(part) for word in _words(line) for part in _pairs(word)} - {"and"}
+        stems = {_stem(part) for word in _words(line) for part in _pairs(word)} - {"and"}
+        return stems | symbol_words(line)
 
     before, after = _content_lines(prev_markdown), _content_lines(next_markdown)
     before_norms, after_norms = {_norm(line) for line in before}, {_norm(line) for line in after}
@@ -785,14 +804,18 @@ def _provenance_for(text: str | None, given: object) -> dict[str, Any]:
     uploads, first_saved = given.get("uploads"), given.get("first_saved")
     if text is None or not (uploads or first_saved):
         return {}
-    from hushh_mcp.one_adk.memory_page_tools import MemoryDocumentPages
+    from hushh_mcp.one_adk.memory_page_tools import MemoryDocumentPages, current_claim_ids
 
-    saved = {c["claim_id"] for page in MemoryDocumentPages(text).pages for c in page["claims"]}
+    saved = current_claim_ids(
+        c["statement"] for page in MemoryDocumentPages(text).pages for c in page["claims"]
+    )
+    days = first_saved or {}
     kept = {
         "uploads": _uploads_for(saved, uploads),
         "first_saved": {
-            fact_id: day
-            for fact_id, day in sorted((first_saved or {}).items())
+            saved[fact_id]: day
+            # An id made today wins over an older one for the same fact.
+            for fact_id, day in sorted(days.items(), key=lambda item: saved.get(item[0]) == item[0])
             if fact_id in saved and _is_day(day)
         },
     }
@@ -806,7 +829,7 @@ def _is_day(value: object) -> bool:
         return False
 
 
-def _uploads_for(saved: set[str], uploads: object) -> list[dict[str, Any]]:
+def _uploads_for(saved: dict[str, str], uploads: object) -> list[dict[str, Any]]:
     """File names for facts still saved. Once a file's last fact is gone, so is its name."""
     if not isinstance(uploads, list) or not uploads:
         return []
@@ -814,7 +837,7 @@ def _uploads_for(saved: set[str], uploads: object) -> list[dict[str, Any]]:
     for upload in uploads[:MAX_UPLOADS]:
         try:
             compiled_at = _upload_time(upload["compiled_at"])
-            fact_ids = sorted(saved.intersection(upload["fact_ids"]))
+            fact_ids = sorted({saved[i] for i in upload["fact_ids"] if i in saved})
             # One plain line: a name cannot carry layout or instructions on lines of their own.
             shown = "".join(c if c.isprintable() else " " for c in str(upload["name"]))
         except (KeyError, TypeError, MemoryDocumentRefused):
@@ -926,7 +949,6 @@ def _remaining_facts(
     return tuple(kept)
 
 
-@measure_memory_operation("memory_autowriter")
 async def append_reviewed_memory_fact(
     log: Any, *, hushh_id: str, owner_user_id: str, fact: str, scheduled: bool = False
 ) -> str | None:
@@ -935,6 +957,28 @@ async def append_reviewed_memory_fact(
     None means this Pod has no document. A cleared, foreign or unreadable copy
     must never divert a review into a second store.
     """
+    started = time.perf_counter()
+    outcome = "failed"
+    try:
+        claim, outcome = await _append_reviewed_fact(
+            log, hushh_id=hushh_id, owner_user_id=owner_user_id, fact=fact, scheduled=scheduled
+        )
+        return claim
+    except MemoryDocumentRefused:
+        outcome = "refused"
+        raise
+    finally:
+        record_memory_event(
+            "memory_autowriter",
+            outcome,
+            int(outcome == "accepted"),
+            round((time.perf_counter() - started) * 1000),
+        )
+
+
+async def _append_reviewed_fact(
+    log: Any, *, hushh_id: str, owner_user_id: str, fact: str, scheduled: bool
+) -> tuple[str | None, str]:
     from hushh_mcp.one_adk.memory_page_tools import accepts_pending_page, memory_claim_id
     from hushh_mcp.services.pod_commit_log import PodLogConflict
     from hushh_mcp.services.pod_config import resolve_pod_config
@@ -958,7 +1002,7 @@ async def append_reviewed_memory_fact(
         await log.require_open(force=True)
         raw, generation = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
         if raw is None:
-            return None
+            return None, "absent"
         record = _open(log, raw, hushh_id, owner_user_id)
         if (
             not record
@@ -985,13 +1029,21 @@ async def append_reviewed_memory_fact(
         ):
             raise MemoryDocumentRefused("MEMORY_BACKGROUND_DISABLED")
         await log.require_open(force=True)
+        if pending == tuple(record.get("pending_facts", ())):
+            # Recheck the generation after the permission reads. A concurrent edit
+            # or opt-out must make even an idempotent acknowledgement retry.
+            _, latest = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
+            if latest != generation:
+                continue
+            await log.require_open(force=True)
+            return memory_claim_id(fact), "unchanged"
         sealed = log._seal({**record, "pending_facts": list(pending)})
         if (
             await log.object_store.put_if_generation(MEMORY_DOCUMENT_KEY, sealed, generation)
             is not None
         ):
             await log.require_open(force=True)
-            return memory_claim_id(fact)
+            return memory_claim_id(fact), "accepted"
     raise PodLogConflict("The memory document kept changing")
 
 

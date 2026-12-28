@@ -64,6 +64,7 @@ class Chat:
                 "proposal_id": f"gcal_{self.turn:024d}",
                 "expires_at": "2099-11-06T00:00:00Z",
                 "plan": plan,
+                "undoable": True,
             }
 
         self.service = SimpleNamespace(
@@ -159,11 +160,23 @@ async def test_only_an_event_with_no_guests_is_added_without_a_question(chat):
     assert runs() and chat.state[CARD]["payload"]["sendUpdates"] is False
     # Nothing has been added yet when One replies, so it may not say so.
     assert "Do not say it is done" in alone["message"]
+    assert "meet.google.com" not in str(alone)
+    chat.service.execute.assert_not_awaited()
     await chat.say("meet Ari at 5", attendee_names=["Ari"])
     assert not runs()
     chat.state["hussh:voice_context"] = {"voice_settings": {"require_tap_confirmation": True}}
     await chat.say("block 6 PM for planning", hour=18)
     assert not runs()
+
+
+@pytest.mark.parametrize("field", ["title", "description", "location"])
+async def test_chat_cannot_supply_its_own_meet_link_before_booking(chat, field):
+    link = "https://meet.google.com/abc-defg-hij"
+    result = await chat.say("block 5 PM for planning", **{field: link})
+    assert result["reason_code"] == "calendar_unverified_meet_link"
+    assert link not in str(result)
+    chat.service.propose.assert_not_awaited()
+    chat.service.execute.assert_not_awaited()
 
 
 async def test_an_address_without_a_name_is_not_guessed_onto_waiting_guests(chat):

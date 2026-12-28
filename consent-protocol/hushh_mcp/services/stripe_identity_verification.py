@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from threading import Lock
 from time import monotonic
 from typing import Any
@@ -26,24 +27,12 @@ from google.auth.exceptions import GoogleAuthError
 from google.cloud import secretmanager
 
 from db.connection import get_pool
+from hushh_mcp.one_adk.identity_verification_contract import failure_details, safe_failure_code
 from hushh_mcp.runtime_settings import get_app_runtime_settings
 from hushh_mcp.services.stripe_mode import stripe_environment
 
 _SESSION_ID = re.compile(r"vs_[A-Za-z0-9]+")
 _DOCUMENT_TYPES = ("driving_license", "id_card", "passport")
-_LAST_ERRORS = {
-    "abandoned",
-    "consent_declined",
-    "country_not_supported",
-    "document_expired",
-    "document_type_not_supported",
-    "document_unverified_other",
-    "id_number_insufficient_document_data",
-    "id_number_mismatch",
-    "id_number_unverified_other",
-    "selfie_face_mismatch",
-    "selfie_unverified_other",
-}
 _EVENT_PREFIX = "identity.verification_session."
 _STATES = frozenset({"requires_input", "processing", "verified", "canceled"})
 _UAT_PROJECT = "hushh-pda-uat"
@@ -73,6 +62,11 @@ class IdentityConfig:
     @property
     def live(self) -> bool:
         return self.mode == "live"
+
+    @property
+    def shared_uat(self) -> bool:
+        # Only identity_config()'s shared UAT branch runs live without a webhook secret.
+        return self.live and self.webhook_secret is None
 
 
 def _read_uat_live_key() -> str:
@@ -178,13 +172,13 @@ async def _stripe_state(
         return "canceled", None
     _check_session(data, cfg)
     status = data.get("status")
-    if status not in _STATES:
+    if not isinstance(status, str) or status not in _STATES:
         raise IdentityVerificationError("identity_provider_unavailable", 503)
     if status == "requires_input":
-        error = (data.get("last_error") or {}).get("code")
-        return status, error if error in _LAST_ERRORS else (
-            "verification_failed" if error else None
-        )
+        error = data.get("last_error")
+        if error is None:
+            return status, None
+        return status, safe_failure_code(error.get("code") if isinstance(error, dict) else None)
     if status == "verified":
         report_id = data.get("last_verification_report")
         if not isinstance(report_id, str) or not report_id.startswith("vr_"):
@@ -230,7 +224,18 @@ async def _save(
         raise IdentityVerificationError("profile_required", 409)
 
 
-async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | datetime | None]:
+async def _bound_session(
+    client: stripe.StripeClient, session_id: str
+) -> stripe.identity.VerificationSession:
+    session = await client.v1.identity.verification_sessions.retrieve_async(session_id)
+    if getattr(session, "id", None) != session_id:
+        raise IdentityVerificationError("identity_session_mismatch", 503)
+    return session
+
+
+async def verification_status(
+    uid: str, cfg: IdentityConfig
+) -> dict[str, str | datetime | bool | None]:
     query = """
         SELECT stripe_identity_session_id AS session_id, stripe_identity_status AS status,
                stripe_identity_error_code AS error_code, stripe_identity_verified_at AS verified_at
@@ -245,23 +250,29 @@ async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | 
             row = await conn.fetchrow(query + " FOR UPDATE", uid, cfg.mode)
             if row and row["session_id"]:
                 async with _stripe_client(cfg) as client:
-                    remote = await client.v1.identity.verification_sessions.retrieve_async(
-                        row["session_id"]
-                    )
+                    remote = await _bound_session(client, row["session_id"])
                     status, error = await _stripe_state(remote, cfg, client)
                 if (status, error) != (row["status"], row["error_code"]):
                     await _save(conn, uid, row["session_id"], cfg.mode, status, error)
                     row = await conn.fetchrow(query, uid, cfg.mode)
     else:
         row = await pool.fetchrow(query, uid, cfg.mode)
+    status = row["status"] if row else "not_started"
+    details = failure_details(status, row["error_code"] if row else None)
     return {
-        "status": row["status"] if row else "not_started",
-        "errorCode": row["error_code"] if row else None,
-        "verifiedAt": row["verified_at"] if row else None,
+        "status": status,
+        "errorCode": details["failure_code"],
+        "verifiedAt": row["verified_at"] if row and status == "verified" else None,
+        **details,
     }
 
 
-async def start_verification(uid: str, cfg: IdentityConfig) -> str | None:
+class VerificationRefusal(Enum):
+    RETRY_BLOCKED = "identity_retry_blocked"
+    ALREADY_SUBMITTED = "identity_already_submitted"
+
+
+async def start_verification(uid: str, cfg: IdentityConfig) -> str | VerificationRefusal:
     pool = await get_pool()
     async with pool.acquire() as conn, conn.transaction(), _stripe_client(cfg) as client:
         row = await conn.fetchrow(
@@ -282,16 +293,24 @@ async def start_verification(uid: str, cfg: IdentityConfig) -> str | None:
         sessions = client.v1.identity.verification_sessions
         previous_id = None if legacy_uat_session else row["session_id"]
         if previous_id:
-            previous = await sessions.retrieve_async(previous_id)
+            previous = await _bound_session(client, previous_id)
             status, error = await _stripe_state(previous, cfg, client)
             if status != row["status"] or error != row["error_code"]:
                 await _save(conn, uid, previous_id, cfg.mode, status, error)
             if status in {"processing", "verified"}:
-                return None
-            if status == "requires_input" and previous.status == "requires_input":
-                if await conn.fetchval("SELECT public.account_provider_cleanup_pending($1)", uid):
-                    raise IdentityVerificationError("profile_required", 409)
-                return _hosted_url(previous)
+                return VerificationRefusal.ALREADY_SUBMITTED
+            if status == "requires_input":
+                details = failure_details(status, error)
+                if error and not details["retryable"]:
+                    # Return normally so the locked reconciliation commits.
+                    return VerificationRefusal.RETRY_BLOCKED
+                if details["can_resume_existing_session"] and previous.status == "requires_input":
+                    if await conn.fetchval(
+                        "SELECT public.account_provider_cleanup_pending($1)", uid
+                    ):
+                        raise IdentityVerificationError("profile_required", 409)
+                    if previous.to_dict().get("url") is not None:
+                        return _hosted_url(previous)
 
         # Stripe deduplicates a retry if creation succeeds before the local write commits.
         attempt = hashlib.sha256(f"{cfg.mode}:{uid}:{previous_id or 'first'}".encode()).hexdigest()
@@ -309,22 +328,60 @@ async def start_verification(uid: str, cfg: IdentityConfig) -> str | None:
             },
             options={"idempotency_key": f"hussh-identity-{attempt}"},
         )
-        _check_session(session.to_dict(), cfg)
+        data = session.to_dict()
+        _check_session(data, cfg)
+        if session.id == previous_id or data.get("redaction") or data.get("last_error") is not None:
+            raise IdentityVerificationError("identity_session_mismatch", 503)
         url = _hosted_url(session)
         await _save(conn, uid, session.id, cfg.mode, "requires_input", None)
         return url
 
 
 def _hosted_url(session: stripe.identity.VerificationSession) -> str:
-    url = session.to_dict().get("url") or ""
-    parsed = urlsplit(url)
+    url = session.to_dict().get("url")
     if (
-        session.status != "requires_input"
-        or parsed.scheme != "https"
-        or parsed.netloc != "verify.stripe.com"
+        not isinstance(url, str)
+        or not url.startswith("https://verify.stripe.com/")
+        or any(ord(c) < 33 or ord(c) == 127 for c in url)
+        or session.status != "requires_input"
     ):
         raise IdentityVerificationError("identity_provider_unavailable", 503)
     return url
+
+
+async def reset_verification(uid: str, cfg: IdentityConfig) -> None:
+    """Shared UAT test reset: redact the owner's bound session, keep it as canceled.
+
+    Keeping the redacted reference (rather than clearing it) makes the next start
+    derive a new idempotency key from it, so Stripe opens a fresh session instead
+    of replaying an earlier creation.
+    """
+    if not cfg.shared_uat:
+        raise IdentityVerificationError("identity_reset_unavailable", 404)
+    pool = await get_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """
+            SELECT stripe_identity_session_id AS session_id
+            FROM public.actor_profiles
+            WHERE user_id = $1 AND stripe_identity_mode = $2
+              AND NOT public.account_provider_cleanup_pending(user_id)
+            FOR UPDATE
+            """,
+            uid,
+            cfg.mode,
+        )
+        if row is None or not row["session_id"]:
+            return
+        async with _stripe_client(cfg) as client:
+            session = await _bound_session(client, row["session_id"])
+            data = session.to_dict()
+            if not (data.get("redaction") or {}).get("status"):
+                if data.get("status") == "processing":
+                    # Stripe cannot redact while it is still reviewing.
+                    raise IdentityVerificationError("identity_processing", 409)
+                await client.v1.identity.verification_sessions.redact_async(row["session_id"])
+        await _save(conn, uid, row["session_id"], cfg.mode, "canceled", None)
 
 
 async def receive_webhook(payload: bytes, signature: str, cfg: IdentityConfig) -> None:
@@ -367,7 +424,7 @@ async def receive_webhook(payload: bytes, signature: str, cfg: IdentityConfig) -
         else:
             # Read the provider's current state so duplicate or out-of-order events cannot regress it.
             async with _stripe_client(cfg) as client:
-                remote = await client.v1.identity.verification_sessions.retrieve_async(session_id)
+                remote = await _bound_session(client, session_id)
                 status, error = await _stripe_state(remote, cfg, client)
         if status != row["status"] or error != row["error_code"]:
             await _save(conn, row["user_id"], session_id, cfg.mode, status, error)

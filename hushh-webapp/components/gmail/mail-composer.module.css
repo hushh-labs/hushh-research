@@ -2,13 +2,15 @@
 .content { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .content > :first-child { margin-bottom: -12px; }
 .content > :has(> .body) { display: flex; flex: 1; flex-direction: column; }
-.line { display: flex; min-width: 0; min-height: 44px; align-items: center; gap: 8px; border-bottom: 1px solid var(--app-separator); }
-.line > label { width: 56px; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 550; }
-.line > :is(input, select, output) {
+/* A row never gets shorter than its words, so a long subject pushes the rest down. */
+.line { display: flex; min-width: 0; min-height: 44px; flex: none; align-items: center; gap: 8px; border-bottom: 1px solid var(--app-separator); }
+.line > :is(label, .name) { width: 56px; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 550; }
+.line > :is(input, output) {
   min-width: 0;
   min-height: 44px;
   flex: 1;
-  padding: 0;
+  margin-inline-start: -8px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--mail-radius-inner);
   background: transparent;
@@ -17,9 +19,22 @@
   font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .line > output { min-height: 0; padding-block: 12px; line-height: 20px; overflow-wrap: anywhere; }
-.line > input[readonly] { text-overflow: ellipsis; }
-.line > select { text-overflow: ellipsis; cursor: pointer; }
-.to { padding-inline-end: 68px; }
+/* The mailbox an email goes out from. All of its address is shown, here and in the menu. */
+.line > .sender { display: flex; min-width: 0; min-height: 44px; flex: 1; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border: 0; border-radius: var(--mail-radius-inner); background: transparent; color: var(--app-label); font: inherit; font-size: var(--mail-input-size, var(--one-type-caption-size)); text-align: start; }
+.line > button.sender { cursor: pointer; }
+.line > .sender:disabled { opacity: 0.6; cursor: default; }
+.sender > svg { flex: none; color: var(--app-secondary-label); }
+.mailbox { display: flex; min-width: 0; align-items: center; gap: 8px; line-height: 20px; }
+.mailbox > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.senders[data-slot="dropdown-menu-content"] { max-width: min(400px, calc(100vw - 32px)); border-radius: var(--mail-radius); }
+.senders [role="menuitemradio"] { min-height: 44px; }
+/* The hidden copy is as tall as the words, and the field takes its height. */
+.subject { display: grid; min-width: 0; margin-inline-start: -8px; flex: 1; color: var(--app-label); font-size: var(--mail-input-size, var(--one-type-caption-size)); line-height: 20px; }
+.subject::after { visibility: hidden; content: attr(data-value) " "; }
+.subject > textarea { overflow: hidden; border: 0; border-radius: var(--mail-radius-inner); background: transparent; color: inherit; font: inherit; resize: none; }
+.subject::after, .subject > textarea { width: 100%; min-width: 0; margin: 0; padding: 12px 8px; grid-area: 1 / 1; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Touch screens hold every field at 16px, so the copy has to as well. */
+@media (max-width: 767px), (any-pointer: coarse) { .subject { font-size: 16px; } }
 .body {
   width: 100%;
   min-height: 200px;
@@ -55,6 +70,7 @@
 .question { display: grid; gap: 8px; }
 .question p, .note p, .note, .error { margin: 0; font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .note { color: var(--app-secondary-label); }
+.note:empty { display: none; }
 .error { color: var(--app-destructive, #c62828); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--app-secondary-label); font-size: var(--one-type-label-size); }
@@ -95,7 +111,7 @@
 :global(.dark) :is(.tool, .link) { color: #8cbaff; }
 :is(.send, .danger, .bin, .tool, .link):active:not(:disabled) { opacity: 0.75; }
 :is(.send, .danger, .bin, .tool, .link):disabled { opacity: 0.45; cursor: default; }
-:is(.send, .danger, .bin, .tool, .link, .body, .ask textarea, .when input, .line input, .line select):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+:is(.send, .danger, .bin, .tool, .link, .body, .ask textarea, .subject textarea, .when input, .line input, .sender):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
 /* Inside the field, where the scrolling window cannot cut it off. */
-.line > :is(input, select):focus-visible { outline-offset: -2px; }
+.line > :is(input, .sender):focus-visible, .subject > textarea:focus-visible { outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { :is(.send, .danger, .bin, .tool, .link) { transition: none; } }

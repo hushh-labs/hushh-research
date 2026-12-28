@@ -51,8 +51,20 @@ _RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
     }
 )
 _RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export", "probe_cursor"})
-_RECOVERABLE_TAB_ERRORS = frozenset(
-    {"BROWSER_TAB_NOT_FOUND", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NO_HISTORY"}
+# Static allowlisted non-uncertain action error codes that may cross the
+# worker/host IPC boundary without tearing down the live Chromium session.
+_RECOVERABLE_ACTION_ERRORS = frozenset(
+    {
+        "BROWSER_TAB_NOT_FOUND",
+        "BROWSER_TAB_LIMIT_REACHED",
+        "BROWSER_NAVIGATION_TIMEOUT",
+        "BROWSER_NO_HISTORY",
+        "BROWSER_ACTION_FAILED",
+        "BROWSER_ACTION_INVALID",
+        "BROWSER_COORDINATES_INVALID",
+        "BROWSER_NATIVE_ACTION_UNSUPPORTED",
+        "BROWSER_WAIT_LIMIT",
+    }
 )
 
 
@@ -235,7 +247,7 @@ class ConnectedBrowserExecutor:
                     operation in {"credential_verify", "credential_prepare"}
                     and result["error"] in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
                 )
-                or result["error"] in _RECOVERABLE_TAB_ERRORS
+                or result["error"] in _RECOVERABLE_ACTION_ERRORS
             ):
                 raise BrowserRefused(result["error"])
             if "error" in result:
@@ -251,7 +263,7 @@ class ConnectedBrowserExecutor:
                     operation in {"credential_verify", "credential_prepare"}
                     and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
                 )
-                or exc.code in _RECOVERABLE_TAB_ERRORS
+                or exc.code in _RECOVERABLE_ACTION_ERRORS
                 or (
                     operation in _RECOVERABLE_NON_FATAL_OPERATIONS
                     and exc.code not in {"BROWSER_OUTCOME_UNCERTAIN", "BROWSER_BRIDGE_INVALID"}
@@ -521,15 +533,23 @@ class ConnectedBrowserWorker:
                 _bound(payload, self._binding, fields)
                 return await self._dispatch(executor, payload)
             except Exception as exc:
-                fallback = (
-                    exc.code
-                    if payload.get("operation") in {"credential_verify", "credential_prepare"}
+                op = payload.get("operation")
+                if (
+                    op in {"credential_verify", "credential_prepare"}
                     and isinstance(exc, BrowserRefused)
                     and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
-                    else "BROWSER_CREDENTIAL_TARGET_REFUSED"
-                    if payload.get("operation") == "credential_verify"
-                    else "BROWSER_EXECUTOR_REFUSED"
-                )
+                ):
+                    fallback = exc.code
+                elif (
+                    op == "execute"
+                    and isinstance(exc, BrowserRefused)
+                    and exc.code in _RECOVERABLE_ACTION_ERRORS
+                ):
+                    fallback = exc.code
+                elif op == "credential_verify":
+                    fallback = "BROWSER_CREDENTIAL_TARGET_REFUSED"
+                else:
+                    fallback = "BROWSER_EXECUTOR_REFUSED"
                 return _error(exc, fallback)
 
         try:

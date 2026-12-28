@@ -64,6 +64,23 @@ export const AGENT_MARKDOWN_FIXTURE_MESSAGES: Array<{
     ].join("\n"),
   },
   {
+    id: "mail-files",
+    role: "assistant",
+    text: [
+      "Here are the emails with files:",
+      "",
+      "| Date | Account | Sender | Subject | Link |",
+      "|---|---|---|---|---|",
+      "| Dec 20, 2026 | owner.with.a.long.name@example.test | notifications@long-company-name.example | Habit tracker plan and invoice | [Open in Gmail](https://mail.example.test/1) |",
+      "| Dec 21, 2026 | owner.with.a.long.name@example.test | Pure Gold | Receipt | [Open in Gmail](https://mail.example.test/2) |",
+      "",
+      "| Item | Amount |",
+      "|---|---:|",
+      "| Gold plan | $1,240.00 |",
+      "| Gym | $45.00 |",
+    ].join("\n"),
+  },
+  {
     id: "contact",
     role: "assistant",
     text: [

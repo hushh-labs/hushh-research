@@ -1,0 +1,7 @@
+/* With a long button and "Read the rest" on a phone, the month arrows go under them. Named three times to come before the Inbox's own rule. */
+.actions.actions.actions { flex-wrap: wrap; }
+/* On the button's own line, so the card is as tall before the year is read as after it. */
+.recurring.recurring.recurring { flex-wrap: nowrap; align-items: center; justify-content: start; margin-top: 6px; }
+.recurring.recurring.recurring > button { flex: none; }
+.recurring.recurring.recurring > button::after { inset: -11px 0 0; }
+.recurring.recurring.recurring small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

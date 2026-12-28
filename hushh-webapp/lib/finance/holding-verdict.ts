@@ -204,8 +204,23 @@ export function buildHoldingPlainVerdict(
       summaryMentionsStaleLoss
         ? `At today's live price (${livePriceText}), your ${symbol} position is up +${pct.toFixed(1)}%${absGainText ? ` (+${absGainText})` : ""}${avgPriceText ? ` vs your ${avgPriceText} average cost` : ""}. `
         : "";
-    reason = rawSavedSummary
+    const combinedReason = rawSavedSummary
       ? `${liveReconciliationPrefix}${rawSavedSummary}`
+      : "";
+    const cappedReason = (() => {
+      if (!combinedReason) return "";
+      if (combinedReason.length <= 240) return combinedReason;
+      const sentences = combinedReason.match(/[^.!?]+[.!?]+/g) ?? [combinedReason];
+      let out = "";
+      for (const sentence of sentences) {
+        const next = `${out} ${sentence.trim()}`.trim();
+        if (next.length > 240 && out.length > 0) break;
+        out = next;
+      }
+      return out.length > 240 ? `${out.slice(0, 237).trimEnd()}...` : out;
+    })();
+    reason = cappedReason
+      ? cappedReason
       : pct !== null && pct < -10
         ? `${displayName}${sectorNote} trades ${priceContext}, down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`
         : pct !== null && pct > 0

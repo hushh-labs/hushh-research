@@ -98,7 +98,7 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     let admit!: (value: unknown) => void;
     mocks.getConversationWithPerson.mockImplementation(() => new Promise(resolve => { admit = resolve; }));
     view.rerender(connectionThread());
-    expect(screen.getByText("Cached message")).toBeInTheDocument();
+    expect(within(screen.getByTestId("direct-message-list")).getByText("Cached message")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open video", exact: true })).toBeDisabled();
     await waitFor(() => expect(admit).toBeTypeOf("function"));
     mocks.getConversationMessages.mockResolvedValue(history);
@@ -140,7 +140,7 @@ export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderC
     const view = renderConnectionThread();
     const quote = await screen.findByRole("button", { name: "Go to original message from Ankit Kumar Singh" });
     expect(quote).toHaveTextContent("Attachment");
-    const row = screen.getByText("Notes.pdf").closest("article")!;
+    const row = within(screen.getByTestId("direct-message-list")).getByText("Notes.pdf").closest("article")!;
     fireEvent.keyDown(within(row).getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Reply", exact: true }));
     expect(document.querySelector('[class*="composerReplyPreview"]')).toHaveTextContent("Attachment");
@@ -481,6 +481,59 @@ export function registerDirectMessageVoiceCases({ mocks, validVoiceWav }: VoiceC
     expect(mocks.morphyToast.error).toHaveBeenCalledWith("The microphone disconnected. Record your message again.");
     expect(onRecorded).not.toHaveBeenCalled();
     expect(mocks.captureFinish).not.toHaveBeenCalled();
+  });
+
+  it("routes permission retry through resume after a denied pause, preserves captured audio, and clears the notice on discard", async () => {
+    const segmentBase64 = btoa(String.fromCharCode(...validVoiceWav()));
+    mocks.captureFinish.mockResolvedValue({ audioBase64: segmentBase64, mimeType: "audio/wav" });
+    mocks.captureStart
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Microphone permission denied"))
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Microphone permission denied"));
+
+    const onRecorded = vi.fn();
+    let latestNotice: { message: string; retry: () => void; dismiss: () => void } | null = null;
+    const onPermissionNotice = vi.fn((notice) => { latestNotice = notice; });
+    render(createElement(DirectMessageVoiceRecorder, {
+      disabled: false,
+      onRecorded,
+      onRecordingChange: vi.fn(),
+      onPermissionNotice,
+    }));
+
+    // Start, capture first segment, and pause.
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pause recording" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Pause recording" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resume recording" })).toBeEnabled());
+
+    // Resume hits permission denial; recording stays paused with captured audio preserved.
+    fireEvent.click(screen.getByRole("button", { name: "Resume recording" }));
+    await waitFor(() => expect(latestNotice).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Resume recording" })).toBeEnabled();
+
+    // Retry routes through resume and appends to previously captured audio.
+    await act(async () => { latestNotice!.retry(); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send voice message" })).toBeEnabled());
+    expect(latestNotice).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send voice message" }));
+    await waitFor(() => expect(onRecorded).toHaveBeenCalledOnce());
+    // Two 1-second 16kHz PCM16 segments concatenated: 44-byte WAV header + 2 * 32000 bytes = 64044 bytes.
+    expect(onRecorded.mock.calls[0]![0]).toMatchObject({ name: "Voice message.wav", type: "audio/wav", size: 64044 });
+
+    // Start another recording, pause, trigger denied resume, and verify Discard clears the permission notice.
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pause recording" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Pause recording" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resume recording" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Resume recording" }));
+    await waitFor(() => expect(latestNotice).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    expect(latestNotice).toBeNull();
+    expect(screen.getByRole("button", { name: "Record voice message" })).toBeEnabled();
   });
 
 }
