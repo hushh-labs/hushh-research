@@ -24,6 +24,7 @@ import { primeOneSetupResolved } from "@/lib/services/one-setup-exit-service";
 import { notifyGeminiRuntimeConfigurationChanged } from "@/lib/connections/gemini-runtime-configuration";
 import { hasVerifiedPhoneNumber } from "@/lib/services/phone-mandate-service";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
+import { hasExplicitIncompleteSetup } from "@/lib/onboarding/onboarding-journey-phase";
 
 export async function preparePrivateRuntime(userId: string, initial: PreVaultUserState, check: () => void) {
   let state = initial;
@@ -56,9 +57,10 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
   const router = useRouter();
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<"key" | "entry" | null>(null);
-  const [ready, setReady] = useState(() =>
-    Boolean(userId && State.getCachedBootstrapState(userId)?.setupCompleted !== false &&
-      State.getCachedBootstrapState(userId)?.hasVault === true));
+  const [ready, setReady] = useState(() => {
+    const cached = userId ? State.getCachedBootstrapState(userId) : null;
+    return Boolean(cached?.hasVault === true && !hasExplicitIncompleteSetup(cached));
+  });
   const [create, setCreate] = useState(false);
   const entry = buildOneChatEntry(returnTo);
   const destination = new URL(entry, "https://one.local").searchParams.get("return_to");
@@ -72,7 +74,9 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
     async function enter(owner: string, principal: NonNullable<typeof user>) {
       const state = State.getCachedBootstrapState(owner) ?? await State.bootstrapState(owner);
       check();
-      if (state.setupCompleted !== false && (state.hasVault || isVaultUnlocked)) {
+      // Must match OnboardingJourneyGuard, or the two redirect to each other.
+      const incomplete = hasExplicitIncompleteSetup(state);
+      if (!incomplete && (state.hasVault || isVaultUnlocked)) {
         if (PreVaultSensitiveDraftService.hasFinanceIntent(owner)) {
           router.replace(buildOneSetupFinanceImportRoute(destination));
           return;
@@ -85,7 +89,7 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
         }
         return;
       }
-      if (state.setupCompleted === false) {
+      if (incomplete) {
         const cached = AccountIdentityService.peekCachedIdentity(owner);
         const identity = cached?.isStale
           ? await AccountIdentityService.refreshCurrentUserIdentity(principal, { force: true, requireSuccess: true })
