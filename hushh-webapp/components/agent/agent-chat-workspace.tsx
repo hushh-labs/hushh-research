@@ -16247,6 +16247,11 @@ export function AgentChatWorkspace({
   };
 
   handoffPromptSubmitRef.current = async (prompt: string, meeting?: MeetingSelection, timeZoneOverride?: string) => {
+    // Asked on another screen, but still a send: chat opens at the question and shows the answer.
+    transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = transcriptMessages[transcriptMessages.length - 1]?.id ?? null;
+    scrollToSubmittedTurnRef.current = true;
     enqueuePrompt(prompt, undefined, { calendarMeeting: meeting, timeZoneOverride });
   };
 
@@ -19762,7 +19767,9 @@ export function AgentChatWorkspace({
 
                   // A smooth jump after Send emits intermediate scroll events
                   // far from the bottom. They are not reader gestures.
-                  if (transcriptProgrammaticScrollRef.current && scrollTop >= previousScrollTop - 2) {
+                  // A wheel or touch ends this state itself, so what moves here is
+                  // the glide, or rows above taking their real height.
+                  if (transcriptProgrammaticScrollRef.current) {
                     const target = transcriptProgrammaticTargetRef.current;
                     if (target === null || Math.abs(scrollTop - Math.min(target, maxScrollTop)) <= 3)
                       clearTranscriptProgrammaticScroll();

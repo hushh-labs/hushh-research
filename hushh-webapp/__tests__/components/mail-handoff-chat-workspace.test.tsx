@@ -8,7 +8,7 @@
  * renewal are covered one by one elsewhere; this is the whole workspace.
  */
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
@@ -251,6 +251,39 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
 
     expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Friday at 7?");
     expect(screen.queryAllByRole("button", { name: "Back to Mail" })).toHaveLength(fromMail ? 1 : 0);
+  });
+
+  it("shows a question asked in Mail, then its answer", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(3_000);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      await answered;
+      return new Response(frame("start", { sessionId: threadId }) + draftOpened + frame("done", {}),
+        { headers: { "Content-Type": "text/event-stream" } });
+    });
+    workspace();
+    const chat = await screen.findByRole("region", { name: "Agent conversation history" });
+    const scrolled = vi.fn();
+    chat.scrollTo = scrolled as typeof chat.scrollTo;
+    // Tests have no layout, so say how far down each part is.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this === chat || !chat.contains(this) ? 0 : 2_500, 400, 100);
+    });
+    act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", transcript: "Email Maya about dinner", fromMail: true }); });
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+
+    // Rows above take their real height, so the browser moves the list up a little. Nobody touched it.
+    for (const top of [1_000, 960]) { chat.scrollTop = top; fireEvent.scroll(chat); }
+    scrolled.mockClear();
+    answer();
+    expect(await screen.findByTestId("one-email-draft-message")).toBeInTheDocument();
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
   });
 
   async function openThenType(result: unknown) {
