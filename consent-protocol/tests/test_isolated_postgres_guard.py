@@ -62,19 +62,25 @@ def test_template_database_helpers_refuse_unattested_targets_and_unsafe_names(mo
         )
 
 
-def test_disposable_process_lease_excludes_a_second_owner(monkeypatch):
+def test_disposable_process_lease_excludes_a_second_owner(monkeypatch, tmp_path):
     import os
+    import pwd
+    from pathlib import Path
+    from types import SimpleNamespace
 
     from tests.helpers.postgres_budget import cluster_lease
 
     fcntl = pytest.importorskip("fcntl")
     monkeypatch.delenv("ONE_COMMAND_TEST_PG_MANIFEST", raising=False)
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_dir=str(tmp_path)))
     with cluster_lease() as lease:
+        assert Path(lease.name).is_relative_to(tmp_path)
         with pytest.raises(RuntimeError, match="Nested disposable"):
             cluster_lease()
         with open(lease.name, "a+") as contender, pytest.raises(BlockingIOError):
             fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with cluster_lease() as next_owner:
+        assert Path(next_owner.name).is_relative_to(tmp_path)
         assert os.fstat(next_owner.fileno()).st_size == 0
     monkeypatch.setenv("ONE_COMMAND_TEST_PG_MANIFEST", "owned-by-parent")
     with pytest.raises(RuntimeError, match="outside the command test cluster"):
