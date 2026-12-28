@@ -3576,7 +3576,7 @@ describe("Connect — Circles", () => {
     expect(mocks.routerPush).not.toHaveBeenCalled();
   });
 
-  it("keeps the circle filter in the shared tab header with its own query", async () => {
+  it("keeps the circle filter below the sticky tabs with its own query", async () => {
     const { VaultContext } = await import("@/lib/vault/vault-context");
     const { OneLocationService } = await import("@/lib/one-location/service");
     const list = vi.spyOn(OneLocationService, "listCircleWorkspace").mockResolvedValue({ circles: [] });
@@ -3584,13 +3584,13 @@ describe("Connect — Circles", () => {
     mocks.searchParams = new URLSearchParams("tab=circles");
     try {
       render(<VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>);
-      const header = within(screen.getByTestId("connect-sticky-header"));
-      const filter = await header.findByRole("searchbox", { name: "Search your and joined circles" });
+      const header = screen.getByTestId("connect-sticky-header");
+      const filter = await screen.findByRole("searchbox", { name: "Search your and joined circles" });
+      expect(header).not.toContainElement(filter);
       fireEvent.change(filter, { target: { value: "Trip" } });
       expect(filter).toHaveValue("Trip");
-      expect(header.getByLabelText("Search people")).toHaveValue("");
-      expect(screen.getByTestId("connect-circles-tab")).not.toContainElement(filter);
-      fireEvent.click(header.getByRole("button", { name: "Clear search" }));
+      expect(screen.getByLabelText("Search people")).toHaveValue("");
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
       expect(filter).toHaveValue("");
     } finally {
       list.mockRestore();

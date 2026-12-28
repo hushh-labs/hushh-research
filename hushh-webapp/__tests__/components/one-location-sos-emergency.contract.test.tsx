@@ -46,12 +46,11 @@ const LOCATION_PAGE_SOURCE = fs.readFileSync(
 );
 
 describe("One Location SMS emergency actions", () => {
-  it("does not render an emergency call action on Save My Soul", () => {
+  it("keeps the emergency dial button on the pre-alert Save My Soul screen only", () => {
     expect(SMS_PANEL_SOURCE).not.toContain("sos-emergency-actions");
-    expect(SMS_PANEL_SOURCE).not.toContain("href={`tel:${emergency.number}`}");
-    expect(SMS_PANEL_SOURCE).not.toContain("<Phone");
-    expect(SMS_PANEL_SOURCE).not.toContain("emergencyInfoForPoint");
-    expect(SMS_PANEL_SOURCE).not.toContain('href="tel:911"');
+    expect(SMS_PANEL_SOURCE).toContain("href={`tel:${number}`}");
+    expect(SMS_PANEL_SOURCE).toContain("<Phone");
+    expect(SMS_PANEL_SOURCE).toContain("<span>Dial {number}</span>");
   });
 
   it("does not advertise unimplemented SOS support actions", () => {
@@ -77,7 +76,7 @@ describe("One Location SMS emergency actions", () => {
 
   it("titles the focused emergency screen without the generic task subtitle", () => {
     expect(SMS_PANEL_SOURCE).not.toContain("TaskFlowHeader");
-    expect(SMS_PANEL_SOURCE).toMatch(/<h1[^>]*>\s*SMS alert \(Save My Soul\)\s*<\/h1>/);
+    expect(SMS_PANEL_SOURCE).toMatch(/<h1[^>]*>\s*Save My Soul alert\s*<\/h1>/);
     expect(SMS_PANEL_SOURCE).not.toContain("Send your location to emergency contacts.");
     expect(SMS_PANEL_SOURCE).not.toContain(
       "Alerts your emergency contacts with your live location.",
