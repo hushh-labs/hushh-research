@@ -52,6 +52,16 @@ consent-protocol/.venv/bin/python \
   --confirm-email reviewer@example.com
 ```
 
+## Two-account local rehearsal setup
+
+For two-account information-exchange rehearsals on localhost:
+
+1. **Isolated browser contexts:** Launch one headless Chromium instance (`--disable-gpu`) behind `/usr/bin/lockf -k /tmp/hushh-browser-test.lock` (`--workers=1` on macOS) and open two separate `BrowserContext`s via `createReviewerSessionHarness` (one per identity). Never share cookies, storage, or vault keys between accounts.
+2. **Backend dual-slot env (memory-only):** Supply both `REVIEWER_UID` + `REVIEWER_VAULT_PASSPHRASE` and `REVIEWER_COUNTERPART_UID` + `REVIEWER_COUNTERPART_VAULT_PASSPHRASE` solely in the backend and runner process environments. Never write passphrases to tracked files, logs, or screenshots, and never commit personal emails or UIDs. `POST /api/app-config/review-mode/session` filters by `requested_uid` first, so identical test passphrases across both slots still mint only the requested subject.
+3. **Localhost Dev alignment and proxy order:** Because `consent-protocol/.env` sets `HUSHH_DEPLOY_ENV=dev` and `GET /api/app-config/review-mode` hides review mode when `HUSHH_DEPLOY_ENV` is set, launch the local backend with `HUSHH_DEPLOY_ENV=""` and `APP_REVIEW_MODE=true`. Align `REVIEWER_SECRET_PROJECT` with the checkout's Firebase Admin project (`hushh-pda-dev` for Dev, `hushh-pda-uat` for UAT). Start `cloud-sql-proxy` on `127.0.0.1:6543` (`hushh-pda-dev:us-central1:hushh-dev-pg` for Dev) before booting the backend, and stop frontend and backend before stopping the proxy during teardown.
+4. **Ephemeral worktree dependencies:** For Next.js Turbopack in a detached QA worktree, clone `hushh-webapp/node_modules` with APFS copy-on-write (`cp -c -R`) rather than symlinking outside the worktree root. Unlink `.venv` and `.env*` symlinks safely before deleting the worktree.
+5. **Minimum two-account assertions:** Prove a visible vault challenge on both accounts, distinct `bootstrapUserId` values, `vaultKeyHash` continuity across in-app navigation, counterpart visibility on `/api/one/connections`, clean `/api/consent/center/summary` reads, zero 5xx/hydration/chunk/plaintext leaks, and clean `leave /one/feed` transitions with zero blocked read-only mutations (watch specifically for stray `POST /api/one/feed/read` writes).
+
 ## Failure modes, by symptom
 
 Check these known harness failures before attributing the symptom to the application.
