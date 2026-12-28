@@ -153,7 +153,6 @@ import type {
 } from "@/lib/one-location/types";
 import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
-import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
@@ -2039,24 +2038,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     >
       <div className="contents" data-testid="one-location-status-row">
         <h1 className="sr-only">Location</h1>
-        {vm.latestActivePublicInvite ? (
-          <TopBarRouteAccessory>
-            <button
-              type="button"
-              data-testid="one-location-header-status"
-              disabled={vm.busy === "publicRevoke"}
-              onClick={() => {
-                if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite);
-              }}
-              className="flex min-h-11 flex-col items-center justify-center rounded-xl px-2 text-xs font-semibold"
-            >
-              <span>{vm.locationPaused || vm.locationPausedUntil ? "Link paused" : "Sharing"}</span>
-              <span className="text-[color:var(--app-destructive)]">
-                {vm.busy === "publicRevoke" ? "Stopping…" : "Stop public link"}
-              </span>
-            </button>
-          </TopBarRouteAccessory>
-        ) : <LocationHeaderActions vm={vm} />}
+        <LocationHeaderActions vm={vm} />
       </div>
 
       {tab === "now" && vm.savedPlacesBanner?.visible ? (
@@ -6145,7 +6127,8 @@ function publicLinkPreCreateEndSummary(
     option?.label ??
     (hours < 1 ? `${Math.round(hours * 60)} min` : hours === 1 ? "1 hour" : `${hours} hours`);
   const endsAtMs = nowMs + Math.round(hours * 60) * 60_000;
-  return `${durationLabel}, ends ${formatShareEndsAt(endsAtMs)}`;
+  const formattedEndsAt = formatShareEndsAt(endsAtMs).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+  return `${durationLabel}, ends ${formattedEndsAt}`;
 }
 
 function publicLinkExpirySummary(
@@ -6692,19 +6675,6 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
-              <div
-                data-testid="one-location-links-precreate-details"
-                className="space-y-1 rounded-[12px] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
-              >
-                <p>
-                  <strong className="font-medium text-foreground">Who can see:</strong>{" "}
-                  Anyone with this link sees your live location.
-                </p>
-                <p>
-                  <strong className="font-medium text-foreground">Control:</strong>{" "}
-                  Stops automatically when time ends, or revoke it anytime.
-                </p>
-              </div>
               <DurationSelector
                 value={vm.publicLinkDurationHours}
                 onChange={vm.setPublicLinkDurationHours}
