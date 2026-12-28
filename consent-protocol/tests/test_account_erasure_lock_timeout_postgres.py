@@ -44,7 +44,9 @@ def database_url():
     # These tests create and drop public tables. Never accept a caller's runtime
     # URL: even an opted-in rehearsal must not erase existing recovery records.
     if postgres_harness.find_pg_bin() is None:
-        if os.getenv("REQUIRE_ACCOUNT_DELETION_POSTGRES") == "1":
+        if os.getenv("REQUIRE_ACCOUNT_DELETION_POSTGRES") == "1" or os.getenv(
+            "ONE_COMMAND_TEST_DATABASE_URL"
+        ):
             pytest.fail("Account deletion gate requires disposable PostgreSQL")
         pytest.skip("local PostgreSQL unavailable")
     server = postgres_harness.TempPostgres()
