@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 from hushh_mcp.one_adk.email_draft_choices import RecipientPick, choice_ref
+from hushh_mcp.one_adk.event_guests import on_own_event
 from hushh_mcp.one_adk.people_context import remember_person
 from hushh_mcp.one_adk.person_history import (
     ADDRESS_REF_PREFIX,
@@ -260,7 +261,8 @@ def take_choices(
             fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
     fields["recipient_choices"] = ",".join(dict.fromkeys(rest))
     if not text:
-        fields = _as_asked(fields, entries, chosen, shown, said_now)
+        guests = on_own_event(context, owner, [one.get("email") or "" for one in shown.values()])
+        fields = _as_asked(fields, entries, chosen, shown, said_now, guests)
 
     passed = {normalize_spoken_name(name) for name in draft_names(fields)}
     picks = []
@@ -287,17 +289,18 @@ def _as_asked(
     chosen: set[tuple[str, str]],
     shown: dict[str, dict[str, str]],
     said: str,
+    guests: set[str],
 ) -> dict[str, str]:
     """The call with an open choice under the name the owner used, not the one One settled on.
 
     "Robin" was asked about and the owner answered "ok make it shorter". One passing
     "Robin Chen" or that address would settle it for them, so it stays "Robin" and is asked
-    about again.
+    about again. ``guests`` are on the owner's own event, which settles their address.
     """
     from hushh_mcp.agents.calendar.guest_review import typed_addresses
 
     fields = dict(fields)
-    typed = typed_addresses(said)
+    typed = typed_addresses(said) | guests
     said = f" {normalize_spoken_name(said)} "
     for entry in entries:
         full = normalize_spoken_name(shown[entry["ref"]]["name"])
