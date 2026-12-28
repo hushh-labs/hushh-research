@@ -464,12 +464,14 @@ export class ConnectionsService {
     limit?: number;
     audience?: DirectoryAudience;
     nameOnly?: boolean;
+    mailOnly?: boolean;
     typedSearch?: boolean;
     excludeConnected?: boolean;
   }): Promise<DirectoryPage> {
     const params = new URLSearchParams();
     if (opts.query) params.set("query", opts.query);
     if (opts.nameOnly) params.set("name_only", "true");
+    if (opts.mailOnly) params.set("mail_only", "true");
     if (opts.typedSearch) params.set("typed_search", "true");
     if (opts.excludeConnected) params.set("exclude_connected", "true");
     params.set("page", String(opts.page ?? 1));

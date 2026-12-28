@@ -183,15 +183,15 @@ describe("One agent roster live indicators", () => {
     const { result, rerender } = renderHook(() =>
       useOneAgentRosterModel({ userId: "u-access", capabilityStatusById: {} }),
     );
+    const accessMetric = () =>
+      result.current.visibleModes.find((mode) => mode.id === "consent")?.primaryMetric;
     try {
       summary.count = 2;
       rerender();
-      expect(result.current.visibleModes[0]).toMatchObject({
-        id: "consent", primaryMetric: { value: "2", label: "requests" },
-      });
+      expect(accessMetric()).toEqual({ value: "2", label: "requests" });
       summary.count = 0;
       rerender();
-      expect(result.current.visibleModes[0]?.primaryMetric).toEqual({ value: "0", label: "requests" });
+      expect(accessMetric()).toEqual({ value: "0", label: "requests" });
     } finally {
       summary.count = null;
     }
