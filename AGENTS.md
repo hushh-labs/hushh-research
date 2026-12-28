@@ -53,6 +53,7 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Governed owner-merge preflight | `./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path>` |
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
 | Backup CI compute | `./bin/hushh ci cloudbuild --pr <number> --lane <lane\|all>` ([rules](docs/operations/ci/cloud-build-compute-mirror.md)) |
+| Before a release, a CI change or a shared screen change | Read [delivery lessons](docs/operations/ci/delivery-lessons.md); add one only with a measured cost |
 | Two-account reviewer rehearsal | Follow [reviewer-app-testing](.agents/skills/reviewer-app-testing/SKILL.md) with isolated `BrowserContext`s, memory-only `REVIEWER_*` plus `REVIEWER_COUNTERPART_*` pairs, and `read_only` default guard |
 
 ## One system design map
