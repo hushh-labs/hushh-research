@@ -13,8 +13,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hushh_mcp.agents.calendar import guest_review, owner_answer, tools
-from hushh_mcp.agents.calendar.last_question import asked_about
+from hushh_mcp.agents.calendar import guest_review, tools
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, person_lookup, request_secrets
 from hushh_mcp.one_adk.chat_task_state import (
@@ -28,7 +27,6 @@ from hushh_mcp.one_adk.external_read_boundary import (
 )
 from hushh_mcp.one_adk.person_history import (
     address_ref,
-    offered_words,
     opened_rows,
     sealed_rows,
 )
@@ -373,6 +371,7 @@ def ledger(chat):
 async def test_a_typed_rejection_expires_the_card_on_the_server(chat, ledger, text):
     await chat.say("meet Ari", attendee_names=["Ari"])
     proposal_id = chat.state[PENDING]["proposal_id"]
+    reply(chat, "Ready to confirm.")
     context = chat.context(text)
     await tools.withdraw_rejected_review(context)
     assert await ledger.claim(proposal_id=proposal_id, owner_id="owner", kind="calendar") is None
@@ -670,9 +669,6 @@ async def test_an_edit_that_starts_with_ok_takes_no_address(
     assert done["status"] == "confirmation_required"
 
 
-ABOUT_JHUMMA = offered_words(
-    "Jhumma", [{"name": "Jhumma Roy", "email": OLD, "source": "past_meeting"}]
-)
 NOT_A_YES = [
     "Is that her email?",
     "is that her email",
@@ -699,8 +695,6 @@ NOT_A_YES = [
 @pytest.mark.parametrize("answer", NOT_A_YES)
 async def test_only_an_explicit_yes_takes_an_unconfirmed_address(history, grant, source, answer):
     """The guest reader quoting any part of these as a pick changes nothing."""
-    about = [*ABOUT_JHUMMA, *offered_words("Jhumma", [{"source": source}])]
-    assert not owner_answer.approves(answer, about)
     history.history = [{**history.history[0], "source": source}]
     await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
     for misread in ([], [answer], ["send the invite"], ["that"], ["her email"], ["the email"]):
@@ -765,7 +759,6 @@ async def test_a_skipped_guest_reading_is_counted(history, monkeypatch):
     await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
     history.reader.chosen["ok make it 2"] = ["2"]
     await history.say("ok make it 2", attendee_names=["Ari", "Jhumma"])
-    assert "quoted_choice_was_a_new_time" in counted
 
 
 def facts_as_people(chat):
@@ -788,7 +781,6 @@ def facts_as_people(chat):
     ],
 )
 async def test_a_clear_yes_to_the_address_still_takes_it(history, answer):
-    assert owner_answer.approves(answer, ABOUT_JHUMMA)
     await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
     done = await history.say(answer, attendee_names=["Ari", "Jhumma"])
     assert done["status"] == "confirmation_required"
@@ -884,63 +876,6 @@ async def test_a_yes_to_another_question_corrects_no_spelling(chat, said, taken)
     reply(chat, said or "Did you mean Ari Vale?")
     done = await chat.say("yes", attendee_names=["Ari Vale"])
     assert (done["status"] == "confirmation_required") is taken, done
-
-
-HINT = "`j… (past.example)`"
-
-
-@pytest.mark.parametrize(
-    ("said", "purpose", "expected"),
-    [
-        (f"Use {HINT} for Jhumma?", "take", True),
-        ("Use j***@past.example for Jhumma?", "take", True),
-        ("Use j... (past.example) for Jhumma?", "take", True),
-        (f"Jhumma: {HINT}, from a past meeting.\n\nIs that the right address?", "take", True),
-        (f"Is 30 minutes fine? And should I use {HINT} for Jhumma?", "take", True),
-        (f"Use {HINT} for Jhumma? And b… (bo.example) for Bo?", "take", True),
-        (f"Want me to use {HINT}, or skip Jhumma?", "take", True),
-        (f"Found {HINT}. Type yes to use it.", "take", True),
-        # Wording both real models used.
-        (f"{SHOWN} Would you like to use that address for the 6:00 PM meeting?", "take", True),
-        (f"{SHOWN} Should I invite Jhumma from 3:00 PM to 3:30 PM? It isn't booked.", "take", True),
-        (f"{SHOWN} Book it for 3 PM? Reply yes to use that address, or say skip.", "take", True),
-        ("1. **Jhumma** (j… at past.example)\n\nReply **1** to use that address.", "take", True),
-        (f"{SHOWN} Reply **1** to use that address. Nothing is booked yet.", "take", True),
-        (f"1. **Jhumma** ({HINT})\n\nWould you like me to use **1**?", "take", True),
-        (f"1. **Jhumma** ({HINT})\n\nShall I draft the email to **1**, or not?", "take", True),
-        (f"1. b… (past.example)\n2. **Jhumma** ({HINT})\n\nUse **1**?", "take", False),
-        (f"1. **Jhumma** ({HINT})\n\nShould I move it to 1?", "take", False),
-        (f"1. **Jhumma** ({HINT})\n\nShould I use 1 hour?", "take", False),
-        (f"{SHOWN}\n\n1. Use Jhumma's address\n2. Skip them\n\nReply with `1`.", "take", True),
-        (
-            f"Would you like to:\n1. Use {HINT}\n2. Skip Jhumma\n\nReply with a number.",
-            "take",
-            True,
-        ),
-        (f"{SHOWN} You could use that. Say yes if 30 minutes is fine.", "take", False),
-        (f"{SHOWN} Please share the full address?", "take", False),
-        (f"{SHOWN} Use that? Or do you have a different address?", "take", False),
-        (f"{SHOWN} 30 minutes? Nothing is booked yet.", "take", False),
-        (f"Reply 1 to use Jhumma Roy ({HINT}) from a meeting.", "take", True),
-        ("Use **Jhumma Roy** (`j…oy (past.example)`)?", "take", True),
-        (f"Should I use {HINT} for Jhumma? And is 30 minutes fine?", "take", False),
-        (f"{SHOWN} Is that right for 30 minutes?", "take", False),
-        (f"{SHOWN} Tell me if 30 minutes is fine.", "take", False),
-        (f"I found {HINT}. Should I skip Jhumma?", "take", False),
-        (f"Should I leave out Jhumma ({HINT})?", "take", False),
-        ("Should I use the past address for Jhumma?", "take", False),  # Which one was not shown.
-        ("Use b… (past.example) for Bo?", "take", False),
-        ("Use j… (past.example.net) for Jhumma?", "take", False),
-        ("Should I leave Jhumma out?", "leave_out", True),
-        ("Jhumma is still open. Skip them?", "leave_out", True),
-        ("Jhumma is still open. 30 minutes?", "leave_out", False),
-        ("Should I keep Jhumma?", "leave_out", False),
-        ("", "take", False),
-    ],
-)
-def test_what_one_last_asked(said, purpose, expected):
-    address = OLD if purpose == "take" else ""
-    assert asked_about(said, ["Jhumma"], address, purpose=purpose) is expected
 
 
 async def test_a_new_hour_is_not_a_numbered_choice(history):

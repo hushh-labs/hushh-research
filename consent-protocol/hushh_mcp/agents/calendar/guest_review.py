@@ -42,9 +42,7 @@ from pydantic import (
     model_validator,
 )
 
-from hushh_mcp.agents.calendar import owner_answer
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
-from hushh_mcp.agents.calendar.last_question import Purpose, asked_about
 from hushh_mcp.agents.calendar.offered_times import release
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
@@ -62,11 +60,14 @@ from hushh_mcp.agents.calendar.request_scope import (
     scope_receipt,
 )
 from hushh_mcp.one_adk.agui_turn_timing import record_semantic_override
+from hushh_mcp.one_adk.choice_answer import Offer, Open, Question, Reading, owner_answer
 from hushh_mcp.one_adk.contacts_tool import (
     ContactPick,
     ContactSelection,
+    contact_key,
     hold_contact_guest,
     mailbox_hint,
+    offered_contacts,
     open_contact_guests,
 )
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
@@ -76,10 +77,9 @@ from hushh_mcp.one_adk.person_history import (
     ADDRESS_REF_PREFIX,
     CONTACTS,
     EARLIER_READ,
+    SOURCE_IN_WORDS,
     address_ref,
     contacts_grant,
-    from_named_source,
-    offered_words,
     opened_rows,
     sealed_rows,
     without_raw_addresses,
@@ -108,6 +108,8 @@ _MAX_ROSTERS = 4
 _ROSTER_TTL_SECONDS = 24 * 60 * 60
 _MAX_GUESTS = 50
 _MAX_TITLE = 200
+_MAX_NAMED = 8  # People named when a list is described to the reading of an answer.
+_STATE_PENDING_CARD = "hussh:pending_calendar_proposal"
 _NAMED_ADDRESS = re.compile(r"\A(?P<name>[^<>]*)<\s*(?P<address>[^<>\s]+@[^<>\s]+)\s*>\Z")
 
 # "history" is an address from the owner's own past meetings, mail or contacts that the owner took.
@@ -359,15 +361,16 @@ def close_review(context: Any, proposal_id: str, *, timed_out: bool = False) -> 
         write_private(context.state, _LAST_REVIEW, None)
 
 
-def drop_unfinished(context: Any) -> bool:
-    """Forget the list the owner was just being asked about, when they call it off."""
+def just_unfinished(context: Any) -> GuestRoster | None:
+    """The guest list the owner's last message was about, when no card was ready for it."""
     words = _Words(context)
-    for key in stored_rosters(context.state.get):
-        roster = _load(context, key)
-        if roster is not None and words.follows(roster.read):
-            _close(context, roster)
-            return True
-    return False
+    lists = (_load(context, key) for key in stored_rosters(context.state.get))
+    return next((one for one in lists if one is not None and words.follows(one.read)), None)
+
+
+def drop_unfinished(context: Any, roster: GuestRoster) -> None:
+    """Forget the list the owner was just being asked about, when they call it off."""
+    _close(context, roster)
 
 
 def note_review(
@@ -508,70 +511,20 @@ class _Words:
         self.turn = str(getattr(context, "invocation_id", "") or "")
         self.messages = list(current_user_messages(context))
         self.current = "\n".join(self.messages)
-        self._events = getattr(getattr(context, "session", None), "events", None) or []
+        events = getattr(getattr(context, "session", None), "events", None) or []
         self._prior = [
             (str(getattr(event, "invocation_id", "") or ""), text)
-            for event in self._events
+            for event in events
             if getattr(event, "author", None) == "user"
             and getattr(event, "invocation_id", None) != self.turn
             and (text := _extract_user_content_text(getattr(event, "content", None)))
         ]
-        # What One said last, before the owner's current message.
-        last = self._prior[-1][0] if self._prior else ""
-        self._reply = "\n".join(
-            str(getattr(part, "text", None) or "")
-            for event in self._events
-            if last
-            and getattr(event, "author", None) != "user"
-            and getattr(event, "invocation_id", None) == last
-            and not getattr(event, "partial", False)
-            for part in getattr(getattr(event, "content", None), "parts", None) or ()
-            if not getattr(part, "thought", False)
-        ).casefold()
         self._last_review = str(read_private(context.state.get, _LAST_REVIEW) or "")
         self.owner = "\n".join([*(text for _, text in self._prior), self.current])
 
     def follows(self, turn: str) -> bool:
         """Whether the current message is the owner's very next one after that turn."""
         return bool(turn) and bool(self._prior) and self._prior[-1][0] == turn
-
-    def answers(
-        self,
-        names: Collection[str],
-        address: str = "",
-        *,
-        purpose: Purpose = "take",
-        about: Collection[str] = (),
-    ) -> bool:
-        """Whether the owner's message is about this person, not about something else One asked.
-
-        "Yes" and "use that" are read with One's last question: after "30 minutes?" they take
-        no address, invite nobody and leave nobody out.
-        """
-        if not owner_answer.leans_on_question(self.current, [*names, *about]):
-            return True
-        return asked_about(self._reply, names, address, purpose=purpose)
-
-    def answers_offer(
-        self,
-        turns: Collection[str],
-        names: Collection[str],
-        address: str,
-        about: Collection[str] = (),
-    ) -> bool:
-        """Whether the current message comes right after this address was put to the owner.
-
-        One may answer an edit in words alone and ask about the same address again. That
-        reply counts when it shows the person and the mailbox the server offered earlier.
-        """
-        if not self.answers(names, address, about=about):
-            return False
-        if any(self.follows(turn) for turn in turns):
-            return True
-        hint = mailbox_hint(address).casefold()
-        words = {word for name in names for word in normalize_spoken_name(name).split()}
-        said = set(normalize_spoken_name(self._reply).split())
-        return bool(turns) and hint in self._reply and bool(words & said)
 
     def _since(self, stops: set[str]) -> list[str]:
         texts: list[str] = []
@@ -724,7 +677,12 @@ def _evidence(context: Any, turn: str) -> _Evidence:
 
 
 def _exact_answer(
-    context: Any, messages: list[str], held: list[Guest], known: Collection[str] = ()
+    context: Any,
+    messages: list[str],
+    held: list[Guest],
+    known: Collection[str] = (),
+    *,
+    only_time: bool = False,
 ) -> ParticipantIntake | None:
     """A reply that is only an offered number, one mailbox or a new time needs no reading."""
     if len(messages) != 1:
@@ -737,12 +695,7 @@ def _exact_answer(
         return reading
     # "make it 2" could take choice 2, and "move it to May" could mean May. Those are read.
     names = {word for name in known for word in normalize_spoken_name(name).split()}
-    if (
-        held
-        and not offered
-        and owner_answer.only_sets_time(text)
-        and not names & set(normalize_spoken_name(text).split())
-    ):
+    if held and not offered and only_time and not names & set(normalize_spoken_name(text).split()):
         record_semantic_override("guests_not_read_for_new_time")
         return reading
     if _usable_address(text) != text.casefold():
@@ -779,11 +732,13 @@ async def _read_request(
     unplaced: list[str],
     known: list[str],
     left_out: list[str],
+    only_time: bool,
 ) -> ParticipantIntake | None:
     """The intake for these messages, read once however many calls this turn makes."""
     if not messages:
         return nobody_said()
-    if (exact := _exact_answer(context, messages, held, known)) is not None:
+    exact = _exact_answer(context, messages, held, known, only_time=only_time)
+    if exact is not None:
         return exact
     on_list = [
         *({"name": guest.name, "settled": not guest.open} for guest in held),
@@ -847,37 +802,19 @@ def _put_back(
     return [guest for guest in history if any(_same(guest.name, name) for name in names)]
 
 
-def _chose(
-    name: str,
-    label: str,
-    facts: dict[str, Any],
-    offered: list[str],
-    words: _Words,
-    evidence: _Evidence,
-) -> bool:
+def _chose(name: str, one: _Asked, words: _Words, evidence: _Evidence, reading: Reading) -> bool:
     """Whether the owner, in a later message, took this name for the one they said first.
 
     A second call in the same turn is One's action, never the owner's answer.
     """
-    earlier = [turn for turn in offered if turn != words.turn]
-    if not earlier:
+    if not any(turn != words.turn for turn in one.offered):
         return False
-    extra = set(normalize_spoken_name(name).split()) - set(normalize_spoken_name(label).split())
+    extra = set(normalize_spoken_name(name).split()) - set(normalize_spoken_name(one.label).split())
     if extra & set(normalize_spoken_name(evidence.picks).split()):
         return True
-    rows = _offers(facts)
-    if any(
-        _same(name, str(row.get("name") or ""))
-        and owner_answer.picks("\n".join(evidence.chosen), int(row.get("number") or 0))
-        for row in rows
-    ):
-        return True
-    names = {normalize_spoken_name(str(row.get("name") or "")) for row in rows}
-    return (
-        len(names) == 1
-        and any(words.follows(turn) for turn in earlier)
-        and words.answers([label, *names], about=offered_words(label, rows))
-        and owner_answer.approves(words.current, offered_words(label, rows))
+    return any(
+        _same(name, str(row.get("name") or "")) and reading.took(_offer_key(one.key, row))
+        for row in _offers(one.facts)
     )
 
 
@@ -887,10 +824,11 @@ class _Asked(NamedTuple):
     label: str
     facts: dict[str, Any]
     offered: list[str]
+    key: tuple[str, str]  # The guest list and the guest, as ``_offer_key`` takes them.
 
 
 def _owner_form(
-    name: str, waiting: list[_Asked], words: _Words, evidence: _Evidence
+    name: str, waiting: list[_Asked], words: _Words, evidence: _Evidence, reading: Reading
 ) -> tuple[str, bool]:
     """The owner's own wording for a name One passed, and whether the owner chose One's.
 
@@ -904,7 +842,7 @@ def _owner_form(
         if is_definite_name_match(one.label, name) or any(
             _same(name, str(row.get("name") or "")) for row in _offers(one.facts)
         ):
-            chosen = _chose(name, one.label, one.facts, one.offered, words, evidence)
+            chosen = _chose(name, one, words, evidence, reading)
             return (name, True) if chosen else (one.label, False)
     return name, False
 
@@ -916,6 +854,88 @@ def _choice_key(guest: Guest, row: dict[str, Any]) -> tuple[str, str]:
 
 def _shown_as(row: dict[str, Any]) -> list[Any]:
     return [row.get("name"), row.get("mailbox_hint"), row.get("ordinal")]
+
+
+def _offer_key(guest: tuple[str, str], row: dict[str, Any]) -> tuple[str, ...]:
+    """One choice, the same before and after One's own lookup in this turn."""
+    address = str(row.get("email") or "").casefold()
+    return ("guest", *guest, address or json.dumps(_shown_as(row)))
+
+
+def _asked_key(key: str, address: str) -> tuple[str, ...]:
+    return ("asked", key, address.casefold())
+
+
+_QUESTIONS: dict[str, Any] = {
+    "remove": "leave_out",
+    "mentioned": "invite",
+    "invite": "invite",
+    "new_meeting": "new_meeting",
+}
+
+
+def open_choices(context: Any) -> Open:
+    """Everyone this chat's guest lists put to the owner, and what is still to settle."""
+    if not enforced(context):
+        return Open()
+    turn = str(getattr(context, "invocation_id", "") or "")
+    offers, turns, waiting = list(offered_contacts(context)), [], []
+    turns += [one.turn for one in offers]
+    question = None
+    for roster in saved_rosters(context.state.get):
+        key = _key(roster.action, roster.target)
+        for guest in roster.guests:
+            if not guest.open or not guest.offered:
+                continue
+            turns += guest.offered
+            offers += [
+                Offer(
+                    _offer_key((key, guest.name), row),
+                    guest.name,
+                    str(row.get("name") or ""),
+                    guest.offered[0],
+                    mailbox=mailbox_hint(row["email"])
+                    if row.get("email")
+                    else str(row.get("mailbox_hint") or ""),
+                    source=SOURCE_IN_WORDS.get(
+                        CONTACTS if row.get("ordinal") else str(row.get("source") or ""), ""
+                    ),
+                    number=int(row.get("number") or row.get("ordinal") or 0),
+                    address=str(row.get("email") or ""),
+                )
+                for row in _offers(guest.lookup)
+            ]
+        if (asked := roster.asked) is not None:
+            turns.append(asked.invocation_id)
+            if asked.kind == "address":
+                offers += [
+                    Offer(
+                        _asked_key(key, row["email"]),
+                        row["name"],
+                        row["name"],
+                        asked.invocation_id,
+                        mailbox=mailbox_hint(row["email"]),
+                        source=SOURCE_IN_WORDS[EARLIER_READ],
+                        address=row["email"],
+                    )
+                    for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id)
+                ]
+            else:
+                question = Question(_QUESTIONS[asked.kind], tuple(asked.names), asked.invocation_id)
+        people = [*roster.active, *roster.pending_resolution]
+        if people and roster.read != turn:
+            waiting.append(_in_words(roster, people))
+    if not waiting and context.state.get(_STATE_PENDING_CARD):
+        waiting.append("a calendar change waiting for the owner to confirm")
+    return Open(tuple(offers), question, "; ".join(waiting), tuple(turns))
+
+
+def _in_words(roster: GuestRoster, people: list[str]) -> str:
+    what = "a new meeting" if roster.action == "create" else "a change to a meeting"
+    title = f' called "{roster.draft["title"]}"' if roster.draft.get("title") else ""
+    names = ", ".join(without_raw_addresses(people)[:_MAX_NAMED])
+    state = "waiting for the owner to confirm" if roster.proposal_id else "not ready yet"
+    return f"{what}{title} with {names}, {state}"
 
 
 def _number(guests: list[Guest], earlier: dict[tuple[str, str], int]) -> None:
@@ -956,53 +976,28 @@ def _settle(guest: Guest, address: str, source: Source, matched_name: str = "") 
     guest.matched_name = matched_name
 
 
-def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alone: bool) -> str:
+def _took_past_address(guest: Guest, key: str, words: _Words, reading: Reading) -> str:
     """The suggested address the owner took for this guest in a later message, or nothing.
 
     Decided here from the owner's own words, so it is the same whichever address One passes.
-    ``alone`` says this guest's list is the only one the owner can be answering.
     """
     rows = guest.lookup.get("past_addresses") or []
-    earlier = [turn for turn in guest.offered if turn != words.turn]
-    if not rows or not earlier:
+    if not rows or not any(turn != words.turn for turn in guest.offered):
         return ""
-    quote = "\n".join(evidence.chosen)
-    about = offered_words(guest.name, rows)
-    if owner_answer.asks(words.current):
-        return ""  # "Is that her email?" takes nothing, however it was read.
-    if not owner_answer.recipient_answer(words.current, about) and (
-        owner_answer.declines(words.current) or not owner_answer.quotes_pick(quote, about)
-    ):
-        return ""  # "ok make it 6" is about the time. Nobody took an address.
-    mine = alone or _mentions(guest.name, evidence.picks)
-    options = [dict(row) for row in rows]
-    taken = [
-        row["email"]
-        for place, row in enumerate(rows, 1)
-        if owner_answer.picks(
-            quote,
-            int(row.get("number") or 0),
-            position=place if mine and len(rows) > 1 else 0,
-            last=mine and place == len(rows) > 1,
-        )
-        or _picked(row["email"], guest.name, options, evidence.picks)
-    ]
-    if not taken and mine:
-        taken = [row["email"] for row in from_named_source(rows, quote)]
-    shown_as = [guest.name, *(str(row.get("name") or "") for row in rows)]
-    if (
-        not taken
-        and len(rows) == 1
-        and words.answers_offer(earlier, shown_as, str(rows[0].get("email") or ""), about)
-    ):
-        # One suggestion and the owner's very next words: a plain yes, or a quoted pick of it.
-        agreed = owner_answer.approves(words.current, about)
-        elsewhere = any(owner_answer.picks(quote, n, position=n) for n in range(2, 6))
-        picked = owner_answer.quotes_pick(quote, about) and mine and not elsewhere
-        picked = picked and not owner_answer.declines(words.current)
-        if (agreed or picked) and not typed_addresses(words.current):
-            taken = [rows[0]["email"]]
+    taken = [row["email"] for row in rows if reading.took(_offer_key((key, guest.name), row))]
+    if not taken:  # Their words can hold a piece of the mailbox that no hint shows.
+        points = "\n".join(reading.points)
+        taken = [row["email"] for row in rows if _picked(row["email"], guest.name, rows, points)]
     return taken[0] if len(taken) == 1 else ""
+
+
+def _took_connections(guest: Guest, key: str, reading: Reading) -> list[dict[str, Any]]:
+    """The connections the owner took for this name. A reading holds only earlier choices."""
+    return [
+        row
+        for row in guest.lookup.get("choices") or ()
+        if row.get("email") and reading.took(_offer_key((key, guest.name), row))
+    ]
 
 
 def _ask_address(name: str, address: str) -> dict[str, Any]:
@@ -1018,18 +1013,16 @@ def _ask_address(name: str, address: str) -> dict[str, Any]:
     )
 
 
-def _took_asked_address(roster: GuestRoster | None, words: _Words) -> str:
+def _took_asked_address(roster: GuestRoster | None, words: _Words, reading: Reading) -> str:
     """The address One was asked to check with the owner, when their next words take it."""
     asked = roster.asked if roster is not None else None
     if roster is None or asked is None or asked.kind != "address":
         return ""
     if not words.follows(asked.invocation_id):
         return ""
+    key = _key(roster.action, roster.target)
     for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id):
-        about = offered_words(row["name"], [row])
-        if owner_answer.approves(words.current, about) and words.answers(
-            [row["name"]], row["email"], about=about
-        ):
+        if reading.took(_asked_key(key, row["email"])):
             return f"{row['name']} <{row['email']}>" if row["name"] else str(row["email"])
     return ""
 
@@ -1045,7 +1038,9 @@ def _named_by_ref(roster: GuestRoster | None, item: str) -> str:
     return ""
 
 
-def _contact_settled(pick: ContactPick, guest: Guest, words: _Words, evidence: _Evidence) -> bool:
+def _contact_settled(
+    pick: ContactPick, guest: Guest, key: str, words: _Words, reading: Reading
+) -> bool:
     """Whether the owner, not One, settled this contact.
 
     The only match for the exact name the owner said is that person. Several matches or
@@ -1056,32 +1051,14 @@ def _contact_settled(pick: ContactPick, guest: Guest, words: _Words, evidence: _
     mine = next(row for row in pick.options if row["ordinal"] == pick.ordinal)
     if len(pick.options) == 1 and is_same_name(pick.searched, mine["name"]):
         return words.said(pick.searched) or words.said(mine["name"])
-    if owner_answer.asks(words.current):
+    if not any(turn and turn != words.turn for turn in (*guest.offered, pick.shown_in)):
         return False
-    asked_before = any(turn != words.turn for turn in guest.offered)
-    shown_before = bool(pick.shown_in) and pick.shown_in != words.turn
-    if not (asked_before or shown_before):
-        return False
-    rows = [row for row in guest.lookup.get("choices") or () if row.get("ordinal")]
-    number = pick.ordinal
-    if asked_before and rows:  # The question may have renumbered this list.
-        asked = (int(r.get("number") or 0) for r in rows if _shown_as(r) == _shown_as(mine))
-        number = next(asked, 0)
-    quote = "\n".join(evidence.chosen)
-    place = pick.options.index(mine) + 1 if len(pick.options) > 1 else 0
-    if owner_answer.picks(quote, number, position=place, last=mine is pick.options[-1]):
-        return True
-    if _picked(pick.email, pick.searched, list(pick.options), evidence.picks):
-        return True
-    last_shown = [turn for turn in (*guest.offered, pick.shown_in) if turn != words.turn]
-    about = offered_words(pick.searched, [dict(mine, source=CONTACTS)])
-    if len(pick.options) > 1 or not owner_answer.approves(words.current, about):
-        return False
-    # One contact was found, so "Did you mean Lani Kim?" names them without the mailbox.
-    named = any(map(words.follows, last_shown)) and words.answers(
-        [pick.searched, mine["name"]], about=about
+    shown = {k: v for k, v in mine.items() if k != "email"}
+    return (
+        reading.took(contact_key(pick.email))
+        or reading.took(_offer_key((key, guest.name), shown))
+        or _picked(pick.email, pick.searched, list(pick.options), "\n".join(reading.points))
     )
-    return named or words.answers_offer(last_shown, [pick.searched], pick.email, about)
 
 
 class Review(NamedTuple):
@@ -1129,10 +1106,13 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     bare: list[str] = []
     names: list[str] = []
     items = [str(raw or "").strip() for raw in [*(attendees or ()), *(attendee_names or ())]]
+    # What the owner's message settles of everything put to them earlier. Read once a turn.
+    reading = await owner_answer(context)
+    roster_key = _key(action, target)
     if new_meeting and _asks_again(context, action, target, [item for item in items if item]):
         new_meeting = False
     waiting_on = None if new_meeting else load_roster(context, action, target)
-    if taken := _took_asked_address(waiting_on, _Words(context)):
+    if taken := _took_asked_address(waiting_on, _Words(context), reading):
         # Asked about without showing One the address, so the server puts it back in the call.
         whose, _, address = taken.removesuffix(">").rpartition("<")
         said = {address.casefold(), whose.strip().casefold()}
@@ -1176,7 +1156,9 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     sooner = list(dict.fromkeys([*(guest.name for guest in held if guest.open), *names]))
     limits = reach(context, user_id, sooner)
     intake, early = await asyncio.gather(
-        _read_request(context, action, messages, held, waiting_names, known, left_out),
+        _read_request(
+            context, action, messages, held, waiting_names, known, left_out, reading.only_time
+        ),
         lookup_people(user_id, sooner, rows=rows, **limits),
     )
     searched = {normalize_spoken_name(name) for name in limits["directory_names"]}
@@ -1208,18 +1190,12 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     }
     evidence = _evidence(context, words.turn)
     if intake is not None and messages:
-        # The "2" of "ok make it 2" is a time, however the message was read.
-        about_time = owner_answer.only_sets_time(
-            words.current
-        ) and not owner_answer.recipient_answer(words.current)
-        if about_time and intake.chosen:
-            record_semantic_override("quoted_choice_was_a_new_time")
+        # Beside something already shown, only the reading of the owner's answer points at it.
+        offered = any(turn != words.turn for guest in held for turn in guest.offered)
+        chosen = reading.points if offered else [one.phrase for one in intake.chosen]
         evidence = _Evidence(
             turn=words.turn,
-            chosen=[
-                *evidence.chosen,
-                *(one.phrase for one in intake.chosen if not about_time),
-            ],
+            chosen=[*evidence.chosen, *chosen],
             people=[*evidence.people, *(one.phrase for one in intake.participants)],
             removed=[*evidence.removed, *(one.phrase for one in intake.removed)],
             only_owner=intake.attendance == "only_owner",
@@ -1291,14 +1267,14 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
 
     lookups = await looked_up(first, may_search)
     waiting = [
-        *(_Asked(g.name, g.lookup, g.offered) for g in held if g.open),
+        *(_Asked(g.name, g.lookup, g.offered, (roster_key, g.name)) for g in held if g.open),
         *(
-            _Asked(phrase, person.private(), [])
+            _Asked(phrase, person.private(), [], (roster_key, phrase))
             for phrase in asked_for
             if (person := lookups.get(normalize_spoken_name(phrase)))
         ),
     ]
-    forms = {name: _owner_form(name, waiting, words, evidence) for name in call_names}
+    forms = {name: _owner_form(name, waiting, words, evidence, reading) for name in call_names}
     names = list(
         {normalize_spoken_name(forms[name][0]): forms[name][0] for name in reversed(names)}.values()
     )[::-1]
@@ -1375,15 +1351,16 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         still_open = [guest.name for guest in absent if guest.open]
         still_open.extend(name for name in roster.unplaced if not _covers(name, call_names))
         unsaid = [n for n in call_names if not _mentions(n, words.current)]
-        another = not unsaid and (separate or owner_answer.starts_another(words.current))
+        another = not unsaid and (separate or reading.separate)
         # An event for the owner alone is never a change to a meeting with guests.
         alone = evidence.only_owner and not call_names
         subjects = still_open or ([] if another else [guest.name for guest in absent])
         if (
             subjects
             and not alone
-            and not owner_answer.sets_aside(
-                words.current, just_asked=just_asked("new_meeting", subjects)
+            and not (
+                just_asked("new_meeting", subjects)
+                and (reading.separate or reading.answers("new_meeting", "yes"))
             )
         ):
             return ask(
@@ -1407,7 +1384,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         asked is not None
         and asked.kind == "mentioned"
         and just_asked("mentioned", asked.names)
-        and owner_answer.declines(words.current)
+        and reading.answers("invite", "no")
     ):
         # The owner says they were only mentioned. They were never on the list to remove.
         roster.unplaced = [n for n in roster.unplaced if not any(_same(n, a) for a in asked.names)]
@@ -1481,17 +1458,13 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             _covers(one, roster.left_out) or any(_mentions(one, text) for text in evidence.removed)
         ):
             continue  # The owner's own words already left them out.
-        if not (
-            just_asked("remove", [label])
-            and owner_answer.agrees_to_remove(words.current)
-            and words.answers([label], purpose="leave_out")
-        ):
+        if not (just_asked("remove", [label]) and reading.answers("leave_out", "yes")):
             unproven.append(label)
             continue
         for name in [label, *(n for n in roster.unplaced if _covers(n, [one, label]))]:
             roster.leave_out(name)
         guests = roster.guests
-    if unproven and just_asked("remove", unproven) and owner_answer.holds(words.current):
+    if unproven and just_asked("remove", unproven) and reading.answers("leave_out", "no"):
         return done(
             _correction(
                 "calendar_guest_removal_declined",
@@ -1521,11 +1494,9 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     }
     # A suggested address the owner took is settled here, whatever One passes with the call.
     with_history = [g for g in guests if g.open and g.lookup.get("past_addresses")]
-    open_lists = [g for g in guests if g.open and g.offered and _offers(g.lookup)]
     taken_as: dict[int, str] = {}
     for guest in with_history:
-        alone = all(one is guest for one in open_lists)
-        address = _took_past_address(guest, words, evidence, alone=alone)
+        address = _took_past_address(guest, roster_key, words, reading)
         row = next((r for r in guest.lookup["past_addresses"] if r["email"] == address), None)
         if row is None:
             continue
@@ -1539,6 +1510,15 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             opened[guest.contact_ref] = address
         else:
             _settle(guest, address, "history", taken_as[id(guest)])
+    for guest in [one for one in guests if one.open]:
+        # So is a connection they took from several. "Both" is two guests.
+        connected = _took_connections(guest, roster_key, reading)
+        copies = [guest, *(guest.model_copy() for _ in connected[1:])]
+        for row, one in zip(connected, copies, strict=False):
+            _settle(one, row["email"], "connection", str(row.get("name") or ""))
+            if one is not guest:
+                one.name = one.matched_name or one.name
+                guests.append(one)
     claimed: set[int] = set()
     added: set[int] = set()
 
@@ -1573,7 +1553,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     for name, pick in contact_picks:
         guest = claim(forms[name][0])
         already = opened.get(guest.contact_ref, "").casefold() == pick.email.casefold()
-        if already or _contact_settled(pick, guest, words, evidence):
+        if already or _contact_settled(pick, guest, roster_key, words, reading):
             _settle(guest, "", "contact")
             guest.contact_ref = hold_contact_guest(context, pick.email, contact_binding)
             opened[guest.contact_ref] = pick.email
@@ -1644,25 +1624,16 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             continue
         options = [dict(option) for option in _offers(facts)]
         earlier = guest is not None and any(turn != words.turn for turn in guest.offered)
-        # "The second one" needs one short list to count in, or the guest's own name.
-        lists = sum(1 for g in guests if g.open and _offers(g.lookup))
-        in_order = lists < 2 or _mentions(said_as, evidence.picks)
-        by_number = earlier and any(
-            option.get("email", "").casefold() == key
-            and owner_answer.picks(
-                "\n".join(evidence.chosen),
-                int(option.get("number") or 0),
-                position=options.index(option) + 1 if in_order and len(options) > 1 else 0,
-                last=option is options[-1],
+        by_number = (
+            guest is not None
+            and earlier
+            and any(
+                option.get("email", "").casefold() == key
+                and reading.took(_offer_key((roster_key, guest.name), option))
+                for option in options
             )
-            for option in options
         )
-        about = offered_words(name, [{"email": address, "source": EARLIER_READ}])
-        agreed = (
-            just_asked("address", [address])
-            and owner_answer.approves(words.current, about)
-            and words.answers([name or said_as], address, about=about)
-        )
+        agreed = just_asked("address", [address]) and reading.took(_asked_key(roster_key, address))
         ambiguous = match is not None and match.status == "ambiguous"
         singled_out = _picked(address, said_as, options, evidence.picks) or (
             bound and typed_addresses(words.current) == {key}
@@ -1721,11 +1692,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         if not guest.asked:
             unrequested.append(guest.name)
     if unrequested:
-        agreed = (
-            just_asked("invite", unrequested)
-            and owner_answer.approves(words.current, unrequested, to_invite=True)
-            and words.answers(unrequested)
-        )
+        agreed = just_asked("invite", unrequested) and reading.answers("invite", "yes")
         for guest in guests:
             guest.asked = guest.asked or (guest.name if agreed else "")
         guests[:] = [guest for guest in guests if guest.asked]
@@ -1882,7 +1849,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     )
     done(None)
     if question is not None:
-        return Review([], offer_cards(context, user_id, question, resume=True))
+        return Review([], await offer_cards(context, user_id, question, resume=True))
     mailboxes = [email for g in guests if (email := opened.get(g.contact_ref))]
     emails = [g.email for g in guests if g.email and g.email.casefold() not in picked_from_session]
     return Review(

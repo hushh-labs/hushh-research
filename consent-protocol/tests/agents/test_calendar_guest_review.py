@@ -10,12 +10,13 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from google.genai import types
 
-from hushh_mcp.agents.calendar import guest_review, owner_answer, participant_intake, tools
-from hushh_mcp.one_adk import email_draft_recipients
+from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
+from hushh_mcp.one_adk import choice_answer, email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
 from tests.agents.calendar_participants import Reader, ones_question, spoken
+from tests.helpers.choice_reader import ChoiceReader
 
 PENDING = "hussh:pending_calendar_proposal"
 CARD = "hussh:pending_directive:calendar"
@@ -37,6 +38,8 @@ class Chat:
         self.rows = rows
         self.reader = Reader()
         monkeypatch.setattr(participant_intake, "_ask", self.reader)
+        self.answers = ChoiceReader()
+        monkeypatch.setattr(choice_answer, "_ask", self.answers)
         self.events: list = []
         self.result = None
         self.state = {
@@ -404,31 +407,6 @@ async def test_an_early_lookup_keeps_to_my_connections_when_asked(chat, monkeypa
     asked = await chat.say(text, attendee_names=["Ari", "Drew"])
     assert asked["status"] == "input_required"
     directory.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    ("text", "only_time"),
-    [
-        ("make it 6", True),
-        ("only change time to 6", True),
-        ("Move it to 6:30 pm tomorrow instead please", True),
-        ("6 baje kar do", True),
-        ("ok 45 min", True),
-        # One word about anything else, and the whole message is read.
-        ("make it 6 with Cy", False),
-        ("make it 6 and add cy", False),
-        ("make it 6, not Ari", False),
-        ("no keep everyone", False),
-        ("giri ko hata do", False),
-        ("make it 6 just me", False),
-        ("yes, 6", False),
-        ("move it to may 6", False),
-        ("make it", False),
-        ("", False),
-    ],
-)
-def test_only_words_about_time_count_as_a_new_time(text, only_time):
-    assert owner_answer.only_sets_time(text) is only_time
 
 
 async def test_a_new_time_keeps_everyone_without_reading_the_guests_again(monkeypatch):
