@@ -1142,9 +1142,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Checking check-in history",
   },
   get_last_sos_summary: {
-    label: "SOS history",
-    message: "Checking your last SOS summary.",
-    activity: "Checking last SOS summary",
+    label: "SMS alert history",
+    message: "Checking your last SMS alert summary.",
+    activity: "Checking last SMS alert summary",
   },
   list_my_public_location_links: {
     label: "Public location links",

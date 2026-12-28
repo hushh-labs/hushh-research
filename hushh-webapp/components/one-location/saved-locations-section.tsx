@@ -93,6 +93,7 @@ export function draftCategoryForLabel(label?: string): { category: SavedLocation
   const trimmed = (label ?? "").trim();
   const normalized = trimmed.toLowerCase();
   if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
+  if (normalized === "office" || normalized === "my office") return { category: "work", label: "Office" };
   if (normalized === "work" || normalized === "my work") return { category: "work", label: "Work" };
   return { category: "other", label: trimmed };
 }
@@ -633,6 +634,15 @@ export function SavedLocationsSection({
     vaultKey,
     vaultOwnerToken,
   ]);
+
+  const handleAddPreset = useCallback(
+    (preset: { category: SavedLocationCategory; label: string }) => {
+      setEditingLocation(null);
+      setOfferPrefill(preset);
+      void handleAdd();
+    },
+    [handleAdd],
+  );
 
   const searchSavedPlaces = useCallback(
     async (input: string) => {
@@ -1262,6 +1272,43 @@ export function SavedLocationsSection({
                 {pausedReason}
               </p>
             ) : null}
+            {group.key === "favorite" && hasVaultAccess && !locationControl.paused ? (() => {
+              const favoritePlaces = locations.filter((location) => location.savedFrom !== "check_in");
+              const hasHome = favoritePlaces.some((location) => location.category === "home");
+              const hasWork = favoritePlaces.some((location) => location.category === "work");
+              const hasPalace = favoritePlaces.some(
+                (location) => (location.placeName || location.label).trim().toLowerCase() === "palace",
+              );
+              const presets: Array<{ key: string; label: string; category: SavedLocationCategory; prefillLabel: string }> = [
+                ...(!hasHome ? [{ key: "home", label: "+ Home", category: "home" as const, prefillLabel: "Home" }] : []),
+                ...(!hasWork ? [{ key: "office", label: "+ Office", category: "work" as const, prefillLabel: "Office" }] : []),
+                ...(!hasPalace ? [{ key: "palace", label: "+ Palace", category: "other" as const, prefillLabel: "Palace" }] : []),
+                { key: "custom", label: "+ Custom place", category: "other" as const, prefillLabel: "" },
+              ];
+              return (
+                <div
+                  data-testid="saved-locations-quick-presets"
+                  className="mb-2.5 flex flex-wrap items-center gap-1.5 px-[6px]"
+                >
+                  {presets.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      disabled={capturing}
+                      onClick={() =>
+                        handleAddPreset({
+                          category: preset.category,
+                          label: preset.prefillLabel,
+                        })
+                      }
+                      className="inline-flex min-h-9 items-center rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 text-[12px] font-medium text-[color:var(--app-label)] transition-colors hover:border-[color:var(--app-accent)] hover:text-[color:var(--app-accent)] disabled:opacity-45"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })() : null}
 
             <div className="overflow-hidden rounded-[16px] bg-[color:var(--app-primary-surface)] shadow-none">
               {!hasVaultAccess ? (
