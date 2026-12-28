@@ -1944,7 +1944,7 @@ export function ConsentNotificationProvider({
         detail.accepted = true;
         if (ingestedMessageIdsRef.current.has(deliveryId)) return;
         ingestedMessageIdsRef.current.add(deliveryId);
-        toast.info("Scheduled run updated", {
+        toast.info("Your routine finished", {
           id: `scheduled-run:${data.occurrence_id}`,
           action: { label: "Open Tasks", onClick: () => router.push(target) },
         });

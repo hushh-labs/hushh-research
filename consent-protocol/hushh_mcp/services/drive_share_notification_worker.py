@@ -29,36 +29,60 @@ PUSH_TIMEOUT_SECONDS = 20
 # The three question types come from drive_query_events (migration 244);
 # their request_id is a Drive question, not a document share request.
 DOCUMENT_SHARE_NOTIFICATION_COPY = {
-    "document_share_request": ("Document request", "Open One for next steps."),
-    "document_share_review_ready": ("Files ready to review", "Open One to choose what to share."),
+    "document_share_request": (
+        "Someone asked for a file",
+        "Tap to review the request and choose what to share.",
+    ),
+    "document_share_review_ready": (
+        "Pick files to share",
+        "Matching files are ready. Choose which ones to send.",
+    ),
     # Prices vary by request and the payload carries none, so the copy names none.
     "document_share_payment_ready": (
-        "Payment needed",
-        "Pay in One to continue your document request.",
+        "Pay to unlock your files",
+        "Complete payment in One to receive the shared files.",
     ),
     "document_share_payment_confirmed": (
-        "Payment confirmed",
-        "Open One for your document request update.",
+        "Payment went through",
+        "Your file request is moving forward. Tap for status.",
     ),
     "document_share_payment_refunded": (
-        "Payment refunded",
-        "Open One for your document request update.",
+        "You received a refund",
+        "Your file request payment was refunded. Tap to view.",
     ),
-    "document_share_decided": ("Drive sharing update", "Open One to see the latest."),
-    "document_share_outcome": ("Drive request update", "Open One to see the result."),
-    "document_share_revoked": ("Drive access changed", "Open One to see what changed."),
-    "document_share_revocation_outcome": ("Drive access changed", "Open One to see what changed."),
+    "document_share_decided": (
+        "File request updated",
+        "There's a decision on your file request. Tap to view.",
+    ),
+    "document_share_outcome": (
+        "File request updated",
+        "There's a decision on your file request. Tap to view.",
+    ),
+    "document_share_revoked": (
+        "File access ended",
+        "Access to a previously shared file has been turned off.",
+    ),
+    "document_share_revocation_outcome": (
+        "File access ended",
+        "Access to a previously shared file has been turned off.",
+    ),
     # To the owner: the requester asked about files a partial delivery missed.
     "document_share_review_requested": (
-        "Review requested",
-        "Open One to see the files that weren't shared.",
+        "Missing files requested",
+        "Tap to review files that weren't included in your share.",
     ),
     "document_share_question": (
-        "Drive question",
-        "Someone asked about your Drive. Open One to review.",
+        "Question about your files",
+        "Someone asked about a file you own. Tap to review.",
     ),
-    "document_share_answered": ("Drive question answered", "Open One to see the answer."),
-    "document_share_declined": ("Drive question declined", "Open One for details."),
+    "document_share_answered": (
+        "Your question was answered",
+        "Tap to read the reply to your document question.",
+    ),
+    "document_share_declined": (
+        "File question declined",
+        "The owner declined your question. Tap for details.",
+    ),
 }
 DOCUMENT_SHARE_NOTIFICATION_TYPES = frozenset(DOCUMENT_SHARE_NOTIFICATION_COPY)
 # Notices that need no grant to be true, so they need not wait behind grants:

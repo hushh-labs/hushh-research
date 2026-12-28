@@ -43,60 +43,60 @@ const DOCUMENT_REQUEST_SETUP_TARGETS = {
   price: "/one/profile/request-pricing?from=%2Fone%2Ffeed",
 };
 const DOCUMENT_SHARE_NOTIFICATION_COPY = {
-  title: "Document request",
-  body: "Open One for next steps.",
+  title: "Someone asked for a file",
+  body: "Tap to review the request and choose what to share.",
 };
 // Fixed words per reviewed type; keep aligned with
 // lib/consent/document-share-consent.ts and the backend worker.
 const DOCUMENT_SHARE_NOTIFICATION_COPY_BY_TYPE = {
   document_share_request: DOCUMENT_SHARE_NOTIFICATION_COPY,
   document_share_review_ready: {
-    title: "Files ready to review",
-    body: "Open One to choose what to share.",
+    title: "Pick files to share",
+    body: "Matching files are ready. Choose which ones to send.",
   },
   document_share_payment_ready: {
-    title: "Payment needed",
-    body: "Pay in One to continue your document request.",
+    title: "Pay to unlock your files",
+    body: "Complete payment in One to receive the shared files.",
   },
   document_share_payment_confirmed: {
-    title: "Payment confirmed",
-    body: "Open One for your document request update.",
+    title: "Payment went through",
+    body: "Your file request is moving forward. Tap for status.",
   },
   document_share_payment_refunded: {
-    title: "Payment refunded",
-    body: "Open One for your document request update.",
+    title: "You received a refund",
+    body: "Your file request payment was refunded. Tap to view.",
   },
   document_share_decided: {
-    title: "Drive sharing update",
-    body: "Open One to see the latest.",
+    title: "File request updated",
+    body: "There's a decision on your file request. Tap to view.",
   },
   document_share_outcome: {
-    title: "Drive request update",
-    body: "Open One to see the result.",
+    title: "File request updated",
+    body: "There's a decision on your file request. Tap to view.",
   },
   document_share_revoked: {
-    title: "Drive access changed",
-    body: "Open One to see what changed.",
+    title: "File access ended",
+    body: "Access to a previously shared file has been turned off.",
   },
   document_share_revocation_outcome: {
-    title: "Drive access changed",
-    body: "Open One to see what changed.",
+    title: "File access ended",
+    body: "Access to a previously shared file has been turned off.",
   },
   document_share_review_requested: {
-    title: "Review requested",
-    body: "Open One to see the files that weren't shared.",
+    title: "Missing files requested",
+    body: "Tap to review files that weren't included in your share.",
   },
   document_share_question: {
-    title: "Drive question",
-    body: "Someone asked about your Drive. Open One to review.",
+    title: "Question about your files",
+    body: "Someone asked about a file you own. Tap to review.",
   },
   document_share_answered: {
-    title: "Drive question answered",
-    body: "Open One to see the answer.",
+    title: "Your question was answered",
+    body: "Tap to read the reply to your document question.",
   },
   document_share_declined: {
-    title: "Drive question declined",
-    body: "Open One for details.",
+    title: "File question declined",
+    body: "The owner declined your question. Tap for details.",
   },
 };
 

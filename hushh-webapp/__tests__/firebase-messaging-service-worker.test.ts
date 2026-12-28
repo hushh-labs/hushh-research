@@ -318,9 +318,9 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
 
     expect(harness.shown).toHaveLength(1);
     expect(harness.shown[0]).toEqual({
-      title: "Files ready to review",
+      title: "Pick files to share",
       options: expect.objectContaining({
-        body: "Open One to choose what to share.",
+        body: "Matching files are ready. Choose which ones to send.",
         requireInteraction: false,
         renotify: false,
         silent: false,
@@ -354,7 +354,7 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     });
 
     expect(harness.shown[0]).toEqual(
-      expect.objectContaining({ title: "Document request" }),
+      expect.objectContaining({ title: "Someone asked for a file" }),
     );
     const notificationData = harness.shown[0]?.options?.data as Record<
       string,
@@ -687,18 +687,20 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
       file_name: "private.pdf",
       purpose: "private purpose",
     });
-    expect(harness.shown[0]?.title).toBe("Payment needed");
+    expect(harness.shown[0]?.title).toBe("Pay to unlock your files");
     // The owner sets the price, so a push never names a fixed amount.
-    expect(harness.shown[0]?.options?.body).toBe("Pay in One to continue your document request.");
+    expect(harness.shown[0]?.options?.body).toBe(
+      "Complete payment in One to receive the shared files.",
+    );
     const data = harness.shown[0]?.options?.data as Record<string, unknown>;
     expect(data.url).toBe("/one/feed");
     expect(JSON.stringify(data)).not.toMatch(/private\.pdf|private purpose/);
   });
 
   it.each([
-    ["document_share_question", "Drive question"],
-    ["document_share_answered", "Drive question answered"],
-    ["document_share_declined", "Drive question declined"],
+    ["document_share_question", "Question about your files"],
+    ["document_share_answered", "Your question was answered"],
+    ["document_share_declined", "File question declined"],
   ])("shows %s with its own words and opens the question card", async (type, title) => {
     const harness = createHarness({ clientState: "none" });
     await harness.push(type, {

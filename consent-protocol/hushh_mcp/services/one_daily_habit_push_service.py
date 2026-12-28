@@ -23,6 +23,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from db.connection import get_pool
 from hushh_mcp.services.omnichannel_notification_engine import (
@@ -77,6 +78,8 @@ class DaypartCandidate:
     body: str
     deep_link: str
     priority: str = "normal"
+    untouched_title: str | None = None
+    untouched_body: str | None = None
 
 
 # Strict iPhone lock-screen budget: title <= 28 chars (1 line), body <= 68 chars (max 2 lines).
@@ -85,16 +88,16 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="one",
             trigger_key="habit.morning_brief",
-            title="Your Morning Brief is ready",
-            body="Check today's schedule, priority mail, and open follow-ups.",
+            title="Ready to plan your day?",
+            body="Get a 30-second rundown of your schedule and key emails.",
             deep_link="/?brief=morning",
             priority="normal",
         ),
         DaypartCandidate(
             subagent_key="calendar",
             trigger_key="habit.morning_calendar_brief",
-            title="Today's schedule is ready",
-            body="Check today's meetings and open time in One Calendar.",
+            title="What's on your calendar?",
+            body="See today's meetings and spot quiet focus time fast.",
             deep_link="/one/calendar",
         ),
     ),
@@ -102,22 +105,24 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="mail",
             trigger_key="habit.mail_triage",
-            title="Clear priority mail fast",
-            body="One Mail summarizes urgent threads and drafts replies.",
+            title="Inbox piling up?",
+            body="See only urgent emails and get ready-to-send replies.",
             deep_link="/one/email",
+            untouched_title="Tired of sorting emails?",
+            untouched_body="Connect Gmail and let One pull out what actually matters.",
         ),
         DaypartCandidate(
             subagent_key="files",
             trigger_key="habit.files_instant_qa",
-            title="Find answers in your files",
-            body="Ask One Files for quick facts from PDFs and Drive docs.",
+            title="Need a detail from a PDF?",
+            body="Ask a question instead of scrolling through long docs.",
             deep_link="/one/files",
         ),
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.connect_people",
-            title="Check in with your Circles",
-            body="See trusted connections and Circle updates in Connect.",
+            title="Check in with your people",
+            body="See updates from family, friends, and your Circles.",
             deep_link="/one/connect?tab=circles",
         ),
     ),
@@ -125,22 +130,24 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="finance",
             trigger_key="habit.finance_midday_pulse",
-            title="Check your portfolio pulse",
-            body="Run a quick private holdings and risk check in One Finance.",
+            title="How are your stocks doing?",
+            body="Get a quick, private look at your holdings and risk.",
             deep_link="/one/finance",
+            untouched_title="Want a private money check?",
+            untouched_body="Upload a statement for risk insights without bank logins.",
         ),
         DaypartCandidate(
             subagent_key="memory",
             trigger_key="habit.memory_world_model",
-            title="Teach One something new",
-            body="Save a preference in Memory so One adapts to you.",
+            title="Make replies fit you better",
+            body="Add one personal preference so One remembers next time.",
             deep_link="/one/pkm",
         ),
         DaypartCandidate(
             subagent_key="career",
             trigger_key="habit.career_profile_pulse",
-            title="Keep your career ready",
-            body="Organize your experience and prep notes in One Career.",
+            title="Prep for your next move",
+            body="Keep your resume and bio sharp whenever opportunity hits.",
             deep_link="/one/career",
         ),
     ),
@@ -148,22 +155,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="location",
             trigger_key="habit.location_commute_checkin",
-            title="Share your ETA in one tap",
-            body="Start a timed Circle check-in or view nearby spots.",
+            title="Heading home soon?",
+            body="Share your live ETA with family or friends in one tap.",
             deep_link="/one/location",
         ),
         DaypartCandidate(
             subagent_key="wallet",
             trigger_key="habit.wallet_cards_ready",
-            title="Your Wallet is ready",
-            body="Open saved passes, cards, and sharing rules in Wallet.",
+            title="Need a card or pass handy?",
+            body="Keep your IDs and passes ready to pull up in seconds.",
             deep_link="/one/wallet",
         ),
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.connect_evening_circle",
-            title="Plan tonight with Connect",
-            body="Share availability or check in with your trusted Circles.",
+            title="Making plans for tonight?",
+            body="Coordinate quickly with your Circle without messy chats.",
             deep_link="/one/connect?tab=circles",
         ),
     ),
@@ -171,22 +178,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.prime_connect_discover",
-            title="See what One can automate",
-            body="Explore Circles, private Finance checks, and Mail replies.",
+            title="Less busywork, more time",
+            body="Let One handle inbox summaries, schedules, and check-ins.",
             deep_link="/one/connect",
         ),
         DaypartCandidate(
             subagent_key="scheduled",
             trigger_key="habit.prime_scheduled_goal",
-            title="Automate a daily routine",
-            body="Set a scheduled task in One to handle routine checks.",
+            title="Put a daily chore on auto",
+            body="Tell One what to check each morning so you don't have to.",
             deep_link="/one/tasks",
         ),
         DaypartCandidate(
             subagent_key="memory",
             trigger_key="habit.prime_memory_vault",
-            title="Review your Memory vault",
-            body="Inspect or update what One remembers anytime.",
+            title="Did One get your info right?",
+            body="Review or edit what One remembers about you anytime.",
             deep_link="/one/pkm",
         ),
     ),
@@ -194,22 +201,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="calendar",
             trigger_key="habit.night_tomorrow_prep",
-            title="Preview tomorrow calmly",
-            body="Check tomorrow's first meetings and reminders in One.",
+            title="Ready for tomorrow?",
+            body="Glance at your first meeting so you wake up stress-free.",
             deep_link="/one/calendar",
         ),
         DaypartCandidate(
             subagent_key="consent",
             trigger_key="habit.night_privacy_check",
-            title="Check your privacy grants",
-            body="Review active shares or open requests in Privacy & Access.",
+            title="Who can see your info?",
+            body="Review active shares and turn off access in one tap.",
             deep_link="/one/consent",
         ),
         DaypartCandidate(
             subagent_key="scheduled",
             trigger_key="habit.night_autopilot_setup",
-            title="Queue tomorrow's brief",
-            body="Set a morning reminder or recurring check in One Tasks.",
+            title="Want a calmer morning?",
+            body="Set a morning check so One preps your day before you wake.",
             deep_link="/one/tasks",
         ),
     ),
@@ -218,53 +225,53 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
 # Zero-PII copy for lifecycle triggers & unfinished checkpoints bridged to Push-First
 _CHECKPOINT_SUBAGENT_COPY: dict[str, tuple[str, str, str]] = {
     "location": (
-        "Finish your check-in",
-        "Pick up where you left off in One Location.",
+        "Still want to share ETA?",
+        "Your check-in is half done. Tap to finish in seconds.",
         "/one/location",
     ),
     "mail": (
-        "Your Mail draft is waiting",
-        "Open One Mail to review and send your draft.",
+        "Forgot to send your email?",
+        "Your draft is saved and ready whenever you want to send.",
         "/one/email",
     ),
     "calendar": (
-        "Finish scheduling in One",
-        "Your calendar step is ready to wrap up in one tap.",
+        "Still need to book that?",
+        "Pick up right where you left off in your calendar.",
         "/one/calendar",
     ),
     "finance": (
-        "Continue Finance review",
-        "Return to One Finance to finish your private review.",
+        "Finish checking portfolio?",
+        "Your investment review is still open where you left off.",
         "/one/finance",
     ),
     "files": (
-        "Continue with your files",
-        "Pick up your document review or share in One Files.",
+        "Still looking at that doc?",
+        "Jump right back into your document review in one tap.",
         "/one/files",
     ),
     "consent": (
-        "Access decision waiting",
-        "Review and finish your open permission request in One.",
+        "Someone is waiting on you",
+        "Tap to approve or decline an open info request.",
         "/one/consent",
     ),
     "connect": (
-        "Finish your Connect step",
-        "Return to Connect to finish your Circle or advisor step.",
+        "Finish your Circle setup",
+        "Jump back in to finish inviting people or advisors.",
         "/one/connect",
     ),
     "wallet": (
-        "Finish One Wallet setup",
-        "Your Wallet card step is saved and ready to finish.",
+        "Finish adding your card",
+        "Your card details are saved and ready to wrap up.",
         "/one/wallet",
     ),
     "memory": (
-        "Finish your Memory update",
-        "Return to One Memory to finish saving your details.",
+        "Finish saving your note",
+        "Tap to save your preference so One remembers it.",
         "/one/pkm",
     ),
     "career": (
-        "Continue in One Career",
-        "Pick up your private career review where you left off.",
+        "Finish updating your resume",
+        "Your career edits are waiting right where you paused.",
         "/one/career",
     ),
 }
@@ -291,31 +298,35 @@ def select_daypart_candidate(
         meetings = int(signals.get("meetings_today") or 0)
         pending_actions = int(signals.get("pending_actions") or 0)
         if meetings > 0 and pending_actions > 0:
+            meetings_label = "9+" if meetings > 9 else str(meetings)
+            items_label = "9+" if pending_actions > 9 else str(pending_actions)
             meeting_word = "meeting" if meetings == 1 else "meetings"
             item_word = "item" if pending_actions == 1 else "items"
             return DaypartCandidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
-                title="Your Morning Brief is ready",
-                body=f"{meetings} {meeting_word} today and {pending_actions} {item_word} waiting in One.",
+                title=f"{meetings_label} {meeting_word}, {items_label} {item_word} today",
+                body="Tap for a 30-second rundown before your day gets busy.",
                 deep_link="/?brief=morning",
             )
         if meetings > 0:
+            meetings_label = "9+" if meetings > 9 else str(meetings)
             meeting_word = "meeting" if meetings == 1 else "meetings"
             return DaypartCandidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
-                title="Your Morning Brief is ready",
-                body=f"{meetings} {meeting_word} today. Tap for a quick prep brief.",
+                title=f"{meetings_label} {meeting_word} on your day",
+                body="See who you're meeting and get ready in 30 seconds.",
                 deep_link="/?brief=morning",
             )
         if pending_actions > 0:
+            items_label = "9+" if pending_actions > 9 else str(pending_actions)
             item_word = "item" if pending_actions == 1 else "items"
             return DaypartCandidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
-                title="Your Morning Brief is ready",
-                body=f"{pending_actions} open {item_word} waiting for you in One.",
+                title=f"{items_label} {item_word} waiting for you",
+                body="Quick morning check to clear what needs your reply.",
                 deep_link="/?brief=morning",
             )
         return DAYPART_SLOT_ROTATION["morning_brief"][0]
@@ -342,7 +353,21 @@ def select_daypart_candidate(
     untouched = [c for c in eligible if c.subagent_key not in touched_subagents]
     ordered = untouched if untouched else eligible
     idx = local_date.toordinal() % len(ordered)
-    return ordered[idx]
+    chosen = ordered[idx]
+    if (
+        chosen.subagent_key not in touched_subagents
+        and chosen.untouched_title
+        and chosen.untouched_body
+    ):
+        return DaypartCandidate(
+            subagent_key=chosen.subagent_key,
+            trigger_key=chosen.trigger_key,
+            title=chosen.untouched_title,
+            body=chosen.untouched_body,
+            deep_link=chosen.deep_link,
+            priority=chosen.priority,
+        )
+    return chosen
 
 
 def build_proactive_dedup_key(user_id: str, trigger_key: str, discriminator: str) -> str:
@@ -851,7 +876,11 @@ async def _claim_due_workflow_checkpoints(
 
         title, body, default_link = _CHECKPOINT_SUBAGENT_COPY.get(
             subagent,
-            ("Pick up where you left off", "Your open task is ready in One.", "/"),
+            (
+                "Left something unfinished?",
+                "Tap to jump right back to what you were working on.",
+                "/",
+            ),
         )
         workflow_kind = str(row["workflow_kind"] or "resume")
         trigger_key = f"checkpoint.{subagent}.{workflow_kind}"
@@ -967,8 +996,8 @@ async def _claim_upcoming_calendar_meetings(
             priority="high",
             dedup_key=dedup_key,
             deep_link="/one/calendar",
-            title="Meeting in 15 minutes",
-            body="Tap for quick prep notes and details in One Calendar.",
+            title="Meeting starts in 15 min",
+            body="Tap for a quick rundown before you join.",
             daypart_slot=None,
             now=now,
             kind="meeting_prep",
@@ -978,6 +1007,86 @@ async def _claim_upcoming_calendar_meetings(
         if job is not None:
             claimed_jobs.append(job)
     return claimed_jobs
+
+
+async def _load_pending_signals_for_users(
+    conn: Any,
+    *,
+    morning_targets: dict[str, tuple[ResolvedUserTimeZone, date]],
+    now: datetime,
+) -> dict[str, dict[str, int]]:
+    """Batch-load safe Zero-PII counts (today's meetings + unread feed items) for Morning Brief."""
+    user_ids = list(morning_targets.keys())
+    if not user_ids:
+        return {}
+    signals: dict[str, dict[str, int]] = {}
+
+    try:
+        has_cal = await conn.fetchval(
+            "SELECT to_regclass('public.calendar_event_index') IS NOT NULL"
+        )
+        if has_cal:
+            window_start = now - timedelta(hours=14)
+            window_end = now + timedelta(hours=38)
+            cal_rows = await conn.fetch(
+                """
+                SELECT user_id, start_at
+                  FROM calendar_event_index
+                 WHERE user_id = ANY($1::text[])
+                   AND COALESCE(status, 'confirmed') <> 'cancelled'
+                   AND start_at BETWEEN $2::timestamptz AND $3::timestamptz
+                """,
+                user_ids,
+                window_start,
+                window_end,
+            )
+            for cal_row in cal_rows:
+                uid = str(cal_row["user_id"])
+                start_at = cal_row["start_at"]
+                target = morning_targets.get(uid)
+                if target is None or not isinstance(start_at, datetime):
+                    continue
+                resolved_tz, local_date = target
+                utc_start = (
+                    start_at.astimezone(timezone.utc)
+                    if start_at.tzinfo
+                    else start_at.replace(tzinfo=timezone.utc)
+                )
+                try:
+                    user_zone: Any = ZoneInfo(resolved_tz.time_zone)
+                except (ZoneInfoNotFoundError, ValueError, OSError):
+                    user_zone = timezone.utc
+                if utc_start.astimezone(user_zone).date() == local_date:
+                    bucket = signals.setdefault(uid, {"meetings_today": 0, "pending_actions": 0})
+                    bucket["meetings_today"] += 1
+    except Exception:  # noqa: BLE001
+        logger.debug("daypart.morning_calendar_signals_skipped", exc_info=True)
+
+    try:
+        has_feed = await conn.fetchval("SELECT to_regclass('public.feed_events') IS NOT NULL")
+        if has_feed:
+            feed_rows = await conn.fetch(
+                """
+                SELECT user_id, COUNT(*)::int AS cnt
+                  FROM feed_events
+                 WHERE user_id = ANY($1::text[])
+                   AND read_at IS NULL
+                   AND created_at >= $2::timestamptz - INTERVAL '7 days'
+                 GROUP BY user_id
+                """,
+                user_ids,
+                now,
+            )
+            for feed_row in feed_rows:
+                uid = str(feed_row["user_id"])
+                cnt = int(feed_row["cnt"] or 0)
+                if cnt > 0 and uid in morning_targets:
+                    bucket = signals.setdefault(uid, {"meetings_today": 0, "pending_actions": 0})
+                    bucket["pending_actions"] = cnt
+    except Exception:  # noqa: BLE001
+        logger.debug("daypart.morning_feed_signals_skipped", exc_info=True)
+
+    return signals
 
 
 async def drain_daily_habit_and_checkpoint_pushes(
@@ -1111,10 +1220,8 @@ async def drain_daily_habit_and_checkpoint_pushes(
                     cursor_last_push_epoch = -1.0
                 cursor_user_id = str(last_row["user_id"])
 
+                eligible_entries: list[tuple[Any, ResolvedUserTimeZone, int, str, date]] = []
                 for row in candidates:
-                    if daypart_claimed >= limit:
-                        break
-                    user_id = str(row["user_id"])
                     if is_user_recently_active(row["last_active_at"], now=utc_now):
                         continue
 
@@ -1174,6 +1281,27 @@ async def drain_daily_habit_and_checkpoint_pushes(
                     ):
                         continue
 
+                    eligible_entries.append((row, resolved_tz, slot_index, slot_name, local_date))
+
+                morning_targets: dict[str, tuple[ResolvedUserTimeZone, date]] = {
+                    str(row["user_id"]): (resolved_tz, local_date)
+                    for row, resolved_tz, _slot_index, slot_name, local_date in eligible_entries
+                    if slot_name == "morning_brief"
+                }
+                pending_signals_by_user: dict[str, dict[str, int]] = (
+                    await _load_pending_signals_for_users(
+                        conn,
+                        morning_targets=morning_targets,
+                        now=utc_now,
+                    )
+                    if morning_targets
+                    else {}
+                )
+
+                for row, _resolved_tz, slot_index, slot_name, local_date in eligible_entries:
+                    if daypart_claimed >= limit:
+                        break
+                    user_id = str(row["user_id"])
                     same_day = row["last_daypart_slot_date"] == local_date
                     daily_pitched = set(row["daily_pitched_subagents"] or []) if same_day else set()
                     muted = set(row["muted_subagents"] or [])
@@ -1185,6 +1313,7 @@ async def drain_daily_habit_and_checkpoint_pushes(
                         daily_pitched_subagents=daily_pitched,
                         touched_subagents=touched,
                         local_date=local_date,
+                        pending_signals=pending_signals_by_user.get(user_id),
                     )
                     if candidate is None:
                         continue

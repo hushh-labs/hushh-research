@@ -202,8 +202,8 @@ def _notification(conn, event: dict, source: dict) -> dict:
         return {
             "user_id": event["recipient_user_id"],
             "notification_type": NOTICE_TYPE,
-            "title": "Scheduled run updated",
-            "body": "Open Tasks to see this run.",
+            "title": "Your routine finished",
+            "body": "Tap to see what One wrapped up for you.",
             "request_url": "/one/tasks?" + query,
             "notification_tag": "scheduled-run:" + occurrence_id,
             "data": {"schedule_id": schedule_id, "occurrence_id": occurrence_id},
@@ -215,12 +215,12 @@ def _notification(conn, event: dict, source: dict) -> dict:
             "user_id": event["recipient_user_id"],
             "notification_type": "calendar_email_follow_up",
             # Only the kind of request is named, never anything from the email.
-            "title": "Meeting reminder"
+            "title": "Meeting waiting to book"
             if source.get("kind") == "meeting"
-            else "Follow-up reminder",
-            "body": "A meeting from your email is waiting to be scheduled."
+            else "Email needs your reply",
+            "body": "Someone emailed about a meeting. Tap to schedule it."
             if source.get("kind") == "meeting"
-            else "A request from your email needs attention.",
+            else "You have a follow-up from your inbox waiting in One.",
             "request_url": "/one/calendar?"
             + urlencode(
                 {
@@ -242,18 +242,18 @@ def _notification(conn, event: dict, source: dict) -> dict:
         status_val = str(source.get("status") or "").strip().lower()
         if status_val == "answered":
             ntype = "answer_delivered"
-            title = "Private reply delivered"
-            body = "Open One to decrypt and view it."
+            title = "Your private answer is here"
+            body = "Tap to open and read your private reply in One."
             req_url = f"/one/feed?answerRequestId={req_id}"
         elif status_val == "approved":
             ntype = "answer_request_payment_ready"
-            title = "Reply ready to unlock"
-            body = "Open One to settle and view your private reply."
+            title = "Your answer is ready"
+            body = "Complete payment in One to unlock and read your reply."
             req_url = f"/one/feed?answerPaymentRequestId={req_id}"
         else:
             ntype = "answer_request_received"
-            title = "New private question in One"
-            body = "Open Privacy & Access to review and respond."
+            title = "Someone asked you a question"
+            body = "Tap to review the request and decide if you'll reply."
             req_url = f"/one/consent?tab=requests&answerRequestId={req_id}"
         return {
             "user_id": event["recipient_user_id"],

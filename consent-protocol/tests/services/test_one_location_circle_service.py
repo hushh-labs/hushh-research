@@ -3226,7 +3226,8 @@ def test_targeted_circle_invite_push_is_metadata_only_and_deep_links_to_people(
         "message_id": "<ignored>",
     }
     assert captured["data"]["message_id"].startswith("location_circle_member_invite:")
-    assert captured["body"] == "You have a new Circle invitation."
+    assert captured["title"] == "You're invited to a Circle"
+    assert captured["body"] == "Tap to see who invited you and join their Circle."
 
 
 class _RecordingDb:
