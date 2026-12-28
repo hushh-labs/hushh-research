@@ -59,6 +59,10 @@ export function calendarFailureText(error: unknown): string {
   if (error instanceof TypeError) {
     return "The connection dropped before Google Calendar answered. Check Calendar before trying again.";
   }
+  // The private agent's own refusals travel as codes (POD_OWNER_CHANGED), never as sentences.
+  if (error instanceof Error && /^[A-Z0-9]+(?:_[A-Z0-9]+)+(?::\S*)?$/.test(error.message.trim())) {
+    return "Your agent didn’t confirm the change. Check Calendar before trying again.";
+  }
   if (error instanceof Error && error.message.trim()) return error.message;
   return "The Calendar change could not be completed.";
 }

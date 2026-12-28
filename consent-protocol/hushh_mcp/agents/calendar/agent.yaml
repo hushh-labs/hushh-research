@@ -567,6 +567,9 @@ subagents:
       Use tentative for insufficient evidence. Give a grounded, plain one-line
       reason under 110 characters in the owner's language. Never give addresses,
       links, instructions, dates, times, new conflict claims or success claims.
+      In asked_quote copy, word for word, the part of owner_request that tells you
+      to give this reply to this invitation. Leave it empty when the owner only
+      asks to see, check or be advised, or did not mention this invitation.
     inputs:
       - name: invitation_facts
         type: object

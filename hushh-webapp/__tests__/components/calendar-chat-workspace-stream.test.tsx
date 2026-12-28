@@ -1262,11 +1262,11 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return vi.spyOn(PersonProfileService, "createInformationRequest").mockReturnValue(new Promise(() => {}) as never);
   }
 
-  async function open(calendar: unknown, request?: unknown) {
+  async function open(calendar: unknown, request?: unknown, delivery: "tool" | "state" = "tool") {
     const frames = calendar === undefined
       ? [{ type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" }, { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" }]
         .map((frame) => `data: ${JSON.stringify(frame)}`).concat("")
-      : (await sse("tool", calendar).text()).split("\n\n");
+      : (await sse(delivery, calendar).text()).split("\n\n");
     const more = request ? [
       { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: "propose_information_request" },
       { type: "TOOL_CALL_ARGS", toolCallId: "call-ask", delta: "{}" },
@@ -1286,8 +1286,8 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return { stream, execute, send };
   }
 
-  it("adds an event with no guests by itself, once", async () => {
-    const { execute } = await open(event({ autoExecute: true }));
+  it.each(["tool", "state"] as const)("adds an event with no guests by itself, once (%s)", async (delivery) => {
+    const { execute } = await open(event({ autoExecute: true }), undefined, delivery);
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
   });
@@ -1332,12 +1332,21 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     expect(await screen.findByText("Your calendar changed after this.")).toBeVisible();
   });
 
-  it("keeps the card for the change with guests while the other one runs", async () => {
+  it.each(["tool", "state"] as const)("keeps the card for the change with guests while the other one runs (%s)", async (delivery) => {
     const mine = { ...solo, autoExecute: true, eventId: "e1", proposalId: "gcal_gym", title: "Gym", action: "cancel" };
-    const { execute } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"], also: [mine] }));
+    const { execute } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"], also: [mine] }), undefined, delivery);
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(execute.mock.calls[0]![0].proposalId).toBe("gcal_gym");
     expect(await screen.findByRole("button", { name: "Add to Calendar" })).toBeVisible();
+  });
+
+  it("keeps the invitations One is asking about while another change runs", async () => {
+    const invitations = vi.spyOn(GoogleCalendarService, "invitations").mockReturnValue(new Promise(() => {}) as never);
+    const { execute } = await open({ directive: { kind: "action", delegateAgentId: "agent_calendar",
+      payload: { type: "calendar.invitations", filter: "pending" } } }, event({ autoExecute: true }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("region", { name: "Invitations" })).toBeInTheDocument();
+    expect(invitations).toHaveBeenCalled();
   });
 
   it.each([

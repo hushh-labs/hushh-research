@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from google.adk.flows.llm_flows.functions import deep_merge_dicts
 from google.genai import types
 
 from hushh_mcp.agents.calendar import owner_change_check as check
 from hushh_mcp.agents.calendar import participant_intake, request_scope, tools
 from hushh_mcp.one_adk import email_draft_recipients
 from hushh_mcp.one_adk import external_read_boundary as boundary
+from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from tests.agents.calendar_participants import Reader
 
 CARD = "hussh:pending_directive:calendar"
@@ -113,7 +116,7 @@ class Turn:
         return self.runs()
 
     def runs(self):
-        return self.context.state[CARD]["payload"].get("autoExecute", False)
+        return (self.context.state[CARD] or {"payload": {}})["payload"].get("autoExecute", False)
 
 
 async def test_moving_my_own_event_after_a_lookup_needs_no_card(monkeypatch):
@@ -231,6 +234,70 @@ async def test_two_changes_in_one_message_both_reach_the_app(monkeypatch):
     payload = turn.context.state[CARD]["payload"]
     assert "autoExecute" not in payload
     assert [one["eventId"] for one in payload["also"]] == ["yoga"]
+
+
+@pytest.mark.parametrize("card_first", [True, False])
+async def test_a_card_and_a_change_that_runs_share_one_message(monkeypatch, card_first):
+    """Calls made side by side: the app gets one merged review, built from every call's own."""
+    turn = Turn(monkeypatch, "move the team meeting to 5 and cancel yoga")
+    guests, alone = event(attendees=[ME, {"email": "ari@example.com"}]), event()
+    calls = []
+    for card in (card_first, not card_first):
+        # Each call of one step keeps its own changes; only their content is shared.
+        turn.context.state.pop(CARD, None)
+        turn.current = guests if card else alone
+        await (turn.move() if card else turn.cancel("yoga"))
+        pending = turn.context.state[tools._STATE_PENDING_CALENDAR_PROPOSAL]
+        calls.append({CARD: turn.context.state[CARD], "pending": pending})
+    for order in (calls, calls[::-1]):
+        merged = {}
+        for call in order:
+            merged = deep_merge_dicts(merged, json.loads(json.dumps(call)))
+        payload = merged[CARD]["payload"]
+        assert (payload["eventId"], payload["action"]) == ("gym", "reschedule")
+        assert "ari@example.com" in payload["attendees"]
+        assert payload["sendUpdates"] is True
+        assert payload.get("autoExecute") is not True
+        assert [one["eventId"] for one in payload["also"]] == ["yoga"]
+        # A typed yes answers the card on screen, never the change that already runs.
+        assert merged["pending"]["proposal_id"] == payload["proposalId"]
+
+
+async def test_a_second_card_says_the_first_one_is_not_open(monkeypatch):
+    turn = Turn(monkeypatch, "move the team meeting to 5 and cancel the review")
+    turn.current = event(title="Team meeting", attendees=[ME, {"email": "ari@example.com"}])
+    await turn.move()
+    assert "not_open" not in turn.result
+    turn.current = event(title="Review", attendees=[ME, {"email": "ari@example.com"}])
+    await turn.cancel("review")
+    assert turn.context.state[CARD]["payload"]["title"] == "Review"
+    assert turn.result["not_open"] == ["Team meeting"]
+
+
+async def test_a_refused_change_never_takes_the_others_with_it(monkeypatch):
+    turn = Turn(monkeypatch, "cancel yoga and move gym to 5")
+    await turn.cancel("yoga")
+    refused = GoogleConnectionError("Pick another time.", status_code=422)
+    monkeypatch.setattr(tools, "_resolve_event", AsyncMock(side_effect=refused))
+    assert await turn.move() is True
+    assert turn.result["status"] != "confirmation_required"
+    assert [one["eventId"] for one in turn.context.state[CARD]["payload"]["also"]] == ["yoga"]
+    # The refused event's own earlier card is gone, so nobody can confirm the old version.
+    await turn.cancel("yoga")
+    assert turn.context.state[CARD] is None
+
+
+async def test_the_same_new_event_asked_for_twice_is_added_once(monkeypatch):
+    turn = Turn(monkeypatch, "block 4 to 5 for painting", read=None)
+    for _ in range(2):
+        await tools.propose_calendar_event(
+            turn.context,
+            title="Painting",
+            start_at="2099-10-01T16:00:00Z",
+            end_at="2099-10-01T17:00:00Z",
+        )
+    [only] = turn.context.state[CARD]["payload"]["also"]
+    assert only["proposalId"] == turn.context.state[CARD]["payload"]["proposalId"]
 
 
 async def test_a_flood_of_changes_ends_in_a_card(monkeypatch):

@@ -291,6 +291,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** What the owner's calendar did after this reply: out of date, or a change to undo. */
+  calendarNote?: ReactNode;
   /** Said by the app under One's words, for the same reply. */
   memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
@@ -391,6 +393,7 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    areSlotNodesEqual(prev.calendarNote, next.calendarNote) &&
     (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
     (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
@@ -467,6 +470,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  calendarNote,
   memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
@@ -1422,6 +1426,7 @@ export const AgentBubble = memo(function AgentBubble({
         {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} besideCard={exportBesideCard} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
+        {!isUser ? calendarNote : null}
         {!isUser && followUpsSection ? (
           <section aria-label="Suggested follow-ups" className="min-w-0">
             {followUpsSection}

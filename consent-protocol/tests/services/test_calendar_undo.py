@@ -36,7 +36,9 @@ class Google:
         if method == "POST":
             self.writes.append("create")
             if name != "events" or payload["id"] in self.events:
-                raise GoogleConnectionError("x", 409, reason_code="calendar_event_exists")
+                raise GoogleConnectionError(
+                    "x", status_code=409, reason_code="calendar_event_exists"
+                )
             event = {**payload, "status": "confirmed", "organizer": {"self": True}}
             self._mail(event, params)
             return self.put(event)
@@ -46,7 +48,7 @@ class Google:
         if method == "GET":
             return copy.deepcopy(event)
         if headers["If-Match"] != event["etag"]:
-            raise GoogleConnectionError("x", 412)
+            raise GoogleConnectionError("x", status_code=412)
         self.writes.append(method.lower())
         self._mail(event, params)
         if method == "DELETE":
@@ -196,6 +198,16 @@ async def test_a_cancelled_event_can_be_booked_again_with_everything_it_had(cale
     assert event["visibility"] == "private"
     assert event["reminders"]["overrides"] == [{"method": "popup", "minutes": 5}]
     assert "conferenceData" not in event
+
+
+async def test_an_event_one_booked_can_be_cancelled_and_booked_again(calendar):
+    _, made = await change(calendar, "create", **TITLE, **FIVE)
+    first = made["event"]["id"]
+    _, done = await change(calendar, "cancel", event_id=first)
+    booked = (await run(calendar, done["undo"]["proposal_id"]))["event"]
+    # The cancelled event still holds its id at Google, so the new one needs its own.
+    assert booked["id"] != first
+    assert calendar.google.events[booked["id"]]["status"] == "confirmed"
 
 
 async def test_an_event_changed_since_is_not_overwritten(calendar):

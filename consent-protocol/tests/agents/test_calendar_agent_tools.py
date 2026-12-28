@@ -1140,7 +1140,7 @@ def test_one_chosen_invitation_comes_back_in_full(monkeypatch, index, position):
     assert opened["directive"]["payload"]["eventId"] == f"event-{index}"
 
 
-def _signed_invitations(monkeypatch, *titles: str):
+def _signed_invitations(monkeypatch, *titles: str, listed: bool = True):
     calendar = _Calendar()
 
     async def invitations(**_):
@@ -1165,7 +1165,8 @@ def _signed_invitations(monkeypatch, *titles: str):
     monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
     context = _context()
     context.state["hussh:conversation_id"] = "same-conversation"
-    asyncio.run(tools.calendar_invitations(context))
+    if listed:
+        asyncio.run(tools.calendar_invitations(context))
     return context
 
 
@@ -1210,6 +1211,54 @@ def test_replies_asked_for_together_survive_calls_that_finish_in_any_order(monke
     asyncio.run(tools.open_calendar_invitation(context, 1, "accepted"))
     context.state[key] = written_first
     assert _asked_for(context) == {"1": ("accepted", None), "2": ("declined", None)}
+
+
+@pytest.mark.parametrize(
+    ("quotes", "on_card"),
+    [
+        (["accept standup", "", "decline the huddle"], {"1": "accepted", "3": "declined"}),
+        (["accept standup", "accept the review", ""], {"1": "accepted"}),  # Never said.
+        (["", "", ""], {}),
+    ],
+)
+def test_the_list_already_holds_the_replies_the_owner_gave_in_words(monkeypatch, quotes, on_card):
+    from google.genai import types
+
+    from hushh_mcp.agents.calendar import invitation_advice
+
+    async def advise(*_args, **_kwargs):
+        replies = ["accepted", "accepted", "declined"]
+        return {
+            "suggestions": [
+                {"ordinal": i, "decision": reply, "reason": "Fits.", "scope": "instance"}
+                | {"asked_quote": quote}
+                for i, (reply, quote) in enumerate(zip(replies, quotes, strict=True), 1)
+            ]
+        }
+
+    monkeypatch.setattr(invitation_advice, "run_single_turn", advise)
+    monkeypatch.setattr(invitation_advice, "build_single_turn_agent", lambda *_, **__: None)
+    context = _signed_invitations(monkeypatch, "Standup", "Review", "Huddle", listed=False)
+    context.invocation_id = "turn-1"
+    context._invocation_context = SimpleNamespace(
+        agent=SimpleNamespace(canonical_model_async=AsyncMock())
+    )
+    context.user_content = types.Content(
+        role="user", parts=[types.Part(text="Accept standup, decline the huddle")]
+    )
+    result = asyncio.run(tools.calendar_invitations(context))
+    review = context.state["hussh:pending_directive:calendar_invitations"]["payload"]["review"]
+    rows = {row["ref"]: row["decision"] for row in review["rows"]}
+    assert {ref[0]: rows[ref] for ref in review.get("asked", [])} == on_card
+    assert result.get("replies_on_card", 0) == len(on_card)
+    assert "asked" not in str(result["events"]) and len(review["rows"]) == 3
+
+
+def test_a_reply_before_the_list_says_which_list_to_read(monkeypatch):
+    context = _signed_invitations(monkeypatch, "Standup", listed=False)
+    refused = asyncio.run(tools.open_calendar_invitation(context, 1, "accepted"))
+    assert refused["status"] == "input_required"
+    assert "calendar_invitations" in refused["message"]
 
 
 def test_the_app_receives_one_card_holding_both_replies(monkeypatch):

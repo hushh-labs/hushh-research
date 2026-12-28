@@ -41,12 +41,12 @@ export function CalendarUndoButton({ undo, onUndo }: Props) {
   const showButton = !state.over && (!expired || state.busy);
   if (!showButton && !state.text) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-foreground/70" data-testid="calendar-undo">
+    <p className="flex flex-wrap items-center gap-x-1.5 px-2 text-xs text-foreground/70" data-testid="calendar-undo">
       {state.text ? <span role="alert">{state.text}</span> : null}
       {showButton ? (
         <button type="button" onClick={() => { void run(); }} aria-disabled={state.busy || undefined}
           aria-label={`${again ? "Book again" : "Undo"}: ${undo.title}`}
-          className="inline-flex min-h-11 cursor-pointer items-center text-sm font-semibold text-[color:var(--app-accent)] outline-none focus-visible:underline">
+          className="-mx-2 inline-flex min-h-11 min-w-11 cursor-pointer items-center px-2 text-sm font-semibold text-[color:var(--app-accent)] outline-none focus-visible:underline">
           {state.busy ? (again ? "Booking…" : "Undoing…") : again ? "Book again" : "Undo"}
         </button>
       ) : null}

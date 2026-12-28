@@ -45,7 +45,7 @@ describe("CalendarUndoButton", () => {
     [new GoogleCalendarError("used", null, 409), /can’t be undone any more/, false],
     [new Error("dropped"), /didn’t confirm this/, false],
     [new GoogleCalendarError("busy", null, 429), /busy right now/, true],
-    [Object.assign(new Error("x"), { reasonCode: "vault_locked" }), /Unlock One/, true],
+    [Object.assign(new Error("x"), { reasonCode: "vault_locked" }), /Unlock your vault and try again/, true],
   ])("says plainly why it did not go through (%#)", async (error, text, again) => {
     render(<CalendarUndoButton undo={undo()} onUndo={vi.fn().mockRejectedValue(error)} />);
     fireEvent.click(screen.getByRole("button"));

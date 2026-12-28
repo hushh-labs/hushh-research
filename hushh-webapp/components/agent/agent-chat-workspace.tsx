@@ -10295,6 +10295,28 @@ export function AgentChatWorkspace({
     const standingKinds = new Map<string, AlwaysAllowCategory>();
     /** Calendar changes that affect only the owner, by proposal, made once the reply settles. */
     const askedCalendarChanges = new Map<string, SpecialistDirectiveEvent & { sourceAssistantMessageId: string }>();
+    /** Every Calendar result of this turn, whether the shared or the private agent sent it. */
+    const receiveCalendarDirective = (received: SpecialistDirectiveEvent) => {
+      const directive = { ...received, sourceAssistantMessageId: assistantMessageId };
+      const { payload } = received.directive;
+      if (payload.type !== "calendar.execute_proposal") {
+        setPendingSpecialistDirective(directive);
+        if (payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+        return;
+      }
+      // The newest result lists every change that still stands, so it replaces the list.
+      askedCalendarChanges.clear();
+      const runs = calendarSlot ? [] : calendarChangesToRun(payload, userId);
+      for (const change of runs) {
+        askedCalendarChanges.set(String(change.proposalId), { ...directive, directive: { ...received.directive, payload: change } });
+      }
+      if (!runs.some(change => change.proposalId === payload.proposalId)) return setPendingSpecialistDirective(directive);
+      setPendingSpecialistDirective(current => {
+        // Invitations this same reply is asking about stay open beside a change that just runs.
+        const answered = current?.sourceAssistantMessageId !== assistantMessageId || current?.directive.payload.type !== "calendar.invitations";
+        return current?.delegateAgentId === "agent_calendar" && answered ? null : current;
+      });
+    };
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -13226,21 +13248,7 @@ export function AgentChatWorkspace({
                 });
               }
             }
-            // One message can ask for several changes, and only its last Calendar result arrives here.
-            const changesNow = calendarDirective && !calendarSlot
-              ? calendarChangesToRun(calendarDirective.directive.payload, userId) : [];
-            // The newest result lists every one that still stands, so it replaces the list.
-            if (calendarDirective) askedCalendarChanges.clear();
-            for (const payload of changesNow) {
-              askedCalendarChanges.set(String(payload.proposalId), { ...calendarDirective!,
-                directive: { ...calendarDirective!.directive, payload }, sourceAssistantMessageId: assistantMessageId });
-            }
-            if (calendarDirective && changesNow.some(payload => payload.proposalId === calendarDirective.directive.payload.proposalId)) {
-              setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
-            } else if (calendarDirective) {
-              setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
-              if (calendarDirective.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
-            }
+            if (calendarDirective) receiveCalendarDirective(calendarDirective);
             const driveReview = getDriveReviewDirectiveFromToolResult(
               toolEvent.raw?.toolName,
               toolEvent.raw?.result,
@@ -13314,8 +13322,8 @@ export function AgentChatWorkspace({
             }
             retireSupersededConnectCard();
             if (openPreparedGmailReview(directive, assistantMessageId, openReply)) return;
-            setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
-            if (directive.delegateAgentId === "agent_calendar" && directive.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
+            if (directive.delegateAgentId === "agent_calendar") receiveCalendarDirective(directive);
+            else setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
           },
           onMessageReaction: ({ reaction, clientMessageId }) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive() || latestVisibleTurnIdRef.current !== debugTurnId) return;
@@ -20057,6 +20065,10 @@ export function AgentChatWorkspace({
                     >
                     <AskProposalMessageContext.Provider value={message.id}>
                     <AgentBubble
+                      calendarNote={message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
+                        onUndo={undo => undoCalendarChange(message.id, undo)} />
+                        : message.calendarOutdated ? <p className="mt-1 px-2 text-xs text-foreground/70" data-testid="calendar-outdated">
+                          Your calendar changed after this.</p> : null}
                       message={
                         message.role === "assistant" &&
                         message.status === "streaming" &&
@@ -20566,10 +20578,6 @@ export function AgentChatWorkspace({
                       }}
                     />
                     {message.autoAllowed ? <AutoAllowedNote ownerId={applicationOwnerId} category={message.autoAllowed} /> : null}
-                    {message.calendarOutdated ? <p className="text-xs text-foreground/70" data-testid="calendar-outdated">
-                      Your calendar changed after this.</p> : null}
-                    {message.calendarUndo ? <CalendarUndoButton key={message.calendarUndo.proposalId} undo={message.calendarUndo}
-                      onUndo={undo => undoCalendarChange(message.id, undo)} /> : null}
                     </AskProposalMessageContext.Provider>
                     </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>

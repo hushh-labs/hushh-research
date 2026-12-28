@@ -1,6 +1,7 @@
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 
 /** The server's ready-made way back from one Calendar change. It works once, for a few minutes. */
 export type CalendarUndo = {
@@ -42,7 +43,7 @@ export function calendarUndoFailure(error: unknown): { text: string; over: boole
   if (reason === "calendar_undo_out_of_date") {
     return { text: "This event changed after that, so nothing was undone.", over: true };
   }
-  if (reason === "vault_locked") return { text: "Unlock One, then try again.", over: false };
+  if (reason === "vault_locked") return { text: vaultUnlockPrompt("and try again."), over: false };
   if (error instanceof GoogleCalendarError && error.status === 429) {
     return { text: "Google Calendar is busy right now. Try again in a minute.", over: false };
   }

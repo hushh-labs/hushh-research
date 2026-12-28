@@ -327,7 +327,9 @@ def _source_account(
         is None
     ):
         raise GoogleConnectionError(
-            "Show this Calendar list again before choosing a reference.",
+            "Call calendar_invitations now, then use a number from that list."
+            if kind == "invitations"
+            else "Show the subscribed calendars again, then choose one from that list.",
             status_code=422,
             reason_code="calendar_event_offer_required"
             if kind == "events"
@@ -744,7 +746,7 @@ async def _run_calendar_read(
             if exc.reason_code == "calendar_list_offer_required":
                 return {
                     "status": "input_required",
-                    "message": "Show the subscribed calendars again, then choose one from that list.",
+                    "message": str(exc),
                 }
             if exc.reason_code == "calendar_event_offer_required":
                 return {
@@ -3192,12 +3194,7 @@ async def _propose(
             "status": "runtime_unavailable",
             "message": "Prepare and confirm calendar changes in the owner app.",
         }
-    # A previous card must never remain confirmable after a rejected replacement.
-    pending_key = f"{_STATE_PENDING_DIRECTIVE}:calendar"
-    if tool_context.state.get(pending_key) is not None:
-        tool_context.state[pending_key] = None
-    if tool_context.state.get(_STATE_PENDING_CALENDAR_PROPOSAL) is not None:
-        tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
+    _close_earlier_card(tool_context, action, payload.get("event_id"))
     proof: dict[str, Any] | None = None
     try:
         user_id = _user_id(tool_context)
@@ -3643,7 +3640,14 @@ async def _propose(
     }
     if move_note:
         directive["payload"]["moveNote"] = move_note
-    runs_now = _keep_every_change(tool_context, directive["payload"], runs_now=runs_now)
+    waiting = {
+        "proposal_id": str(proposal_id),
+        "account_id": str(plan.get("account_id") or "default"),
+        "action": action,
+        "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
+        "conversation_id": _conversation_id(tool_context),
+        "invocation_id": getattr(tool_context, "invocation_id", None),
+    }
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
         park_scheduled_pod_action,
@@ -3677,15 +3681,9 @@ async def _propose(
                 "location": event_fields["location"],
             },
         )
-    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = directive
-    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = {
-        "proposal_id": str(proposal_id),
-        "account_id": str(plan.get("account_id") or "default"),
-        "action": action,
-        "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
-        "conversation_id": _conversation_id(tool_context),
-        "invocation_id": getattr(tool_context, "invocation_id", None),
-    }
+    directive, runs_now, not_open = _keep_every_change(
+        tool_context, directive, waiting, runs_now=runs_now
+    )
     from hushh_mcp.agents.calendar.guest_review import note_review
 
     note_review(
@@ -3760,6 +3758,11 @@ async def _propose(
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
+    if not_open:
+        confirmation_message += (
+            " Only one card can be open, so the change named in not_open has none. "
+            "Say that, and offer it once this card is answered."
+        )
     if event_fields["attendees"]:
         confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
@@ -3778,6 +3781,7 @@ async def _propose(
         "confirm_label": confirm_label,
         "message": confirmation_message,
         **({"move_note": move_note} if move_note else {}),
+        **({"not_open": not_open} if not_open else {}),
     }
 
 
@@ -4058,21 +4062,72 @@ def _attendees(count: int) -> str:
     return f"{count} attendee" if count == 1 else f"{count} attendees"
 
 
-def _keep_every_change(
-    tool_context: ToolContext, payload: dict[str, Any], *, runs_now: bool
-) -> bool:
-    """Carry every change of this message that needs no card, whichever call finishes last.
-
-    One message can ask for several ("cancel gym, move lunch to 2"), and only one Calendar
-    review reaches the app. All its calls share this list, so none is dropped. Too many at
-    once get a card, so the reply never promises a change the app will not receive.
-    """
+def _changes_of_this_turn(tool_context: ToolContext) -> dict[str, Any]:
     turn = getattr(tool_context, "invocation_id", None)
     shared = tool_context.state.get(_STATE_CHANGES_NOW)
     if not isinstance(shared, dict) or not turn or shared.get("turn") != turn:
-        shared = {"turn": turn, "changes": []}
+        shared = {"turn": turn, "kept": [], "directive": {}, "waiting": {}}
         tool_context.state[_STATE_CHANGES_NOW] = shared
-    changes = shared["changes"]
+    return shared
+
+
+def _show_changes(tool_context: ToolContext, shared: dict[str, Any]) -> None:
+    """Send the app one review: the card, if any, and beside it every change that just runs.
+
+    Calls made side by side each send their own copy and the copies are merged, so all of them
+    send these same two objects. Then no order can lose a card or mix two changes into one.
+    """
+    kept = shared["kept"]
+    cards = [one for one in kept if one[0]["payload"].get("autoExecute") is not True]
+    directive, waiting = (cards or kept)[-1]
+    runs = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is True]
+    shared["directive"].clear()
+    shared["directive"].update(directive, payload={**directive["payload"], "also": runs})
+    shared["waiting"].clear()
+    shared["waiting"].update(waiting)
+    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = shared["directive"]
+    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = shared["waiting"]
+
+
+def _close_earlier_card(tool_context: ToolContext, action: str, event_id: object) -> None:
+    """A previous card must never remain confirmable after a rejected replacement.
+
+    A change of this same message to some other event is not the one being replaced: One has
+    already said it is happening, so it stays.
+    """
+    shared = _changes_of_this_turn(tool_context)
+
+    def stays(payload: dict[str, Any]) -> bool:
+        ids = {payload.get("eventId"), payload.get("recurringEventId")} - {None}
+        if payload.get("autoExecute") is True:
+            return action == "create" or event_id not in ids
+        return action != "create" and bool(event_id and ids) and event_id not in ids
+
+    shared["kept"] = [one for one in shared["kept"] if stays(one[0]["payload"])]
+    if shared["kept"]:
+        _show_changes(tool_context, shared)
+        return
+    for key in (f"{_STATE_PENDING_DIRECTIVE}:calendar", _STATE_PENDING_CALENDAR_PROPOSAL):
+        if tool_context.state.get(key) is not None:
+            tool_context.state[key] = None
+
+
+def _keep_every_change(
+    tool_context: ToolContext,
+    directive: dict[str, Any],
+    waiting: dict[str, Any],
+    *,
+    runs_now: bool,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Carry every change of this message, whichever call finishes last.
+
+    One message can ask for several ("cancel gym, move the team meeting to 2"), and only one
+    Calendar review reaches the app. Too many at once get a card, so the reply never promises
+    a change the app will not receive. Returns what the app gets, whether this change runs
+    without a card, and the titles whose card this one replaced.
+    """
+    shared = _changes_of_this_turn(tool_context)
+    payload = directive["payload"]
 
     def same(other: dict[str, Any]) -> bool:
         if payload.get("eventId") or other.get("eventId"):
@@ -4080,16 +4135,22 @@ def _keep_every_change(
         return all(payload.get(key) == other.get(key) for key in ("title", "startAt", "endAt"))
 
     # A second try at the same change takes the place of the first.
-    changes[:] = [one for one in changes if not same(one)]
-    if runs_now:
-        waiting = json.dumps([*changes, payload], default=str)
-        if len(changes) >= _MAX_CHANGES_NOW or len(waiting.encode()) > _MAX_CHANGES_NOW_BYTES:
-            payload.pop("autoExecute", None)
-            runs_now = False
-        else:
-            changes.append(dict(payload))
-    payload["also"] = changes
-    return runs_now
+    kept = [one for one in shared["kept"] if not same(one[0]["payload"])]
+    runs = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is True]
+    if runs_now and (
+        len(runs) >= _MAX_CHANGES_NOW
+        or len(json.dumps([*runs, payload], default=str).encode()) > _MAX_CHANGES_NOW_BYTES
+    ):
+        payload.pop("autoExecute", None)
+        runs_now = False
+    replaced: list[str] = []
+    if not runs_now:
+        cards = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is not True]
+        replaced = [str(card["title"]) for card in cards if card["title"] != payload["title"]]
+        kept = [one for one in kept if one[0]["payload"].get("autoExecute") is True]
+    shared["kept"] = [*kept, (directive, waiting)]
+    _show_changes(tool_context, shared)
+    return shared["directive"], runs_now, replaced
 
 
 def _only_the_owner(action: str, plan: dict[str, Any], event_fields: dict[str, Any]) -> bool:
@@ -4710,6 +4771,7 @@ async def calendar_invitations(
         from hushh_mcp.agents.calendar.invitation_advice import recommend
         from hushh_mcp.services.calendar_invitation_review import display, people, sign_review
 
+        asked: set[int] = set()
         projected = [_listed_invitation(e, i) for i, e in enumerate(offered, 1)]
         if chosen:
             for row, e in zip(projected, offered, strict=True):
@@ -4731,6 +4793,7 @@ async def calendar_invitations(
                 for row in projected
             ]
             advice = await recommend(tool_context, facts) if len(events) == len(offered) else {}
+            asked = {i for i, one in advice.items() if one.pop("asked", False)}
             card = f"{int(time.time())}.{secrets.token_hex(12)}"
             zone = directive["payload"]["timeZone"]
             rows = []
@@ -4764,6 +4827,12 @@ async def calendar_invitations(
                 "rows": rows,
                 "total": len(events),
             }
+            # Replies the owner already gave in words need no second step to reach the card.
+            for i in sorted(asked):
+                review = directive["payload"]["review"]
+                directive["payload"]["review"] = _replies_card(
+                    tool_context, review, rows[i - 1]["ref"], advice[i]["decision"], ""
+                )
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "completed",
@@ -4787,7 +4856,15 @@ async def calendar_invitations(
             },
             "rsvps_sent": 0,
             "requires_owner_tap": True,
+            **({"replies_on_card": len(asked)} if asked else {}),
             "message": (
+                f"The card already holds the {len(asked)} replies the owner asked for, each "
+                "chosen, and one tap sends them all. Say which reply goes to which invitation, "
+                "and that nothing has been sent yet. Do not open them again. Mention any other "
+                "pending invitation only as a count."
+            )
+            if asked
+            else (
                 "Group pending decisions by series or single invitation. When truncated report "
                 "shown and matching_count. Inline cards show time, guests, conflicts and reasons. "
                 "Lead with counts and available recommendation totals. In the owner's language, "

@@ -21,7 +21,10 @@ test.beforeAll(async () => {
     plugins: [{ name: "new-chat-fixture-css", transform(source, id) {
       if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id))
         for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
-    } }],
+    }, resolveId(source, importer) {
+      // A private agent answers only after a signed handshake, so Calendar changes use the plain route here.
+      return source.endsWith("/lib/one/connector-custody") && importer?.endsWith("google-calendar-service.ts") ? "\0plain-calendar" : null;
+    }, load: id => id === "\0plain-calendar" ? `export * from ${JSON.stringify(path.join(root, "lib/one/connector-custody.ts"))}; export const ownerUsesPrivateConnectorCustody = async () => false;` : null, enforce: "pre" }],
     resolve: { alias: [
       ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/persona/persona-context",
         "@/lib/profile/gmail-connector-store",
@@ -155,5 +158,74 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     expect(gap, "space between the last message and the bar").toBeLessThanOrEqual(124);
     expect(await transcript.locator("[data-agent-table-scroll]").evaluate(box => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+  });
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
+  test(`a change to the owner's own event shows its Undo at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    // The page has no memory store, so the copy One keeps in Tasks cannot be saved here.
+    page.on("console", message => { if (message.type() === "error" && !message.text().startsWith("[PkmWriteCoordinator]")) errors.push(message.text()); });
+    const ran: string[] = [];
+    const [later, ends] = [600_000, 4_200_000].map(ms => new Date(Date.now() + ms).toISOString());
+    const title = "Physiotherapy and strength training with a long name";
+    const schedule = { version: "1.0", createSurface: { surfaceId: "today", catalogId: "hussh.ai:morphy-one/v1",
+      dataModel: { surfaceKind: "calendar_schedule" }, components: [
+        { id: "root", component: "SurfaceCard", title: "Schedule overview", children: ["table"] },
+        { id: "table", component: "DataTable", label: "Events", columns: ["When", "Event"], rows: [["4:00 PM", title]] },
+      ] } };
+    const move = { type: "calendar.execute_proposal", action: "reschedule", proposalId: "gcal_000000000000000000000001", autoExecute: true,
+      eventId: "event-1", title, summary: "Move it?", confirmLabel: "Confirm reschedule", expiresAt: later, startAt: later, endAt: ends,
+      timeZone: "Asia/Kolkata", dateLabel: "Tue, Dec 29", timeWindow: "5:00 PM - 6:00 PM IST", durationLabel: "60 min", durationMinutes: 60,
+      timeZoneLabel: "IST", localStartAt: later, localEndAt: ends, attendees: [], attendeesAdded: [], attendeesRemoved: [],
+      sendUpdates: false, conflicts: [], locationCleared: false, descriptionCleared: false, accountId: "default", calendarId: "primary" };
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://localhost") return route.abort();
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+      });
+      if (url.pathname.endsWith("/calendar/proposals/execute")) {
+        const undoing = ran.push(route.request().postDataJSON().proposal_id) > 1;
+        return route.fulfill({ json: { action: "reschedule", event: { id: "event-1", title }, ...(undoing ? {} : {
+          undo: { proposal_id: "gcal_000000000000000000000002", action: "reschedule", expires_at: later, tells_guests: false } }) } });
+      }
+      if (url.pathname === "/api/one/agent-chat" && route.request().method() === "POST") {
+        const { threadId } = route.request().postDataJSON();
+        return route.fulfill({ contentType: "text/event-stream", body: [
+          { type: "RUN_STARTED", threadId, runId: "run" },
+          { type: "ACTIVITY_SNAPSHOT", messageId: "schedule", activityType: "one.a2ui_surface.v1", content: { message: schedule } },
+          { type: "TEXT_MESSAGE_START", messageId: "answer", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "answer", delta: "Moving it to 5:00 PM tomorrow." },
+          { type: "TEXT_MESSAGE_END", messageId: "answer" },
+          { type: "STATE_DELTA", delta: [{ op: "add", path: "/hussh:pending_directive:calendar",
+            value: { kind: "action", delegateAgentId: "agent_calendar", payload: move } }] },
+          { type: "RUN_FINISHED", threadId, runId: "run" },
+        ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
+      }
+      return route.fulfill({ json: url.pathname.endsWith("/personal-agent/status") ? { hostingMode: "shared" } : {} });
+    });
+    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&bar=1&shell=1");
+    await page.getByRole("textbox", { name: "Message One" }).fill("Move my physiotherapy to 5 pm");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    const undo = page.getByRole("button", { name: `Undo: ${title}` });
+    await expect(undo).toBeVisible();
+    await expect(page.getByText("Your calendar changed after this.")).toBeVisible();
+    expect(ran, "it ran once, without a tap").toEqual([move.proposalId]);
+    await page.evaluate(() => document.fonts.ready);
+    const [button, bar] = [(await undo.boundingBox())!, (await page.locator('[data-app-bottom-shell] [data-agent-dock-surface="text"]').boundingBox())!];
+    expect(Math.min(button.width, button.height), "a full tap target").toBeGreaterThanOrEqual(40);
+    expect(button.y + button.height, "above the message bar").toBeLessThanOrEqual(bar.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath(`undo-${width}-${theme}.png`) });
+    await undo.click();
+    await expect(page.getByText(`Undone. ${title} is back as it was.`)).toBeVisible();
+    await expect(undo).toHaveCount(0);
+    expect(ran).toHaveLength(2);
     expect(errors).toEqual([]);
   });
