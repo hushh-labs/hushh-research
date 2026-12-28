@@ -373,18 +373,18 @@ describe("OneDashboardPage", () => {
       financeSetupFromOne,
     );
     const rosterOrder = [
-      "consent",
-      "location",
       "gmail",
       "calendar",
+      "location",
+      "messages",
+      "pkm",
+      "goals",
       "finance",
       "ria",
       "wallet",
-      "pkm",
+      "consent",
       "files",
-      "messages",
       "identity-verification",
-      "goals",
     ] as const;
     const grid = screen.getByTestId("one-agents-grid");
     expect(
@@ -582,8 +582,8 @@ describe("OneDashboardPage", () => {
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
     const list = within(screen.getByTestId("one-agents-list"));
-    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Access" }));
-    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
+    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Mail" }));
+    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open KYC" }));
 
     fireEvent.click(gridControl);
     expect(screen.getByRole("heading", { name: "Agents (12)" })).toBe(heading);
