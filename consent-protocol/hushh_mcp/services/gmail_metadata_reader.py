@@ -339,6 +339,18 @@ def _carries_a_file(payload: dict[str, Any]) -> bool:
     return False
 
 
+def is_calendar_file(part: dict[str, Any]) -> bool:
+    kind, name = part.get("mimeType"), str(part.get("filename") or "").lower()
+    return kind in {"text/calendar", "application/ics"} or name.endswith(".ics")
+
+
+def _may_carry_a_calendar(payload: dict[str, Any]) -> bool:
+    """False only when every part was named and none is a calendar file."""
+    children = [part for part in payload.get("parts") or [] if isinstance(part, dict)]
+    unnamed = str(payload.get("mimeType") or "").startswith("multipart/") and not children
+    return unnamed or is_calendar_file(payload) or any(map(_may_carry_a_calendar, children))
+
+
 def _in_view(messages: list[dict[str, Any]], opened: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The messages a conversation shows and is counted by, in its list and once it is open.
 
@@ -1332,6 +1344,7 @@ class GmailMetadataReader:
             "unread": "UNREAD" in labels,
             "starred": "STARRED" in labels,
             "has_attachment": any(_carries_a_file(message["payload"]) for message in shown),
+            "calendar": _may_carry_a_calendar(newest["payload"]),
             "message_count": len(_in_view(messages, newest)),
             # The message this row shows is the owner's own unsent draft.
             "draft": draft,

@@ -1032,7 +1032,7 @@ async def _inbox_page(
                 **{
                     k: v
                     for k, v in item.items()
-                    if k not in {"message_id", "inbox_message_id", "thread_id"}
+                    if k not in {"message_id", "inbox_message_id", "thread_id", "calendar"}
                 },
             }
             for item in page["conversations"]
@@ -1326,15 +1326,15 @@ async def _write_draft_reply(
     }
 
 
-async def _source_envelope(selection, source, reader, new_reader, owner_email: str, key):
+async def _source_envelope(selection, source, reader, owner_address, key):
     """The reply Gmail's own copy of the email allows, and that copy."""
     from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
 
-    message = await new_reader().reply_source(source.message_id, include_cc=True)
+    message = await reader.reply_source(source.message_id, include_cc=True)
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
-        owner_email=owner_email,
+        owner_email=owner_address(),
         followup_to_sent=True,
         mode=reply_mode(selection, message),
         fingerprint_key=key,
@@ -1642,9 +1642,18 @@ async def assess_mail(
             await reader.require_current()
             return {"content": base64.b64encode(result["content"]).decode("ascii")}
         blank = operation == "draft" and isinstance(selection, Draft) and selection.blank
+        if operation == "envelope" or blank:
+            # Who a reply goes to is read from the headers alone.
+            envelope, message = await _source_envelope(
+                selection, source, reader, owner_address, key
+            )
+            await reader.require_current()
+            if blank:
+                return _reply_envelope(selection, message, envelope, reader, owner_address(), key)
+            return envelope, *delivery_context
         page = await reader.read_threads(
             message_ids=[source.message_id],
-            whole_thread=operation in {"check", "thread", "draft", "reconcile"} and not blank,
+            whole_thread=operation in {"check", "thread", "draft", "reconcile"},
             include_headers=True,
             **({"every_message": True} if operation == "thread" else {}),
         )
@@ -1929,12 +1938,6 @@ async def assess_mail(
             if answered.offered_message_ids() == (source.message_id,):
                 rows = [*found["untrusted_external_content"], *rows]
                 ids = (source.message_id, *ids)
-        if blank:
-            envelope, message = await _source_envelope(
-                selection, source, reader, new_reader, owner_address(), key
-            )
-            await reader.require_current()
-            return _reply_envelope(selection, message, envelope, reader, owner_address(), key)
         return await _draft_reply(
             selection,
             source,
@@ -2010,12 +2013,6 @@ async def assess_mail(
             **({"html": html} if html else {}),
             **listed_files(files),
         }
-    if operation == "envelope":
-        envelope, _ = await _source_envelope(
-            selection, source, reader, new_reader, owner_address(), key
-        )
-        await reader.require_current()
-        return envelope, *delivery_context
 
     if not row.get("body") or row.get("body_truncated"):
         raise _refuse(422, "MAIL_SOURCE_INCOMPLETE")

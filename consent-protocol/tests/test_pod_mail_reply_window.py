@@ -103,6 +103,7 @@ def test_opening_a_reply_says_who_it_goes_to_and_asks_no_model(gmail, client, wr
     }
     assert writer.asked == []
     assert not [r for r in gmail.requests if "/threads/" in r.url.path], "the thread is not read"
+    assert len([r for r in gmail.requests if "/messages/" in r.url.path]) == 1, "one read"
 
 
 def _own(body: str = "A note", **headers: str) -> dict[str, Any]:
