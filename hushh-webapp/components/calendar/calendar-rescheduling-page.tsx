@@ -46,7 +46,6 @@ export function CalendarReschedulingPage() {
         {loading ? <p role="status" className={presentationStyles.status}>Checking offered times…</p> : error ? <div role="alert" className="space-y-3"><p className={presentationStyles.status}>Availability could not be checked.</p><p className={`${presentationStyles.support} text-muted-foreground`}>{error}</p><Button size="flow" onClick={() => void load()}>Try again</Button></div> : options ? <>
           {options.openings.length ? <ul className="space-y-3">{options.openings.map(slot => <li key={slot.start_at}><a className={`${presentationStyles.publicOffer} flex min-h-11 items-center rounded-[var(--app-radius-sm)] border p-3 text-[color:var(--app-accent)] focus-visible:ring-2`} href={`mailto:${encodeURIComponent(options.reply_to)}?subject=${encodeURIComponent("Another meeting time")}&body=${encodeURIComponent(replyBody(slot))}`}>Suggest {label(slot)} · {calendarTimeZoneOffset(options.time_zone, slot.start_at)}</a></li>)}</ul> : <p className={presentationStyles.support}>The offered times are no longer available. Reply to the sender to request new options.</p>}
           <p className={`${presentationStyles.support} text-muted-foreground`}>These times were checked just now and aren't reserved. Selecting a time opens your email app; the meeting changes only when the organizer updates it.</p>
-
         </> : null}
       </SurfaceCard>
     </div>

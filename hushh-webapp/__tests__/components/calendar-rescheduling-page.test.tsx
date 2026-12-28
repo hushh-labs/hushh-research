@@ -50,7 +50,8 @@ describe("recipient-accessible Calendar rescheduling", () => {
     expect(href).toContain("UTC+05:30");
     expect(href).not.toContain("Asia/Kolkata");
     expect(href).toContain("30 minutes");
-    expect(screen.getByRole("link", { name: "Open this meeting in Google Calendar", exact: true })).toHaveAttribute("href", offered.event_link);
+    expect(href).not.toContain(offered.event_link);
+    expect(screen.queryByRole("link", { name: /Google Calendar/ })).toBeNull();
     expect(window.location.hash).toBe("");
     expect(mocks.publicOptions).toHaveBeenCalledOnce();
     expect(mocks.privateAuth).not.toHaveBeenCalled();
