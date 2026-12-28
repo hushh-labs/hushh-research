@@ -39,8 +39,16 @@ export function DirectMessagesRoute() {
     () => "",
   );
   const saved = parseLastMessagesSelection(lastSelection);
-  const hasExplicitSelection = Boolean(params?.has("token") || params?.has("conversation") ||
-    params?.has("conversationId") || params?.has("person"));
+  const explicitCircleId = params?.get("circleId") || "";
+  const explicitCirclesLane =
+    params?.get("lane") === "circles" || Boolean(explicitCircleId);
+  const hasExplicitSelection = Boolean(
+    explicitCirclesLane ||
+      params?.has("token") ||
+      params?.has("conversation") ||
+      params?.has("conversationId") ||
+      params?.has("person"),
+  );
   const explicitToken = params?.get("token") || "";
   const token = explicitToken || (!hasExplicitSelection
     ? (stored && stored.owner === userId ? stored.token : "") || (saved?.lane === "people" ? saved.token : "") || ""
@@ -143,5 +151,5 @@ export function DirectMessagesRoute() {
     writeLastMessagesSelection(userId, { lane: "people", token: null });
     router.replace("/one/messages", { scroll: false });
   }, [failedSelection, selectionKey, opening, userId, router]);
-  return <DirectMessagesPage key={userId || "signed-out"} resolvingSelection={loading || Boolean(user && selected && !visibleSelection)} selection={visibleSelection} onSelect={openSelection} onClearSelection={clearOpening} restoredSelection={hasExplicitSelection || selected ? null : saved} />;
+  return <DirectMessagesPage key={userId || "signed-out"} resolvingSelection={loading || Boolean(user && selected && !visibleSelection)} selection={visibleSelection} onSelect={openSelection} onClearSelection={clearOpening} restoredSelection={explicitCirclesLane ? { lane: "circles", circleId: explicitCircleId || null } : hasExplicitSelection || selected ? null : saved} />;
 }

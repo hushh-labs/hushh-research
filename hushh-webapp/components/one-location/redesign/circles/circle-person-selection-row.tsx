@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Check } from "@/components/icons";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -30,6 +31,7 @@ export function CirclePersonSelectionRow({
   disabled,
   onToggle,
   ariaLabel,
+  description,
   testId,
 }: {
   person: OneLocationCircleEligibleConnection;
@@ -37,6 +39,7 @@ export function CirclePersonSelectionRow({
   disabled: boolean;
   onToggle: () => void;
   ariaLabel?: string;
+  description?: ReactNode;
   testId?: string;
 }) {
   const name = connectPersonName(person);
@@ -55,7 +58,13 @@ export function CirclePersonSelectionRow({
         />
       }
       title={name}
-      description={<CirclePersonSelectionDetail person={person} />}
+      description={
+        description !== undefined ? (
+          description
+        ) : (
+          <CirclePersonSelectionDetail person={person} />
+        )
+      }
       ariaPressed={selected}
       ariaLabel={ariaLabel ?? `${selected ? "Deselect" : "Select"} ${name}`}
       describeContent
