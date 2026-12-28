@@ -1,59 +1,338 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { HelperText } from "@/components/app-ui/typography";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { Plus, Trash2 } from "@/components/icons";
-import { MAX_GOAL_STEPS } from "@/lib/goals/goal-model";
+import { Progress } from "@/components/ui/progress";
+import { HelperText } from "@/components/app-ui/typography";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { Bell, Calendar, Check, Pencil, Plus, Trash2 } from "@/components/icons";
+import { MAX_GOAL_STEPS, type GoalCheckinConfig } from "@/lib/goals/goal-model";
+import {
+  GOAL_DATE_PRESETS,
+  GOAL_VISUAL_TYPES,
+  GOAL_VISUAL_TYPE_META,
+  SUPPORTED_CURRENCIES,
+  addDaysIso,
+  formatGoalCurrency,
+  formatGoalDayMonth,
+  formatGoalValue,
+  isSupportedCurrency,
+  resolveGoalVisualType,
+  type GoalVisualType,
+  type SupportedCurrency,
+} from "@/lib/goals/goal-presentation";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { cn } from "@/lib/utils";
+import { GoalTypeGlyph } from "./goal-type-icon";
 
-/** The manual screen edits names, outcomes, dates, optional zone, and optional initial steps. */
-export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
-  initial: GoalPlanInput; saving: boolean; error: string | null;
-  onSave: (plan: GoalPlanInput) => void; onCancel: () => void;
+export interface ManualGoalLinkedTaskEdit {
+  taskIds: string[];
+  renamed: Record<string, string>;
+  addedSteps: string[];
+}
+
+const CURRENCY_OPTIONS = SUPPORTED_CURRENCIES.map((code) => ({
+  value: code,
+  label: code,
+}));
+
+const FREQUENCY_OPTIONS = [
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+] as const;
+
+type ReminderCadence = "daily" | "weekly" | "monthly";
+
+function initialReminderCadence(checkin: GoalCheckinConfig | null | undefined): ReminderCadence {
+  if (checkin?.cadence === "daily") return "daily";
+  if (checkin?.cadence === "monthly") return "monthly";
+  return "weekly";
+}
+
+function parsePositiveNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+export function ManualGoalEditor({
+  initial,
+  isEditing: isEditingProp,
+  linkedTasks,
+  saving,
+  error,
+  onDirtyChange,
+  onSave,
+}: {
+  initial: GoalPlanInput & { currentProgress?: number | null };
+  isEditing?: boolean;
+  linkedTasks?: ReadonlyArray<TodoItem>;
+  saving: boolean;
+  error: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSave: (plan: GoalPlanInput, linkedTaskEdit?: ManualGoalLinkedTaskEdit) => void;
+  onCancel?: () => void;
 }) {
   const id = useId();
-  const isEditing = Boolean(initial.title);
-  const [title, setTitle] = useState(initial.title);
-  const [outcome, setOutcome] = useState(
-    initial.outcome.trim() && initial.outcome !== initial.title ? initial.outcome : "",
-  );
-  const [category, setCategory] = useState(initial.category ?? "");
-  const [date, setDate] = useState(initial.targetDate ?? "");
-  const [steps, setSteps] = useState<string[]>(() => initial.steps ?? []);
-  const [newStep, setNewStep] = useState("");
-  const [invalid, setInvalid] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditing = isEditingProp ?? Boolean(initial.title);
 
-  function addStep() {
+  const initialVisualType = useMemo<GoalVisualType | null>(() => {
+    if (initial.category || initial.goalKind || initial.zoneId) {
+      return resolveGoalVisualType({
+        category: initial.category ?? null,
+        goalKind: initial.goalKind,
+        zoneId: initial.zoneId,
+      });
+    }
+    if (typeof initial.targetValue === "number" && initial.targetValue > 0) {
+      return isSupportedCurrency(initial.measureUnit) ? "save" : "custom";
+    }
+    return null;
+  }, [initial.category, initial.goalKind, initial.measureUnit, initial.targetValue, initial.zoneId]);
+
+  const initialCurrency: SupportedCurrency = isSupportedCurrency(initial.measureUnit)
+    ? (initial.measureUnit.toUpperCase() as SupportedCurrency)
+    : "INR";
+
+  const initialOutcome =
+    initial.outcome.trim() && initial.outcome !== initial.title ? initial.outcome : "";
+  const initialBaseline =
+    typeof initial.currentProgress === "number"
+      ? initial.currentProgress
+      : typeof initial.baselineValue === "number"
+        ? initial.baselineValue
+        : null;
+
+  const [title, setTitle] = useState(initial.title);
+  const [selectedType, setSelectedType] = useState<GoalVisualType | null>(initialVisualType);
+  const [date, setDate] = useState(initial.targetDate ?? "");
+  const [currency, setCurrency] = useState<SupportedCurrency>(initialCurrency);
+  const [measureUnit, setMeasureUnit] = useState(() =>
+    isSupportedCurrency(initial.measureUnit)
+      ? ""
+      : (initial.measureUnit ?? (initialVisualType ? GOAL_VISUAL_TYPE_META[initialVisualType].defaultUnit : "")),
+  );
+  const [targetRaw, setTargetRaw] = useState(() =>
+    typeof initial.targetValue === "number" && initial.targetValue > 0
+      ? String(initial.targetValue)
+      : "",
+  );
+  const [savedRaw, setSavedRaw] = useState(() =>
+    initialBaseline !== null && initialBaseline > 0 ? String(initialBaseline) : "",
+  );
+  const [outcome, setOutcome] = useState(initialOutcome);
+  const [showNote, setShowNote] = useState(Boolean(initialOutcome));
+  const [reminderEnabled, setReminderEnabled] = useState(Boolean(initial.checkin?.enabled));
+  const [reminderCadence, setReminderCadence] = useState<ReminderCadence>(() =>
+    initialReminderCadence(initial.checkin),
+  );
+  const [invalidTitle, setInvalidTitle] = useState(false);
+
+  const [draftSteps, setDraftSteps] = useState<string[]>(() => initial.steps ?? []);
+  const [newStep, setNewStep] = useState("");
+
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [planTaskIds, setPlanTaskIds] = useState<string[]>(() =>
+    linkedTasks ? linkedTasks.map((t) => t.id) : initial.taskIds,
+  );
+  const [renamedTasks, setRenamedTasks] = useState<Record<string, string>>({});
+  const [addedPlanSteps, setAddedPlanSteps] = useState<string[]>([]);
+  const [newPlanStep, setNewPlanStep] = useState("");
+
+  const activeTypeMeta = selectedType ? GOAL_VISUAL_TYPE_META[selectedType] : null;
+  const isCurrencyPanel = Boolean(activeTypeMeta?.isCurrency);
+  const showMetricPanel = Boolean(selectedType);
+  const parsedTarget = parsePositiveNumber(targetRaw);
+  const parsedSaved = parsePositiveNumber(savedRaw) ?? 0;
+
+  const requiresTarget =
+    showMetricPanel &&
+    ((isCurrencyPanel && !isEditing) ||
+      (isCurrencyPanel && typeof initial.targetValue === "number" && initial.targetValue > 0) ||
+      savedRaw.trim().length > 0);
+  const missingTarget = requiresTarget && (parsedTarget === null || parsedTarget <= 0);
+
+  const dirty = useMemo(() => {
+    if (title !== initial.title) return true;
+    if (date !== (initial.targetDate ?? "")) return true;
+    if (outcome !== initialOutcome) return true;
+    if (selectedType !== initialVisualType) return true;
+    const initTarget =
+      typeof initial.targetValue === "number" && initial.targetValue > 0
+        ? String(initial.targetValue)
+        : "";
+    if (targetRaw !== initTarget) return true;
+    const initSaved =
+      initialBaseline !== null && initialBaseline > 0 ? String(initialBaseline) : "";
+    if (savedRaw !== initSaved) return true;
+    if (reminderEnabled !== Boolean(initial.checkin?.enabled)) return true;
+    if (reminderEnabled && reminderCadence !== initialReminderCadence(initial.checkin)) return true;
+    if (!isEditing && JSON.stringify(draftSteps) !== JSON.stringify(initial.steps ?? [])) return true;
+    if (isEditing && (Object.keys(renamedTasks).length > 0 || addedPlanSteps.length > 0)) return true;
+    if (
+      isEditing &&
+      linkedTasks &&
+      JSON.stringify(planTaskIds) !== JSON.stringify(linkedTasks.map((t) => t.id))
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    addedPlanSteps.length,
+    date,
+    draftSteps,
+    initial.checkin,
+    initial.steps,
+    initial.targetDate,
+    initial.targetValue,
+    initial.title,
+    initialBaseline,
+    initialOutcome,
+    initialVisualType,
+    isEditing,
+    linkedTasks,
+    outcome,
+    planTaskIds,
+    reminderCadence,
+    reminderEnabled,
+    renamedTasks,
+    savedRaw,
+    selectedType,
+    targetRaw,
+    title,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const linkedTasksById = useMemo(
+    () => new Map((linkedTasks ?? []).map((task) => [task.id, task])),
+    [linkedTasks],
+  );
+
+  function selectType(nextType: GoalVisualType) {
+    setSelectedType(nextType);
+    const meta = GOAL_VISUAL_TYPE_META[nextType];
+    if (!meta.isCurrency && (!measureUnit.trim() || selectedType === null || GOAL_VISUAL_TYPE_META[selectedType].isCurrency)) {
+      setMeasureUnit(meta.defaultUnit);
+    }
+  }
+
+  function addDraftStep() {
     const clean = newStep.trim();
-    if (!clean || steps.length >= MAX_GOAL_STEPS) return;
-    setSteps((prev) => [...prev, clean]);
+    if (!clean || draftSteps.length >= MAX_GOAL_STEPS) return;
+    setDraftSteps((prev) => [...prev, clean]);
     setNewStep("");
   }
+
+  function addPlanStep() {
+    const clean = newPlanStep.trim();
+    if (!clean) return;
+    if (planTaskIds.length + addedPlanSteps.length >= MAX_GOAL_STEPS) return;
+    setAddedPlanSteps((prev) => [...prev, clean]);
+    setNewPlanStep("");
+  }
+
+  const remainingValue =
+    parsedTarget !== null && parsedTarget > 0 ? Math.max(0, parsedTarget - parsedSaved) : null;
+  const previewPct =
+    parsedTarget !== null && parsedTarget > 0
+      ? Math.min(100, Math.max(0, Math.round((parsedSaved / parsedTarget) * 100)))
+      : 0;
+
+  const canSubmit = !saving && Boolean(title.trim()) && !missingTarget;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    if (!title.trim()) { setInvalid(true); return; }
-    const pendingSteps = newStep.trim() ? [...steps, newStep.trim()] : steps;
-    const cleanSteps = pendingSteps.map((s) => s.trim()).filter(Boolean);
-    const matchedZone = GOAL_ZONES.find(
-      (z) => z.label.toLowerCase() === category.trim().toLowerCase(),
-    );
-    // Keep existing associations. A name-only manual goal uses that
-    // owner-authored name as its outcome in the existing record contract.
-    onSave({
+    if (!title.trim()) {
+      setInvalidTitle(true);
+      return;
+    }
+    if (missingTarget) return;
+
+    const cleanTitle = title.trim();
+    const meta = selectedType ? GOAL_VISUAL_TYPE_META[selectedType] : null;
+    const category = meta ? meta.label : (initial.category?.trim() || null);
+    const matchedZone =
+      meta?.zoneId ??
+      GOAL_ZONES.find((z) => z.label.toLowerCase() === (category ?? "").toLowerCase())?.id ??
+      initial.zoneId;
+
+    const effectiveUnit = isCurrencyPanel
+      ? currency
+      : measureUnit.trim() || null;
+
+    const hasTarget = parsedTarget !== null && parsedTarget > 0;
+    const baselineChanged = savedRaw.trim().length > 0 && parsedSaved !== (initialBaseline ?? 0);
+
+    const checkin: GoalCheckinConfig | null = reminderEnabled
+      ? {
+          enabled: true,
+          channel: initial.checkin?.channel ?? "feed",
+          cadence: reminderCadence,
+          ...(initial.checkin?.dayOfWeek !== undefined ? { dayOfWeek: initial.checkin.dayOfWeek } : {}),
+          ...(initial.checkin?.hourLocal !== undefined ? { hourLocal: initial.checkin.hourLocal } : {}),
+          ...(initial.checkin?.unansweredCount !== undefined
+            ? { unansweredCount: initial.checkin.unansweredCount }
+            : {}),
+        }
+      : initial.checkin?.enabled
+        ? { ...initial.checkin, enabled: false }
+        : (initial.checkin ?? null);
+
+    const pendingDraftSteps = newStep.trim() ? [...draftSteps, newStep.trim()] : draftSteps;
+    const cleanDraftSteps = pendingDraftSteps.map((s) => s.trim()).filter(Boolean);
+
+    const pendingPlanSteps = newPlanStep.trim()
+      ? [...addedPlanSteps, newPlanStep.trim()]
+      : addedPlanSteps;
+
+    const plan: GoalPlanInput = {
       ...initial,
-      title: title.trim(),
-      outcome: outcome.trim() || title.trim(),
-      category: category.trim() || null,
-      ...(matchedZone ? { zoneId: matchedZone.id } : {}),
+      title: cleanTitle,
+      outcome: outcome.trim() || cleanTitle,
+      category,
+      ...(matchedZone !== undefined ? { zoneId: matchedZone } : {}),
+      ...(meta ? { goalKind: meta.goalKind } : {}),
       targetDate: date || null,
-      ...(!isEditing && cleanSteps.length > 0 ? { steps: cleanSteps } : {}),
-    });
+      ...(hasTarget
+        ? {
+            targetValue: parsedTarget,
+            measureUnit: effectiveUnit,
+            baselineValue: parsedSaved,
+            ...(baselineChanged || !initial.baselineAt
+              ? { baselineAt: new Date().toISOString(), baselineSource: "user" as const }
+              : {}),
+          }
+        : initial.targetValue !== undefined
+          ? { targetValue: null, measureUnit: effectiveUnit }
+          : {}),
+      checkin,
+      taskIds: isEditing ? planTaskIds : initial.taskIds,
+      ...(!isEditing && cleanDraftSteps.length > 0 ? { steps: cleanDraftSteps } : {}),
+    };
+
+    if (isEditing && linkedTasks) {
+      onSave(plan, {
+        taskIds: planTaskIds,
+        renamed: renamedTasks,
+        addedSteps: pendingPlanSteps.map((s) => s.trim()).filter(Boolean),
+      });
+      return;
+    }
+
+    onSave(plan);
   }
 
   return (
@@ -65,128 +344,429 @@ export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
       aria-label={isEditing ? "Edit goal" : "New goal"}
     >
       <fieldset disabled={saving} className="space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor={`${id}-name`} data-one-type-role="label">
-              Goal name <span aria-hidden="true">*</span>
-            </Label>
-            {title.length >= 180 ? (
-              <span data-one-type-role="caption" className="text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
-                {title.length} / 240
-              </span>
-            ) : null}
-          </div>
+        <div className="space-y-1.5">
           <Input
-            className="h-11"
+            className="h-12 rounded-none border-0 border-b border-border bg-transparent px-0 text-lg font-medium shadow-none focus-visible:border-[color:var(--app-accent)] focus-visible:ring-0"
             id={`${id}-name`}
             aria-label="Goal name"
             autoFocus
             required
             maxLength={240}
-            placeholder="e.g. Read 15 pages every evening"
+            placeholder="Goal name"
             value={title}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? `${id}-error` : undefined}
-            onChange={event => { setTitle(event.target.value); setInvalid(false); }}
+            aria-invalid={invalidTitle}
+            aria-describedby={invalidTitle ? `${id}-name-error` : undefined}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setInvalidTitle(false);
+            }}
           />
-          {invalid ? <HelperText id={`${id}-error`} role="alert">Write a goal name to save.</HelperText> : null}
+          {title.length >= 180 ? (
+            <p className="text-right text-xs tabular-nums text-[color:var(--app-secondary-label)]">
+              {title.length} / 240
+            </p>
+          ) : null}
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor={`${id}-outcome`} data-one-type-role="label">Why / outcome (optional)</Label>
-            {outcome.length >= 180 ? (
-              <span data-one-type-role="caption" className="text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
-                {outcome.length} / 240
-              </span>
-            ) : null}
+          <Label className="text-sm font-semibold text-foreground">
+            Type <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <div role="radiogroup" aria-label="Goal type" className="grid grid-cols-3 gap-2">
+            {GOAL_VISUAL_TYPES.map((typeMeta) => {
+              const active = selectedType === typeMeta.id;
+              return (
+                <button
+                  key={typeMeta.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => selectType(typeMeta.id)}
+                  className={cn(
+                    "flex min-h-11 items-center gap-2 rounded-[12px] border px-3 py-2 text-left text-sm font-medium transition-colors",
+                    active
+                      ? typeMeta.tileActiveClass
+                      : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
+                  )}
+                >
+                  <GoalTypeGlyph
+                    type={typeMeta.id}
+                    className={cn("size-4 shrink-0", active ? "" : typeMeta.textClass)}
+                  />
+                  <span className="truncate">{typeMeta.label}</span>
+                </button>
+              );
+            })}
           </div>
-          <Input
-            className="h-11"
-            id={`${id}-outcome`}
-            aria-label="Why / outcome (optional)"
-            maxLength={240}
-            value={outcome}
-            placeholder="What does success look like?"
-            onChange={event => setOutcome(event.target.value)}
-          />
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-category`} data-one-type-role="label">Category (optional)</Label>
+        <div className="space-y-2">
+          <Label className="text-sm font-semibold text-foreground">
+            Target date <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <div className="flex flex-wrap items-center gap-2">
+            {GOAL_DATE_PRESETS.map((preset) => {
+              const presetIso = addDaysIso(preset.days);
+              const active = date === presetIso;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setDate(active ? "" : presetIso)}
+                  className={cn(
+                    "inline-flex min-h-9 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                    active
+                      ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                      : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
+              className={cn(
+                "inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors",
+                date && !GOAL_DATE_PRESETS.some((p) => addDaysIso(p.days) === date)
+                  ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                  : "border-border/80 bg-[color:var(--app-card-surface-default-solid)] text-foreground hover:bg-[color:var(--app-neutral-fill)]/45",
+              )}
+            >
+              <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
+              {date ? formatGoalDayMonth(date) : "Date"}
+            </button>
             <Input
-              className="h-11"
-              id={`${id}-category`}
-              aria-label="Category (optional)"
-              maxLength={80}
-              placeholder="e.g. Health, Finance, Reading"
-              value={category}
-              onChange={event => setCategory(event.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-date`} data-one-type-role="label">Target date (optional)</Label>
-            <Input
-              className="h-11"
+              ref={dateInputRef}
               id={`${id}-date`}
+              aria-label="Target date"
               type="date"
               value={date}
-              onChange={event => setDate(event.target.value)}
+              onChange={(event) => setDate(event.target.value)}
+              className="sr-only"
             />
           </div>
         </div>
 
-        {!isEditing ? (
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-new-step`} data-one-type-role="label">
-              First steps (optional)
-            </Label>
-            {steps.length > 0 ? (
-              <ul className="space-y-1.5">
-                {steps.map((step, index) => (
-                  <li
-                    key={`${step}-${index}`}
-                    className="flex items-center justify-between gap-2 rounded-[8px] border border-border/70 bg-[color:var(--app-neutral-fill)]/35 px-3 py-1.5 text-one-body"
-                  >
-                    <span className="min-w-0 flex-1 break-words text-foreground">{step}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove step ${index + 1}`}
-                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
-                      onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
-                    >
-                      <Trash2 className="size-4" aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {steps.length < MAX_GOAL_STEPS ? (
-              <div className="flex items-center gap-2">
+        {showMetricPanel && activeTypeMeta ? (
+          <div className={cn("space-y-3 rounded-[16px] border p-3.5", activeTypeMeta.panelClass)}>
+            {isCurrencyPanel ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-foreground">Amount</span>
+                <MorphyCombobox
+                  value={currency}
+                  onValueChange={(next) => setCurrency(next as SupportedCurrency)}
+                  options={CURRENCY_OPTIONS}
+                  aria-label="Currency"
+                  size="sm"
+                  align="end"
+                  searchable="auto"
+                  className="h-8 w-auto min-w-[84px] shrink-0 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
+                <Label htmlFor={`${id}-measure`} className="text-sm font-semibold text-foreground">
+                  Measure <span className="text-destructive" aria-hidden="true">*</span>
+                </Label>
                 <Input
-                  className="h-11 min-w-0 flex-1"
-                  id={`${id}-new-step`}
-                  aria-label="Add a first step (optional)"
+                  id={`${id}-measure`}
+                  aria-label="Measure unit"
+                  maxLength={32}
+                  placeholder="e.g. lessons, km, pages"
+                  value={measureUnit}
+                  onChange={(event) => setMeasureUnit(event.target.value)}
+                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)]"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label htmlFor={`${id}-target`} className="text-xs font-medium text-foreground">
+                  Target <span className="text-destructive" aria-hidden="true">*</span>
+                </Label>
+                <Input
+                  id={`${id}-target`}
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={targetRaw}
+                  onChange={(event) => setTargetRaw(event.target.value)}
+                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${id}-saved`} className="text-xs font-medium text-foreground">
+                  {isCurrencyPanel ? "Saved" : "Done so far"}
+                </Label>
+                <Input
+                  id={`${id}-saved`}
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={savedRaw}
+                  onChange={(event) => setSavedRaw(event.target.value)}
+                  className="h-10 rounded-[10px] bg-[color:var(--app-card-surface-default-solid)] tabular-nums"
+                />
+              </div>
+            </div>
+
+            {remainingValue !== null ? (
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <span className="block text-[11px] font-medium text-[color:var(--app-secondary-label)]">
+                      Remaining
+                    </span>
+                    <span className={cn("text-sm font-semibold tabular-nums", activeTypeMeta.textClass)}>
+                      {isCurrencyPanel
+                        ? formatGoalCurrency(remainingValue, currency)
+                        : formatGoalValue(remainingValue, measureUnit)}
+                    </span>
+                  </div>
+                  <span className={cn("text-xs font-semibold tabular-nums", activeTypeMeta.textClass)}>
+                    {previewPct}%
+                  </span>
+                </div>
+                <Progress
+                  value={previewPct}
+                  aria-label="Target progress preview"
+                  className="h-1.5 bg-[color:var(--app-card-surface-default-solid)]/80"
+                  indicatorClassName={activeTypeMeta.barClass}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="space-y-3 border-t border-border/70 pt-3">
+          <div className="flex items-center justify-between gap-3">
+            {showNote ? (
+              <div className="flex-1 space-y-1">
+                <Label htmlFor={`${id}-outcome`} className="sr-only">
+                  Why this goal?
+                </Label>
+                <Input
+                  id={`${id}-outcome`}
+                  aria-label="Why this goal?"
                   maxLength={240}
-                  placeholder="Add a step to start with..."
-                  value={newStep}
-                  onChange={event => setNewStep(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === "Enter" && newStep.trim()) {
+                  placeholder="Why this goal?"
+                  value={outcome}
+                  onChange={(event) => setOutcome(event.target.value)}
+                  className="h-10 rounded-[10px]"
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNote(true)}
+                className="inline-flex min-h-9 items-center gap-2 text-sm font-medium text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
+              >
+                <Pencil className="size-4 shrink-0" aria-hidden="true" />
+                Add note
+              </button>
+            )}
+
+            <div className="flex shrink-0 items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <Bell className="size-4 shrink-0 text-[color:var(--app-secondary-label)]" aria-hidden="true" />
+                Reminder
+              </span>
+              <Switch
+                aria-label="Reminder"
+                checked={reminderEnabled}
+                onCheckedChange={setReminderEnabled}
+              />
+            </div>
+          </div>
+
+          {reminderEnabled ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-foreground">Frequency</span>
+              <MorphyCombobox
+                value={reminderCadence}
+                onValueChange={(next) => setReminderCadence(next as ReminderCadence)}
+                options={FREQUENCY_OPTIONS}
+                aria-label="Frequency"
+                align="end"
+                searchable={false}
+                className="h-9 w-auto min-w-[132px] shrink-0 rounded-[10px]"
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {isEditing && linkedTasks && (planTaskIds.length > 0 || addedPlanSteps.length > 0 || editingPlan) ? (
+          <div className="space-y-2.5 rounded-[16px] border border-border/70 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-sm font-semibold text-foreground">Plan</span>
+                <span className="text-xs text-[color:var(--app-secondary-label)]">
+                  {planTaskIds.length + addedPlanSteps.length} tasks
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPlan((prev) => !prev)}
+                className="text-xs font-semibold text-[color:var(--app-accent-deep)] hover:opacity-80 dark:text-[color:var(--app-accent)]"
+              >
+                {editingPlan ? "Done" : "Edit plan"}
+              </button>
+            </div>
+
+            <ul className="divide-y divide-border/60">
+              {planTaskIds.map((taskId) => {
+                const task = linkedTasksById.get(taskId);
+                if (!task) return null;
+                const displayTitle = renamedTasks[taskId] ?? task.title;
+                const isDone = task.status === "done";
+                return (
+                  <li key={taskId} className="flex items-center gap-2 py-2">
+                    {editingPlan ? (
+                      <>
+                        <Input
+                          aria-label={`Edit task ${task.title}`}
+                          value={displayTitle}
+                          maxLength={240}
+                          className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                          onChange={(event) =>
+                            setRenamedTasks((prev) => ({
+                              ...prev,
+                              [taskId]: event.target.value,
+                            }))
+                          }
+                        />
+                        {isDone ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                            <Check className="size-3" aria-hidden="true" />
+                            Done
+                          </span>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${task.title}`}
+                          onClick={() =>
+                            setPlanTaskIds((prev) => prev.filter((idValue) => idValue !== taskId))
+                          }
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                          {displayTitle}
+                        </span>
+                        <span className="shrink-0 text-xs text-[color:var(--app-secondary-label)]">
+                          {isDone ? "Done" : task.date ? formatGoalDayMonth(task.date) : ""}
+                        </span>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+
+              {addedPlanSteps.map((step, index) => (
+                <li key={`new-${index}`} className="flex items-center gap-2 py-2">
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{step}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove new step ${index + 1}`}
+                    onClick={() => setAddedPlanSteps((prev) => prev.filter((_, i) => i !== index))}
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {editingPlan && planTaskIds.length + addedPlanSteps.length < MAX_GOAL_STEPS ? (
+              <div className="flex items-center gap-2 pt-1">
+                <Input
+                  aria-label="Add step"
+                  placeholder="Add a step..."
+                  value={newPlanStep}
+                  maxLength={240}
+                  className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                  onChange={(event) => setNewPlanStep(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && newPlanStep.trim()) {
                       event.preventDefault();
-                      addStep();
+                      addPlanStep();
                     }
                   }}
                 />
                 <Button
                   type="button"
-                  size="action"
+                  size="compact"
+                  variant="secondary"
+                  disabled={!newPlanStep.trim()}
+                  onClick={addPlanStep}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Add step
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!isEditing && draftSteps.length > 0 ? (
+          <div className="space-y-2 rounded-[16px] border border-border/70 p-3.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-semibold text-foreground">Plan</span>
+              <span className="text-xs text-[color:var(--app-secondary-label)]">
+                {draftSteps.length} tasks
+              </span>
+            </div>
+            <ul className="divide-y divide-border/60">
+              {draftSteps.map((step, index) => (
+                <li key={`${step}-${index}`} className="flex items-center justify-between gap-2 py-1.5 text-sm">
+                  <span className="min-w-0 flex-1 break-words text-foreground">{step}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove step ${index + 1}`}
+                    onClick={() => setDraftSteps((prev) => prev.filter((_, i) => i !== index))}
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-destructive"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {draftSteps.length < MAX_GOAL_STEPS ? (
+              <div className="flex items-center gap-2 pt-1">
+                <Input
+                  id={`${id}-new-step`}
+                  aria-label="Add a first step (optional)"
+                  placeholder="Add a step..."
+                  value={newStep}
+                  maxLength={240}
+                  className="h-9 min-w-0 flex-1 rounded-[8px] text-sm"
+                  onChange={(event) => setNewStep(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && newStep.trim()) {
+                      event.preventDefault();
+                      addDraftStep();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="compact"
                   variant="secondary"
                   disabled={!newStep.trim()}
-                  onClick={addStep}
+                  onClick={addDraftStep}
                 >
-                  <Plus className="size-4" aria-hidden="true" />
+                  <Plus className="size-3.5" aria-hidden="true" />
                   Add
                 </Button>
               </div>
@@ -194,19 +774,31 @@ export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
           </div>
         ) : null}
       </fieldset>
-      {error ? <HelperText role="alert">{error}</HelperText> : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+
+      {error ? (
+        <HelperText role="alert" className="text-center text-destructive">
+          {error}
+        </HelperText>
+      ) : null}
+
+      <div className="space-y-2 pt-1">
         {!title.trim() ? (
-          <HelperText as="p">Enter a goal name to enable saving.</HelperText>
-        ) : <span />}
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="action" variant="secondary" disabled={saving} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="submit" size="flow" disabled={saving || !title.trim()}>
-            {saving ? "Saving…" : isEditing ? "Save" : "Save goal"}
-          </Button>
-        </div>
+          <HelperText id={`${id}-name-error`} role="alert" className="text-center text-destructive">
+            Enter a goal name.
+          </HelperText>
+        ) : missingTarget ? (
+          <HelperText role="alert" className="text-center text-destructive">
+            Enter a target amount.
+          </HelperText>
+        ) : null}
+        <Button
+          type="submit"
+          size="prominent"
+          disabled={!canSubmit}
+          className="w-full justify-center"
+        >
+          {saving ? "Saving…" : isEditing ? "Save changes" : "Save goal"}
+        </Button>
       </div>
     </form>
   );

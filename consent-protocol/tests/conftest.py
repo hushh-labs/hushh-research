@@ -851,10 +851,13 @@ def registration_only_provider(tmp_path, monkeypatch):
 
 @pytest.fixture
 def calendar_participants(monkeypatch):
-    """Replace the Calendar participant reading's model call with a synthetic reader."""
+    """Replace the model calls that read the owner's words with synthetic readers."""
     from hushh_mcp.agents.calendar import participant_intake
+    from hushh_mcp.one_adk import choice_answer
     from tests.agents.calendar_participants import Reader
+    from tests.helpers.choice_reader import ChoiceReader
 
     reader = Reader()
     monkeypatch.setattr(participant_intake, "_ask", reader)
+    monkeypatch.setattr(choice_answer, "_ask", ChoiceReader())
     return reader

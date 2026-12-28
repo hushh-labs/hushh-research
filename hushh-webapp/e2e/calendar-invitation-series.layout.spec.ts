@@ -80,6 +80,13 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
       return panel.getBoundingClientRect().left - panel.closest("[data-swipe-views-root]")!.getBoundingClientRect().left;
     })).toBe(0);
     await shot("series-board");
+    const cardBox = (await card.boundingBox())!;
+    const declineBtn = (await card.getByRole("button", { name: "Decline QA Standup", exact: true }).boundingBox())!;
+    const maybeBtn = (await card.getByRole("button", { name: "Maybe QA Standup", exact: true }).boundingBox())!;
+    const acceptBtn = (await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!;
+    expect(Math.abs(declineBtn.y - maybeBtn.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(declineBtn.y - acceptBtn.y)).toBeLessThanOrEqual(1);
+    expect(acceptBtn.x + acceptBtn.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
 
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const accept = page.getByRole("dialog");

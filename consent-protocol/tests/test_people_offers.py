@@ -255,6 +255,12 @@ async def test_two_people_are_numbered_before_any_card(chat, answer):
     assert [one["name"] for one in cards(chat)["people"]] == ["Kushal Trivedi"]
 
 
+async def test_taking_two_people_at_once_picks_neither_for_one_card(chat):
+    await action_tools.list_my_connections(chat.context("do you know Kushal"), query="Kushal")
+    await action_tools.list_my_connections(chat.context("1 and 2"), query="Kushal")
+    assert cards(chat) is None
+
+
 async def test_looking_up_the_full_name_after_a_pick_still_needs_the_owners_pick(chat):
     await action_tools.list_my_connections(chat.context("do you know Kushal"), query="Kushal")
     # One may not choose for the owner by naming someone from the list.

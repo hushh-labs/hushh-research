@@ -52,7 +52,7 @@ export type GoalEntry = {
 export type GoalCheckinConfig = {
   enabled: boolean;
   channel: "feed" | "feed_push";
-  cadence: "weekly" | "biweekly" | "monthly";
+  cadence: "daily" | "weekly" | "biweekly" | "monthly";
   dayOfWeek?: number;
   hourLocal?: number;
   unansweredCount?: number;
@@ -161,7 +161,7 @@ const GOAL_ZONE_ID_SET = new Set<string>([
 const GOAL_MODE_SET = new Set<string>(["achieve", "track", "habit", "project"]);
 const GOAL_KIND_SET = new Set<string>(["general", "buying", "place", "project"]);
 const CHECKIN_CHANNEL_SET = new Set<string>(["feed", "feed_push"]);
-const CHECKIN_CADENCE_SET = new Set<string>(["weekly", "biweekly", "monthly"]);
+const CHECKIN_CADENCE_SET = new Set<string>(["daily", "weekly", "biweekly", "monthly"]);
 const GOAL_ENTITY_KIND_SET = new Set<string>(["goal", "zone"]);
 const GOAL_BASELINE_SOURCE_SET = new Set<string>(["user", "memory", "connector"]);
 const GOAL_ENTRY_KIND_SET = new Set<string>(["progress", "note", "checkin", "boundary", "receipt"]);

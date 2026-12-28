@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import calendarPresentation from "@/components/calendar/calendar-presentation.module.css";
 import { calendarTimeZoneOffset, calendarTimeZoneOffsetRange } from "@/lib/calendar/calendar-time-zone";
+import type { CalendarCardPlace } from "@/lib/agent/calendar-card-queue";
 import { isCalendarCivilDate, type CalendarReminderReview, type CalendarWeeklyReview } from "@/lib/agent/calendar-proposal-review";
 
 export type CalendarProposalAction = "create" | "reschedule" | "cancel";
@@ -51,6 +52,8 @@ export type AgentCalendarProposalCardProps = {
   gmailReply?: CalendarGmailReplyPreview;
   calendarLabel?: string;
   conflicts: CalendarProposalConflict[];
+  /** Which one this is, when one message asked for several. */
+  place?: CalendarCardPlace;
   confirmLabel: string;
   busy?: boolean;
   onConfirm: () => void;
@@ -156,6 +159,7 @@ export function AgentCalendarProposalCard({
   gmailReply,
   calendarLabel,
   conflicts,
+  place,
   confirmLabel,
   busy,
   onConfirm,
@@ -217,6 +221,7 @@ export function AgentCalendarProposalCard({
             {isCancel
               ? "Ready to cancel"
               : metadataOnly ? "Ready to update" : "Ready to " + VERB_LABEL[action].toLowerCase()}
+            {place && place.of > 1 ? ` · ${place.at} of ${place.of}` : ""}
           </p>
           <p className={`${calendarPresentation.chatPrimary} mt-1 break-words text-foreground`}>
             {title || "Untitled event"}
