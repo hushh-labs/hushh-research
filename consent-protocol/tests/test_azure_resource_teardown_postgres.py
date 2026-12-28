@@ -22,7 +22,7 @@ from tests.fixtures.azure_teardown import (
 
 @pytest.fixture
 def cleanup_pg(monkeypatch, request):
-    from tests.pkm_conformance.postgres_harness import find_pg_bin
+    from tests.pkm_conformance.postgres_harness import database_available
     from tests.test_owner_access_erasure_migration import (
         HUSHH_ID,
         OWNER,
@@ -33,7 +33,7 @@ def cleanup_pg(monkeypatch, request):
     )
     from tests.test_personal_agent_notification_checkpoint import _notification_server
 
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     server = _notification_server(monkeypatch)
     try:
@@ -145,9 +145,7 @@ def cleanup_connection(cleanup_pg):
 
     @asynccontextmanager
     async def connection():
-        conn = await asyncpg.connect(
-            host=str(pg.dir), port=pg.port, user="hushh", database="postgres"
-        )
+        conn = await asyncpg.connect(**pg.async_connection_kwargs)
         try:
             yield conn
         finally:

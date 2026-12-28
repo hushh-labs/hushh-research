@@ -23,7 +23,7 @@ from hushh_mcp.services.pod_request_signing import VerifiedPod
 from tests.pkm_conformance import postgres_harness
 
 pytestmark = pytest.mark.skipif(
-    postgres_harness.find_pg_bin() is None, reason="PostgreSQL unavailable"
+    not postgres_harness.database_available(), reason="PostgreSQL unavailable"
 )
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
@@ -33,11 +33,11 @@ SIGNING_KEY = "A" * 43 + "="
 OTHER_SIGNING_KEY = "B" * 43 + "="
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg():
     old = postgres_harness.MIGRATIONS
     postgres_harness.MIGRATIONS = []
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         server.start()
         for name in (
@@ -66,7 +66,7 @@ def pg():
 
 @pytest.fixture
 def db(pg):
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = create_engine(pg.database_url.set(drivername="postgresql+psycopg2"))
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM one_action_directive_ledger"))
         conn.execute(text("DELETE FROM pod_request_nonces"))

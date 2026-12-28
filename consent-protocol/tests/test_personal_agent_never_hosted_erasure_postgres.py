@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import _Client, _server
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ PROJECT = "hussh-one-abc123"
 BOOTSTRAP = f"one-bootstrap@{PROJECT}.iam.gserviceaccount.com"
 HUB = "hub-runtime@hub-project.iam.gserviceaccount.com"
 MEMBER = f"serviceAccount:{HUB}"
-_needs_pg = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+_needs_pg = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
 # -- static shape -------------------------------------------------------------------

@@ -291,6 +291,7 @@ async def _together(pool: Any, calls: list[Any]) -> list[Any]:
         for _ in range(500):
             waiting = await blocker.fetchval(
                 "SELECT COUNT(*) FROM pg_locks WHERE NOT granted"
+                " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
                 " AND relation = 'gmail_owner_send_actions'::regclass"
             )
             if waiting >= len(tasks):

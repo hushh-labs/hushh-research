@@ -15,7 +15,7 @@ import pytest
 
 from hushh_mcp.services.azure_setup_applier import AzureSetupRefused
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _PARKED = _BACKEND / "db/migrations/parked"
@@ -31,7 +31,7 @@ _BASE = (
 _TENANT = "11111111-1111-1111-1111-111111111111"
 _SUB = "22222222-2222-2222-2222-222222222222"
 _GROUP = "rg-hussh-one-0123456789abcdef0123"
-_needs_pg = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+_needs_pg = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
 # -- static shape --------------------------------------------------------------------
@@ -81,18 +81,18 @@ def test_the_data_plane_contract_declares_948():
 # -- behaviour against PostgreSQL ------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg():
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(postgres_harness, "MIGRATIONS", [])
             server.start()
         for name in _BASE:
             server.apply_file(_PARKED / name)
-        server.execute("CREATE DATABASE before_948 TEMPLATE postgres")
+        server.before_948 = server.create_database("before_948", snapshot=True)
         server.apply_file(_MIGRATION)
         server.apply_file(_MIGRATION)  # the dev lane may replay it: idempotent
         yield server
@@ -149,7 +149,7 @@ def test_two_people_can_never_share_one_agent_group(pg):
 def _client(pg):
     from sqlalchemy import create_engine, text
 
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = create_engine(pg.database_url)
 
     class Client:
         def execute_raw(self, sql, params=None):
@@ -211,7 +211,7 @@ async def test_publication_refuses_a_superseded_job_and_an_assigned_pod(pg):
 
 @_needs_pg
 def test_948_refuses_while_anypoint_placements_exist_and_rolls_back_safely(pg):
-    with pg.database("before_948") as server:
+    with pg.database(pg.before_948) as server:
         server.execute(
             "INSERT INTO personal_agent_registry (user_id, hushh_id, status, deployment_target)"
             " VALUES ('e1', 'ha1_e1', 'pending', 'anypoint')"

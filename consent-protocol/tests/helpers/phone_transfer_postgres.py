@@ -88,16 +88,16 @@ def _phone_transfer_recipe_key() -> str:
     return f"phone-transfer:{digest.hexdigest()}"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def database_url():
-    if postgres_harness.find_pg_bin() is None:
+    if not postgres_harness.database_available():
         if os.getenv("REQUIRE_PHONE_TRANSFER_POSTGRES") == "1" or os.getenv("CI") == "true":
             pytest.fail("Phone transfer verification requires disposable PostgreSQL")
         pytest.skip("local PostgreSQL unavailable")
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         server.start_with_recipe(_phone_transfer_recipe_key(), _populate_phone_transfer_cluster)
-        yield f"postgresql://hushh@/postgres?host={server.dir}&port={server.port}"
+        yield server.database_url.render_as_string(hide_password=False)
     finally:
         server.stop()
 

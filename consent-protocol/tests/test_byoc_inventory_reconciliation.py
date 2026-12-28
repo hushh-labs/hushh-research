@@ -22,7 +22,7 @@ from tests.helpers.pod_browser_capability import (
     browser_capability_fixture,
     browser_registry_fixture,
 )
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 
 NOW = datetime(2026, 10, 22, 4, tzinfo=timezone.utc)
 
@@ -189,7 +189,7 @@ def test_unqualified_evidence_refuses_without_a_metadata_change(fault):
 
 @pytest.fixture
 def registry(monkeypatch):
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("PostgreSQL unavailable")
     row, planned, evidence = fixture()
     with browser_registry_fixture(monkeypatch, row) as (server, repo, _):

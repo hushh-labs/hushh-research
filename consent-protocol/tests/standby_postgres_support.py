@@ -50,9 +50,7 @@ class Db:
     def __init__(self, server: TempPostgres) -> None:
         from sqlalchemy import create_engine
 
-        self.engine = create_engine(
-            f"postgresql+psycopg2://hushh@/postgres?host={server.dir}&port={server.port}"
-        )
+        self.engine = create_engine(server.database_url.set(drivername="postgresql+psycopg2"))
 
     def execute_raw(self, sql: str, params: dict) -> SimpleNamespace:
         from sqlalchemy import text
@@ -104,7 +102,7 @@ def _standby_recipe_key() -> str:
 
 def start_server():
     """Start a disposable server with migrations 900-950 applied; yields it, then stops."""
-    pg = TempPostgres()
+    pg = TempPostgres(shared=True)
     try:
 
         def _populate(cluster: TempPostgres) -> None:

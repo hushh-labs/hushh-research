@@ -9,7 +9,7 @@ import json
 import pytest
 
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_azure_model_maintenance import (
     repair as azure_model_repair,  # noqa: F401 -- canonical model fixture
 )
@@ -22,7 +22,9 @@ from tests.test_pod_upgrade_lease_against_postgres import (  # noqa: F401 -- can
 from tests.test_user_azure_backend import _hub_caller  # noqa: F401 -- canonical setup fixture
 from tests.test_user_azure_backend import arm as azure_arm  # noqa: F401 -- canonical ARM fixture
 
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="no PostgreSQL binaries on this host")
+pytestmark = pytest.mark.skipif(
+    not database_available(), reason="no PostgreSQL binaries on this host"
+)
 
 
 @pytest.mark.parametrize(

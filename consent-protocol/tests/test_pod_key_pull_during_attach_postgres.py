@@ -18,7 +18,7 @@ import pytest
 
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_request_identity_store import PodRequestIdentityStore
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
 from tests.test_personal_agent_provision_after_detach_postgres import (
     _fresh_azure_home,
@@ -28,7 +28,7 @@ from tests.test_personal_agent_provision_after_detach_postgres import (
 )
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 RETAINED = "personal agent provision retained"
 HOST = "https://ca-hussh-one-pod.example.eastus2.azurecontainerapps.io"

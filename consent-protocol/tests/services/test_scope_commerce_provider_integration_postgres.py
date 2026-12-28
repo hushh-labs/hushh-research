@@ -517,7 +517,8 @@ async def test_sandbox_waiver_serializes_retention_and_preserves_pending_and_rep
             for _ in range(100):
                 async with pool.acquire() as c:
                     if await c.fetchval("""SELECT EXISTS(SELECT 1 FROM pg_locks
-                        WHERE locktype='advisory' AND objid=2690001 AND NOT granted)"""):
+                        WHERE locktype='advisory' AND objid=2690001 AND NOT granted
+                        AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))"""):
                         return
                 await asyncio.sleep(0.01)
             raise AssertionError("waiver did not wait for the retained seller snapshot")

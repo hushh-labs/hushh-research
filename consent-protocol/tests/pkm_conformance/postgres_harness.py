@@ -1,11 +1,12 @@
-"""A throwaway PostgreSQL cluster carrying the REAL PKM engine.
+"""A disposable PostgreSQL database carrying the REAL PKM engine.
 
 This is what makes the conformance oracle an oracle rather than a wish list: the
 suite runs first against the genuine stored procedures on a real Postgres 16,
 proving the ASSERTIONS before any port exists. A suite that has never passed
 against the known-good implementation proves nothing about a new one.
 
-The cluster is process-local and disposable: ``initdb`` into a temp dir, unix
+CI fixtures clone a real database per test on the admitted shard service.
+The local fallback and cluster-wide tests are process-local and disposable: ``initdb`` into a temp dir, unix
 socket only (no TCP listener), torn down after the run. Schema = ``prelude.sql``
 (the minimum neighbours, see that file) + ``MIGRATIONS`` (the real migration
 files, applied verbatim, in the order proven by running
@@ -27,7 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -122,6 +123,11 @@ def find_pg_bin() -> Optional[str]:
     return None
 
 
+def database_available() -> bool:
+    """A configured service must pass admission instead of silently skipping."""
+    return bool(os.environ.get("ONE_COMMAND_TEST_DATABASE_URL")) or find_pg_bin() is not None
+
+
 def _postgres_user_exists() -> bool:
     try:
         import pwd
@@ -132,9 +138,67 @@ def _postgres_user_exists() -> bool:
         return False
 
 
+# Never share a mutable service database across tests. Preserve local fallback
+# scope where one test module owns a socket-only server.
+FIXTURE_SCOPE = "function" if os.environ.get("ONE_COMMAND_TEST_DATABASE_URL") else "module"
+
+
 class _Database:
     def __init__(self, connection: Any) -> None:
         self._conn = connection
+
+    @property
+    def connection_kwargs(self):
+        return dict(self._params, dbname=self.dbname)
+
+    @property
+    def async_connection_kwargs(self):
+        args = self.connection_kwargs
+        args["database"] = args.pop("dbname")
+        return args
+
+    @property
+    def database_url(self):
+        from sqlalchemy.engine import URL
+
+        params = self.connection_kwargs
+        host = params["host"]
+        socket = host.startswith("/")
+        return URL.create(
+            "postgresql",
+            username=params["user"],
+            password=params.get("password"),
+            database=self.dbname,
+            host=None if socket else host,
+            port=None if socket else params["port"],
+            query={"host": host, "port": str(params["port"])} if socket else {},
+        )
+
+    def migration_env(self, database):
+        params = self.connection_kwargs
+        host = params["host"]
+        socket = host.startswith("/")
+        return {
+            "DB_USER": params["user"],
+            "DB_PASSWORD": params.get("password") or "synthetic",
+            "DB_HOST": "127.0.0.1" if socket else host,
+            "DB_PORT": str(params["port"]),
+            "DB_NAME": database,
+            "DB_UNIX_SOCKET": host if socket else "",
+        }
+
+    def ensure_runtime_roles(self):
+        from tests.helpers.isolated_postgres import bootstrap_runtime_roles
+
+        params = self.connection_kwargs
+        if not params["host"].startswith("/"):
+            params["dbname"] = "command_test"
+        bootstrap_runtime_roles(params)
+
+    def temporary_role(self, prefix):
+        from tests.helpers.isolated_postgres import temporary_role
+
+        return temporary_role(self._conn, prefix)
 
     def apply_file(self, path: Path) -> None:
         sql = path.read_text(encoding="utf-8")
@@ -150,9 +214,15 @@ class _Database:
 
 
 class TempPostgres(_Database):
-    """initdb + pg_ctl + real migrations, unix-socket only, disposable."""
+    """Own a shard clone or a private socket-only server for cluster-wide SQL."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, shared: bool = False) -> None:
+        super().__init__(None)
+        self._lease = None
+        self._resources = ExitStack()
+        self._shared = shared and bool(os.environ.get("ONE_COMMAND_TEST_DATABASE_URL"))
+        if self._shared:
+            return
         self.bin = find_pg_bin()
         if self.bin is None:
             raise RuntimeError("no PostgreSQL binaries found")
@@ -166,8 +236,8 @@ class TempPostgres(_Database):
         os.chmod(self.dir, 0o777)  # noqa: S103
         self.port = self._free_port()
         self._as_postgres = os.geteuid() == 0 and _postgres_user_exists()
-        super().__init__(None)
-        self._lease = None
+        self.dbname = "postgres"
+        self._params = {"host": self.dir, "port": self.port, "user": "hushh"}
 
     @staticmethod
     def _free_port() -> int:
@@ -280,10 +350,27 @@ class TempPostgres(_Database):
         recipe_key: str,
         populate: Optional[Callable[["TempPostgres"], None]] = None,
     ) -> None:
-        if self._lease is not None:
+        if self._lease is not None or self._conn is not None:
             raise RuntimeError("Disposable server already started")
-        self._lease = cluster_lease()
         try:
+            if self._shared:
+                import psycopg2
+
+                from tests.helpers.isolated_postgres import shard_database
+
+                url = self._resources.enter_context(shard_database())
+                self._params = url.translate_connect_args(username="user", database="dbname")
+                self.dbname = self._params.pop("dbname")
+                self._conn = psycopg2.connect(**self.connection_kwargs)
+                self._resources.callback(self._conn.close)
+                self._conn.autocommit = True
+                if populate is not None:
+                    populate(self)
+                return
+            # A quarantined socket-only cluster owns its own short directory
+            # and ephemeral port. It never uses the shard's global roles.
+            if not os.environ.get("ONE_COMMAND_TEST_DATABASE_URL"):
+                self._lease = cluster_lease()
             self._start_with_recipe(recipe_key, populate)
         except BaseException:
             self.stop()
@@ -324,15 +411,36 @@ class TempPostgres(_Database):
 
         self.start_with_recipe(f"default:{digest.hexdigest()}", _populate_default)
 
+    def create_database(self, name: str, *, snapshot: bool = False) -> str:
+        """Extra replay database, owned until this fixture stops."""
+        from uuid import uuid4
+
+        from psycopg2 import sql
+
+        target = f"{name}_{uuid4().hex[:16]}"
+        template = self.dbname if snapshot else "template0"
+        self.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                sql.Identifier(target), sql.Identifier(template)
+            )
+        )
+        self._resources.callback(
+            self.execute, sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(target))
+        )
+        return target
+
     @contextmanager
     def database(self, name: str):
         """Connect to a fixture database without starting another postmaster."""
         import psycopg2
 
-        conn = psycopg2.connect(host=self.dir, port=self.port, user="hushh", dbname=name)
+        conn = psycopg2.connect(**dict(self.connection_kwargs, dbname=name))
         try:
             conn.autocommit = True
-            yield _Database(conn)
+            db = _Database(conn)
+            db._params = self._params
+            db.dbname = name
+            yield db
         finally:
             conn.close()
 
@@ -385,10 +493,14 @@ class TempPostgres(_Database):
         return run_rpc
 
     def stop(self) -> None:
+        if self._shared:
+            self._resources.close()
+            return
         try:
+            self._resources.close()
+        finally:
             if self._conn is not None:
                 self._conn.close()
-        finally:
             data = Path(self.dir) / "data"
             if (data / "postmaster.pid").exists():
                 stopped = self._run(

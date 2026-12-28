@@ -44,7 +44,7 @@ from tests.helpers.private_agent_adoption import (
     install_legacy_guards,
     receipt_state,
 )
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_migrations_are_replay_safe import replay_pg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,7 +54,7 @@ IMMUTABLE_SHA256 = "78981e14e2dc4ef0d40a6275f785a5015367ea08d00ab7b4ef352538cb61
 pytestmark = [pytest.mark.feature_drive_packets, pytest.mark.trace_loop]
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_isolated_firebase_erasure_survives_complete_foundation_adoption(replay_pg, monkeypatch):
     from db.firebase_erasure_adoption import qualification_sql
 
@@ -177,9 +177,7 @@ def assert_absent_guard_qualification_blocks_concurrent_install(connection, serv
     trigger = "CREATE TRIGGER zz_consumer_memory_consent BEFORE INSERT ON public.consent_audit FOR EACH ROW EXECUTE FUNCTION synthetic_adoption_lock_guard()"
     with (
         connection.cursor() as admitted,
-        closing(
-            psycopg2.connect(host=server.dir, port=server.port, user="hushh", dbname=database)
-        ) as contender,
+        closing(psycopg2.connect(**(server.connection_kwargs | {"dbname": database}))) as contender,
     ):
         contender.autocommit = True
         admitted.execute("BEGIN")
@@ -224,7 +222,7 @@ def reject_guard_drift(connection, entry):
                 cursor.execute(cleanup)
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_immutable_foundation_preserves_qualified_guards_and_pending_ledger_receipt(
     replay_pg, monkeypatch
 ):
@@ -331,7 +329,7 @@ def test_private_agent_adoption_refuses_changed_immutable_source(drift, filename
         execution_sql(altered)
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_installed_custody_family_survives_replay_and_refuses_partial_authority(
     replay_pg, monkeypatch
 ):
@@ -527,9 +525,7 @@ def assert_unknown_authorization_is_fenced(connection, server, database):
     before = authorization_state(connection)
     engine = create_engine(
         "postgresql+psycopg2://",
-        creator=lambda: psycopg2.connect(
-            host=server.dir, port=server.port, user="hushh", dbname=database
-        ),
+        creator=lambda: psycopg2.connect(**(server.connection_kwargs | {"dbname": database})),
     )
     try:
         repo = ByocSetupJobRepo(client=DatabaseClient(engine=engine))
@@ -564,7 +560,7 @@ def assert_unknown_authorization_is_fenced(connection, server, database):
     assert authorization_state(connection) == before
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 @pytest.mark.parametrize("mode", [MigrationMode.REPLAY, MigrationMode.LEDGER])
 def test_legacy_unknown_authorization_preserves_wire_history_and_blocks_replacement(
     replay_pg, monkeypatch, mode
@@ -644,9 +640,7 @@ def test_managed_same_host_recovery_is_status_only_and_fenced_by_real_database(
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     engine = create_engine(
         "postgresql+psycopg2://",
-        creator=lambda: psycopg2.connect(
-            host=replay_pg.dir, port=replay_pg.port, user="hushh", dbname=database
-        ),
+        creator=lambda: psycopg2.connect(**(replay_pg.connection_kwargs | {"dbname": database})),
     )
     try:
         with connection.cursor() as cursor:

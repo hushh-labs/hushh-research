@@ -52,17 +52,17 @@ INSERT INTO public.account_deletion_tombstones
 """
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def database_url():
-    if postgres_harness.find_pg_bin() is None:
+    if not postgres_harness.database_available():
         if os.getenv("REQUIRE_ACCOUNT_DELETION_POSTGRES") == "1":
             pytest.fail("Migration 485 needs a disposable PostgreSQL")
         pytest.skip("local PostgreSQL unavailable")
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         with patch.object(postgres_harness, "MIGRATIONS", []):
             server.start()
-        yield f"postgresql://hushh@/postgres?host={server.dir}&port={server.port}"
+        yield server.database_url.render_as_string(hide_password=False)
     finally:
         server.stop()
 

@@ -71,13 +71,6 @@ async def _exercise_real_postgres_sweeps(
     try:
         await conn.execute(
             """
-            DO $$ DECLARE role_name TEXT; BEGIN
-              FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
-                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
-                  EXECUTE format('CREATE ROLE %I NOLOGIN', role_name);
-                END IF;
-              END LOOP;
-            END $$;
             CREATE TABLE IF NOT EXISTS public.connections (id UUID PRIMARY KEY, status TEXT);
             CREATE TABLE IF NOT EXISTS public.direct_message_blocks (id UUID PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS public.account_deletion_tombstones (
@@ -576,7 +569,9 @@ def test_lifecycle_reminder_sweeps_execute_cleanly_on_disposable_postgres(
     if not configured:
         pytest.skip("Canonical disposable PostgreSQL administrator URL is required")
 
-    admin_dsn = (
-        make_url(configured).set(drivername="postgresql").render_as_string(hide_password=False)
-    )
+    from tests.helpers.isolated_postgres import bootstrap_runtime_roles
+
+    url = make_url(configured)
+    bootstrap_runtime_roles(url.translate_connect_args(database="dbname", username="user"))
+    admin_dsn = url.set(drivername="postgresql").render_as_string(hide_password=False)
     asyncio.run(_exercise_real_postgres_sweeps(admin_dsn, caplog))

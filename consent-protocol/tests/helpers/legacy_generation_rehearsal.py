@@ -14,6 +14,7 @@ import pytest
 from psycopg2.extras import RealDictCursor
 
 from hushh_mcp.services import account_generation_service as generations
+from tests.helpers.isolated_postgres import bootstrap_runtime_roles, temporary_role
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "db/migrations"
 CANONICAL = "437_account_legacy_generation_settlement.sql"
@@ -77,13 +78,6 @@ CREATE TABLE connected_documents(user_id text, connector_id text);
 CREATE TABLE drive_picker_sessions(user_id text, connector_id text, session_id text);
 CREATE TABLE drive_native_picker_attempts(user_id text, connector_id text,
     selection_session_id text);
-DO $$ DECLARE role_name text; BEGIN
- FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','legacy_public_probe'] LOOP
-  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
-   EXECUTE format('CREATE ROLE %I NOLOGIN', role_name);
-  END IF;
- END LOOP;
-END $$;
 """
 
 
@@ -107,6 +101,11 @@ def legacy_database(database_url: str):
     admin = psycopg2.connect(database_url)
     admin.autocommit = True
     with admin.cursor() as cur:
+        # The private erasure suite owns its roles. Only seed a fresh
+        # socket-only server when running this rehearsal in isolation.
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = 'service_role'")
+        if cur.fetchone() is None:
+            bootstrap_runtime_roles({"dsn": database_url})
         cur.execute(f'CREATE DATABASE "{name}"')
     conn = psycopg2.connect(
         database_url.replace("/postgres?", f"/{name}?"), cursor_factory=RealDictCursor
@@ -376,11 +375,12 @@ def assert_replay_and_late_settlement(conn) -> None:
 
 
 def assert_privileges(conn) -> None:
-    for role in ("anon", "authenticated", "service_role", "legacy_public_probe"):
-        for function in FUNCTIONS:
-            granted = run(
-                conn,
-                "SELECT has_function_privilege(%s,%s,'EXECUTE') AS ok",
-                (role, f"public.{function}"),
-            )[0]["ok"]
-            assert granted is False, (role, function)
+    with temporary_role(conn, "legacy_public_probe") as probe:
+        for role in ("anon", "authenticated", "service_role", probe):
+            for function in FUNCTIONS:
+                granted = run(
+                    conn,
+                    "SELECT has_function_privilege(%s,%s,'EXECUTE') AS ok",
+                    (role, f"public.{function}"),
+                )[0]["ok"]
+                assert granted is False, (role, function)

@@ -20,7 +20,7 @@ from hushh_mcp.services.personal_agent_direct_admission import (
     _next_endpoint,
     record_endpoint,
 )
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
 from tests.test_personal_agent_provision_after_detach_postgres import (
     _fresh_azure_home,
@@ -67,7 +67,7 @@ def test_malformed_detach_records_never_raise_the_floor(metadata):
     assert _detached_endpoint_floor(metadata) == 0
 
 
-pg_only = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pg_only = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
 @pytest.fixture

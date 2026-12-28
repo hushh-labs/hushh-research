@@ -12,14 +12,14 @@ from tests.consumer_consent_replay_support import (
     seed_consumer_connections,
 )
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def consumer_pg():
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         with patch.object(postgres_harness, "MIGRATIONS", []):
             server.start()
@@ -47,9 +47,7 @@ def test_permanent_cleanup_preserves_neighbor_and_shared_client(consumer_pg):
 
     engine = create_engine(
         "postgresql+psycopg2://",
-        creator=lambda: psycopg2.connect(
-            host=consumer_pg.dir, port=consumer_pg.port, user="hushh", dbname="postgres"
-        ),
+        creator=lambda: psycopg2.connect(**consumer_pg.connection_kwargs),
     )
     try:
         with engine.begin() as conn:

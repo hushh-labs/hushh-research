@@ -71,7 +71,7 @@ class SelectionTest(unittest.TestCase):
             "consent-protocol/uv.lock",
             "consent-protocol/hushh_mcp/services/new_store_postgres.py",
             "consent-protocol/contracts/new-schema.json",
-            f"consent-protocol/{tests[0]}",
+            *(f"consent-protocol/{test}" for test in tests),
             imports[0],
             imports[-1],
         ):
@@ -93,6 +93,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_database_test_pattern_matches_the_runner_partition(self):
         runner = (ROOT / selection.RUNNER).read_text(encoding="utf-8")
+        runner = re.sub(r"\\\n[ \t]*", "", runner)
         case = next(line.strip() for line in runner.splitlines() if "POSTGRES_TESTS+=" in line)
         patterns = case.split(")", 1)[0].split("|")
         manifest = [

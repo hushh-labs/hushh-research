@@ -345,7 +345,7 @@ async def test_expiry_after_waiting_on_presence_rolls_back_new_visit_and_effect(
         for _ in range(100):
             waiting = await asyncio.to_thread(
                 db.execute_raw,
-                "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%INSERT INTO one_location_nearby_presences%' AND pid<>pg_backend_pid()",
+                "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type='Lock' AND query LIKE '%INSERT INTO one_location_nearby_presences%' AND pid<>pg_backend_pid()",
             )
             if waiting.data:
                 break

@@ -26,7 +26,7 @@ from db.migration_authority import (
     establish_baseline,
 )
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 
 def _stable_hash(payload: dict[str, Any]) -> str:
@@ -62,7 +62,7 @@ async def _seed_baseline(
 @pytest.fixture
 def isolated_ledger_pg(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         yield server
@@ -70,14 +70,20 @@ def isolated_ledger_pg(monkeypatch: pytest.MonkeyPatch):
         server.stop()
 
 
+@pytest.fixture
+def ledger_observer(isolated_ledger_pg):
+    with isolated_ledger_pg.temporary_role("ledger_observer") as role:
+        yield role
+
+
 @pytest.mark.asyncio
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
-async def test_observation_never_creates_or_repairs_the_ledger(isolated_ledger_pg, tmp_path):
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
+async def test_observation_never_creates_or_repairs_the_ledger(
+    isolated_ledger_pg, ledger_observer, tmp_path
+):
     (tmp_path / "100_base.sql").write_text("SELECT 1", encoding="utf-8")
     entries = build_manifest_entries(tmp_path, ("100_base.sql",))
-    conn = await asyncpg.connect(
-        host=isolated_ledger_pg.dir, port=isolated_ledger_pg.port, user="hushh", database="postgres"
-    )
+    conn = await asyncpg.connect(**isolated_ledger_pg.async_connection_kwargs)
 
     async def observe():
         return await apply_manifest_entries(conn, entries, mode=MigrationMode.OBSERVE)
@@ -100,8 +106,7 @@ async def test_observation_never_creates_or_repairs_the_ledger(isolated_ledger_p
         with pytest.raises(migration_authority.MigrationAuthorityError, match="ledger identity"):
             await observe()
         await conn.execute("ALTER TABLE schema_migrations DISABLE ROW LEVEL SECURITY")
-        await conn.execute("CREATE ROLE ledger_observer")
-        await conn.execute("SET ROLE ledger_observer")
+        await conn.execute(f"SET ROLE {ledger_observer}")
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await observe()
         await conn.execute("RESET ROLE")
@@ -110,8 +115,8 @@ async def test_observation_never_creates_or_repairs_the_ledger(isolated_ledger_p
             "VALUES ('100', '100_base.sql', $1, 'applied')",
             entries[0].checksum_sha256,
         )
-        await conn.execute("GRANT SELECT ON schema_migrations TO ledger_observer")
-        await conn.execute("SET ROLE ledger_observer")
+        await conn.execute(f"GRANT SELECT ON schema_migrations TO {ledger_observer}")
+        await conn.execute(f"SET ROLE {ledger_observer}")
         assert await observe() == ()
         await conn.execute("RESET ROLE")
         await conn.execute("UPDATE schema_migrations SET checksum_sha256 = repeat('a',64)")
@@ -125,7 +130,7 @@ async def test_observation_never_creates_or_repairs_the_ledger(isolated_ledger_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 async def test_wrapped_migration_failure_rolls_back_ddl_atomically_in_ledger_mode(
     isolated_ledger_pg: TempPostgres,
     tmp_path: Path,
@@ -141,12 +146,7 @@ async def test_wrapped_migration_failure_rolls_back_ddl_atomically_in_ledger_mod
     )
     entries = build_manifest_entries(tmp_path, ("100_base.sql", "101_wrapped_fail.sql"))
 
-    conn = await asyncpg.connect(
-        host=isolated_ledger_pg.dir,
-        port=isolated_ledger_pg.port,
-        user="hushh",
-        database="postgres",
-    )
+    conn = await asyncpg.connect(**isolated_ledger_pg.async_connection_kwargs)
     try:
         await _seed_baseline(conn, entries[0], monkeypatch)
         with pytest.raises(asyncpg.DivisionByZeroError):
@@ -163,7 +163,7 @@ async def test_wrapped_migration_failure_rolls_back_ddl_atomically_in_ledger_mod
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 async def test_wrapped_migration_rolls_back_ddl_when_ledger_receipt_write_fails(
     isolated_ledger_pg: TempPostgres,
     tmp_path: Path,
@@ -195,12 +195,7 @@ async def test_wrapped_migration_rolls_back_ddl_when_ledger_receipt_write_fails(
 
     monkeypatch.setattr(migration_authority, "_record_result", fault_injected_record)
 
-    conn = await asyncpg.connect(
-        host=isolated_ledger_pg.dir,
-        port=isolated_ledger_pg.port,
-        user="hushh",
-        database="postgres",
-    )
+    conn = await asyncpg.connect(**isolated_ledger_pg.async_connection_kwargs)
     warnings: list[str] = []
     conn.add_log_listener(lambda _c, msg: warnings.append(str(msg.message)))
     try:
@@ -227,7 +222,7 @@ async def test_wrapped_migration_rolls_back_ddl_when_ledger_receipt_write_fails(
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 async def test_ledger_applies_wrapped_plpgsql_unwrapped_and_concurrent_with_zero_warnings(
     isolated_ledger_pg: TempPostgres,
     tmp_path: Path,
@@ -270,12 +265,7 @@ async def test_ledger_applies_wrapped_plpgsql_unwrapped_and_concurrent_with_zero
     expected_sha = hashlib.sha256(wrapped_sql.encode("utf-8")).hexdigest()
     assert entries[1].checksum_sha256 == expected_sha
 
-    conn = await asyncpg.connect(
-        host=isolated_ledger_pg.dir,
-        port=isolated_ledger_pg.port,
-        user="hushh",
-        database="postgres",
-    )
+    conn = await asyncpg.connect(**isolated_ledger_pg.async_connection_kwargs)
     warnings: list[str] = []
     conn.add_log_listener(lambda _c, msg: warnings.append(str(msg.message)))
     try:

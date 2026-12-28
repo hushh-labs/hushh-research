@@ -257,30 +257,51 @@ esac
             ordinary = [len(set(shard) - every_slow) for shard in shards]
             self.assertLessEqual(max(ordinary) - min(ordinary), 1)
 
-    def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
-        replay = "tests/test_migrations_are_replay_safe.py"
-        moved = replay + "::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
-        endpoint = "tests/test_endpoint_version_across_homes.py"
-        files = ["tests/a.py", endpoint, replay, "tests/b.py"]
-        args = ["-q", "-n", "auto", "--dist", "loadfile"]
-        shards = [
-            [f"--deselect={moved}", files[0], replay, files[3]],
-            [moved],
-            [endpoint],
+    def test_legacy_postgres_suites_run_as_whole_files_only_in_database(self):
+        database = [
+            "tests/services/test_gmail_cache_retention.py",
+            "tests/test_migrations_are_replay_safe.py",
+            "tests/test_personal_agent_renewal_authority.py",
+            "tests/test_hosted_cloud_choice.py",
+            "tests/test_pod_migration_job.py",
+            "tests/test_azure_vm_lifecycle.py",
+            "tests/test_pod_binding_transactions.py",
+            "tests/test_firebase_auth_migration_operator.py",
+            "tests/test_azure_registry_migration.py",
+            "tests/test_owner_access_erasure_migration.py",
+            "tests/test_dark_stage_schema.py",
+            "tests/test_production_restoration_compatibility.py",
+            "tests/test_azure_vm_power.py",
+            "tests/test_endpoint_version_across_homes.py",
+            "tests/test_personal_agent_notification_checkpoint.py",
+            "tests/test_personal_agent_notification_account_limit.py",
+            "tests/test_magic_intelligence_completion.py",
+            "tests/test_world_model_invitations.py",
         ]
-        for index, expected in enumerate(shards, 1):
-            result, calls = self._run_manifest(files, "parallel", shard={
-                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": str(index),
+        parallel = ["tests/a.py", "tests/b.py", "tests/c.py"]
+        manifest = [parallel[0], *database, *parallel[1:]]
+        for partition, count, expected in (("parallel", 3, parallel), ("database", 8, database)):
+            prefix = f"PROTOCOL_{partition.upper()}_SHARD"
+            args = ["-q", "-n", "auto", "--dist", "loadfile"] if partition == "parallel" else ["-q"]
+            observed = []
+            for index in range(1, count + 1):
+                result, calls = self._run_manifest(manifest, partition, shard={
+                    f"{prefix}_COUNT": str(count), f"{prefix}_INDEX": str(index),
+                    "PROTOCOL_SKIP_IMPORT_COLLECTION": "1",
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][:len(args)], args)
+                observed.extend(calls[0][len(args):])
+            self.assertCountEqual(observed, expected)
+
+            result, calls = self._run_manifest(manifest, partition, shard={
+                f"{prefix}_COUNT": str(count), f"{prefix}_INDEX": "1",
+                "PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": " ".join(database),
+                "PROTOCOL_SKIP_IMPORT_COLLECTION": "1",
             })
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls[0], [*args, *expected])
-
-        result, calls = self._run_manifest(files, "parallel", shard={
-            "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1",
-            "PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": replay,
-        })
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[0], [*args, replay])
+            self.assertEqual(calls, [] if partition == "parallel" else [[*args, *database]])
 
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]

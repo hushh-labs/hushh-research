@@ -15,7 +15,8 @@ import pytest
 
 from hushh_mcp.services.personal_agent_standby_store import StandbyRefused
 from tests import standby_postgres_support as support
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance import postgres_harness
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.standby_postgres_support import (
     HEAD_A,
     HEAD_B,
@@ -36,10 +37,10 @@ from tests.standby_postgres_support import (
 )
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def server():
     yield from support.start_server()
 

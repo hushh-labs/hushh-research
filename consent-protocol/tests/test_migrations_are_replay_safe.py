@@ -34,9 +34,8 @@ have caught neither the original nor the copy. All 96 add-constraint sites on
 `main` already satisfy this rule, so it costs nothing today and refuses the
 next copy of the mistake.
 
-Static by design: this reads the shipped SQL rather than exercising a live
-database, so it runs in the ordinary unit lane with no Postgres to stand up --
-the same choice every other migration test in this directory makes.
+The whole-set rule reads the shipped SQL. The replay regressions below
+also exercise the migrations against disposable PostgreSQL databases.
 """
 
 from __future__ import annotations
@@ -47,7 +46,7 @@ from pathlib import Path
 import pytest
 
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "db" / "migrations"
 
@@ -161,7 +160,7 @@ def test_the_two_circle_migrations_that_caused_this_are_covered() -> None:
 @pytest.fixture
 def replay_pg(monkeypatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         yield server
@@ -169,7 +168,7 @@ def replay_pg(monkeypatch):
         server.stop()
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_oauth_registration_replay_preserves_records_and_enforces_policy(replay_pg):
     from psycopg2.errors import CheckViolation
 
@@ -219,7 +218,7 @@ def test_oauth_registration_replay_preserves_records_and_enforces_policy(replay_
         pg.execute("UPDATE developer_oauth_clients SET client_secret_hash='synthetic-invalid'")
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_identity_and_persona_seeds_preserve_current_authority_on_replay(replay_pg):
     pg = replay_pg
     pg.execute("INSERT INTO vault_keys(user_id) VALUES ('synthetic-owner')")
@@ -256,7 +255,7 @@ def test_identity_and_persona_seeds_preserve_current_authority_on_replay(replay_
     assert pg.execute("SELECT last_active_persona FROM runtime_persona_state") == [("investor",)]
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_pkm_cutover_imports_once_without_replacing_records_or_recreating_scopes(replay_pg):
     pg = replay_pg
     pg.execute("""
@@ -322,9 +321,9 @@ def test_pkm_cutover_imports_once_without_replacing_records_or_recreating_scopes
     assert pg.execute("SELECT COUNT(*) FROM pkm_manifest_paths") == [(1,)]
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_recovery_version_backfill_preserves_an_established_version_and_noop_rows():
-    pg = TempPostgres()
+    pg = TempPostgres(shared=True)
     try:
         pg.start()
         pg.execute("""
@@ -356,7 +355,7 @@ def test_recovery_version_backfill_preserves_an_established_version_and_noop_row
         pg.stop()
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_circle_constraint_preserves_valid_catalog_but_repairs_a_wrong_predicate(replay_pg):
     pg = replay_pg
     pg.execute("""
@@ -388,7 +387,7 @@ def test_circle_constraint_preserves_valid_catalog_but_repairs_a_wrong_predicate
     )
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 @pytest.mark.parametrize("rich_dev", [False, True], ids=["canonical-417", "accepted-dev-972"])
 def test_private_agent_graduation_preserves_owners_and_refuses_drift(
     replay_pg, monkeypatch, rich_dev
@@ -415,11 +414,8 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
 
     cp = MIGRATIONS_DIR.parent.parent
     server = replay_pg
-    database = "synthetic_private_agent_release"
-    server.execute("CREATE DATABASE " + database)
-    server.execute(
-        "CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
-    )
+    database = server.create_database("synthetic_private_agent_release")
+    server.ensure_runtime_roles()
     monkeypatch.setattr(
         migrate,
         "release_migration_files",
@@ -428,12 +424,7 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
         ),
     )
     for name, value in {
-        "DB_USER": "hushh",
-        "DB_PASSWORD": "synthetic",
-        "DB_HOST": "127.0.0.1",
-        "DB_PORT": str(server.port),
-        "DB_NAME": database,
-        "DB_UNIX_SOCKET": server.dir,
+        **server.migration_env(database),
         "GCP_PROJECT_ID": "local-schema-qualification",
         "ENVIRONMENT": "test",
         "HUSHH_RELEASE_ENVIRONMENT": "production",
@@ -441,9 +432,7 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
     }.items():
         monkeypatch.setenv(name, value)
 
-    with closing(
-        psycopg2.connect(host=server.dir, port=server.port, user="hushh", dbname=database)
-    ) as conn:
+    with closing(psycopg2.connect(**(server.connection_kwargs | {"dbname": database}))) as conn:
         conn.autocommit = True
         with conn.cursor() as cur:
             cur.execute((cp / "db/legacy/init_legacy_schema.sql").read_text())
@@ -452,10 +441,7 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
 
         async def initialize():
             pool = await asyncpg.create_pool(
-                host=server.dir,
-                port=server.port,
-                user="hushh",
-                database=database,
+                **(server.async_connection_kwargs | {"database": database}),
                 min_size=1,
                 max_size=2,
                 command_timeout=60,
@@ -509,7 +495,9 @@ def test_private_agent_graduation_preserves_owners_and_refuses_drift(
         monkeypatch.setattr(
             guard,
             "_build_database_url_from_env",
-            lambda: f"postgresql://hushh@/{database}?host={server.dir}&port={server.port}",
+            lambda: server.database_url.set(database=database).render_as_string(
+                hide_password=False
+            ),
         )
 
         verify_release_contract(guard, cp, "prod_core_schema")

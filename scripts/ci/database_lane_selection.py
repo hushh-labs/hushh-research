@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Hushh
 """Decide whether a pull request runs the Protocol Database shards.
 
-The serial database contracts are the most expensive backend lane. A pull
+The database contracts are the most expensive backend lane. A pull
 request to `dev` runs them only when it touches database inputs: the schema
 and migration tree, the database test runner and manifest, the database
 tests themselves, any first-party module those tests import directly, or a
@@ -38,6 +38,24 @@ MAX_FILES = 3000
 # test_database_lane_selection.py fails if the two drift apart.
 DATABASE_TEST = re.compile(
     r"(_postgres\.py$"
+    r"|^tests/services/test_gmail_cache_retention\.py$"
+    r"|^tests/test_migrations_are_replay_safe\.py$"
+    r"|^tests/test_personal_agent_renewal_authority\.py$"
+    r"|^tests/test_hosted_cloud_choice\.py$"
+    r"|^tests/test_pod_migration_job\.py$"
+    r"|^tests/test_azure_vm_lifecycle\.py$"
+    r"|^tests/test_pod_binding_transactions\.py$"
+    r"|^tests/test_firebase_auth_migration_operator\.py$"
+    r"|^tests/test_azure_registry_migration\.py$"
+    r"|^tests/test_owner_access_erasure_migration\.py$"
+    r"|^tests/test_dark_stage_schema\.py$"
+    r"|^tests/test_production_restoration_compatibility\.py$"
+    r"|^tests/test_azure_vm_power\.py$"
+    r"|^tests/test_endpoint_version_across_homes\.py$"
+    r"|^tests/test_personal_agent_notification_checkpoint\.py$"
+    r"|^tests/test_personal_agent_notification_account_limit\.py$"
+    r"|^tests/test_magic_intelligence_completion\.py$"
+    r"|^tests/test_world_model_invitations\.py$"
     r"|^tests/test_floci_umbrella_cell_and_hosted_azure\.py$"
     r"|^tests/services/test_document_delivery[^/]*\.py$"
     r"|^tests/test_hashcoin_wallet\.py$"

@@ -318,11 +318,11 @@ def test_pilot_selection_query_with_real_policy_and_expiry(monkeypatch):
 
     from hushh_mcp.services.hosted_tier_guard import require_hosted_pilot_selection
     from tests.helpers.hosted_pilot_selection import selection_runtime
-    from tests.pkm_conformance.postgres_harness import find_pg_bin
+    from tests.pkm_conformance.postgres_harness import database_available
     from tests.test_byoc_setup_job_azure_admission_postgres import ROOT, _Client, _server
     from tests.test_hosted_pilot_admission_postgres import _policy
 
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     selection_runtime(monkeypatch)
     server = _server(monkeypatch, last=954)

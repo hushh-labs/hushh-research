@@ -9,7 +9,7 @@ from db.migration_authority import _replay_sql, build_manifest_entries
 from hushh_mcp.services.drive_packet_public_preferences import SUMMARY_POLICY
 from hushh_mcp.services.drive_packet_public_summary import DISCLOSURE
 from hushh_mcp.services.google_drive_adapter import DriveReadError
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.services.test_drive_packet_public_summary_postgres import (
     collection,
     collection_pages,
@@ -349,7 +349,7 @@ async def test_visibility_on_uses_connection_before_preference_like_background_w
             await asyncio.wait_for(pending, 5)
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_owner_policy_replay_skips_a_deleted_owner_instead_of_failing_the_deploy(replay_pg):
     """Replaying 428 during an in-flight deletion must not hit the 201 guard."""
     pg = replay_pg

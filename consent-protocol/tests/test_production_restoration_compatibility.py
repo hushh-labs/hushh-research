@@ -258,21 +258,23 @@ def test_document_restoration_fence_drains_real_writers_and_preserves_empty_casc
 
     from tests.pkm_conformance import postgres_harness
 
-    if postgres_harness.find_pg_bin() is None:
+    if not postgres_harness.database_available():
         pytest.fail("Restoration writer barrier requires disposable PostgreSQL")
     spec = importlib.util.spec_from_file_location(
         "document_fence", ROOT / "deploy/account-deletion/document_restoration_fence.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     writer = installer = observer = None
     thread = None
     try:
         with patch.object(postgres_harness, "MIGRATIONS", []):
             server.start()
-        dsn = f"postgresql://hushh@/postgres?host={server.dir}&port={server.port}"
-        writer, installer, observer = [psycopg2.connect(dsn) for _ in range(3)]
+        database = server.connection_kwargs["dbname"]
+        writer, installer, observer = [
+            psycopg2.connect(**server.connection_kwargs) for _ in range(3)
+        ]
         _document_fixture(writer, module)
         with writer.cursor() as cursor:
             cursor.execute("INSERT INTO document_delivery_contracts VALUES(1)")
@@ -281,7 +283,7 @@ def test_document_restoration_fence_drains_real_writers_and_preserves_empty_casc
         def install():
             try:
                 outcomes.append(
-                    module.install(installer, source="a" * 40, run_id="12", database="postgres")
+                    module.install(installer, source="a" * 40, run_id="12", database=database)
                 )
             except module.Refused as exc:
                 outcomes.append(str(exc))
@@ -296,17 +298,17 @@ def test_document_restoration_fence_drains_real_writers_and_preserves_empty_casc
         with writer:
             with writer.cursor() as cursor:
                 cursor.execute("DELETE FROM drive_share_requests WHERE id=1")
-        proof = module.install(installer, source="a" * 40, run_id="12", database="postgres")
+        proof = module.install(installer, source="a" * 40, run_id="12", database=database)
         assert proof["status"] == "installed"
         module.verify(observer, source="a" * 40, run_id="12")
         with pytest.raises(module.Refused, match="unconfirmed"):
             module.verify(observer, source="a" * 40, run_id="13")
         assert (
-            module.install(installer, source="a" * 40, run_id="12", database="postgres")["status"]
+            module.install(installer, source="a" * 40, run_id="12", database=database)["status"]
             == "confirmed"
         )
         with pytest.raises(module.Refused, match="another_operation"):
-            module.install(installer, source="a" * 40, run_id="13", database="postgres")
+            module.install(installer, source="a" * 40, run_id="13", database=database)
         with pytest.raises(psycopg2.Error) as refused, writer, writer.cursor() as cursor:
             cursor.execute("INSERT INTO document_delivery_contracts VALUES(2)")
         assert refused.value.pgcode == "55000"
@@ -315,7 +317,7 @@ def test_document_restoration_fence_drains_real_writers_and_preserves_empty_casc
             assert cursor.rowcount == 1
         _tamper_document_fence(writer, module)
         with pytest.raises(module.Refused, match="registration_changed"):
-            module.install(installer, source="a" * 40, run_id="12", database="postgres")
+            module.install(installer, source="a" * 40, run_id="12", database=database)
     finally:
         if writer:
             writer.rollback()

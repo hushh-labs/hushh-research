@@ -16,9 +16,9 @@ import psycopg2
 import pytest
 
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="PostgreSQL binaries unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="PostgreSQL binaries unavailable")
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "db/migrations/parked/915_personal_agent_renewal_authority.sql"
 
@@ -26,7 +26,7 @@ MIGRATION = ROOT / "db/migrations/parked/915_personal_agent_renewal_authority.sq
 @pytest.fixture
 def pg(monkeypatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         schema = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
@@ -84,9 +84,13 @@ def insert(conn, item, *, renewal=False):
 
 
 def connect(pg, **kwargs):
-    return psycopg2.connect(
-        host=str(pg.dir), port=pg.port, user="hushh", dbname="postgres", **kwargs
-    )
+    return psycopg2.connect(**pg.connection_kwargs, **kwargs)
+
+
+def _engine(pg):
+    from sqlalchemy import create_engine
+
+    return create_engine("postgresql+psycopg2://", creator=lambda: connect(pg))
 
 
 @pytest.mark.parametrize("denial", ["REVOKED", "CONSENT_DENIED"])
@@ -156,7 +160,8 @@ def test_inflight_revocation_serializes_renewal_without_affecting_another_owner(
         assert started.wait(5)
         deadline = time.monotonic() + 5
         while not pg.execute(
-            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='private-renewal-race' AND wait_event_type='Lock')"
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() "
+            "AND application_name='private-renewal-race' AND wait_event_type='Lock')"
         )[0][0]:
             assert time.monotonic() < deadline, "renewal never reached the lock"
             time.sleep(0.01)
@@ -175,12 +180,12 @@ def test_inflight_revocation_serializes_renewal_without_affecting_another_owner(
 
 @pytest.mark.asyncio
 async def test_existing_ledger_adapter_uses_guard_and_receipts_persisted_order(pg, monkeypatch):
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import text
 
     from hushh_mcp.services import consent_audit_chain_service
     from hushh_mcp.services.consent_db import ConsentDBService
 
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = _engine(pg)
 
     class Database:
         def execute_raw(self, sql, params):
@@ -225,8 +230,6 @@ async def test_existing_ledger_adapter_uses_guard_and_receipts_persisted_order(p
 
 @pytest.mark.asyncio
 async def test_denial_cannot_reuse_an_older_unexpired_grant(pg, monkeypatch):
-    from sqlalchemy import create_engine
-
     from db.db_client import DatabaseClient
     from hushh_mcp.services import personal_agent_grant_service as grants
     from hushh_mcp.services.consent_db import ConsentDBService
@@ -235,7 +238,7 @@ async def test_denial_cannot_reuse_an_older_unexpired_grant(pg, monkeypatch):
     with connect(pg) as conn:
         insert(conn, event(token="old", expires_at=expiry), renewal=True)
         insert(conn, event("CONSENT_DENIED", token="denial"))
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = _engine(pg)
     ledger = ConsentDBService()
     monkeypatch.setattr(ledger, "_get_db", lambda: DatabaseClient(engine))
     monkeypatch.setattr(grants, "personal_agent_enabled", lambda: True)
@@ -271,8 +274,6 @@ async def test_denial_cannot_reuse_an_older_unexpired_grant(pg, monkeypatch):
 async def test_historical_event_order_uses_timestamp_then_id(
     pg, monkeypatch, later_insert_issued_at
 ):
-    from sqlalchemy import create_engine
-
     from db.db_client import DatabaseClient
     from hushh_mcp.services.consent_db import ConsentDBService
 
@@ -287,7 +288,7 @@ async def test_historical_event_order_uses_timestamp_then_id(
                 "UPDATE consent_audit SET issued_at=%s WHERE token_id='denial'",
                 (later_insert_issued_at,),
             )
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = _engine(pg)
     ledger = ConsentDBService()
     monkeypatch.setattr(ledger, "_get_db", lambda: DatabaseClient(engine))
     try:
@@ -400,7 +401,8 @@ def test_erasure_reservation_serializes_concurrent_owner_writers(pg, writer):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if pg.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE application_name='synthetic-erasure-race' AND wait_event_type='Lock'"
+                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                "AND application_name='synthetic-erasure-race' AND wait_event_type='Lock'"
             )[0][0]:
                 break
             time.sleep(0.02)
@@ -621,7 +623,8 @@ def test_setup_authorization_survives_retry_and_rejects_foreign_receipts(provisi
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             if pg.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE application_name='synthetic-authorization-rollback' AND wait_event_type='Lock'"
+                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                "AND application_name='synthetic-authorization-rollback' AND wait_event_type='Lock'"
             )[0][0]:
                 break
             time.sleep(0.02)
@@ -1473,7 +1476,8 @@ def test_erasure_memory_binding_is_append_only_and_attempt_bound(
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
                 if pg.execute(
-                    "SELECT count(*) FROM pg_stat_activity WHERE application_name='synthetic-grant-upsert' AND wait_event_type='Lock'"
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    "AND application_name='synthetic-grant-upsert' AND wait_event_type='Lock'"
                 )[0][0]:
                     break
                 time.sleep(0.02)
@@ -2467,15 +2471,13 @@ def test_erasure_stage_predicates_preserve_rejection_and_null_semantics(pg):
 async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres_guard(
     pg, monkeypatch
 ):
-    from sqlalchemy import create_engine
-
     from db.db_client import DatabaseClient
     from hushh_mcp.services import consent_audit_chain_service
     from hushh_mcp.services import personal_agent_grant_service as grants
     from hushh_mcp.services.consent_db import ConsentDBService
 
     expiry = int(time.time() * 1000) + 86_400_000
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = _engine(pg)
     ledger = ConsentDBService()
     monkeypatch.setattr(ledger, "_get_db", lambda: DatabaseClient(engine))
     monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
@@ -2527,8 +2529,6 @@ async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lookup_unavailable", [False, True])
 async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lookup_unavailable):
-    from sqlalchemy import create_engine
-
     from api.routes.one import personal_agent
     from db.db_client import DatabaseClient
     from hushh_mcp.services import consent_audit_chain_service, personal_agent_grant_service
@@ -2540,7 +2540,7 @@ async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lo
     owner = "synthetic-owner"
     with connect(pg) as conn:
         insert(conn, event("REVOKED", token="denial"))
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = _engine(pg)
     monkeypatch.setattr(ConsentDBService, "_get_db", lambda self: DatabaseClient(engine))
     monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
     monkeypatch.setattr(personal_agent_grant_service, "personal_agent_enabled", lambda: True)

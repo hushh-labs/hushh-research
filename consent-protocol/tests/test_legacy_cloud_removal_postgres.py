@@ -1,6 +1,7 @@
 """Existing fenced legacy removals require native identity, custody and settlement."""
 
 import json
+import re
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import pytest
 from db.migration_authority import build_manifest_entries
 from db.private_agent_adoption import execution_sql
 from hushh_mcp.services.azure_teardown_inventory import AzureTeardownRefused
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import (
     _canonical_pre420_recipe_key,
     _populate_canonical_pre420,
@@ -42,7 +43,9 @@ _LEGACY_EXTRA_FILES = (
 
 def _legacy_recovery_recipe_key() -> str:
     return _server_recipe_key(
-        last=954, extra_files=_LEGACY_EXTRA_FILES, extra_sql=_LEGACY_EXTRA_SQL
+        last=954,
+        extra_files=(*_LEGACY_EXTRA_FILES, MIGRATIONS / FOUNDATION),
+        extra_sql=_LEGACY_EXTRA_SQL,
     )
 
 
@@ -51,6 +54,24 @@ def _populate_legacy_recovery(cluster) -> None:
     for statement in _LEGACY_EXTRA_SQL:
         cluster.execute(statement)
     for path in _LEGACY_EXTRA_FILES:
+        if path.name == "421_cloud_removal_recovery.sql":
+            # The abbreviated parked history replaces 420's schema, but its
+            # successor functions also inherit these conditional grants.
+            foundation = (MIGRATIONS / FOUNDATION).read_text()
+            blocks = re.findall(r"DO \$pod_414\$.*?\$pod_414\$;", foundation, re.S)
+            for name in (
+                "assert_project_grant_admission",
+                "finalize_personal_agent_cloud_removal",
+                "guard_byoc_authorization_attempts",
+                "guard_personal_agent_cloud_removal",
+                "guard_personal_agent_erasure_registry",
+            ):
+                (grant,) = [
+                    block
+                    for block in blocks
+                    if f'GRANT EXECUTE ON FUNCTION public."{name}"(' in block
+                ]
+                cluster.execute(grant)
         cluster.apply_file(path)
 
 
@@ -62,7 +83,7 @@ def _legacy_module_template_pool():
 
 @pytest.fixture
 def replay_pg():
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     db = lease_template_database(_canonical_pre420_recipe_key(), _populate_canonical_pre420)
     try:
@@ -72,18 +93,16 @@ def replay_pg():
 
 
 def _canonical_replay_database(replay_pg, monkeypatch):
-    database = getattr(replay_pg, "dbname", "postgres")
+    database = replay_pg.dbname
     apply_canonical_env(monkeypatch, replay_pg, database)
-    connection = psycopg2.connect(
-        host=replay_pg.dir, port=replay_pg.port, user="hushh", dbname=database
-    )
+    connection = psycopg2.connect(**replay_pg.connection_kwargs)
     connection.autocommit = True
     return connection, database
 
 
 @pytest.fixture
 def legacy_recovery_pg():
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     db = lease_template_database(_legacy_recovery_recipe_key(), _populate_legacy_recovery)
     try:
@@ -301,9 +320,7 @@ def test_legacy_recovery_session_loss_never_supplies_exit_or_provider_ack(legacy
 
     pg, owner, reservation, plan = legacy_recovery_pg
     attempt = reservation["attemptId"]
-    with closing(
-        psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname)
-    ) as worker:
+    with closing(psycopg2.connect(**pg.connection_kwargs)) as worker:
         worker.autocommit = True
         journal = LegacyRemovalJournal(worker, owner, attempt)
         recovery = journal.prepare(plan)
@@ -383,7 +400,7 @@ def test_legacy_recovery_finalization_requires_every_resource_and_actual_exit(re
     pg, owner, reservation, plan = request.getfixturevalue(
         "deferred_cleanup_pg" if retired else "legacy_recovery_pg"
     )
-    worker = psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname)
+    worker = psycopg2.connect(**pg.connection_kwargs)
     worker.autocommit = True
     try:
         journal = LegacyRemovalJournal(worker, owner, reservation["attemptId"])
@@ -604,7 +621,7 @@ def _retained_data_cleanup(pg, owner, reservation, plan):
     """Exercise real append/session guards up to an actual provider-retention wait."""
     from hushh_mcp.services.legacy_cloud_removal import LegacyRemovalJournal, resource_key
 
-    worker = psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname)
+    worker = psycopg2.connect(**pg.connection_kwargs)
     worker.autocommit = True
     try:
         journal = LegacyRemovalJournal(worker, owner, reservation["attemptId"])
@@ -712,8 +729,6 @@ def _retained_data_cleanup(pg, owner, reservation, plan):
 
 @pytest.fixture
 def deferred_cleanup_pg(legacy_recovery_pg):
-    import re
-
     pg, owner, reservation, plan = legacy_recovery_pg
     pg.apply_file(MIGRATIONS / "parked/986_legacy_cloud_removal_resume.sql")
     # This focused cloud fixture predates the shared-account generation schema.
@@ -1059,9 +1074,7 @@ def test_exited_probe_adopts_source_then_admits_only_compute_until_native_writer
     identity = supervisor.identity_sha256(account)
 
     def connect():
-        conn = psycopg2.connect(
-            host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname
-        )
+        conn = psycopg2.connect(**pg.connection_kwargs)
         conn.autocommit = True
         return conn
 
@@ -1316,9 +1329,7 @@ def test_retired_account_state_erases_while_original_cleanup_remains_executable(
     connection, database = _canonical_replay_database(replay_pg, monkeypatch)
     original_connection = replay_pg._conn
     replay_pg._conn = connection
-    engine = create_engine(
-        f"postgresql+psycopg2://hushh@/{database}?host={replay_pg.dir}&port={replay_pg.port}"
-    )
+    engine = create_engine(replay_pg.database_url)
     try:
         for directory, names in (
             (
@@ -1350,7 +1361,7 @@ def test_retired_account_state_erases_while_original_cleanup_remains_executable(
         )
         _, recovery = _retained_data_cleanup(pg, owner, reservation, plan)
         monkeypatch.setattr(retirement, "_selected_dev", lambda: True)
-        monkeypatch.setattr(custody, "DEV_CUSTODY_PRINCIPAL", "hushh")
+        monkeypatch.setattr(custody, "DEV_CUSTODY_PRINCIPAL", pg.connection_kwargs["user"])
         monkeypatch.setattr(custody, "DEV_CUSTODY_DATABASE", database)
         cluster = pg.execute(
             "SELECT encode(sha256(convert_to(system_identifier::text,'UTF8')),'hex') FROM pg_control_system()"
@@ -1473,9 +1484,7 @@ def test_retired_account_state_erases_while_original_cleanup_remains_executable(
                 assert ordinary_request.connection.driver_connection.autocommit is False
         finally:
             request_pool.dispose()
-        lease_connection = psycopg2.connect(
-            host=pg.dir, port=pg.port, user="hushh", dbname=database
-        )
+        lease_connection = psycopg2.connect(**pg.connection_kwargs)
         lease_connection.autocommit = True
         try:
             release_guard = cloud_worker.bind_release_session(lease_connection)
@@ -1536,7 +1545,7 @@ finally: conn.close()
             "attempt": reservation["attemptId"],
             "source": plan["sourceRevision"],
             "args": {"execution_id": uuid4().hex},
-            "database": {"host": pg.dir, "port": pg.port, "user": "hushh", "dbname": database},
+            "database": pg.connection_kwargs,
         }
         assert (
             supervise_removal(

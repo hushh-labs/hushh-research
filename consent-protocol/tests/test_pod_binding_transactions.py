@@ -17,15 +17,15 @@ from hushh_mcp.services.trusted_device_service import PostgresTrustedDeviceStore
 from tests.pkm_conformance import postgres_harness
 
 pytestmark = pytest.mark.skipif(
-    postgres_harness.find_pg_bin() is None, reason="PostgreSQL unavailable"
+    not postgres_harness.database_available(), reason="PostgreSQL unavailable"
 )
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg():
     old = postgres_harness.MIGRATIONS
     postgres_harness.MIGRATIONS = []
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         server.start()
         base = Path(__file__).resolve().parents[1] / "db/migrations"
@@ -54,7 +54,7 @@ def pg():
 
 @pytest.fixture
 def db(pg):
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = create_engine(pg.database_url.set(drivername="postgresql+psycopg2"))
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM one_action_directive_ledger"))
         conn.execute(text("DELETE FROM trusted_devices"))
@@ -1938,6 +1938,9 @@ def test_ace_sandbox_credential_fill_review_accepts_development_lane_against_dev
     from hushh_mcp.services.pod_request_signing import VerifiedPod
 
     base = Path(__file__).resolve().parents[1] / "db/migrations"
+    # Install the required predecessor here. A fresh clone has no receipt
+    # left over from the preceding channel-repair test.
+    pg.apply_file(base / "parked/971_private_action_channel_continuity.sql")
     pg.apply_file(base / "468_browser_credential_fill_authority.sql")
     monkeypatch.setattr(pod_binding_service, "hub_environment", lambda: "dev")
     monkeypatch.setattr(hosted_ace_placement, "deploy_lane", lambda: "dev")

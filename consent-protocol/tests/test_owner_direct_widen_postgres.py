@@ -16,12 +16,12 @@ import pytest
 
 from hushh_mcp.services import owner_direct_widen as widen
 from hushh_mcp.services.personal_agent_direct_admission import promote_internal_to_external
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
 from tests.test_personal_agent_provision_after_detach_postgres import _google_agent, _row, _seed
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 URL = "https://one-pod-x.run.app"
 
