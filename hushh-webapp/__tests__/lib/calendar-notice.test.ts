@@ -24,6 +24,16 @@ describe("a calendar email in the Inbox", () => {
     expect(read({ ...row, notice: { change: "exploded", title: "Test meeting" } })).toMatchObject({ subject: row.subject, preview: row.preview });
   });
 
+  it("carries the name of an invitation that can be answered, and nothing that is not one", () => {
+    const invitation = "a1".repeat(32);
+    expect(read({ ...row, notice: { ...notice, change: "invited", invitation } }).invitation).toBe(invitation);
+    for (const other of [undefined, null, "", "real@google.com", `${invitation}0`]) {
+      const shown = read({ ...row, notice: { ...notice, change: "invited", invitation: other } });
+      expect(shown).not.toHaveProperty("invitation");
+      expect(shown.subject).toBe("Test meeting");
+    }
+  });
+
   it("names a day for an all-day event, both days for a long one, and no time it does not know", () => {
     expect(calendarNoticeLine({ change: "invited", title: "Offsite", start: "2026-12-28", end: "2026-12-29" }, "en-US")).toBe("Invitation · Mon, Dec 28");
     expect(calendarNoticeLine({ ...notice, change: "updated", end: "2026-12-29T09:00:00" }, "en-US").replace(/\u202f/g, " "))

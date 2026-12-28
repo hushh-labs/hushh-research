@@ -13,6 +13,13 @@ from tests.helpers.predecessor_acceptance import SHA, _acceptance_fixture
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(autouse=True)
+def _disable_git_lazy_fetch(monkeypatch) -> None:
+    # Partial CI clones (--filter=blob:none) otherwise contact the promisor
+    # remote when git diff checks synthetic absent SHAs.
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
+
+
 @pytest.mark.parametrize(
     "job",
     ["protocol-check", "web-full-suite-check", "web-targeted-check"],

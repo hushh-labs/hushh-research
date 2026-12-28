@@ -302,7 +302,7 @@
     "region": "us-central1",
     "worker_pool": "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror",
     "dependency_cache_bucket": "hussh-ci-dependency-cache",
-    "worker_pool_machine_type": "e2-standard-16",
+    "worker_pool_machine_type": "e2-standard-8",
     "fallback_machine_type": "E2_HIGHCPU_32",
     "global_pool": {
       "enabled": true,
@@ -347,7 +347,6 @@
       "oldest_queued_seconds_threshold": 30,
       "xcode_queued_jobs_threshold": 6,
       "xcode_oldest_queued_seconds_threshold": 60,
-      "merge_group_lanes_threshold": 4,
       "runner_label_prefix": "ubuntu",
       "max_runs_inspected": 30
     },

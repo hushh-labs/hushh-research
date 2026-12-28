@@ -1690,7 +1690,202 @@ def test_pr_run_that_deferred_a_lane_is_never_queue_or_admin_proof(
     reasons = []
     assert queue.reusable(state, [validation], read=read, reasons=reasons) is reusable_expected
     if not reusable_expected:
-        assert reasons and reasons[0].startswith("combined_inputs_differ")
+        assert reasons == ["narrowed_or_affected_ci_requires_full_run"]
+
+
+def test_owner_admin_refuses_narrowed_or_affected_ci_receipt_and_accepts_exact(
+    tmp_path, monkeypatch
+):
+    # Reason: guards owner direct merge so affected-only or narrowed dev PR runs can never land without a full run.
+    from types import SimpleNamespace
+    import prepared_branch_governance as prepared
+    import github_team_authority as team
+    import release_artifact_receipts
+
+    repository = "hushh-labs/hushh-research"
+    policy = json.loads(
+        (Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text()
+    )
+    policy["authorization"] = {
+        "native_teams": True,
+        "owner_ring_ceiling_users": ["synthetic-owner"],
+        "owner_ring_teams": ["pipeline-editors", "deploy-production"],
+    }
+    policy = team.project_policy(policy, {slug: ["synthetic-owner"] for slug in team.TEAM_IDS})
+    actor = "synthetic-owner"
+    pr = {
+        "state": "open",
+        "draft": False,
+        "head": {"sha": HEAD1, "repo": {"full_name": repository}},
+        "base": {"ref": "dev", "sha": BASE},
+        "user": {"login": actor},
+    }
+    governance = SimpleNamespace(reconcile_owner_admin_ruleset=lambda p, **kw: None)
+    guard = SimpleNamespace(
+        resolve_allowed_users=lambda p: p["protected_pipeline_edit_users"],
+        uncontested_reviews=lambda *a, **kw: None,
+    )
+    modules = {
+        "apply-governance.py": governance,
+        "verify-protected-pipeline-edits.py": guard,
+        "prepared_branch_governance.py": prepared,
+    }
+    threads = {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "totalCount": 0,
+                        "pageInfo": {"hasNextPage": False},
+                        "nodes": [],
+                    }
+                }
+            }
+        }
+    }
+    validation = {"number": 8891, "head": HEAD1, "run": 42, "attempt": 1}
+    artifact_name = "ci-combined-inputs-42-1"
+
+    def run_owner_snapshot(
+        *, selection_exact: bool, diff_paths: list[str], jobs: list[dict] | None = None
+    ):
+        receipt = {
+            "version": 2,
+            "repository": repository,
+            "event": "pull_request",
+            "run": 42,
+            "attempt": 1,
+            "pr": 8891,
+            "head": HEAD1,
+            "base": BASE,
+            "tree": FIRST,
+            "selection_exact": selection_exact,
+            "level": "focused",
+            "result": "success",
+        }
+        monkeypatch.setattr(
+            release_artifact_receipts, "immutable_archive", lambda *a, **k: b"archive"
+        )
+        monkeypatch.setattr(
+            release_artifact_receipts,
+            "_status_bytes",
+            lambda archive, name: json.dumps(receipt).encode(),
+        )
+        artifacts = {"total_count": 1, "artifacts": [{"name": artifact_name, "expired": False}]}
+        api_responses = [
+            {"login": actor},
+            pr,
+            {"object": {"sha": BASE}},
+            artifacts,
+        ]
+        if jobs is not None:
+            api_responses.append({"total_count": len(jobs), "jobs": jobs})
+
+        def fake_git(*args):
+            if args[0] == "show":
+                return json.dumps(policy)
+            if args[0] == "diff":
+                return "\0".join(diff_paths)
+            return FIRST
+
+        with (
+            patch.object(queue, "api", side_effect=api_responses),
+            patch.object(team, "local_policy", return_value=policy),
+            patch.object(queue, "git", side_effect=fake_git),
+            patch.object(queue, "authority_policy", return_value=(BASE, policy)),
+            patch.object(queue, "_module", side_effect=lambda name, *_: modules[name]),
+            patch.object(queue, "current_validations", return_value=[validation]),
+            patch.object(
+                queue.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            ) as subproc,
+            patch.object(queue.subprocess, "check_output", return_value=json.dumps(threads)),
+        ):
+            return queue.owner_admin_snapshot(8891, HEAD1), subproc
+
+    # 1. Ordinary (<3,000 files) affected-only backend PR receipt is refused with plain full-run message.
+    with pytest.raises(queue.Refused, match="full CI run.*narrowed/affected-only"):
+        run_owner_snapshot(
+            selection_exact=False,
+            diff_paths=[
+                "consent-protocol/scripts/test-ci.manifest.txt",
+                "consent-protocol/tests/test_new.py",
+            ],
+        )
+
+    # 2. owner_admin_merge(apply=True) refuses before issuing any merge API call.
+    with (
+        patch.object(
+            queue,
+            "owner_admin_snapshot",
+            side_effect=queue.Refused(
+                "Owner direct merge requires a full CI run; this head ran narrowed/affected-only tests"
+            ),
+        ),
+        patch.object(queue.subprocess, "run") as write,
+    ):
+        with pytest.raises(queue.Refused, match="full CI run"):
+            queue.owner_admin_merge(8891, HEAD1, tmp_path / "receipt.json", apply=True)
+        write.assert_not_called()
+
+    # 3. Even on >=3,000 files, an affected-only backend run (shards 2/3, 3/3, 2/8..8/8 skipped) is refused.
+    large_paths = [f"consent-protocol/tests/file-{i}.py" for i in range(3005)]
+    affected_jobs = [
+        {
+            "name": name,
+            "status": "completed",
+            "conclusion": "skipped"
+            if name in {"Protocol (Python) (2/3)", "Protocol (Python) (3/3)"}
+            or (name.startswith("Protocol Database (") and name != "Protocol Database (1/8)")
+            else "success",
+            "steps": [],
+        }
+        for name in sorted(queue.FULL_PR_MATRIX_JOBS)
+    ] + [
+        {"name": f"Web Unit Contracts ({shard}/3)", "status": "completed", "conclusion": "success"}
+        for shard in (1, 2, 3)
+    ]
+    with pytest.raises(queue.Refused, match="full CI run.*narrowed/affected-only"):
+        run_owner_snapshot(selection_exact=False, diff_paths=large_paths, jobs=affected_jobs)
+
+    # 4. Exact full-suite receipt (selection_exact=True) is still accepted cleanly.
+    proof, _ = run_owner_snapshot(
+        selection_exact=True,
+        diff_paths=[
+            "consent-protocol/scripts/test-ci.manifest.txt",
+            "consent-protocol/tests/test_new.py",
+        ],
+    )
+    assert proof["state"]["branch"] == "dev" and proof["state"]["tree"] == FIRST
+
+    # 5. Stale base/tree alongside selection_exact=False still reports combined_inputs_differ (not narrowed).
+    stale_receipt = {
+        "version": 2,
+        "repository": repository,
+        "event": "pull_request",
+        "run": 42,
+        "attempt": 1,
+        "pr": 8891,
+        "head": HEAD1,
+        "base": SECOND,
+        "tree": FIRST,
+        "selection_exact": False,
+        "level": "focused",
+        "result": "success",
+    }
+    monkeypatch.setattr(release_artifact_receipts, "immutable_archive", lambda *a, **k: b"archive")
+    monkeypatch.setattr(
+        release_artifact_receipts,
+        "_status_bytes",
+        lambda archive, name: json.dumps(stale_receipt).encode(),
+    )
+    stale_reasons = []
+    assert not queue.reusable(
+        {"repository": repository, "base": BASE, "tree": FIRST},
+        [validation],
+        read=lambda _: {"total_count": 1, "artifacts": [{"name": artifact_name, "expired": False}]},
+        reasons=stale_reasons,
+    )
+    assert stale_reasons == ["combined_inputs_differ:base"]
 
 
 def test_queue_submitter_releases_runner_and_only_passes_the_main_run_id():

@@ -65,6 +65,19 @@ class PodChatContext:
         started = time.monotonic()
         await self.projection.snapshot(force_save=True)
         pod_phase("chat_checkpoint", started)
+        from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn
+        from hushh_mcp.one_adk.pod_chat_titles import schedule_title
+        from hushh_mcp.one_adk.pod_chat_transport import pod_chat_draining
+
+        if not pod_chat_draining() and isinstance(getattr(input, "thread_id", None), str):
+            native = isinstance(input, AdmittedNativePodTurn)
+            if not native or input.decision is None:
+                schedule_title(
+                    self,
+                    input.thread_id,
+                    run_id=input.run_id if native else None,
+                    model=getattr(self, "_title_model", None),
+                )
         wrote = False
         if memory is not None:
             wrote = bool(await memory.commit(input))
@@ -465,6 +478,7 @@ class PodChatContext:
             runtime_vertex_project=options.vertex_project,
             runtime_vertex_location=options.vertex_location,
         )
+        self._title_model = owner_model
         from hushh_mcp.one_adk.pod_chat_memory import _memory_store, build_memory_hooks
         from hushh_mcp.services.pod_memory_document import has_memory_document
 

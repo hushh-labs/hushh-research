@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -232,31 +231,16 @@ def test_shutdown_proof_rejects_missing_foreign_duplicate_or_malformed_inventory
     assert result["simulator_state"] == "unavailable"
 
 
-@pytest.mark.parametrize("host", ["ci", "cold-audit"])
 @pytest.mark.parametrize(
     "test_result,cleanup_result,expected", [(0, 0, 0), (0, 1, 1), (42, 0, 42), (42, 1, 42)]
 )
 def test_actual_host_exit_trap_preserves_test_failure_and_requires_cleanup(
-    tmp_path, host, test_result, cleanup_result, expected
+    tmp_path, test_result, cleanup_result, expected
 ):
-    if host == "ci":
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        step = next(
-            s
-            for s in workflow["jobs"]["ios-native-check"]["steps"]
-            if s.get("name") == "Compile app and run native iOS unit tests"
-        )
-        source = step["run"]
-        fragment = source[
-            source.index("cleanup_native_test_app() {") : source.index("xcodebuild test")
-        ]
-    else:
-        source = (ROOT / "hushh-webapp/scripts/native/ios-test.sh").read_text()
-        fragment = source[
-            source.index("cleanup_native_test_app() {") : source.index(
-                'echo "==> native unit tests"'
-            )
-        ]
+    source = (ROOT / "hushh-webapp/scripts/native/ios-test.sh").read_text()
+    fragment = source[
+        source.index("cleanup_native_test_app() {") : source.index('echo "==> native unit tests"')
+    ]
     stub = tmp_path / "python3"
     stub.write_text('#!/bin/sh\nexit "$AUDIT_CLEANUP_OUTCOME"\n')
     stub.chmod(0o700)

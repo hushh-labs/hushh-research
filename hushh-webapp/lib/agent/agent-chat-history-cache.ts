@@ -313,23 +313,13 @@ export function upsertAgentChatHistoryConversation(input: {
   const nowIso = new Date().toISOString();
   const prior = existing.conversations.find((item) => item.id === input.conversationId);
   const safeMessages = Array.isArray(input.messages) ? input.messages : [];
-  const firstUserMessage = safeMessages.find(
-    (msg) =>
-      msg?.role === "user" &&
-      typeof msg.content === "string" &&
-      msg.content.trim().length > 0,
-  );
-  const firstUserTitle =
-    typeof firstUserMessage?.content === "string"
-      ? firstUserMessage.content.trim().slice(0, 64)
-      : undefined;
   const normalizedInputTitle =
     typeof input.title === "string" ? input.title.trim() : "";
   const updated: AgentChatConversation = {
     ...prior,
     is_main_chat: prior ? prior.is_main_chat : input.isMainChat,
     id: input.conversationId,
-    title: normalizedInputTitle || prior?.title || firstUserTitle || "Conversation",
+    title: normalizedInputTitle || prior?.title || "New chat",
     status: prior?.status || "active",
     model: prior?.model ?? null,
     message_count: safeMessages.length,

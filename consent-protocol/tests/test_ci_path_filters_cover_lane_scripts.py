@@ -229,6 +229,7 @@ def _resolve_path_outputs(
         "INTEGRATION_FILTER": filter_outputs.get("integration_input", ""),
         "MCP_FILTER": filter_outputs.get("mcp_input", ""),
         "OWNER_ROUTE": owner_route,
+        **{key: value for key, value in filter_outputs.items() if key.isupper()},
     }
     completed = subprocess.run(  # noqa: S603 - executes the workflow's real resolver
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
@@ -298,6 +299,31 @@ def test_only_dev_pull_requests_leave_unaffected_lanes_to_the_queue(tmp_path: Pa
             owner_route,
             outputs,
         )
+
+
+def test_a_release_train_leaves_its_product_lanes_to_the_staging_run(tmp_path: Path) -> None:
+    lanes = ("frontend", "backend", "document", "ios", "android", "editor")
+    for train in ("true", "false", ""):
+        run_dir = tmp_path / f"train-{train}"
+        run_dir.mkdir()
+        outputs = _resolve_path_outputs(
+            "pull_request",
+            {**dict.fromkeys(lanes, "true"), "STAGING_TRAIN": train},
+            run_dir,
+            override=False,
+            target="uat",
+        )
+        expected = "false" if train == "true" else "true"
+        assert {lane: outputs[lane] for lane in lanes} == dict.fromkeys(lanes, expected), train
+    steps = _workflow()["jobs"]["preflight-checks"]["steps"]
+    condition = next(s for s in steps if s.get("id") == "resolve")["env"]["STAGING_TRAIN"]
+    for bound in (
+        "github.base_ref == 'uat'",
+        "startsWith(github.head_ref, 'train/')",
+        "head.repo.full_name == github.repository",
+        "!github.event.pull_request.draft",
+    ):
+        assert bound in condition
 
 
 def test_deferrable_lane_inputs_cover_what_the_lanes_own() -> None:

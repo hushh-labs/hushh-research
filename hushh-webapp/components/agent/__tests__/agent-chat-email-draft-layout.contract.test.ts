@@ -100,7 +100,7 @@ function historyCallbacks() {
     getVaultOwnerToken: () => "synthetic-capability",
     vaultKeyRef: { current: "synthetic-key" },
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
-    titleRevision, updateAgentChatConversation: vi.fn(),
+    titleRevision, updateAgentChatConversation: vi.fn(), dispatchAgentChatTitlesChanged: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(), dropKeptEmailDraft: vi.fn(), EMAIL_DRAFT_SLOTS, keptEmailSlotId,
     setRefreshingHistoryList: vi.fn(),
@@ -169,10 +169,12 @@ describe("History caller authority", () => {
     if (transition === "current") {
       expect(deps.setConversations).toHaveBeenCalled();
       expect(deps.toast.success).toHaveBeenCalledWith("Agent chat renamed.");
+      expect(deps.dispatchAgentChatTitlesChanged).toHaveBeenCalledExactlyOnceWith("history-owner");
       expect(deps.historyListOwner.current).toEqual({ auth: admittedAuth, epoch: admittedEpoch });
     } else {
       expect(deps.setConversations).not.toHaveBeenCalled();
       expect(deps.toast.success).not.toHaveBeenCalled();
+      expect(deps.dispatchAgentChatTitlesChanged).not.toHaveBeenCalled();
       expect(deps.setIsLoadingHistory).not.toHaveBeenCalled();
       expect(deps.setHistoryActionPendingId).not.toHaveBeenCalled();
       expect(deps.historyListOwner.current).toBeNull();
@@ -199,6 +201,7 @@ describe("History caller authority", () => {
       expect(body).not.toHaveProperty("title");
     }
     expect(deps.toast.success).toHaveBeenCalledTimes(mode === "current" ? 2 : 1);
+    expect(deps.dispatchAgentChatTitlesChanged).toHaveBeenCalledTimes(mode === "current" ? 2 : 1);
     expect(deps.toast.error).toHaveBeenCalledTimes(mode === "stale" ? 1 : 0);
     publishValidatedAuthSessionPrincipal(null);
   });

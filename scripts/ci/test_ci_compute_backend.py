@@ -507,28 +507,30 @@ class BackendDecision(unittest.TestCase):
                         expected,
                     )
 
-    def test_auto_merge_group_bursts_immediately_at_four_lanes_with_all_guardrails(self):
-        self.assertEqual(POLICY.merge_group_lanes_threshold, 4)
-        # Merge-queue batches across dev/uat/main selecting >=4 Linux lanes burst
-        # immediately even when GitHub has zero queued jobs or queue stats are absent.
-        for queue in (cb.QueueStats(0, 0), None):
-            self.assertEqual(
-                self.decide("auto", event="merge_group", lanes_needed=4, queue=queue),
-                "cloudbuild",
-            )
-            self.assertEqual(
-                self.decide("auto", event="merge_group", lanes_needed=17, queue=queue),
-                "cloudbuild",
-            )
-        # Small merge-queue batches (<4 Linux lanes) still wait for queue pressure.
-        self.assertEqual(
-            self.decide("auto", event="merge_group", lanes_needed=3, queue=cb.QueueStats(0, 0)),
-            "github",
-        )
-        self.assertEqual(
-            self.decide("auto", event="merge_group", lanes_needed=3, queue=cb.QueueStats(4, 0)),
-            "cloudbuild",
-        )
+    def test_auto_merge_group_requires_observed_queue_pressure(self):
+        # Reason: guards queue-aware auto routing for merge_group runs so idle GitHub runners handle merge queues without blind Cloud Build bursts.
+        for ios, jobs, age in (
+            ("false", POLICY.queued_jobs_threshold, POLICY.oldest_queued_seconds_threshold),
+            (
+                "true",
+                POLICY.xcode_queued_jobs_threshold,
+                POLICY.xcode_oldest_queued_seconds_threshold,
+            ),
+        ):
+            for queue, expected in (
+                (None, "github"),
+                (cb.QueueStats(0, 0, 20), "github"),
+                (cb.QueueStats(jobs - 1, age - 1), "github"),
+                (cb.QueueStats(jobs, 0), "cloudbuild"),
+                (cb.QueueStats(1, age), "cloudbuild"),
+            ):
+                with (
+                    self.subTest(ios=ios, queue=queue),
+                    patch.object(cb, "read_queue", return_value=queue) as sample,
+                ):
+                    output, _ = self.plan(None, ios=ios, GITHUB_EVENT_NAME="merge_group")
+                    self.assertIn(f"compute={expected}", output.splitlines())
+                    sample.assert_called_once()
         # Negative controls: capacity ceiling, auth failure, and missing inventory fail closed.
         for override in (
             dict(auth_ok=False),
@@ -536,7 +538,7 @@ class BackendDecision(unittest.TestCase):
             dict(ongoing_builds=POLICY.max_ongoing_builds - 3, lanes_needed=4),
         ):
             self.assertEqual(
-                self.decide("auto", event="merge_group", queue=cb.QueueStats(0, 0), **override),
+                self.decide("auto", event="merge_group", queue=cb.QueueStats(20, 300), **override),
                 "github",
                 override,
             )
@@ -552,7 +554,7 @@ class BackendDecision(unittest.TestCase):
 
     def test_build_ceiling_stays_inside_private_pool_quota(self):
         # hussh-ci-compute, us-central1: 2,400 concurrent private pool CPUs.
-        # 96 * 16 = 1,536 CPUs (64% of 2,400), keeping >= 25% headroom for concurrent builds.
+        # 96 * 8 = 768 CPUs (32% of 2,400), keeping >= 25% headroom for concurrent builds.
         cpus = int(POLICY.raw["worker_pool_machine_type"].rsplit("-", 1)[1])
         self.assertTrue(POLICY.worker_pool)
         self.assertLessEqual(POLICY.max_ongoing_builds * cpus, 2400)
@@ -715,9 +717,8 @@ class BackendDecision(unittest.TestCase):
             self.assertIn(
                 "compute=cloudbuild", self.plan(None, ios="true", cost=349.99)[0].splitlines()
             )
-        # merge_group in auto mode bursts immediately across all bases without sampling GitHub
-        # queue depth, while still enforcing the rolling 24h spend cap.
-        with patch.object(cb, "read_queue", side_effect=AssertionError("should not sample queue")):
+        # A busy merge queue is still subject to the same rolling spend cap.
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(20, 300)):
             self.assertIn(
                 "compute=cloudbuild",
                 self.plan(None, GITHUB_EVENT_NAME="merge_group", cost=349.99)[0].splitlines(),
@@ -1728,9 +1729,7 @@ class LaneRunnerParity(unittest.TestCase):
         }
         self.assertIn(POLICY.fallback_machine_type, default_pool_gb)
         self.assertGreaterEqual(default_pool_gb[POLICY.fallback_machine_type], 16)
-        self.assertEqual(
-            POLICY.raw["worker_pool_machine_type"], "e2-standard-16"
-        )  # 16 CPUs, 64 GB
+        self.assertEqual(POLICY.raw["worker_pool_machine_type"], "e2-standard-8")  # 8 CPUs, 32 GB
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         self.assertNotIn("NODE_OPTIONS", json.dumps(config))
         # Verdict reuses the already-pulled lane image (0s pull vs ~24s for cloud-sdk:slim)

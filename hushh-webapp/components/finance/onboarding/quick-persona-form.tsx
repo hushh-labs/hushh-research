@@ -91,14 +91,10 @@ export function QuickPersonaForm({
   const saving = useRef(false);
 
   const answeredCount = [horizon, drawdown, lossCapacity].filter(Boolean).length;
-  const isDirty =
-    horizon !== initialHorizon ||
-    drawdown !== initialDrawdownVal ||
-    lossCapacity !== initialLossCapacity;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving.current) return;
+    if (saving.current || answeredCount === 0) return;
     const updates: QuickPersonaUpdates = {
       investment_horizon: horizon,
       drawdown_response: drawdown,
@@ -265,7 +261,7 @@ export function QuickPersonaForm({
           variant="pill"
           className={`${styles.assessmentAction} ${styles.primary} ui-text-compact-button-label`}
           rippleEffect="fill"
-          disabled={busy || (answeredCount === 0 && !isDirty)}
+          disabled={busy || answeredCount === 0}
         >
           {busy ? "Saving…" : "Save profile"}
         </ShellActionSurface>

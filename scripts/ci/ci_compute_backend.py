@@ -86,7 +86,6 @@ class Policy:
     oldest_queued_seconds_threshold: int
     xcode_queued_jobs_threshold: int
     xcode_oldest_queued_seconds_threshold: int
-    merge_group_lanes_threshold: int
     daily_spend_cap_usd: float
     runner_label_prefix: str
     max_runs_inspected: int
@@ -111,9 +110,6 @@ class Policy:
         lanes = tuple(raw["lanes"])
         if not lanes or len(set(lanes)) != len(lanes):
             raise ValueError("ci_compute_backend.lanes must be unique and non-empty")
-        merge_group_lanes_threshold = int(auto.get("merge_group_lanes_threshold", 4))
-        if merge_group_lanes_threshold < 1:
-            raise ValueError("Invalid merge_group_lanes_threshold")
         global_pool = raw.get("global_pool") or {}
         global_enabled = bool(global_pool.get("enabled", False))
         global_region = str(global_pool.get("region", "global"))
@@ -144,7 +140,6 @@ class Policy:
             xcode_oldest_queued_seconds_threshold=int(
                 auto["xcode_oldest_queued_seconds_threshold"]
             ),
-            merge_group_lanes_threshold=merge_group_lanes_threshold,
             daily_spend_cap_usd=cap,
             runner_label_prefix=auto["runner_label_prefix"],
             max_runs_inspected=int(auto["max_runs_inspected"]),
@@ -411,12 +406,6 @@ def decide_backend(
         return Decision("shadow", "shadow: GitHub verdict, Cloud Build compared")
     if mode == "cloudbuild":
         return Decision("cloudbuild", "switch is cloudbuild")
-    if event == "merge_group" and lanes_needed >= policy.merge_group_lanes_threshold:
-        return Decision(
-            "cloudbuild",
-            f"auto: merge_group with {lanes_needed}/{policy.merge_group_lanes_threshold} "
-            "Linux lanes bursts immediately",
-        )
     if queue is None:
         return Decision("github", "auto: GitHub queue depth unavailable")
     jobs = policy.xcode_queued_jobs_threshold if xcode_active else policy.queued_jobs_threshold
@@ -1653,9 +1642,6 @@ def cmd_plan(_: argparse.Namespace) -> int:
             mode == "auto"
             and ongoing is not None
             and ongoing + len(lanes) <= policy.max_ongoing_builds
-            and not (
-                facts.event == "merge_group" and len(lanes) >= policy.merge_group_lanes_threshold
-            )
         ):
             queue = read_queue(env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""), policy)
         decision = decide_backend(

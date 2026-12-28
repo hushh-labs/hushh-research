@@ -12,7 +12,7 @@
 .groupLabel { --foundation-headline-size: var(--one-type-heading-size); --foundation-headline-line: 22px; --foundation-headline-weight: 600; padding: 12px 2px 4px; margin: 0; color: var(--muted-foreground); }
 .completed { margin-top: 12px; }
 .completed summary { display: list-item; min-height: 44px; padding: 12px 2px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); cursor: pointer; }
-.completed summary:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 8px; }
+.completed summary:focus-visible { outline: 2px solid var(--app-focus-ring); outline-offset: -2px; border-radius: 8px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 4px; min-height: 72px; border-bottom: 1px solid var(--border); }
 .rowOpen { display: flex; flex-direction: column; gap: 6px; min-height: 64px; min-width: 0; padding: 12px 2px; justify-content: center; text-align: left; }
 .rowTitle { font-size: var(--one-type-heading-size); font-weight: 550; line-height: 21px; overflow-wrap: anywhere; }
@@ -20,7 +20,7 @@
 .completeHit { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
 .completeHit input { appearance: none; width: 22px; height: 22px; margin: 0; border: 1px solid var(--border); border-radius: 50%; cursor: pointer; background: transparent; }
 .completeHit input:checked { background: var(--app-accent); box-shadow: inset 0 0 0 4px var(--background); }
-.completeHit input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 4px; }
+.completeHit input:focus-visible { outline: 2px solid var(--app-focus-ring); outline-offset: 4px; }
 .detail { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; overflow: hidden; background: var(--background); }
 .detailHeader { display: flex; align-items: center; flex: none; min-height: 65px; padding: 16px 18px 7px; }
 .back { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 4px; color: var(--app-accent); font-size: var(--one-type-caption-size); }
@@ -50,6 +50,7 @@
 .switchHit { display: flex; align-items: center; justify-content: flex-end; width: 44px; min-height: 44px; }
 .pickerFooter { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; min-height: 57px; padding: 4px 14px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--one-type-caption-size); }
 .done { min-height: 44px; min-width: 56px; color: var(--app-accent); font-size: var(--one-type-caption-size); font-weight: 550; }
+.workspace button:focus-visible, .detail button:focus-visible { outline: 2px solid var(--app-focus-ring); outline-offset: 2px; border-radius: 8px; }
 .workspace button:disabled, .detail button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 600px) { .detailTitle { --foundation-title3-size: var(--one-type-title-size); } .detailBody { padding: 14px 21px 24px; } .detailHeader { min-height: 61px; padding: 13px 15px 4px; } .detailFooter { padding: 13px 21px max(17px, env(safe-area-inset-bottom)); } .list { padding-inline: 13px; } .row { min-height: 74px; } }
 @media (max-width: 360px) { .toolbar h3 { --foundation-title3-size: var(--one-type-title-size); } .sourcesTrigger { font-size: var(--one-type-caption-size); padding-inline: 3px; gap: 3px; } }

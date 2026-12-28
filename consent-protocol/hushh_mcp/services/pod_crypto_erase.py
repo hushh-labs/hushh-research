@@ -340,6 +340,7 @@ async def _close_fences(store: ObjectStore) -> None:
     """Keep memory admission and the log closed for any process still running."""
     from hushh_mcp.one_adk.pod_adk_checkpoint import KEY as SESSION_PROJECTION
     from hushh_mcp.services.pod_action_checkpoints import (
+        CHAT_TITLES_OBJECT,
         CLOSED_CHECKPOINT,
         COMMANDS_OBJECT,
         MCP_OBJECT,
@@ -402,7 +403,7 @@ async def _close_fences(store: ObjectStore) -> None:
         OWNER_RECEIPTS_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
-    for key in (COMMANDS_OBJECT, MCP_OBJECT):
+    for key in (COMMANDS_OBJECT, MCP_OBJECT, CHAT_TITLES_OBJECT):
         await _replace(store, key, CLOSED_CHECKPOINT)
     head = await store.get(PodCommitLog.HEAD)
     if head is None:

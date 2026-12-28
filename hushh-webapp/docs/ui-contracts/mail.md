@@ -99,6 +99,13 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - An Inbox row shows the newest message that is in the Inbox, so the owner's own
   later reply never moves it out of order. Search shows the newest message of the
   conversation. The count and every action cover the whole conversation in both.
+- An invitation in the Inbox is answered on its row, or in the opened email: **Accept**,
+  **Decline**, then **You accepted** with **Undo**. The buttons appear only when the
+  calendar of that mailbox has the event, within the next 60 days, with the title and
+  time the email shows. An email about one changed date of a series has none. What an
+  invitation overlaps is named beside the buttons. **Accept** waits while a calendar
+  could not be checked. `mail-invitation.test.tsx` and
+  `mail-invitations.layout.spec.ts` check this.
 - An opened email says its subject once, then who sent it, when, and **To me**. A
   message in a thread names its subject only when it changed. The mailbox name
   shows only in All mailboxes.

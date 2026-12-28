@@ -13,7 +13,12 @@ from api.routes.one import calendar_workspace as hub
 from api.routes.one import pod_calendar_invitations as doors
 from hushh_mcp.services import calendar_rsvp_batch as batch
 from hushh_mcp.services.calendar_holds import CalendarHoldService, at_held_time, organizer_digest
-from hushh_mcp.services.calendar_invitation_review import digest, review_ref, series_review
+from hushh_mcp.services.calendar_invitation_review import (
+    digest,
+    event_mail_ref,
+    review_ref,
+    series_review,
+)
 from hushh_mcp.services.calendar_schedule_service import (
     CalendarScheduleService,
     local_day_window,
@@ -21,6 +26,7 @@ from hushh_mcp.services.calendar_schedule_service import (
     whole_local_day,
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
+from tests.pod_connector_harness import OWNER_UID
 from tests.test_pod_calendar_invitation_offers import OFFER_DAY, served  # noqa: F401
 from tests.test_pod_calendar_invitations import WINDOW, _digest
 
@@ -77,7 +83,8 @@ def _calendar(events, writes):
                 "id": target,
                 "etag": "v1",
                 "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
-                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {"recurringEventId": "s1"}),
+                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {}),
+                **({} if series or target == "once" else {"recurringEventId": "s1"}),
             }
         await kw["before_write"]()
         writes.append(target)
@@ -284,6 +291,26 @@ async def test_nothing_but_a_pending_series_the_owner_can_answer_is_signed(chang
     schedule._read_binding.assert_not_awaited()
 
 
+async def test_an_invitation_to_one_date_is_signed_for_the_inbox_and_answered_once():
+    once = _series(id="once", recurring_event_id=None, series_available=False)
+    once |= {"review_ref": review_ref(once), "review_revision": digest("once")}
+    unread = {**_series(series_available=False), "review_ref": digest("unread")}
+    writes = []
+    schedule = _calendar([_series(), once], writes)
+    snapshot = _snapshot(once, unread, _series())
+    review = await series_review(schedule, "person", "default", snapshot, single=True)
+    # The series the tab needs comes first. One whose series could not be read is not answered by date.
+    assert [row["ref"] for row in review["rows"]] == [_series()["review_ref"], once["review_ref"]]
+    reply = {**review["rows"][1], "response": "accepted", "scope": "instance"}
+    asked = doors.InvitationBatch(**WINDOW, card=review["card"], chat=review["chat"], items=[reply])
+    log = _Log()
+    first = await batch.execute(log, "person", asked, schedule, AsyncMock())
+    assert first["results"][0]["status"] == "accepted" and first["results"][0]["undo_until"]
+    # A second tap, or the same request sent again, writes nothing more.
+    assert await batch.execute(log, "person", asked, schedule, AsyncMock()) == first
+    assert writes == ["once"]
+
+
 async def test_a_login_that_changed_leaves_the_list_readable_without_series_replies():
     schedule = _calendar([], [])
     schedule._read_binding.side_effect = GoogleConnectionError("changed", status_code=409)
@@ -292,12 +319,17 @@ async def test_a_login_that_changed_leaves_the_list_readable_without_series_repl
 
 async def test_the_private_list_carries_the_series_row_and_no_provider_id(served, monkeypatch):  # noqa: F811
     times = {"start": {"dateTime": WINDOW["start_at"]}, "end": {"dateTime": WINDOW["end_at"]}}
-    snapshot = _snapshot({**_series(), "title": "Standup", **times})
+    event = {**_series(), "title": "Standup", "ical_uid": "real@google.com", **times}
+    event["start"]["timeZone"] = "UTC"
+    snapshot = _snapshot(event)
     monkeypatch.setattr(served.schedule, "invitations", AsyncMock(return_value=snapshot))
     listed = await doors.run_invitations(doors.InvitationList(**WINDOW))
     (row,) = listed["review"]["rows"]
     assert row["ref"] == listed["events"][0]["review_ref"]
     assert set(row) == {"ref", "revision", "proof"} and "s1" not in str(listed["review"])
+    # Its email in the Inbox finds it by this name, never by the id in the file.
+    assert listed["events"][0]["mail_ref"] == event_mail_ref(OWNER_UID, event)
+    assert "real@google.com" not in str(listed)
 
 
 @pytest.mark.parametrize("from_chat", [False, True])
