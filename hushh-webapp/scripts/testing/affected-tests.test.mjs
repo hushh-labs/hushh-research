@@ -20,6 +20,7 @@ import {
   repoWideScanners,
   unitShardMatrix,
 } from "./affected-tests.mjs";
+import { localOnlyWebTests, readLocalOnlyWebTests } from "./local-only-web-tests.mjs";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -263,6 +264,9 @@ test("affected shard exits before npm setup; diagnostic shard still reaches its 
     symlinkSync(path.join(WEB_ROOT, "scripts/architecture"), path.join(web, "scripts/architecture"), "junction");
     const selector = "scripts/testing/affected-tests.mjs";
     copyFileSync(path.join(WEB_ROOT, selector), path.join(web, selector));
+    const localOnly = "scripts/testing/local-only-web-tests";
+    copyFileSync(path.join(WEB_ROOT, `${localOnly}.mjs`), path.join(web, `${localOnly}.mjs`));
+    writeFileSync(path.join(web, `${localOnly}.txt`), "");
     mkdirSync(path.dirname(path.join(web, DIRECT_TEST)), { recursive: true });
     writeFileSync(path.join(web, DIRECT_TEST), "export {};\n");
     writeFileSync(path.join(web, "tsconfig.json"), JSON.stringify({ files: [DIRECT_TEST] }));
@@ -1098,4 +1102,18 @@ test("a dev pull request still runs everything for global or unowned inputs", ()
     assert.equal(select(file).noUnitImpact, true, file);
   }
   assert.deepEqual(select("public/named.json").directFiles, ["__tests__/named.test.ts"]);
+});
+
+test("the local-only list names real files exactly once and applies to hosted runs only", () => {
+  const files = readLocalOnlyWebTests();
+  assert.ok(files.length > 0);
+  assert.deepEqual(localOnlyWebTests({ CI_VALIDATION_LEVEL: "focused" }), files);
+  assert.deepEqual(localOnlyWebTests({ CI_VALIDATION_LEVEL: "release" }), files);
+  assert.deepEqual(localOnlyWebTests({}), []);
+  assert.deepEqual(localOnlyWebTests({ CI_VALIDATION_LEVEL: "diagnostic" }), []);
+  for (const line of ["__tests__/a.test.ts", "__tests__/*.test.ts\twhy", "../a.test.ts/\twhy",
+    "__tests__/a.test.ts\twhy\n__tests__/a.test.ts\twhy"]) {
+    assert.throws(() => readLocalOnlyWebTests(line, () => true));
+  }
+  assert.throws(() => readLocalOnlyWebTests("__tests__/gone.test.ts\twhy", () => false), /does not exist/);
 });

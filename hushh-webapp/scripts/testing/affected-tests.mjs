@@ -16,6 +16,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { localOnlyWebTests } from "./local-only-web-tests.mjs";
+
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(SCRIPT_DIR, "../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -969,7 +971,19 @@ function devPullRequestUnits(repoRoot, files, base) {
   };
 }
 
+/** vitest.config.ts leaves local-only files out of hosted runs, so never name one. */
 function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
+  const localOnly = new Set(localOnlyWebTests(env));
+  const plan = selectPlan({ env, repoRoot, localOnly });
+  if (localOnly.size === 0 || plan.effectiveLevel === "diagnostic") return plan;
+  const keep = (file) => !localOnly.has(file);
+  const directFiles = plan.directFiles.filter(keep);
+  return { ...plan, directFiles, coreFiles: plan.coreFiles.filter(keep),
+    noUnitImpact: plan.noUnitImpact ||
+      (plan.effectiveLevel === "focused" && plan.relatedFiles.length === 0 && directFiles.length === 0) };
+}
+
+function selectPlan({ env, repoRoot, localOnly }) {
   const rawLevel = env.CI_VALIDATION_LEVEL;
   const requestedLevel = rawLevel || "diagnostic";
   const devPullRequest =
@@ -1009,6 +1023,7 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
   const unitFiles = changed.files.filter((file) =>
     !/^(?:contracts\/ui-review\/|docs\/|e2e\/)/.test(file) &&
     !isOtherOwnerFile(file) &&
+    !localOnly.has(file.replace(/^hushh-webapp\//, "")) &&
     !file.endsWith(".md") && !file.endsWith(".css") &&
     !committedTestDeletion(repoRoot, file, env.CI_IMPACT_BASE_SHA) &&
     !documentationHeaderOnly(repoRoot, file, env.CI_IMPACT_BASE_SHA));

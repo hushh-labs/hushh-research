@@ -75,16 +75,12 @@ jobs:
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
 
-      # Same Node major as ios-native-check. setup-node's npm key has no Node
-      # version in it, so the main-scoped entry this saves is the one the macOS
-      # PR lanes look up; on an exact hit they skip saving a PR-scoped copy.
-      # Six such 276MB copies, 1.66GB in all, sat in the budget at 20:00Z on
-      # 2026-10-14.
+      # Same Node major as ios-native-check. npm is not cached: restoring it
+      # takes as long as it saves (scripts/ci/test_ci_cache_scopes.py).
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # The generated Package.swift points at the Capacitor plugins in
       # node_modules, so the lockfile install is part of the package graph.
