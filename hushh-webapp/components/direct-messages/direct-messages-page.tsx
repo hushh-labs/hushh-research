@@ -3905,6 +3905,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               <OneChatBubble
                                 data-chat-bubble="true"
                                 data-photo-message={!message.deletedForEveryoneAt && message.attachment?.kind === "photo" || undefined}
+                                data-edge-media={(!message.deletedForEveryoneAt && (Boolean(message.attachment) || directMessagePlainText(message.content) === null)) || undefined}
                                 tone={message.senderIsViewer ? "user" : "assistant"}
                                 className={cn(
                                   styles.messageBubble,

@@ -163,6 +163,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const attachment = message.content?.attachment;
   const image = message.content?.image ?? (attachment?.kind === "photo" ? attachment : null);
   const file = attachment?.kind === "video" || attachment?.kind === "document" ? attachment : null;
+  const isEdgeMedia = !deleted && !message.failed && Boolean(image || file);
   const time = new Date(message.createdAt);
 
   return <li data-chat-message={message.id} className={`${styles.item} ${grouped ? styles.grouped : ""}`}>
@@ -173,6 +174,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
         <div className={styles.bubbleWrap} onPointerDownCapture={longPress.resetClick} onClickCapture={longPress.consumeClick}>
           <div className={`${styles.bubble} ${own ? styles.outgoing : styles.incoming}`}
             data-chat-bubble="true"
+            data-edge-media={isEdgeMedia || undefined}
             onPointerDown={(event) => longPress.start(event, () => setMenuOpen(true))}
             onPointerMove={longPress.move} onPointerUp={longPress.cancel}
             onPointerCancel={longPress.cancel} onPointerLeave={longPress.cancel}

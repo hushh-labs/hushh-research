@@ -2115,7 +2115,7 @@ article[data-message-role] .messageActions .messageActionButton {
 :is(.replyPreview, .forwardedLabel) + :is(.messageAttachment, .voiceMessage) { margin-top: 5px; }
 .messageBubble > :is(.messageAttachment, .voiceMessage) + .messageText { display: block; margin-top: 6px; }
 .messageBubble > :is(.messageAttachment, .voiceMessage) + .messageText + .messageBubbleMeta { display: flex; margin-inline-start: 0; }
-.messageAttachment img, .messageAttachment video { display: block; max-width: min(320px, 100%); max-height: 260px; border-radius: 10px; }
+.messageAttachment img, .messageAttachment video { display: block; max-width: min(320px, 100%); max-height: 260px; border-radius: var(--messages-bubble-radius, 18px); }
 .messageAttachment a, .messageAttachment button { font-size: var(--one-type-action-size); color: inherit; text-decoration: underline; text-align: left; }
 .messageAttachment .fileMessageCard button, .messageAttachment .voiceSpeedButton { color: var(--chat-accent); text-decoration: none; text-align: center; }
 .messageAttachment .voicePlayButton { color: #fff; text-decoration: none; }
@@ -2282,11 +2282,11 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 .page article[data-message-role="user"] .messageDeliveryState[aria-label="Read"] {
   color: var(--chat-accent);
 }
-.page[data-theme="light"] .messageBubble:not([data-photo-message="true"]):active,
-.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]) {
+.page[data-theme="light"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active,
+.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]) {
   background: var(--chat-outgoing-pressed) !important;
 }
-.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:not([data-photo-message="true"]):active {
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active {
   background: transparent !important;
 }
 /* Pressed fills need stronger supporting-text contrast than the resting fills. */
@@ -2342,18 +2342,22 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 .photoDraftPreview { position: relative; display: inline-flex; flex-basis: auto; width: fit-content; max-width: 100%; }
 .photoDraftPreview img { display: block; max-width: min(240px, 100%); max-height: 180px; object-fit: contain; border-radius: 12px; }
 .photoDraftPreview > button { position: absolute; top: 8px; right: 12px; display: grid; place-items: center; padding: 0; width: var(--messages-control-size); height: var(--messages-control-size); border-radius: 50%; border: 1px solid var(--chat-line); background: color-mix(in srgb, var(--chat-surface, var(--background)) 92%, transparent); box-shadow: 0 2px 8px rgb(0 0 0 / 0.14); }
-.photoMessage { display: grid; place-items: center; min-width: 160px; min-height: 120px; max-width: 100%; color: var(--chat-accent); overflow: hidden; border-radius: 10px; }
+.photoMessage { display: grid; place-items: center; min-width: 160px; min-height: 120px; max-width: 100%; color: var(--chat-accent); overflow: hidden; border-radius: var(--messages-bubble-radius, 18px); }
 .photoMessage:has(img) { min-width: 0; min-height: 0; }
 .photoMessage img { display: block; }
-.page article[data-message-role] .messageBubble[data-photo-message="true"] {
+.page article[data-message-role] .messageBubble:is([data-photo-message="true"], [data-edge-media="true"]) {
   padding: 0 !important;
-  border: 0;
+  border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
   min-height: 0;
+  color: var(--chat-text);
 }
-.messageBubble[data-photo-message="true"] .messageText { padding-inline: 4px; }
-.messageBubble[data-photo-message="true"] .messageBubbleMeta { padding-inline: 4px; margin-right: 0; margin-bottom: 0; }
+.messageBubble:is([data-photo-message="true"], [data-edge-media="true"]) .messageText { padding-inline: 4px; color: var(--chat-text); }
+.messageBubble:is([data-photo-message="true"], [data-edge-media="true"]) .messageBubbleMeta { padding-inline: 4px; margin-right: 0; margin-bottom: 0; color: var(--chat-muted); }
+.messageBubble[data-edge-media="true"] .voiceSpeedButton { color: var(--chat-text); }
+.messageBubble[data-edge-media="true"] .voiceWaveform,
+.messageBubble[data-edge-media="true"] .messageAttachment .fileMessageCard span { color: var(--chat-muted); }
 .photoMessage:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 2px; }
 /* Keep the peer avatar attached to the bubble, independently of reaction rows.
    Preserve the original article-relative width caps after the 38px avatar gutter. */
