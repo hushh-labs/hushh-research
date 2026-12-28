@@ -251,6 +251,9 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/goals-plan",
         # The app leaves a sealed copy of memory.md for scheduled tasks; write-only.
         "/api/one/pod/memory/document",
+        # For you cards made in the sandbox from the Feed page; owner-local only.
+        "/api/one/pod/feed/for-you",
+        "/api/one/pod/feed/for-you/refresh",
     }
 )
 APP_SURFACE_PREFIXES: tuple[str, ...] = (
