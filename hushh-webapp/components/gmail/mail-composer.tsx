@@ -110,7 +110,7 @@ const PLAINER = "Your changes remove this draft’s formatting.";
 const ARRIVED = Symbol("arrived");
 const UNFINISHED = "Finish the Cc or Bcc address, or clear it.";
 const TOO_LONG = "This message is too long for One to change. Shorten it first.";
-/** What the owner's agent takes in one request. Letters outside English take more room than their count. */
+/** What a message holds, and what the owner's agent takes in one request. Letters outside English take more room than their count. */
 const MOST_LETTERS = 12_000;
 const MOST_BYTES = 23_000;
 const WRITE_FAILED = "One could not write this. Your own words are unchanged. Try again.";
@@ -786,7 +786,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       aria-label="Message"
       aria-busy={writing !== null}
       placeholder={saved && reading ? "Opening your draft…" : "Message"}
-      maxLength={12_000}
+      maxLength={MOST_LETTERS}
       readOnly={still}
       // The words as they arrive. The owner's own stay untouched until the draft is finished.
       value={(writing && writing !== true && writing.text) || words.body}
@@ -997,6 +997,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         {asking || writing || readOnly || refused ? "" : written?.changed ? "One changed this message. Undo brings back the words from before." : written ? `One wrote this message. Undo ${written.before.body.trim() ? "brings back your own words" : "takes it out again"}.`
           : answering ? "One can read this conversation and write the message. You can change it before you send." : "One can write the message once you say what it is about. You can change it before you send."}
       </p>
+      {words.body.length >= MOST_LETTERS ? <p role="status" className={styles.note}>This message is full at 12,000 characters. Anything more is left out.</p> : null}
       {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill?.to ? bodyField : firstField} />}
     </AdaptiveDetailSurface>

@@ -8,7 +8,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailComposer, type MailComposerRequest, type MailReplyCard } from "@/components/gmail/mail-composer";
-import { HOLD_MS } from "@/lib/mail/mail-held-sends";
+import { HOLD_MS, onReplySent } from "@/lib/mail/mail-held-sends";
 import { DraftRefused, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { forgetRecentPeople } from "@/lib/mail/mail-recent-people";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -203,6 +203,8 @@ describe("a reply", () => {
   it("is sent once on a double press, to its own email with the Cc the owner chose", async () => {
     let finish = (_: unknown) => {};
     drafts.saveMailDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const told = vi.fn();
+    const stop = onReplySent(told);
     show();
     await ready();
     type("Message", "The small hall.");
@@ -223,6 +225,18 @@ describe("a reply", () => {
     expect(drafts.saveMailDraft.mock.calls[0]![1]).toMatchObject({ answering: source });
     expect(sentDraft()).toMatchObject({ saved: { draft: kept.draft, source: kept.source } });
     expect(onClose).toHaveBeenCalledTimes(1);
+    // The conversation it answers can show it.
+    expect(told).toHaveBeenCalledExactlyOnceWith(work, source);
+    stop();
+  });
+
+  it("says when a message is full, because a longer paste is cut", async () => {
+    show();
+    await ready();
+    type("Message", "a".repeat(11_999));
+    expect(screen.queryByText(/This message is full/)).toBeNull();
+    type("Message", "a".repeat(12_000));
+    expect(screen.getByText("This message is full at 12,000 characters. Anything more is left out.")).toBeVisible();
   });
 
   it("does not leave out an address that is typed but not finished", async () => {

@@ -10,6 +10,7 @@ import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 import { openIntent } from "@/lib/mail/open-intent";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { forwardOf, type MailFile, type MailForward } from "@/lib/mail/mail-forward";
+import { onReplySent } from "@/lib/mail/mail-held-sends";
 import { plainSubject, toLine } from "@/lib/mail/mail-inbox-copy";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { readableEmailText } from "@/lib/mail/readable-email-text";
@@ -133,6 +134,17 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     const named = new Set(earlier.map((head) => head.source));
     return [...earlier.map((head) => whole.get(head.source) ?? head), ...items.filter((item) => !named.has(item.source))];
   }, [read.page]);
+
+  // The reply joins the conversation it was written in. What is open and read stays, and a failed read changes nothing.
+  useEffect(() => onReplySent((to, answering) => {
+    const signal = lifetime.current;
+    if (!signal || to.connection !== connection || (answering !== source && !emails.some((email) => email.source === answering))) return;
+    mail.conversation(mailbox, source, signal).then((page) => {
+      if (signal.aborted) return;
+      setRead({ page });
+      setOpened((now) => new Set([...now, page.items.at(-1)!.source]));
+    }, () => undefined);
+  }), [connection, emails, mail, mailbox, source]);
 
   function toggle(email: Email) {
     const next = new Set(opened);

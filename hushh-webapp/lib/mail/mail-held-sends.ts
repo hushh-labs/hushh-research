@@ -236,6 +236,7 @@ export function holdSend(email: HeldSend): void {
         onSent: email.onSent && ((source) => email.onSent!(email.draft, source)),
       }, new AbortController().signal);
       toast(email.said);
+      if (email.answering) for (const tell of replied) tell(email.box, email.answering);
     } catch (cause) {
       notSent(now, sendFailure(cause));
     } finally {
@@ -287,3 +288,10 @@ export const reopened = {
     changed();
   },
 };
+
+const replied = new Set<(box: FollowupMailbox, answering: string) => void>();
+/** Tells an open conversation that a reply to one of its emails has just been sent. */
+export function onReplySent(listener: (box: FollowupMailbox, answering: string) => void): () => void {
+  replied.add(listener);
+  return () => { replied.delete(listener); };
+}
