@@ -4,6 +4,10 @@ import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
+import {
+  TOP_CHROME_FALLBACK_TOP_CLASS,
+  useTopChromeClearancePx,
+} from "@/components/app-ui/use-top-chrome-clearance";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
@@ -752,6 +756,20 @@ function OneAppNotificationBannerContent({
     return true;
   });
 
+  // Keep the banner mounted in place during retries so tapping Retry updates
+  // inline instead of unmounting and bouncing the entire page layout up/down.
+  const showCompactBanner =
+    isSessionReady &&
+    Boolean(model) &&
+    bannerAllowed &&
+    !dismissed &&
+    !dialogOpen &&
+    !shouldOfferPermissionDialog;
+
+  const topClearancePx = useTopChromeClearancePx(showCompactBanner, {
+    refreshKey: normalizedPath,
+  });
+
   if (!isSessionReady) {
     return null;
   }
@@ -768,14 +786,6 @@ function OneAppNotificationBannerContent({
       </div>
     ) : null;
   }
-
-  // Keep the banner mounted in place during retries so tapping Retry updates
-  // inline instead of unmounting and bouncing the entire page layout up/down.
-  const showCompactBanner =
-    bannerAllowed &&
-    !dismissed &&
-    !dialogOpen &&
-    !shouldOfferPermissionDialog;
 
   return (
     <>
@@ -837,8 +847,10 @@ function OneAppNotificationBannerContent({
         ? createPortal(
             <div
               data-testid="one-app-notification-banner"
+              style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
               className={cn(
-                "one-app-notification-banner pointer-events-none fixed inset-x-0 top-[calc(var(--top-shell-reserved-height,60px)+6px)] z-[60] mx-auto flex w-full justify-center px-[var(--page-inline-gutter-standard)]",
+                "one-app-notification-banner pointer-events-none fixed inset-x-0 z-[60] mx-auto flex w-full justify-center px-[var(--page-inline-gutter-standard)]",
+                TOP_CHROME_FALLBACK_TOP_CLASS,
                 maxWidthClassName,
                 className,
               )}

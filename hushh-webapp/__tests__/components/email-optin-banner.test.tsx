@@ -104,14 +104,22 @@ afterEach(() => {
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", () => {
-  it("renders benefit-led single-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
+describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass card)", () => {
+  it("renders benefit-led 2-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
     render(<EmailOptInBanner />);
 
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner).toBeInTheDocument();
     expect(
-      screen.getByText("Get email alerts for requests, invites & shares"),
+      screen.getByText("Never miss urgent requests or expiring shares"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Get instant email alerts for pending requests & invites — turn off anytime.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Email alerts for requests & invites — turn off anytime."),
     ).toBeInTheDocument();
     expect(banner.textContent).not.toMatch(/optional|backup/i);
     // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
@@ -208,6 +216,32 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
     expect(overlay.className).toContain("fixed");
     expect(overlay.className).toContain("pointer-events-none");
     expect(banner.className).toContain("pointer-events-auto");
+  });
+
+  it("floats 8px below the measured top app shell so it never overlaps the Online badge or Avatar", async () => {
+    const topShell = document.createElement("div");
+    topShell.setAttribute("data-testid", "app-top-shell-layout");
+    topShell.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 0,
+        right: 1280,
+        bottom: 60,
+        width: 1280,
+        height: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(topShell);
+
+    try {
+      render(<EmailOptInBanner />);
+      const overlay = await screen.findByTestId("one-email-optin-overlay");
+      expect(overlay.style.top).toBe("68px");
+    } finally {
+      topShell.remove();
+    }
   });
 
   it("unmounts its floating portal immediately when the retained Dashboard tab goes inactive", async () => {
