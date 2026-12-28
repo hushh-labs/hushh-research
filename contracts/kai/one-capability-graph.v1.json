@@ -65595,12 +65595,17 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:files.collapse_wiki_matches",
+      "actions:files.expand_wiki_matches"
+    ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "screens:screen:/one/files"
+    ],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "aa1633be8e28db33",
     "migrated": [],
     "removed": []
   },
