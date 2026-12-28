@@ -2098,9 +2098,163 @@ article[data-message-role] .messageActions .messageActionButton {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.attachmentMenu { min-width: 160px; }
+.attachmentMenu {
+  width: min(392px, calc(100vw - 28px));
+  min-width: 280px;
+  padding: 14px;
+  border-radius: 18px;
+  border: 1px solid var(--chat-line);
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  box-shadow: none;
+}
 .attachmentMenu [role="menuitem"] { min-height: var(--messages-control-size); gap: 8px; }
-.attachmentLimit { padding: 5px 8px 2px; color: var(--muted-foreground); font-size: var(--one-type-caption-size); }
+.attachmentSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 8px;
+}
+.attachmentSectionTitle {
+  padding: 0 4px 6px;
+  color: var(--chat-muted);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+}
+.attachmentSectionHeader .attachmentSectionTitle { padding: 0; }
+.attachmentLimit {
+  margin: 0;
+  padding: 0;
+  color: var(--chat-muted);
+  font-size: var(--one-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.attachmentDivider { margin: 10px 0; }
+.attachmentUploadGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.attachmentUploadTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: var(--chat-surface-2);
+  text-align: center;
+}
+.attachmentUploadTile:hover,
+.attachmentUploadTile:focus-visible {
+  background: var(--chat-blue-tint);
+}
+.attachmentIconCircle {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent);
+}
+.attachmentTileLabel {
+  color: var(--chat-text);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.attachmentRequestList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.attachmentRequestRow {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 11px;
+  padding: 8px;
+  border-radius: 14px;
+  text-align: left;
+}
+.attachmentRowCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+.attachmentRowTitle {
+  color: var(--chat-text);
+  font-size: var(--one-type-body-size);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachmentRowHint {
+  color: var(--chat-muted);
+  font-size: var(--one-type-caption-size);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachmentRowChevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--chat-muted);
+}
+.attachmentShareGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.attachmentShareCard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--chat-surface-2);
+  text-align: left;
+}
+.attachmentShareCard:hover,
+.attachmentShareCard:focus-visible {
+  background: var(--chat-blue-tint);
+}
+.attachmentShareIcon {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent);
+}
+.attachmentShareTitle {
+  color: var(--chat-text);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.attachmentShareHint {
+  color: var(--chat-muted);
+  font-size: 11.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .attachButton {
   display: grid;
   flex: none;

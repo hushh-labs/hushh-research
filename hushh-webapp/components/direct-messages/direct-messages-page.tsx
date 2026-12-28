@@ -4280,55 +4280,94 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-one-type-scale="16-14-12"
                         data-messages-type-scale
                       >
-                        <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Upload</DropdownMenuLabel>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
-                          <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("video")}>
-                          <Play className="h-4 w-4" aria-hidden="true" /> Video
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("document")}>
-                          <FileText className="h-4 w-4" aria-hidden="true" /> Document
-                        </DropdownMenuItem>
-                        <p className={styles.attachmentLimit}>1 file per message · Up to 5 MB</p>
+                        <div className={styles.attachmentSectionHeader}>
+                          <DropdownMenuLabel className={styles.attachmentSectionTitle}>Upload</DropdownMenuLabel>
+                          <p className={styles.attachmentLimit}>1 file · Up to 5 MB</p>
+                        </div>
+                        <div className={styles.attachmentUploadGrid}>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("photo")}>
+                            <span className={styles.attachmentIconCircle}><ImageIcon className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Photo</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("video")}>
+                            <span className={styles.attachmentIconCircle}><Play className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Video</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className={styles.attachmentUploadTile} onSelect={() => void openAttachmentPicker("document")}>
+                            <span className={styles.attachmentIconCircle}><FileText className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                            <span className={styles.attachmentTileLabel}>Document</span>
+                          </DropdownMenuItem>
+                        </div>
                         {(thread.peerPersonRef ?? requestedPersonRef) ? (
                           <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Request</DropdownMenuLabel>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-ask-or-request-doc"
-                              onSelect={() => setShareDialogMode("answer")}
-                            >
-                              <Share2 className="h-4 w-4" aria-hidden="true" /> Request a document
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-ask-question"
-                              data-voice-control-id="messages-ask-question"
-                              onSelect={() => setShareDialogMode("question")}
-                            >
-                              <MessageCircle className="h-4 w-4" aria-hidden="true" /> Ask a question
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-request-card"
-                              data-voice-control-id="messages-request-card"
-                              onSelect={() => setShareDialogMode("card-request")}
-                            >
-                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Request a card
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="px-2 py-1 text-one-caption font-semibold text-muted-foreground">Share</DropdownMenuLabel>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-share-location"
-                              onSelect={() => setShareDialogMode("location")}
-                            >
-                              <MapPin className="h-4 w-4" aria-hidden="true" /> Share location
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              data-testid="dm-composer-share-wallet"
-                              onSelect={() => setShareDialogMode("wallet")}
-                            >
-                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Share Wallet card
-                            </DropdownMenuItem>
+                            <DropdownMenuSeparator className={styles.attachmentDivider} />
+                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Request</DropdownMenuLabel>
+                            <div className={styles.attachmentRequestList}>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-ask-or-request-doc"
+                                onSelect={() => setShareDialogMode("answer")}
+                              >
+                                <span className={styles.attachmentIconCircle}><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Request a document</span>
+                                  <span className={styles.attachmentRowHint}>Collect a PDF or signed file</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-ask-question"
+                                data-voice-control-id="messages-ask-question"
+                                onSelect={() => setShareDialogMode("question")}
+                              >
+                                <span className={styles.attachmentIconCircle}><MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Ask a question</span>
+                                  <span className={styles.attachmentRowHint}>Create a quick poll or decision</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentRequestRow}
+                                data-testid="dm-composer-request-card"
+                                data-voice-control-id="messages-request-card"
+                                onSelect={() => setShareDialogMode("card-request")}
+                              >
+                                <span className={styles.attachmentIconCircle}><CreditCard className="h-[18px] w-[18px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentRowTitle}>Request a card</span>
+                                  <span className={styles.attachmentRowHint}>Ask for a verified Wallet pass</span>
+                                </span>
+                                <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
+                              </DropdownMenuItem>
+                            </div>
+                            <DropdownMenuSeparator className={styles.attachmentDivider} />
+                            <DropdownMenuLabel className={styles.attachmentSectionTitle}>Share</DropdownMenuLabel>
+                            <div className={styles.attachmentShareGrid}>
+                              <DropdownMenuItem
+                                className={styles.attachmentShareCard}
+                                data-testid="dm-composer-share-location"
+                                onSelect={() => setShareDialogMode("location")}
+                              >
+                                <span className={styles.attachmentShareIcon}><MapPin className="h-[17px] w-[17px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentShareTitle}>Share location</span>
+                                  <span className={styles.attachmentShareHint}>Drop a pin</span>
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className={styles.attachmentShareCard}
+                                data-testid="dm-composer-share-wallet"
+                                onSelect={() => setShareDialogMode("wallet")}
+                              >
+                                <span className={styles.attachmentShareIcon}><Wallet className="h-[17px] w-[17px]" aria-hidden="true" /></span>
+                                <span className={styles.attachmentRowCopy}>
+                                  <span className={styles.attachmentShareTitle}>Share Wallet card</span>
+                                  <span className={styles.attachmentShareHint}>Verified pass</span>
+                                </span>
+                              </DropdownMenuItem>
+                            </div>
                           </>
                         ) : null}
                       </DropdownMenuContent>
