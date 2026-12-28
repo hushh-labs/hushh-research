@@ -283,11 +283,12 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         viewport: { width: number; height: number };
       }) => { promise: Promise<void>; cancel?: () => void };
     }>;
-    destroy?: () => Promise<void> | void;
   } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    // Only the loading task can stop the worker and free the file, and it can also do so while it loads.
+    let task: { destroy: () => Promise<void> } | undefined;
     setRendering(true);
     setError(null);
     setPageNumber(1);
@@ -300,12 +301,10 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-        const task = pdfjs.getDocument({ data: copy });
-        const doc = (await task.promise) as unknown as NonNullable<typeof docRef.current>;
-        if (cancelled) {
-          void doc.destroy?.();
-          return;
-        }
+        const loading = pdfjs.getDocument({ data: copy });
+        task = loading;
+        const doc = (await loading.promise) as unknown as NonNullable<typeof docRef.current>;
+        if (cancelled) return;
         docRef.current = doc;
         setPageCount(doc.numPages);
       } catch {
@@ -318,9 +317,8 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
 
     return () => {
       cancelled = true;
-      const existing = docRef.current;
       docRef.current = null;
-      void existing?.destroy?.();
+      void task?.destroy();
     };
   }, [bytes]);
 

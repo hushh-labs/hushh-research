@@ -609,7 +609,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         if (held) reopened.close(held);
         letFilesGo();
         refresh.current?.();
-        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", [wordsOf(box, draft)]);
+        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", [await wordsOf(box, draft)]);
         return "";
       }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
