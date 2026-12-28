@@ -6,6 +6,9 @@ Drive, never in the sealed log, never in a prompt. The proposal that the owner r
 files by id, name, type, size and SHA-256 only. When the owner confirms, the bytes are taken from
 here, checked against that digest and attached to the one MIME message.
 
+An email the owner schedules for later is the one exception: ``mail_scheduled_files`` keeps its files
+sealed in the owner's own storage until then.
+
 Everything is bounded and expires:
 
 * a file is at most `MAX_FILE_BYTES`, a message carries at most `MAX_MESSAGE_FILES` files and

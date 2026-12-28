@@ -524,6 +524,8 @@ const EMAIL_SCHEDULE_REFUSALS: Readonly<Record<string, string>> = {
   SCHEDULE_DRAFT_ALREADY_SCHEDULED: "This email is already scheduled. Cancel the scheduled email first to choose another time.",
   SCHEDULE_DRAFT_ALREADY_SENT: "This email was already sent, so it was not scheduled.",
   SCHEDULE_OUTCOME_UNCERTAIN: "We could not confirm the last send. Check Sent Mail before trying again.",
+  SCHEDULE_MAIL_FILES_EXPIRED: "An attachment is no longer available, so nothing was scheduled. Remove it, attach it again and try again.",
+  SCHEDULE_MAIL_FILES_NOT_KEPT: "Your files could not be stored until that time, so nothing was scheduled. Try again, or send it now.",
 };
 
 /** The agent named its reason and kept nothing. Any other failure may still have been scheduled. */
@@ -534,9 +536,12 @@ function scheduleRefusal(cause: unknown): EmailDeliveryError | null {
   return new EmailDeliveryError(message, 409, cause.code);
 }
 
+/** An agent from before files could wait holds them in memory only. */
+export const FILES_NEED_NEWER_AGENT = "Your private agent needs an update to schedule an email with files. Remove them, or send it now.";
+
 /** Schedules exactly the email `prepare` returns for review. Nothing is prepared when it cannot be scheduled. */
 async function schedulePrepared(input: {
-  sendAt: string; recipient: string; subject: string; prepare: () => Promise<{ proposalId: string; reviewHash?: string }>;
+  sendAt: string; recipient: string; subject: string; files?: boolean; prepare: () => Promise<{ proposalId: string; reviewHash?: string }>;
 }): Promise<ScheduledEmailSummary> {
   const { recipient, subject } = input;
   const due = Math.floor(Date.parse(input.sendAt) / 1000);
@@ -548,6 +553,7 @@ async function schedulePrepared(input: {
     throw new EmailDeliveryError(sendFailure(cause), 409, cause instanceof Error ? cause.message : null);
   });
   if (!status.available || !status.mail_send_later) throw scheduleUnavailable(scheduledRunBlockMessage(status.code));
+  if (input.files && !status.mail_send_later_files) throw scheduleUnavailable(FILES_NEED_NEWER_AGENT);
   const prepared = await input.prepare();
   const terms = {
     proposal: prepared.proposalId, reviewHash: prepared.reviewHash, due,
