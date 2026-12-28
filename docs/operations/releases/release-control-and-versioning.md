@@ -154,6 +154,35 @@ git log --left-right --cherry-mark --no-merges --oneline origin/main...origin/ua
 3. Stop promotion on conflicting migration numbers, missing upstream changes or unverified runtime identity. Reconcile through the [migration authority](migration-governance.md) and a reviewed back-sync into Dev. Qualify the resulting train again.
 4. For each environment record the UTC time, source, web and API revisions, deploy SHAs, image digests, schema evidence and active switches. Resolve Cloud Run traffic to immutable revisions. The newest ready revision can receive zero traffic. Confirm the production `stage` tag on both services at 0% and preserve the public rollback targets. Trace Edge routes and warm pod digests separately because both endpoints may share them.
 
+### Launch the dark stage and TestFlight
+
+Start only when the release is merged to `main`, `Main Post-Merge Smoke Gate` passed on the merge commit, and the public revisions are the ones you expect. Neither command sends public traffic or submits anything to App Store review.
+
+| Commit | What it is | Used for |
+| --- | --- | --- |
+| `HEAD_SHA` | The release branch head that passed the full check | The application that stage deploys |
+| `MAIN_SHA` | The merge commit on `main` with a green smoke gate | Approval, the rollback copy and the TestFlight source |
+
+Both must hold the same files. Compare `git rev-parse "$HEAD_SHA^{tree}"` with `git rev-parse "$MAIN_SHA^{tree}"`.
+
+```bash
+gh workflow run deploy-production.yml --ref main -f operation=deploy \
+  -f sha="$HEAD_SHA" -f main_approval_sha="$MAIN_SHA" -f scope=all \
+  -f backend_image_source=build-from-source -f phone_phase=standard \
+  -f phone_rollback_sha="$MAIN_SHA" -f phone_rollback_qualification=main \
+  -f drive_live_mode=preserve -f traffic_posture=stage_dark -f promote_dark_train=false
+
+# About 12 minutes later, while the stage deploy is still running without a failure:
+gh workflow run release-ios-appstore.yml --ref main -f sha="$MAIN_SHA" \
+  -f backend_target=stage_dark -f dry_run=false \
+  -f submit_for_review=false -f release_after_approval=false
+```
+
+- Leave `production_deploy_run_id` empty. It accepts only a stage deploy of the same commit, and here the commits differ.
+- The upload has its own guard. It stops if the stage server does not hold the same files, so an early start can waste a build but cannot ship a mismatch.
+- On release `26.12.15` stage took about 40 minutes and TestFlight about 39. Measure again if either one changes.
+- Afterwards confirm that the `stage` tag serves the release at 0%, the public revisions are unchanged, and the stage gateway uses the matching agent image. Then record the TestFlight build number in the Release Control Center.
+
 ### CLI Commands
 
 ```bash
