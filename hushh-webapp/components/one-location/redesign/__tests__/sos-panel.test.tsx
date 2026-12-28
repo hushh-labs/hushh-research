@@ -52,10 +52,12 @@ describe("SosPanel", () => {
     }));
     const { rerender } = render(<SosPanel {...baseProps} recipients={contacts} deviceLocationPaused />);
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your Save My Soul (SMS) circle will receive an alert",
+      "Your Save My Soul circle will receive an alert",
     );
     expect(getHoldButton()).toHaveAccessibleName(/to Contact 1, Contact 2, Contact 3, and 17 more$/);
-    expect(screen.getByText(/^Alert Contact 1, Contact 2, Contact 3, and 17 more \(location updates are paused/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "18 more" }).closest("p")).toHaveTextContent(
+      /^Alert Contact 1, Contact 2, and 18 more \(location updates are paused/,
+    );
     expect(nativeSections).toHaveBeenLastCalledWith(expect.arrayContaining([
       expect.objectContaining({ key: "contacts", rows: expect.arrayContaining([
         expect.objectContaining({ key: "contacts", label: "Contact 1, Contact 2, Contact 3, and 17 more" }),
@@ -64,10 +66,10 @@ describe("SosPanel", () => {
     // The sent roster remains authoritative if the current Circle changes.
     rerender(<SosPanel {...baseProps} active dispatchStatus="sent"
       sentRecipientNames={contacts.map(contact => contact.displayName)} />);
-    expect(screen.getByTestId("sos-status-label")).toHaveTextContent("SMS alert sent to Contact 1, Contact 2, Contact 3, and 17 more.");
-    fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
+    expect(screen.getByTestId("sos-status-label")).toHaveTextContent("Save My Soul alert sent to Contact 1, Contact 2, Contact 3, and 17 more.");
+    fireEvent.click(screen.getByRole("button", { name: "Stop Save My Soul alert" }));
     expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
-      "Stop SMS alert and stop sharing location with Contact 1, Contact 2, Contact 3, and 17 more?",
+      "Stop Save My Soul alert and stop sharing location?",
     );
     expect(baseProps.onStopSos).not.toHaveBeenCalled();
   });
@@ -78,7 +80,7 @@ describe("SosPanel", () => {
     );
     render(<SosPanel {...baseProps} recipients={threeContacts} />);
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your Save My Soul (SMS) circle will receive an alert",
+      "Your Save My Soul circle will receive an alert",
     );
     expect(getHoldButton()).toHaveAccessibleName(/to Alice, Bob, and Carol$/);
   });
@@ -87,22 +89,22 @@ describe("SosPanel", () => {
     ["sending", "Sending alert…"],
     ["unconfirmed", "Delivery not confirmed"],
     ["failed", "Alert could not be sent"],
-    ["sent", "SMS alert sent to Carol."],
+    ["sent", "Save My Soul alert sent to Carol."],
     ["email-only", "Email alert sent to Carol."],
   ] as const)("keeps a nonempty message neutral while delivery is %s on web and native", async (dispatchStatus, status) => {
     const onTrigger = vi.fn();
     const { rerender } = render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     fireEvent.pointerDown(getHoldButton(), { button: 0, pointerId: 1 });
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
-    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Come get me");
+    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Need help now");
     rerender(<SosPanel {...baseProps} onTrigger={onTrigger} active dispatchStatus={dispatchStatus} />);
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(status);
-    expect(screen.getByText('Message: “Come get me”')).toBeVisible();
+    expect(screen.getByText('Message: “Need help now”')).toBeVisible();
     expect(screen.queryByText(/Sent message/i)).toBeNull();
     expect(nativeSections).toHaveBeenLastCalledWith(expect.arrayContaining([
       expect.objectContaining({ key: "active", rows: expect.arrayContaining([
-        expect.objectContaining({ key: "sent", label: "Message", detail: "Come get me" }),
+        expect.objectContaining({ key: "sent", label: "Message", detail: "Need help now" }),
       ]) }),
     ]));
   });
@@ -112,7 +114,7 @@ describe("SosPanel", () => {
     async (clock) => {
       const onTrigger = vi.fn();
       render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
-      fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+      fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
       const hold = getHoldButton();
       fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
       await act(async () => vi.advanceTimersByTimeAsync(500));
@@ -129,14 +131,14 @@ describe("SosPanel", () => {
       monotonicClock?.mockRestore();
       fireEvent.pointerDown(hold, { button: 0, pointerId: 2 });
       await act(async () => vi.advanceTimersByTimeAsync(2_000));
-      expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Come get me");
+      expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Need help now");
     },
   );
 
   it("cancels a pending hold on native background without DOM visibility events", async () => {
     const onTrigger = vi.fn();
     render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
     await act(async () => vi.advanceTimersByTimeAsync(500));
@@ -149,13 +151,13 @@ describe("SosPanel", () => {
     // Returning to the app requires a new deliberate gesture.
     fireEvent.pointerDown(hold, { button: 0, pointerId: 2 });
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
-    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Come get me");
+    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Need help now");
   });
 
   it("cancels a hold on lost pointer capture", async () => {
     const onTrigger = vi.fn();
     render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
     await act(async () => vi.advanceTimersByTimeAsync(500));
@@ -186,7 +188,7 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your Save My Soul (SMS) circle will receive an alert",
+      "Your Save My Soul circle will receive an alert",
     );
     expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
       /text message/i,
@@ -236,25 +238,25 @@ describe("SosPanel", () => {
         onTrigger={onTrigger}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     expect(hold).toBeEnabled();
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
-    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Come get me");
+    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Need help now");
     expect(screen.queryByText("Alert active")).toBeNull();
   });
 
   it("keeps Stop available if the circle becomes empty during an active alert", () => {
     render(<SosPanel {...baseProps} active recipients={[]} />);
-    expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop Save My Soul alert" })).toBeEnabled();
   });
 
   it("keeps a known selected Circle sendable while the recipient projection is loading", () => {
     render(
       <SosPanel {...baseProps} recipients={[]} contactCount={2} recipientsLoading />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     expect(getHoldButton()).toBeEnabled();
     expect(
       screen.queryByRole("button", { name: "Add emergency contacts" }),
@@ -264,7 +266,7 @@ describe("SosPanel", () => {
   it("cancels a keyboard hold when focus leaves the button", () => {
     const onTrigger = vi.fn();
     render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     fireEvent.keyDown(hold, { key: " " });
     act(() => vi.advanceTimersByTime(500));
@@ -288,7 +290,7 @@ describe("SosPanel", () => {
       );
       expect(screen.getByText("Choose or type a message")).toBeInTheDocument();
       expect(screen.queryByText("Pick a quick message.")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+      fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
       const hold = getHoldButton();
       if (mode === "pointer") {
         fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
@@ -300,7 +302,7 @@ describe("SosPanel", () => {
       act(() => vi.advanceTimersByTime(1_999));
       expect(onTrigger).not.toHaveBeenCalled();
       await act(async () => vi.advanceTimersByTime(1));
-      expect(onTrigger).toHaveBeenCalledWith("Come get me");
+      expect(onTrigger).toHaveBeenCalledWith("Need help now");
       await act(async () => vi.advanceTimersByTime(2_000));
       if (mode === "pointer") {
         fireEvent.pointerUp(hold, { pointerId: 1 });
@@ -323,7 +325,7 @@ describe("SosPanel", () => {
         onPrepareSend={onPrepareSend}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
     act(() => vi.advanceTimersByTime(1_500));
@@ -338,7 +340,7 @@ describe("SosPanel", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "SMS alert (Save My Soul)" }),
+      screen.getByRole("heading", { level: 1, name: "Save My Soul alert" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Edit emergency contacts" }),
@@ -347,7 +349,7 @@ describe("SosPanel", () => {
       screen.queryByText("Send your location to emergency contacts."),
     ).toBeNull();
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Your Save My Soul (SMS) circle will receive an alert",
+      "Your Save My Soul circle will receive an alert",
     );
     expect(
       screen.queryByText("Your live location is included."),
@@ -433,21 +435,21 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
-      "SMS alert sent to Ankit Kumar Singh.",
+      "Save My Soul alert sent to Ankit Kumar Singh.",
     );
 
     // Falls back to current recipients when sentRecipientNames is omitted.
     rerender(<SosPanel {...baseProps} active dispatchStatus="sent" />);
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
-      "SMS alert sent to Carol.",
+      "Save My Soul alert sent to Carol.",
     );
 
-    // Falls back to generic "SMS alert sent" only when no recipient names exist.
+    // Falls back to generic "Save My Soul alert sent" only when no recipient names exist.
     rerender(
       <SosPanel {...baseProps} active dispatchStatus="sent" recipients={[]} />,
     );
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
-      /^SMS alert sent$/,
+      /^Save My Soul alert sent$/,
     );
   });
 
@@ -582,9 +584,9 @@ describe("SosPanel", () => {
     ).toHaveAttribute("aria-pressed", "false");
     expect(onTrigger).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
-    expect(composer).toHaveValue("Come get me");
-    expect(screen.getByRole("button", { name: "Come get me" })).toHaveAttribute(
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
+    expect(composer).toHaveValue("Need help now");
+    expect(screen.getByRole("button", { name: "Need help now" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -609,8 +611,8 @@ describe("SosPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Message is too long");
     expect(hold).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
-    expect(composer).toHaveValue("Come get me");
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
+    expect(composer).toHaveValue("Need help now");
     expect(hold).toBeEnabled();
   });
 
@@ -659,17 +661,21 @@ describe("SosPanel", () => {
     expect(screen.getByTestId("sms-empty-setup-guide")).toBeInTheDocument();
     expect(screen.queryByText("How SMS works")).toBeNull();
     expect(
-      screen.getByText(
+      screen.queryByText(
         /Safe preview. No alert will be sent/i,
       ),
-    ).toBeInTheDocument();
+    ).toBeNull();
     expect(
       screen.queryByText(/You can stop the alert anytime with one tap once you are safe\./i),
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Add emergency contacts" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Dial 112" })).toHaveAttribute("href", "tel:112");
+    const emptyGuide = screen.getByTestId("sms-empty-setup-guide");
+    expect(emptyGuide).toHaveClass("items-center", "justify-center", "text-center");
+    expect(emptyGuide.querySelector("svg")).not.toBeNull();
+    const addContactsButton = screen.getByRole("button", { name: "Add emergency contacts" });
+    expect(addContactsButton).toBeInTheDocument();
+    expect(addContactsButton).toHaveClass("h-9", "min-h-9", "w-auto");
+    expect(screen.queryByRole("link", { name: "Dial 112" })).toBeNull();
+    expect(screen.queryByText(/Emergency services/i)).toBeNull();
     expect(nativeSections.mock.lastCall?.[0]).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "activation" }),
     ]));
@@ -683,7 +689,6 @@ describe("SosPanel", () => {
     render(
       <SosPanel
         {...baseProps}
-        recipients={[]}
         emergency={{
           countryCode: "US",
           countryName: "United States",
@@ -735,7 +740,7 @@ describe("SosPanel", () => {
     );
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Updating your SMS Circle",
+      "Updating your Save My Soul Circle",
     );
     expect(screen.queryByText("No emergency contacts")).toBeNull();
     expect(
@@ -772,8 +777,8 @@ describe("SosPanel", () => {
       <SosPanel {...baseProps} active={false} onStopSos={onStopSos} />,
     );
     expect(screen.queryByTestId("sos-cancel-alert")).toBeNull();
-    expect(getHoldButton()).toHaveTextContent("SMS");
-    expect(screen.queryByText("SMS alert sent", { exact: true })).toBeNull();
+    expect(getHoldButton()).toHaveTextContent("Save My Soul");
+    expect(screen.queryByText("Save My Soul alert sent", { exact: true })).toBeNull();
 
     rerender(<SosPanel {...baseProps} active onStopSos={onStopSos} />);
     expect(screen.getByText("Alert active", { exact: true })).toBeInTheDocument();
@@ -782,14 +787,14 @@ describe("SosPanel", () => {
     );
     expect(screen.getAllByText("You can stop this alert.")).toHaveLength(1);
     const cancel = screen.getByRole("button", {
-      name: "Stop SMS alert",
+      name: "Stop Save My Soul alert",
     });
     expect(cancel).toHaveTextContent("Stop alert");
     fireEvent.click(cancel);
     const dialog = screen.getByRole("alertdialog");
     expect(
       within(dialog).getByRole("heading", {
-        name: "Stop SMS alert and stop sharing location with Carol?",
+        name: "Stop Save My Soul alert and stop sharing location?",
       }),
     ).toBeInTheDocument();
     expect(dialog).toHaveAccessibleDescription(
@@ -803,7 +808,7 @@ describe("SosPanel", () => {
     let settleStop!: () => void;
     const onStopSos = vi.fn(() => new Promise<void>((resolve) => { settleStop = resolve; }));
     const { rerender } = render(<SosPanel {...baseProps} active onStopSos={onStopSos} />);
-    fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Save My Soul alert" }));
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop alert" }));
     expect(onStopSos).toHaveBeenCalledTimes(1);
@@ -831,7 +836,7 @@ describe("SosPanel", () => {
     const { rerender } = render(<SosPanel {...baseProps} active />);
     expect(screen.getByText("Alert active", { exact: true })).toBeInTheDocument();
     rerender(<SosPanel {...baseProps} active={false} />);
-    expect(getHoldButton()).toHaveTextContent("SMS");
+    expect(getHoldButton()).toHaveTextContent("Save My Soul");
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
       "Hold 2 seconds",
     );
@@ -867,7 +872,7 @@ describe("SosPanel — shell header contract", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "SMS alert (Save My Soul)" }),
+      screen.getByRole("heading", { level: 1, name: "Save My Soul alert" }),
     ).toBeInTheDocument();
   });
 
@@ -906,7 +911,7 @@ describe("SosPanel — no editing while the alert is live", () => {
   it("closes every way of editing the message while the alert is live", () => {
     render(<SosPanel {...baseProps} active />);
 
-    expect(screen.queryByRole("button", { name: "Come get me" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Need help now" })).toBeNull();
     expect(screen.queryByRole("button", { name: "I'm not safe" })).toBeNull();
     expect(
       screen.queryByRole("textbox", { name: "Or write your own" }),
@@ -918,7 +923,7 @@ describe("SosPanel — no editing while the alert is live", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
-      screen.getByRole("button", { name: "Come get me" }),
+      screen.getByRole("button", { name: "Need help now" }),
     ).not.toBeDisabled();
     expect(screen.queryByTestId("sos-sent-message")).toBeNull();
   });
@@ -944,7 +949,7 @@ describe("SosPanel — readiness predicate", () => {
         onTrigger={onTrigger}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Need help now" }));
     const hold = getHoldButton();
     expect(hold).toBeEnabled();
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
@@ -988,9 +993,26 @@ describe("SosPanel — readiness predicate", () => {
 
     const dialLink = screen.getByRole("link", { name: /112/ });
     expect(dialLink).toHaveAttribute("href", "tel:112");
+    expect(dialLink.querySelector("svg")).not.toBeNull();
     expect(
-      screen.getByText("Includes your exact live location until you stop."),
-    ).toBeVisible();
+      screen.queryByText("Includes your exact live location until you stop."),
+    ).toBeNull();
+  });
+
+  it("shows a clickable overflow hyperlink and opens a dialog listing all recipients when more than two contacts exist", () => {
+    const fourContacts = ["Alice", "Bob", "Carol", "Dave"].map((displayName, index) => ({
+      ...keyed,
+      userId: `u_${index}`,
+      displayName,
+    }));
+    render(<SosPanel {...baseProps} recipients={fourContacts} contactCount={4} />);
+    const moreLink = screen.getByRole("button", { name: "2 more" });
+    expect(moreLink).toBeVisible();
+    fireEvent.click(moreLink);
+    const dialog = screen.getByRole("dialog", { name: "Emergency contacts" });
+    for (const name of ["Alice", "Bob", "Carol", "Dave"]) {
+      expect(within(dialog).getByText(name)).toBeVisible();
+    }
   });
 
   it("keeps the confirmed emergency number row in native sections with contacts and during an active alert", () => {
