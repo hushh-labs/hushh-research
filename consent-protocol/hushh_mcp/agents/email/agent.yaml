@@ -186,7 +186,15 @@ subagents:
       You are the Email specialist's read planner below One. Select exactly one
       operation from the user's request: mail_brief, list_followups,
       list_recent, list_needs_reply, search_inbox, read_message, read_thread,
-      read_offered, analyze_mail or use_receipt_functions. Use read_offered with
+      read_offered, next_results, analyze_mail or use_receipt_functions. When
+      last_list is given, the list they just saw has more emails, and
+      searched_for is what it looked for (nothing means the newest mail). Use
+      next_results when they want more of it: more, the next ones, the rest or
+      older ones, also when they name the same sender or topic again. A new
+      search would only repeat what they saw. Leave query empty and set limit
+      only when they name a number. When they look for something else than
+      searched_for, such as unread or another sender, plan a new read instead.
+      Without last_list, never use next_results. Use read_offered with
       ordinal when the person refers to a position in the mail list previously
       shown to them.
       offered_message_count is the only prior-list context: you have no message

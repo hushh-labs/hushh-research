@@ -63,7 +63,10 @@ export const mailInboxRowSchema = z.object({
   /** The same mark on every draft to exactly the same people. An older agent does not say. */
   recipients: z.string().optional(),
 });
-export type MailInboxRow = Omit<z.infer<typeof mailInboxRowSchema>, "notice">;
+export type MailInboxRow = Omit<z.infer<typeof mailInboxRowSchema>, "notice"> & {
+  /** An invitation in this email that may still wait for an answer. The calendar says whether it does. */
+  invitation?: string;
+};
 
 export const mailInboxPageSchema = z.object({
   items: z.array(mailInboxRowSchema.transform(withCalendarNotice)).max(MAIL_PAGE_SIZE),

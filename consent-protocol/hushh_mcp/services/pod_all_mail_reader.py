@@ -174,12 +174,26 @@ class AllMailReader:
             cut and operation in _FILTERED
         )
         shortened = any(each["content_shortened"] for each in covered)
+        counted = {}
+        if all("matches_total" in each for each in covered):
+            counted = {
+                "matches_total": sum(each["matches_total"] for each in covered),
+                "matches_total_is_minimum": any(
+                    each["matches_total_is_minimum"] for each in covered
+                ),
+            }
+        first = {k: v for k, v in covered[0].items() if not k.startswith("matches_total")}
+        if "more_to_show" in first:
+            counted["more_to_show"] = (
+                cut or omitted or any(each.get("more_to_show") for each in covered)
+            )
         return {
             **shown[0][2],
             "untrusted_external_content": [row for row, _, _ in rows],
             "truncated": beyond or omitted or shortened,
             "coverage": {
-                **covered[0],
+                **first,
+                **counted,
                 "assessed": sum(each.get("assessed") or 0 for each in covered),
                 "returned": len(rows),
                 "matches_beyond_page": beyond,
