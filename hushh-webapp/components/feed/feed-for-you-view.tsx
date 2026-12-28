@@ -39,7 +39,7 @@ export type FeedForYouViewProps = {
   /** News and ideas the Private Sandbox picked from the Feed page of memory. */
   suggestions?: readonly PodForYouCard[];
   /** Private Sandbox owners only: whether picks are being made and why there are none. */
-  picks?: { preparing: boolean; status: PodForYouStatus | null } | null;
+  picks?: { preparing: boolean; status: PodForYouStatus | null; generatedAt?: string | null } | null;
   calendar: ForYouCalendar;
   now: number;
   /** Hands a prompt to One chat; One answers there and saves what matters to memory. */
@@ -65,7 +65,10 @@ export function FeedForYouView(props: FeedForYouViewProps) {
   const empty = memory === "empty";
   const comingUp = !cards.length && !loading ? upcoming : [];
   const weekClear = Boolean(props.weekClear) && !loading && !cards.length && !upcoming.length;
-  const preparing = Boolean(props.picks?.preparing) && !suggestions.length && !empty;
+  // Cards from an earlier day stay, titled Earlier, until today's arrive.
+  const earlier = suggestions.length > 0 && madeBeforeToday(props.picks?.generatedAt, props.now);
+  const preparing = Boolean(props.picks?.preparing) && (!suggestions.length || earlier) && !empty;
+  const todaysPicks = earlier ? [] : suggestions;
   const anything = cards.length + comingUp.length + suggestions.length + (inbox ? 1 : 0) + (weekClear ? 1 : 0) > 0;
   return (
     <div className="space-y-4 pb-2" data-testid="feed-for-you">
@@ -90,13 +93,21 @@ export function FeedForYouView(props: FeedForYouViewProps) {
           {weekClear ? <WeekClearCard onAsk={props.onAsk} onOpenCalendar={props.onOpenCalendar} /> : null}
         </section>
       ) : null}
-      {suggestions.length || preparing ? (
+      {todaysPicks.length || preparing ? (
         <section aria-label="Picked for you" className="space-y-3" data-testid="feed-for-you-picks">
           <SectionTitle>Picked for you</SectionTitle>
-          {suggestions.map((item) => (
+          {todaysPicks.map((item) => (
             <PickCard key={item.id} card={item} onAsk={props.onAsk} onHide={props.onHide} />
           ))}
           {preparing ? <PicksPreparing /> : null}
+        </section>
+      ) : null}
+      {earlier ? (
+        <section aria-label="Earlier" className="space-y-3" data-testid="feed-for-you-earlier">
+          <SectionTitle>Earlier</SectionTitle>
+          {suggestions.map((item) => (
+            <PickCard key={item.id} card={item} onAsk={props.onAsk} onHide={props.onHide} />
+          ))}
         </section>
       ) : null}
       {!loading && !anything && !preparing && !empty ? <CaughtUp onAsk={props.onAsk} /> : null}
@@ -361,6 +372,14 @@ function PickCard({ card: item, onAsk, onHide }: {
       </div>
     </article>
   );
+}
+
+/** True when the cards were made on an earlier local day than `now`. */
+export function madeBeforeToday(generatedAt: string | null | undefined, now: number): boolean {
+  if (!generatedAt) return false;
+  const made = new Date(generatedAt);
+  if (Number.isNaN(made.getTime())) return false;
+  return made.toDateString() !== new Date(now).toDateString() && made.getTime() < now;
 }
 
 function PicksPreparing() {

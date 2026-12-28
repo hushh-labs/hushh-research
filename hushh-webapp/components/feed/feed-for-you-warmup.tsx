@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { ensureFeedPage } from "@/lib/feed/feed-page-backfill";
+import { restoreSandboxMemoryCopy } from "@/lib/feed/sandbox-memory-copy";
 import { requestForYouRefresh } from "@/lib/feed/use-pod-for-you";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { refreshPodForYou } from "@/lib/services/pod-feed-for-you";
@@ -20,7 +21,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * When a Private Sandbox owner opens the app: fill the Feed page of memory.md
  * if it was never written, then ask the sandbox for today's For you cards, so
- * Feed has them before the owner looks. Renders nothing.
+ * Feed has them before the owner looks. If the sandbox has no copy of memory.md,
+ * send it and ask again. Renders nothing.
  */
 export function FeedForYouWarmup() {
   const { userId } = useAuth();
@@ -42,7 +44,10 @@ export function FeedForYouWarmup() {
           if (isCurrent()) await refreshPodForYou(isCurrent).catch(() => null);
           return;
         }
-        if (page !== "blank") await requestForYouRefresh(userId, isCurrent);
+        if (page === "blank") return;
+        await requestForYouRefresh(userId, isCurrent);
+        // A sandbox without its copy of memory.md makes no cards: send it once.
+        if (isCurrent()) await restoreSandboxMemoryCopy({ userId, vaultKey, vaultOwnerToken, isCurrent });
       })().catch(() => undefined);
     }, START_DELAY_MS);
     return () => {
