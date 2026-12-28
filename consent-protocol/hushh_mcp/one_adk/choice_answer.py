@@ -35,6 +35,13 @@ TIMEOUT_SECONDS = 15.0
 # Most answers take two to five seconds. A rare call hangs, so a second one starts beside it.
 SECOND_CALL_AFTER_SECONDS = 5.0
 MAX_OFFERS = 40
+_OFFERED = ("choices", "directory_matches", "suggestions", "past_addresses")
+USE_ANOTHER = "Use a different address"
+# Told to One beside the buttons, in place of the words about numbering.
+ASK_WITH_BUTTONS = (
+    "The app shows each choice in next_steps as a button under your reply. Ask which one in one "
+    "short sentence, and do not number, list or repeat the choices or add a next steps line. "
+)
 _MAX_MESSAGE_CHARS = 4_000
 _MAX_REPLY_CHARS = 1_200
 _MAX_READINGS = 256
@@ -231,6 +238,69 @@ def _grouped(offers: Iterable[Offer]) -> list[tuple[dict[str, Any], set[Hashable
     return list(seen.values())[:MAX_OFFERS]
 
 
+def _label(view: dict[str, Any]) -> str:
+    """One choice on a button, or nothing when its name could be read as more than a name.
+
+    A tap sends these words as the owner's own, and a name can come from someone else's email.
+    """
+    from hushh_mcp.agents.calendar.open_times import plain_name
+
+    name = plain_name(str(view["name"]))
+    return ", ".join(part for part in (name, view.get("mailbox")) if part) if name else ""
+
+
+def _use_label(view: dict[str, Any]) -> str:
+    """The button that takes the only address found."""
+    return f"Use {view['mailbox']}" if view.get("mailbox") else ""
+
+
+def choice_buttons(context: Any, offers: Iterable[Offer]) -> list[dict[str, str]]:
+    """These choices as buttons, or none when a button could not say which one it means."""
+    from hushh_mcp.one_adk.follow_up_suggestions import MAX_NEXT_STEPS, normalize_next_steps
+
+    if context.state.get("temp:one_execution_surface") != "typed_chat":
+        return []
+    offers = list(offers)
+    views = [view for view, _ in _grouped(offers)]
+    if len({(one.said, one.address) for one in offers if one.address}) > len(views):
+        return []  # Two addresses that look the same became one choice.
+    if len(views) == 1:
+        labels = [_use_label(views[0]), USE_ANOTHER]
+    else:
+        labels = [_label(view) for view in views]
+    if not 2 <= len(labels) <= MAX_NEXT_STEPS or not all(labels):
+        return []
+    steps = normalize_next_steps(labels, label_is_message=True)
+    # Two choices that look the same, or one that cannot be shown, leave the whole list to One.
+    return [{"label": s["label"]} for s in steps] if len(steps) == len(labels) else []
+
+
+def without_numbers(person: dict[str, Any]) -> dict[str, Any]:
+    """One person's facts for One when the choices are on buttons, so it has no number to say."""
+    return {
+        key: [
+            {k: v for k, v in row.items() if k != "number"} if isinstance(row, dict) else row
+            for row in value
+        ]
+        if key in _OFFERED and isinstance(value, list)
+        else value
+        for key, value in person.items()
+    }
+
+
+def _tapped(
+    owner: str, grouped: list[tuple[dict[str, Any], set[Hashable]]]
+) -> set[Hashable] | None:
+    """The one choice whose button says exactly the owner's whole message."""
+    said = " ".join(owner.split()).casefold()
+    found = [
+        keys
+        for view, keys in grouped
+        if said in {label.casefold() for label in (_label(view), _use_label(view)) if label}
+    ]
+    return found[0] if len(found) == 1 else None
+
+
 def _settled(answer: ChoiceAnswer, keys: list[set[Hashable]], owner: str, asked: Any) -> Reading:
     """What one reading may settle. These rules compare fields; they never read the words."""
     takes = set(answer.takes)
@@ -267,6 +337,8 @@ async def _read(
     shown = [found for view, found in grouped if str(view.get("shown_as")) == owner.strip(" #.")]
     if len(shown) == 1:  # The whole reply is a number beside one choice.
         return Reading(taken=frozenset(shown[0]), points=(owner.strip(),))
+    if (tapped := _tapped(owner, grouped)) is not None:
+        return Reading(taken=frozenset(tapped), points=(owner.strip(),))
     if _usable_address(owner) == owner.casefold():  # Or one address, which speaks for itself.
         return Reading(points=(owner,))
     asked = {"asks": question.kind, "about": list(question.names)} if question else None
@@ -381,6 +453,7 @@ async def end_reading(callback_context: Any) -> None:
 
 
 __all__ = [
+    "ASK_WITH_BUTTONS",
     "GENE_ID",
     "NOTHING",
     "ChoiceAnswer",
@@ -388,6 +461,7 @@ __all__ = [
     "Open",
     "Question",
     "Reading",
+    "choice_buttons",
     "end_reading",
     "last_reply",
     "names_one",
@@ -395,4 +469,5 @@ __all__ = [
     "previous_turn",
     "request_for",
     "start_reading",
+    "without_numbers",
 ]

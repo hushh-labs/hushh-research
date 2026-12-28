@@ -13,6 +13,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from hushh_mcp.one_adk.choice_answer import ASK_WITH_BUTTONS, choice_buttons, without_numbers
 from hushh_mcp.one_adk.email_draft_choices import CHOICES_TAIL, RecipientPick
 from hushh_mcp.one_adk.email_draft_readiness import gmail_send_readiness
 from hushh_mcp.one_adk.email_draft_recipients import (
@@ -21,6 +22,7 @@ from hushh_mcp.one_adk.email_draft_recipients import (
     resolve_draft_recipients,
 )
 from hushh_mcp.one_adk.email_recipient_offer import (
+    asked_now,
     close_offer,
     draft_names,
     number_choices,
@@ -73,6 +75,10 @@ _PICK_BY_NUMBER = (
     "and the numbers they took in recipient_choices, comma-separated. That settles it: never "
     "ask for the full address of someone with a number. "
 )
+_PICK_ON_BUTTON = (
+    f"{ASK_WITH_BUTTONS}When the owner answers, call again with the same fields. That settles it: "
+    "never ask for the full address of someone on a button. "
+)
 _DRIVE_FILE_ID_LIMIT = 256
 _RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipient_names", "cc_names", "recipient_choices")
 _NAME_FIELDS = ("recipient_names", "cc_names", "recipient_choices")
@@ -84,6 +90,17 @@ _ADDRESS_REQUIRED = {
         "several connections or has no email."
     ),
 }
+
+
+def _on_buttons(
+    context: Any, user_id: str, views: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """The people, the buttons for their choices, and how One asks about them."""
+    steps = choice_buttons(context, asked_now(context, user_id))
+    # Someone found on Hussh is numbered beside the addresses, and is not one of these buttons.
+    if not steps or any(view.get("directory_matches") for view in views):
+        return views, {}, _PICK_BY_NUMBER
+    return [without_numbers(view) for view in views], {"next_steps": steps}, _PICK_ON_BUTTON
 
 
 def draft_field_refusal(fields: dict[str, Any], drive_file_id: Any) -> dict[str, Any] | None:
@@ -120,6 +137,7 @@ async def with_people(
     look = look or {}
     if envelope.get("status") not in _PERSON_REFUSALS or not names:
         return envelope
+    buttons: dict[str, Any] = {}
     if fields is None or not offers_choices(context):
         people = await lookup_people(user_id, names, directory_names=directory_names, **look)
         views, how = [without_addresses(person) for person in people], ""
@@ -132,8 +150,9 @@ async def with_people(
         )
         note_people(context, user_id, people)
         views, numbered = number_choices(context, user_id, rows or [], people, fields)
+        views, buttons, how = _on_buttons(context, user_id, views)
+        how = how if numbered or buttons else ""
         views += [{"name": n, "status": "settled"} for n in names if n not in waiting]
-        how = _PICK_BY_NUMBER if numbered else ""
         if numbered:
             message = str(envelope["message"]).removesuffix(CHOICES_TAIL)
             if normalize_spoken_name(str(envelope.get("name") or "")) in numbered:
@@ -142,8 +161,9 @@ async def with_people(
     result = {
         **envelope,
         "people": views,
+        **buttons,
         "next_step": (
-            "Cover everyone in people at once, numbering any choices. Someone on Hussh but not "
+            f"Cover everyone in people at once{'' if buttons else ', numbering any choices'}. Someone on Hussh but not "
             "connected needs a connection request or an email address from the owner. "
             f"{how}{PLAIN_REPLY}"
         ),
@@ -216,12 +236,14 @@ def _ask_first(
     ]
     roles = {normalize_spoken_name(name): role for name, role in found.values()}
     views, _ = number_choices(context, user_id, rows, people, fields, roles)
+    views, buttons, how = _on_buttons(context, user_id, views)
     return {
         "status": "recipient_choice_needed",
         "message": "The owner has not chosen the address found for "
         f"{', '.join(name for name, _role in found.values())}.",
         "people": views,
-        "next_step": f"Ask in one short question whether to use it. {_PICK_BY_NUMBER}{PLAIN_REPLY}",
+        **buttons,
+        "next_step": f"Ask in one short question whether to use it. {how}{PLAIN_REPLY}",
     }
 
 

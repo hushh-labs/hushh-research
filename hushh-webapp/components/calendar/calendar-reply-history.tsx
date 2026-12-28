@@ -8,6 +8,7 @@ import {
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import { readInvitations } from "@/lib/calendar/calendar-invitation-reads";
+import { answerOf } from "@/lib/calendar/invitation-review";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarInvitationDetail } from "./calendar-invitation-detail";
 import styles from "./calendar-series-review.module.css";
@@ -80,10 +81,11 @@ export function CalendarReplyHistory({ locator, chat }: { locator: unknown; chat
             accepted: "Accepted",
             declined: "Declined",
             tentative: "Tentative",
+            needsAction: "Undone",
             unknown: "Unconfirmed",
             failed: "Failed",
             changed: "Changed",
-          }[result.status];
+          }[answerOf(result) ?? result.status];
           const label = [status, name, result.scope === "series" ? "Whole series" : "This one"].join(" · ");
           // Never infer today's Join permission from an old receipt.
           return { label, event };
