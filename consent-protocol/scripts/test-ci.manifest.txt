@@ -2043,6 +2043,7 @@ tests/services/test_calendar_spaced_openings.py
 tests/services/test_gmail_request_monitor_grant_postgres.py
 tests/test_calendar_people_portraits.py
 tests/test_calendar_read_budgets.py
+tests/test_request_budget.py
 tests/test_first_principles_architecture_ratchets.py
 tests/test_message_save_beside_model.py
 tests/test_one_account_status.py
