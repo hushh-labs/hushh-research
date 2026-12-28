@@ -150,8 +150,8 @@ describe("Goals workspace", () => {
         fireEvent.change(screen.getByRole("textbox", { name: "Write the step" }), { target: { value: nextStep.title } });
         fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
       } else {
-        fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
-        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+        fireEvent.click(screen.getByRole("button", { name: "Delete goal", exact: true }));
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete goal" }));
       }
     }
     await screen.findByRole("alert");
@@ -267,9 +267,9 @@ describe("Goals workspace", () => {
     mocks.setStatus.mockResolvedValue({ success: false });
     render(<GoalsWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete goal", exact: true }));
     const dialog = screen.getByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete goal" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(/save this goal/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("heading", { name: goal.title })).toBeVisible();
@@ -306,7 +306,7 @@ describe("Goals workspace", () => {
       return { goalId: goal.id, result: { success: true } };
     });
     render(<GoalsWorkspace />);
-    await screen.findByText("No goals yet");
+    await screen.findByText("Set your first goal");
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
@@ -324,9 +324,9 @@ describe("Goals workspace", () => {
     mocks.setStatus.mockReturnValue(write.promise);
     const view = render(<GoalsWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete goal", exact: true }));
     expect(mocks.setStatus).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete goal" }));
     await waitFor(() => expect(mocks.setStatus).toHaveBeenCalledOnce());
     const retained = mocks.setStatus.mock.calls[0][0];
     expect(retained.isCurrent()).toBe(true);
@@ -741,8 +741,8 @@ describe("Goals workspace", () => {
     expect(screen.getByText("1 of 1 steps done")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
     fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
-    expect(screen.getByLabelText("Target date (optional)")).toHaveValue("2028-02-29");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Target date")).toHaveValue("2028-02-29");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark complete", exact: true }));
     expect(mocks.setStatus).not.toHaveBeenCalled();
     mocks.setStatus.mockImplementationOnce(async () => {
@@ -769,14 +769,14 @@ describe("Goals workspace", () => {
       return { goalId: goal.id, result: { success: true } };
     });
     render(<GoalsWorkspace />);
-    await screen.findByText("No goals yet");
+    await screen.findByText("Set your first goal");
     expect(screen.queryByRole("button", { name: /guided/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
-    expect(screen.getByLabelText("Category (optional)")).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "Goal type" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
     fireEvent.submit(screen.getByRole("form", { name: "New goal" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Write a goal name to save.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a goal name.");
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: name } });
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
@@ -806,6 +806,7 @@ describe("Goals workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Private unsaved edit" } });
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard" }));
     expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
@@ -1198,7 +1199,6 @@ describe("Goals workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^dj/ }));
 
     expect(screen.getByRole("heading", { name: "dj" })).toBeVisible();
-    expect(screen.getByText("Active")).toBeVisible();
     expect(screen.getByText("0%")).toBeVisible();
     expect(screen.getByText("No steps yet. Add your first step.")).toBeVisible();
     expect(screen.getByText("Add your first step")).toBeVisible();
@@ -1209,7 +1209,7 @@ describe("Goals workspace", () => {
     expect(screen.getByText("Manage this goal’s steps in Tasks")).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete goal", exact: true })).toBeVisible();
   });
 
   it("completes a single pending linked step with revision check and handles stale-revision conflict in ChatSavedGoalsCard", async () => {

@@ -769,7 +769,7 @@ for (const width of [320, 393, 1100, 1440]) {
     expect(geometry.pageWidth).toBeLessThanOrEqual(width + 1);
     const search = page.getByRole("searchbox", { name: "Search circles" });
     await expect(search).toBeVisible();
-    await expect(page.getByRole("button", { name: "Refresh circles" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Refresh circles" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Switch theme" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Create circle", exact: true })).toBeVisible();
     await expect(search).toHaveAttribute("placeholder", "Search circles");

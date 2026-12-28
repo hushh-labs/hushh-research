@@ -398,7 +398,7 @@ export function PortfolioAgentReview({
           ) : state.status === "unselected" ? (
             <div className="space-y-2">
               <p id={disclosureId} className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
-              <ShellActionSurface variant="pill" aria-describedby={disclosureId} onClick={state.confirm}>
+              <ShellActionSurface variant="pill" className="min-h-11" aria-describedby={disclosureId} onClick={state.confirm}>
                 Review this portfolio
               </ShellActionSurface>
             </div>

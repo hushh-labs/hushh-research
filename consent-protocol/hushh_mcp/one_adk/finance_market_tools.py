@@ -999,7 +999,7 @@ def _build_preliminary_decision(
         risks.append(avoid_reason or "Flagged on quality and downside-risk screening.")
     if change_pct is not None and change_pct >= 3.0:
         risks.append(
-            f"Up {change_pct:+.2f}% today, creating short-term entry-timing risk if chasing strength."
+            f"Up {change_pct:+.2f}% in the latest session, creating short-term entry-timing risk if chasing strength."
         )
     if pe_ratio is not None and pe_ratio >= 40.0:
         risks.append(
