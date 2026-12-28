@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Schedule UAT's zero-traffic candidates alongside image readiness probes.
+"""Schedule zero-traffic candidates alongside image readiness probes.
 
 Derive from the shared build rather than duplicating its deployment or policy.
-The shared template retains its predeployment Vertex gate for other environments.
+The shared template itself keeps the predeployment Vertex gate, so any caller
+that does not ask for this schedule, or is refused by it, still runs in series.
 """
 
 from __future__ import annotations
@@ -338,6 +339,83 @@ exec bash scripts/deploy/backend-deploy.sh
 """
 
 
+# Dev and Production stop on their own Vertex verdict; only UAT delegates it to
+# the provider aggregate. Failing inside the probe step would cancel a candidate
+# rollout halfway, so hold the verdict and let the final gate refuse the build.
+HELD_VERTEX_COMMAND = """set -euo pipefail
+status=0
+bash scripts/deploy/verify-managed-vertex-runtime.sh || status=$?
+printf '%s %s\\n' "$BUILD_ID" "$status" > /workspace/.vertex-gate-verdict
+"""
+VERTEX_VERDICT_GUARD = """set -euo pipefail
+if [[ "$(cat /workspace/.vertex-gate-verdict 2>/dev/null)" != "$READINESS_BUILD_ID 0" ]]; then
+  echo "Managed Vertex verification did not pass; refusing this candidate." >&2; exit 1
+fi
+"""
+GATED_CANDIDATE_COMMAND = """set -euo pipefail
+if [[ "$PROJECT_ID" != "@PROJECT@" || "$_DEPLOY_ENV" != "@ENVIRONMENT@" ||
+      "$_DEPLOY_SOURCE" != "@SOURCE@" || "$_BACKEND_SERVICE" != "consent-protocol" ]]; then
+  echo "Parallel candidate deployment requires the canonical @ENVIRONMENT@ lane." >&2; exit 1
+fi
+source scripts/deploy/backend-capacity-settings.sh
+IFS='|' read -r prebuilt image tag _pod prefix _rollback_sha _rollback_image phase _edge <<< "$_IMAGE_SETTINGS"
+if [[ "$prebuilt" != "true" || -n "$prefix" || "${phase:-standard}" != "standard" ||
+      ! "$image" =~ ^gcr[.]io/@PROJECT@/consent-protocol@sha256:[0-9a-f]{64}$ ||
+      ! "$_GITHUB_RUN_ID" =~ ^[0-9]+$ || "$tag" != "@TAG@" ||
+      "${_CLOUD_RUN_NO_TRAFFIC:-}" != "true" ]]; then
+  echo "Parallel candidate requires a pinned, zero-traffic image." >&2; exit 1
+fi
+exec bash scripts/deploy/backend-deploy.sh
+"""
+# Dev candidates carry no tag; a Production one names its own release run.
+GATED_LANES = {
+    "dev": ("hushh-pda-dev", "deploy-dev", ""),
+    "production": (
+        "hushh-pda",
+        "deploy-production",
+        "account-deletion-${_GITHUB_RUN_ID}",
+    ),
+}
+
+
+def gated_parallel_config(source: dict, environment: str) -> dict:
+    """Overlap a Dev or Production candidate with its Vertex gate.
+
+    The candidate takes no traffic and the build cannot succeed until the gate
+    has passed, so promotion still waits for exactly the same evidence.
+    """
+    project, deploy_source, tag = GATED_LANES[environment]
+    config = candidate_parallel_config(source)
+    steps = {step["id"]: step for step in config["steps"]}
+    vertex = steps["verify-managed-vertex-runtime"]
+    aggregate = steps["verify-managed-provider-readiness"]
+    if (
+        vertex.get("entrypoint") != "bash"
+        or vertex.get("args") != ["scripts/deploy/verify-managed-vertex-runtime.sh"]
+        or "BUILD_ID=${BUILD_ID}" not in vertex.get("env", [])
+        or aggregate.get("entrypoint") != "bash"
+        or aggregate["args"][:1] != ["-c"]
+        or len(aggregate["args"]) != 2
+        or "READINESS_BUILD_ID=${BUILD_ID}" not in aggregate.get("env", [])
+    ):
+        raise ValueError("Gated scheduling requires the known Vertex gate")
+    command = GATED_CANDIDATE_COMMAND
+    for key, value in (
+        ("@PROJECT@", project),
+        ("@ENVIRONMENT@", environment),
+        ("@SOURCE@", deploy_source),
+        ("@TAG@", tag),
+    ):
+        command = command.replace(key, value)
+    steps["deploy-backend"]["args"] = ["-c", command.replace("$", "$$")]
+    vertex["args"] = ["-c", HELD_VERTEX_COMMAND.replace("$", "$$")]
+    aggregate["args"] = [
+        "-c",
+        VERTEX_VERDICT_GUARD.replace("$", "$$") + aggregate["args"][1],
+    ]
+    return config
+
+
 def candidate_parallel_config(source: dict) -> dict:
     config = deepcopy(source)
     steps = {step["id"]: step for step in config["steps"]}
@@ -386,12 +464,20 @@ def main() -> None:
         "--source", type=Path, default=Path("deploy/backend.cloudbuild.yaml")
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--environment", choices=("uat", *GATED_LANES), default="uat")
     parser.add_argument("--frontend-source", type=Path)
     parser.add_argument("--frontend-substitutions")
     parser.add_argument("--backend-substitutions")
     parser.add_argument("--frontend-image-build-id")
     args = parser.parse_args()
-    config = candidate_parallel_config(yaml.safe_load(args.source.read_text()))
+    source = yaml.safe_load(args.source.read_text())
+    if args.environment != "uat":
+        if args.frontend_source or args.frontend_image_build_id:
+            parser.error("Only UAT schedules the frontend in this build")
+        config = gated_parallel_config(source, args.environment)
+        args.output.write_text(json.dumps(config, indent=2) + "\n")
+        return
+    config = candidate_parallel_config(source)
     if args.frontend_source:
         config = frontend_parallel_config(
             config,

@@ -12,34 +12,84 @@ import pytest
 from db.migration_authority import build_manifest_entries
 from db.private_agent_adoption import execution_sql
 from hushh_mcp.services.azure_teardown_inventory import AzureTeardownRefused
-from tests.helpers.private_agent_adoption import canonical_database
-from tests.test_migrations_are_replay_safe import replay_pg as replay_pg
+from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.test_byoc_setup_job_azure_admission_postgres import (
+    _canonical_pre420_recipe_key,
+    _populate_canonical_pre420,
+    _populate_server,
+    _server_recipe_key,
+    apply_canonical_env,
+    lease_template_database,
+    module_template_pool_scope,
+)
 from tests.test_personal_agent_cloud_removal_postgres import _row, _value
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
 FOUNDATION = "420_private_agent_lifecycle_foundation.sql"
+_LEGACY_EXTRA_SQL = ("ALTER TABLE vault_keys ADD COLUMN setup_capability_ids TEXT",)
+_LEGACY_EXTRA_FILES = (
+    MIGRATIONS / "parked/955_one_hosting_choice.sql",
+    MIGRATIONS / "parked/956_personal_agent_notification_checkpoint.sql",
+    MIGRATIONS / "parked/960_owner_erasure_provider_outcomes.sql",
+    MIGRATIONS / "parked/961_azure_setup_erasure_binding.sql",
+    MIGRATIONS / "parked/962_azure_owner_cleanup_admission.sql",
+    MIGRATIONS / "parked/963_personal_agent_operator_mail_custody.sql",
+    MIGRATIONS / "parked/972_personal_agent_cloud_removal.sql",
+    MIGRATIONS / "421_cloud_removal_recovery.sql",
+    MIGRATIONS / "parked/985_legacy_cloud_removal_recovery.sql",
+)
+
+
+def _legacy_recovery_recipe_key() -> str:
+    return _server_recipe_key(
+        last=954, extra_files=_LEGACY_EXTRA_FILES, extra_sql=_LEGACY_EXTRA_SQL
+    )
+
+
+def _populate_legacy_recovery(cluster) -> None:
+    _populate_server(cluster, last=954)
+    for statement in _LEGACY_EXTRA_SQL:
+        cluster.execute(statement)
+    for path in _LEGACY_EXTRA_FILES:
+        cluster.apply_file(path)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _legacy_module_template_pool():
+    with module_template_pool_scope():
+        yield
 
 
 @pytest.fixture
-def legacy_recovery_pg(monkeypatch):
-    from tests.test_personal_agent_notification_checkpoint import _notification_server
-
-    server = _notification_server(monkeypatch)
-    root = Path(__file__).resolve().parents[1]
+def replay_pg():
+    if find_pg_bin() is None:
+        pytest.skip("local PostgreSQL unavailable")
+    db = lease_template_database(_canonical_pre420_recipe_key(), _populate_canonical_pre420)
     try:
-        for name in (
-            "960_owner_erasure_provider_outcomes.sql",
-            "961_azure_setup_erasure_binding.sql",
-            "962_azure_owner_cleanup_admission.sql",
-            "963_personal_agent_operator_mail_custody.sql",
-            "972_personal_agent_cloud_removal.sql",
-        ):
-            server.apply_file(root / "db/migrations/parked" / name)
-        server.apply_file(root / "db/migrations/421_cloud_removal_recovery.sql")
-        server.apply_file(root / "db/migrations/parked/985_legacy_cloud_removal_recovery.sql")
-        yield _seed_legacy_recovery(server)
+        yield db
     finally:
-        server.stop()
+        db.stop()
+
+
+def _canonical_replay_database(replay_pg, monkeypatch):
+    database = getattr(replay_pg, "dbname", "postgres")
+    apply_canonical_env(monkeypatch, replay_pg, database)
+    connection = psycopg2.connect(
+        host=replay_pg.dir, port=replay_pg.port, user="hushh", dbname=database
+    )
+    connection.autocommit = True
+    return connection, database
+
+
+@pytest.fixture
+def legacy_recovery_pg():
+    if find_pg_bin() is None:
+        pytest.skip("local PostgreSQL unavailable")
+    db = lease_template_database(_legacy_recovery_recipe_key(), _populate_legacy_recovery)
+    try:
+        yield _seed_legacy_recovery(db)
+    finally:
+        db.stop()
 
 
 def _seed_legacy_recovery(server, *, hushh_id=None, shared_repository=False):
@@ -252,7 +302,7 @@ def test_legacy_recovery_session_loss_never_supplies_exit_or_provider_ack(legacy
     pg, owner, reservation, plan = legacy_recovery_pg
     attempt = reservation["attemptId"]
     with closing(
-        psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname="postgres")
+        psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname)
     ) as worker:
         worker.autocommit = True
         journal = LegacyRemovalJournal(worker, owner, attempt)
@@ -333,7 +383,7 @@ def test_legacy_recovery_finalization_requires_every_resource_and_actual_exit(re
     pg, owner, reservation, plan = request.getfixturevalue(
         "deferred_cleanup_pg" if retired else "legacy_recovery_pg"
     )
-    worker = psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname="postgres")
+    worker = psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname)
     worker.autocommit = True
     try:
         journal = LegacyRemovalJournal(worker, owner, reservation["attemptId"])
@@ -922,7 +972,7 @@ def test_legacy_cloud_removal_successor_survives_replay_and_refuses_drift(replay
     [resume] = build_manifest_entries(
         MIGRATIONS / "parked", ["986_legacy_cloud_removal_resume.sql"]
     )
-    connection, _ = canonical_database(replay_pg, monkeypatch)
+    connection, _ = _canonical_replay_database(replay_pg, monkeypatch)
     with closing(connection), connection.cursor() as cursor:
         for entry in entries:
             cursor.execute(execution_sql(entry))
@@ -1009,7 +1059,9 @@ def test_exited_probe_adopts_source_then_admits_only_compute_until_native_writer
     identity = supervisor.identity_sha256(account)
 
     def connect():
-        conn = psycopg2.connect(host=pg.dir, port=pg.port, user="hushh", dbname="postgres")
+        conn = psycopg2.connect(
+            host=pg.dir, port=pg.port, user="hushh", dbname=pg._conn.info.dbname
+        )
         conn.autocommit = True
         return conn
 
@@ -1261,7 +1313,7 @@ def test_retired_account_state_erases_while_original_cleanup_remains_executable(
     from hushh_mcp.services.account_service import AccountService
     from tests.standby_postgres_support import seed_primary
 
-    connection, database = canonical_database(replay_pg, monkeypatch)
+    connection, database = _canonical_replay_database(replay_pg, monkeypatch)
     original_connection = replay_pg._conn
     replay_pg._conn = connection
     engine = create_engine(

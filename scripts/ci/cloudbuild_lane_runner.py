@@ -163,6 +163,9 @@ def default_env(gh: Mapping[str, Any], temp: Path) -> dict[str, str]:
         "GITHUB_SHA": gh["sha"],
         "GITHUB_REF": gh["ref"],
         "GITHUB_BASE_REF": gh["base_ref"],
+        "CI_GOVERNANCE_BASE_REF": str(
+            (gh["event"].get("merge_group") or {}).get("base_ref") or gh["base_ref"]
+        ),
         "GITHUB_HEAD_REF": gh["head_ref"],
         "GITHUB_EVENT_NAME": gh["event_name"],
         "GITHUB_EVENT_PATH": gh["event_path"],
@@ -350,6 +353,32 @@ def install_android(
     return sdk, [tools / "bin", sdk / "platform-tools"]
 
 
+CACHE_RESTORE_PATHS = {
+    "hushh-webapp/.next/cache": "next",
+    "consent-protocol/.mypy_cache": "mypy",
+}
+
+
+def _host_memory_gib() -> float | None:
+    try:
+        if hasattr(os, "sysconf"):
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                return (pages * page_size) / float(1024**3)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                if kb > 0:
+                    return kb / float(1024**2)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Job execution
 # ---------------------------------------------------------------------------
@@ -430,15 +459,25 @@ class JobRunner:
         env.update(self.exported)
         env.update(step_env)
         env["PATH"] = ":".join([*self.path_prefix, env.get("PATH", RUNNER_PATH)])
-        # Leave one of the pool's four CPUs for Postgres and lease renewals.
-        # xdist reads this only for -n auto. Keep the manifest and timeouts intact.
+        ram_gib = _host_memory_gib()
+        low_ram = ram_gib is not None and ram_gib <= 10.0
+        if low_ram:
+            # Guard 8 GiB workers (such as Global E2_HIGHCPU_8) from OOM kills.
+            env.setdefault("NODE_OPTIONS", "--max-old-space-size=4096")
+            env.setdefault("HUSHH_WEB_TEST_MAX_WORKERS", "2")
+            env.setdefault("WEB_CORE_ESLINT_CONCURRENCY", "2")
+        # Leave headroom for Postgres and lease renewals while scaling cleanly
+        # across 4-vCPU, 8 GiB, and 16-vCPU workers. xdist reads this only for -n auto.
         if (
             self.job_env.get("CI_PROTOCOL_SHARD")
             and env.get("PROTOCOL_TEST_PARTITION") == "parallel"
-            and os.cpu_count() == 4
-            and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}
         ):
-            env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            cpus = os.cpu_count() or 0
+            if low_ram or cpus == 4:
+                if env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}:
+                    env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
+            elif cpus >= 16 and not env.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+                env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "12"
         return env
 
     def _prepend_path(self, path: Path) -> None:
@@ -635,10 +674,11 @@ class JobRunner:
                 self._prepend_path(path)
             return True
         if action in CACHE_ACTIONS:
+            cache_kind = CACHE_RESTORE_PATHS.get(str(inputs.get("path", "")))
             hit = (
                 action == "actions/cache/restore"
-                and inputs.get("path") == "hushh-webapp/.next/cache"
-                and self.cache.restore("next", self._process_env({}))
+                and cache_kind is not None
+                and self.cache.restore(cache_kind, self._process_env({}))
             )
             if step.get("id"):
                 self.steps_ctx.setdefault(step["id"], {})["outputs"] = {

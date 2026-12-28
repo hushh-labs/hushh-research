@@ -64,12 +64,78 @@ web_ci_install
 source "$REPO_ROOT/scripts/ci/validation-results.sh"
 
 cd "$WEB_DIR"
-# Preserve the pod branch's bounded worker envelope in the new owning lane.
-WEB_TEST_MAX_WORKERS="${HUSHH_WEB_TEST_MAX_WORKERS:-2}"
+detect_host_cpus() {
+  if [ -n "${HUSHH_HOST_CPUS:-}" ] && [[ "${HUSHH_HOST_CPUS}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$HUSHH_HOST_CPUS"
+    return
+  fi
+  local cpus=""
+  if command -v nproc >/dev/null 2>&1; then
+    cpus="$(nproc 2>/dev/null || true)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    cpus="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  elif command -v getconf >/dev/null 2>&1; then
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  if [[ "$cpus" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$cpus"
+  else
+    printf '2\n'
+  fi
+}
+
+detect_host_mem_gib() {
+  if [ -n "${HUSHH_HOST_MEM_GIB:-}" ] && [[ "${HUSHH_HOST_MEM_GIB}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$HUSHH_HOST_MEM_GIB"
+    return
+  fi
+  local mem_gib=""
+  if [ -r /proc/meminfo ]; then
+    local mem_kb
+    mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+    if [[ "$mem_kb" =~ ^[1-9][0-9]*$ ]]; then
+      mem_gib="$((mem_kb / 1048576))"
+    fi
+  elif command -v sysctl >/dev/null 2>&1; then
+    local mem_bytes
+    mem_bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
+    if [[ "$mem_bytes" =~ ^[1-9][0-9]*$ ]]; then
+      mem_gib="$((mem_bytes / 1073741824))"
+    fi
+  fi
+  if [[ "$mem_gib" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$mem_gib"
+  else
+    printf '8\n'
+  fi
+}
+
+HOST_CPUS="$(detect_host_cpus)"
+HOST_MEM_GIB="$(detect_host_mem_gib)"
+if [ "$HOST_MEM_GIB" -le 10 ] && [ -z "${NODE_OPTIONS:-}" ]; then
+  export NODE_OPTIONS="--max-old-space-size=4096"
+fi
+
+# Size Vitest workers to host CPU and RAM while honoring explicit overrides.
+if [ -n "${HUSHH_WEB_TEST_MAX_WORKERS:-}" ]; then
+  WEB_TEST_MAX_WORKERS="$HUSHH_WEB_TEST_MAX_WORKERS"
+elif [ "$HOST_MEM_GIB" -le 10 ] || [ "$HOST_CPUS" -le 4 ]; then
+  WEB_TEST_MAX_WORKERS=2
+elif [ "$HOST_CPUS" -ge 16 ] && [ "$HOST_MEM_GIB" -ge 40 ]; then
+  WEB_TEST_MAX_WORKERS=$((HOST_CPUS - 2))
+  if [ "$WEB_TEST_MAX_WORKERS" -gt 10 ]; then
+    WEB_TEST_MAX_WORKERS=10
+  fi
+elif [ "$HOST_CPUS" -ge 8 ] && [ "$HOST_MEM_GIB" -ge 20 ]; then
+  WEB_TEST_MAX_WORKERS=6
+else
+  WEB_TEST_MAX_WORKERS=2
+fi
 [[ "$WEB_TEST_MAX_WORKERS" =~ ^[1-9][0-9]*$ ]] || {
   echo "HUSHH_WEB_TEST_MAX_WORKERS must be a positive integer" >&2
   exit 2
 }
+export HUSHH_WEB_TEST_MAX_WORKERS="$WEB_TEST_MAX_WORKERS"
 if [ "$RUN_VERIFIERS" -eq 1 ]; then
   validation_check "Voice gateway" npm run verify:voice-gateway
   validation_check "Capability graph" npm run verify:capability-graph

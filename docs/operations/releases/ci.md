@@ -683,9 +683,9 @@ jobs.
    tracked web JS/TS tree measures 44.57 MiB, above the former 32 MiB cap; the
    larger finite limit is not a latency guarantee.
 4. Backend changes require `Protocol`, `Protocol (Python) (2/3)`,
-   `Protocol (Python) (3/3)`, `Protocol Database (1/4)` through
-   `Protocol Database (4/4)`, `MCP Package` and `Integration`. The database jobs
-   use separate PostgreSQL services and serial test partitions; all four must
+   `Protocol (Python) (3/3)`, `Protocol Database (1/8)` through
+   `Protocol Database (8/8)`, `MCP Package` and `Integration`. The database jobs
+   use separate PostgreSQL services and serial test partitions; all eight must
    succeed. Unselected lanes may skip, but selected lanes cannot pass by skip.
 
 When the full Protocol owner is required in the same hosted run, it owns the
@@ -1051,6 +1051,14 @@ checks, although it depends on none of them. Now:
    deploy-only build). UAT and production then check the candidate revision runs
    exactly that digest.
 
+**Parallel pod image.** UAT and Production submit `deploy/pod-image.cloudbuild.yaml`
+the same way, beside the other image builds, instead of building it after the
+migrations. Production skips it on exactly the releases that never reconcile the
+sandbox cluster. A build that has already failed stops the release before the
+lifecycle migration. The exact build is joined before the backend deploy, and an
+unused one is cancelled. The cluster installs only the image tagged for that run:
+if that digest cannot be read, the release stops rather than using a newer image.
+
 Core candidate verification, promotion and rollback retain their ordering. Ordinary
 UAT analytics/browser rehearsal is an explicit secondary diagnostic; a skipped
 diagnostic is reported as not run, not success. Legacy isolated qualification
@@ -1069,15 +1077,35 @@ authorize an automatic deployment. Current environment dispatch remains explicit
 - `build-from-source` (default today): rebuild at the SHA, as before.
 - `promote-from-uat`: deploy the exact bytes UAT tested (about 2.7 minutes
   less). A preflight, before the secret sync, backup gate, fence and migrations,
-  requires a healthy UAT release tag `deployed/uat/<sha8>-*` for exactly this SHA,
-  reads the backend revision that tag recorded, and requires its `deploy-sha`
-  label and `HUSHH_DEPLOY_SHA` to equal the SHA and its image to be
+  requires a healthy UAT release tag `deployed/uat/<sha8>-*` for this SHA, or for
+  a commit with identical image inputs (below), reads the backend revision that
+  tag recorded, and requires its `deploy-sha` label and `HUSHH_DEPLOY_SHA` to
+  equal the released commit and its image to be
   `gcr.io/hushh-pda-uat/consent-protocol@sha256:...`
   (`scripts/ci/resolve-uat-verified-image.py`). A frontend-only UAT release does
   not verify a backend image and is refused. The build step then copies that
   digest into `gcr.io/hushh-pda/consent-protocol:prod-<sha>` and refuses a copy
   whose digest differs. Production Cloud Run always deploys from its own
   registry.
+
+**Same inputs, new commit.** Every ring promotion makes a new merge commit, so
+comparing commits alone never matches. `scripts/ci/image_input_manifest.py`
+compares what the image is built from instead: `consent-protocol/`, `contracts/`,
+`.gcloudignore` and the image's own build recipe, by path, file mode and content.
+`tests/` and `docs/` are left out only while both upload filters exclude them.
+Both hashes are recomputed from Git on every run; no tag, label or receipt can
+claim a match. The digest itself must still come from a healthy release:
+
+| Image | Proof of the digest | When nothing matches |
+|---|---|---|
+| UAT backend | Accepted Dev release receipt | Build from source |
+| Production backend (`promote-from-uat`) | Healthy UAT tag and its revision | Refuse with the reason |
+| Production private agent | `pod_image` recorded in the healthy UAT tag | Build from source |
+
+Production agent reuse is off unless the repository variable
+`PRODUCTION_REUSE_UAT_POD_IMAGE` is `true`. A malformed record or a copy with a
+different digest stops the release. The agent image names only its source commit
+(`src-<sha>`); the cluster gives agents the release name when it is deployed.
 
 Promotion needs three read/copy bindings for the production deployer, listed in
 [`deploy/iam/README.md`](../../../deploy/iam/README.md#production-image-promotion)

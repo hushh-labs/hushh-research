@@ -974,20 +974,20 @@ def test_queue_selection_capture_is_wired_without_reclassifying_lanes():
 
     root = Path(__file__).resolve().parents[2]
     jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
-    paths = jobs["paths"]
-    selector = next(step for step in paths["steps"] if step.get("id") == "filter")
+    preflight = jobs["preflight-checks"]
+    selector = next(step for step in preflight["steps"] if step.get("id") == "filter")
     assert selector["with"]["list-files"] == "${{ github.event_name == 'pull_request' && 'json' || 'none' }}"
     assert yaml.safe_load(selector["with"]["filters"])["queue_selection"] == ["**"]
-    assert paths["outputs"]["queue_selection_files"] == "${{ steps.filter.outputs.queue_selection_files }}"
+    assert preflight["outputs"]["queue_selection_files"] == "${{ steps.filter.outputs.queue_selection_files }}"
     record = next(step for step in jobs["ci-status"]["steps"]
                   if step.get("name") == "Record tested merge inputs")
     assert record["env"] == {
         "QUEUE_SELECTION_FILE": "${{ runner.temp }}/queue-selection.json",
-        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}",
+        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs['preflight-checks'].outputs.auth_health_only }}",
         # test_ci_status_gate_fails_closed.py evaluates this expression.
         "QUEUE_LANES_DEFERRED": record["env"]["QUEUE_LANES_DEFERRED"]}
     assert "!github.event.pull_request.draft" in record["if"]
-    assert "${{ toJSON(needs.paths.outputs.queue_selection_files) }}" in record["run"]
+    assert "${{ toJSON(needs['preflight-checks'].outputs.queue_selection_files) }}" in record["run"]
     assert "<<'HUSSH_QUEUE_SELECTION_JSON'" in record["run"]
 
 
@@ -1085,6 +1085,15 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
 
     with patch.object(queue, "git", return_value="\0".join(large_paths)):
         assert queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(full_jobs))
+        last = next(job for job in full_jobs if job["name"] == "Protocol Database (8/8)")
+        for invalid in (
+            [job for job in full_jobs if job is not last],
+            [*full_jobs, last],
+            [*full_jobs, {**last, "name": "Protocol Database (1/4)"}],
+        ):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated, state, validation, read=fake_read(invalid)
+            )
         # Negative control 1: any skipped or failed matrix lane refuses reuse.
         skipped_ios = [
             {**job, "conclusion": "skipped"} if job["name"] == "iOS Native (Xcode)" else job
@@ -1121,6 +1130,220 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
         ]
         assert queue._api_truncated_full_matrix_reusable(
             truncated, state, validation, read=fake_read(jobs_with_auth_step)
+        )
+
+
+def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails_closed():
+    state, validation, receipt = receipt_fixture()
+    truncated = {**receipt, "selection_exact": False}
+    large_paths = [f"hushh-webapp/feature-{index}.tsx" for index in range(3005)]
+
+    cb_jobs_inventory = []
+    for name in sorted(queue.FULL_PR_MATRIX_JOBS):
+        conclusion = "skipped" if name in queue.CLOUDBUILD_MIRRORED_JOB_IDS else "success"
+        cb_jobs_inventory.append(
+            {"name": name, "status": "completed", "conclusion": conclusion, "steps": []}
+        )
+    cb_jobs_inventory.append(
+        {"name": queue.CLOUDBUILD_COORDINATOR_JOB, "status": "completed", "conclusion": "success", "steps": []}
+    )
+    for shard in (1, 2, 3):
+        cb_jobs_inventory.append(
+            {"name": f"Web Unit Contracts ({shard}/3)", "status": "completed", "conclusion": "skipped"}
+        )
+
+    artifact_name = f"cloudbuild-telemetry-{validation['run']}-{validation['attempt']}"
+    valid_artifacts = [{"name": artifact_name, "expired": False, "id": 999}]
+    valid_cb_jobs = {job_id: "success" for job_id in sorted(queue.CLOUDBUILD_FULL_MATRIX_JOB_IDS)}
+    valid_cb_lanes = {
+        job_id: "success"
+        for job_id in sorted(queue.CLOUDBUILD_FULL_MATRIX_JOB_IDS)
+        if job_id != "web-full-suite-check"
+    }
+    for shard in ("1/3", "2/3", "3/3"):
+        valid_cb_lanes[f"web-full-suite-check@{shard}"] = "success"
+    valid_payload = {
+        "mode": "cloudbuild",
+        "event": "pull_request",
+        "sha": HEAD1,
+        "base_sha": state["base"],
+        "jobs": valid_cb_jobs,
+        "lanes": valid_cb_lanes,
+        "telemetry": None,
+    }
+
+    def fake_read(jobs, artifacts=None):
+        rows = valid_artifacts if artifacts is None else artifacts
+
+        def _reader(path):
+            if "/jobs?" in path:
+                return {"total_count": len(jobs), "jobs": jobs}
+            if "/artifacts?" in path:
+                return {"total_count": len(rows), "artifacts": rows}
+            return {}
+
+        return _reader
+
+    def fake_artifact(payload):
+        raw = json.dumps(payload).encode("utf-8")
+        return lambda _repo, _row: raw
+
+    with patch.object(queue, "git", return_value="\0".join(large_paths)):
+        # Positive control: verified Cloud Build full-matrix verdict artifact allows reuse.
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+        # Negative control 1: missing or expired telemetry artifact refuses reuse.
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory, artifacts=[]),
+            read_artifact=fake_artifact(valid_payload),
+        )
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory, artifacts=[{**valid_artifacts[0], "expired": True}]),
+            read_artifact=fake_artifact(valid_payload),
+        )
+
+        # Negative control 2: shadow mode, wrong event, or mismatched base_sha refuses reuse.
+        for mutated in (
+            {**valid_payload, "mode": "shadow"},
+            {**valid_payload, "event": "merge_group"},
+            {**valid_payload, "base_sha": SECOND},
+        ):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(cb_jobs_inventory),
+                read_artifact=fake_artifact(mutated),
+            )
+
+        # Negative control 3: missing or failed mirrored Cloud Build job or unit shard refuses reuse.
+        missing_db8 = {
+            **valid_payload,
+            "jobs": {k: v for k, v in valid_cb_jobs.items() if k != "protocol-database-check-eight"},
+        }
+        failed_shard = {
+            **valid_payload,
+            "lanes": {**valid_cb_lanes, "web-full-suite-check@2/3": "failure"},
+        }
+        missing_unit_lanes = {
+            **valid_payload,
+            "lanes": {k: v for k, v in valid_cb_lanes.items() if not k.startswith("web-full-suite-check")},
+        }
+        for mutated in (missing_db8, failed_shard, missing_unit_lanes):
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(cb_jobs_inventory),
+                read_artifact=fake_artifact(mutated),
+            )
+
+        # Negative control 4: failed Cloud Build coordinator, skipped iOS, or failed mirrored GitHub job refuses reuse.
+        for job_name, bad_conclusion in (
+            (queue.CLOUDBUILD_COORDINATOR_JOB, "failure"),
+            (queue.CLOUDBUILD_COORDINATOR_JOB, "skipped"),
+            ("iOS Native (Xcode)", "skipped"),
+            ("Web Core (Next.js)", "failure"),
+        ):
+            bad_jobs = [
+                {**job, "conclusion": bad_conclusion} if job["name"] == job_name else job
+                for job in cb_jobs_inventory
+            ]
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(bad_jobs),
+                read_artifact=fake_artifact(valid_payload),
+            )
+
+    # Negative control 5: auth-health path impact fails closed without verified auth_health proof.
+    with_auth_health = large_paths + ["deploy/observability/auth_health_job.py"]
+    with patch.object(queue, "git", return_value="\0".join(with_auth_health)):
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
+        )
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": False}),
+        )
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact({**valid_payload, "auth_health": True}),
+        )
+
+    # Consolidated Preflight Checks requires both named verdict steps to succeed.
+    merged_jobs = [
+        job for job in cb_jobs_inventory if job["name"] not in queue.SPLIT_PREFLIGHT_JOBS
+    ] + [
+        {
+            "name": queue.PREFLIGHT_CHECKS_JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [
+                {"name": name, "conclusion": "success"}
+                for name in queue.PREFLIGHT_CHECKS_STEPS
+            ],
+        }
+    ]
+    with patch.object(queue, "git", return_value="\0".join(large_paths)):
+        assert queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(merged_jobs),
+            read_artifact=fake_artifact(valid_payload),
+        )
+        for bad_steps in (
+            [],
+            [{"name": queue.PREFLIGHT_CHECKS_STEPS[0], "conclusion": "success"}],
+            [
+                {"name": queue.PREFLIGHT_CHECKS_STEPS[0], "conclusion": "success"},
+                {"name": queue.PREFLIGHT_CHECKS_STEPS[1], "conclusion": "skipped"},
+            ],
+        ):
+            mutated_jobs = [
+                {**job, "steps": bad_steps} if job["name"] == queue.PREFLIGHT_CHECKS_JOB else job
+                for job in merged_jobs
+            ]
+            assert not queue._api_truncated_full_matrix_reusable(
+                truncated,
+                state,
+                validation,
+                read=fake_read(mutated_jobs),
+                read_artifact=fake_artifact(valid_payload),
+            )
+
+    # Negative control 6: ordinary (<3,000-file) PRs never bypass exact selection even with Cloud Build.
+    with patch.object(queue, "git", return_value="hushh-webapp/only-one.tsx\0"):
+        assert not queue._api_truncated_full_matrix_reusable(
+            truncated,
+            state,
+            validation,
+            read=fake_read(cb_jobs_inventory),
+            read_artifact=fake_artifact(valid_payload),
         )
 
 
@@ -1739,3 +1962,69 @@ def test_source_identity_accepts_descriptive_run_name_and_binds_workflow_path_an
     with pytest.raises(team.Refused, match="Source workflow, repository, SHA or current attempt changed"):
         team.source_identity({f"repos/{REPO}/actions/runs/9002": mismatched}.__getitem__,
                              {"id": 9002, "run_attempt": 1, "head_sha": HEAD1})
+
+
+def _pr_validation_fixture():
+    member = {"number": 12111, "head": HEAD1}
+    state = {"repository": REPO, "branch": "dev", "members": [member]}
+    run = {
+        "id": 52084824098,
+        "path": ".github/workflows/ci.yml",
+        "name": "PR Validation",
+        "event": "pull_request",
+        "head_sha": HEAD1,
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-27T08:59:17Z",
+        "run_started_at": "2026-12-27T08:59:17Z",
+        "updated_at": "2026-12-27T09:37:42Z",
+        "run_attempt": 1,
+        "pull_requests": [{"number": 12111, "head": {"sha": HEAD1}}],
+    }
+    return state, run
+
+
+def test_current_validations_retries_transient_empty_head_sha_listing():
+    state, run = _pr_validation_fixture()
+    empty = {"total_count": 0, "workflow_runs": []}
+    present = {"total_count": 1, "workflow_runs": [run]}
+    replies = iter([empty, empty, present, empty, present])
+    sleeps = []
+
+    def read(path):
+        if "/runs?" in path:
+            return next(replies)
+        if "/jobs?" in path:
+            return {
+                "total_count": 1,
+                "jobs": [{"name": "CI Status Gate", "conclusion": "success"}],
+            }
+        return run
+
+    result = queue.current_validations(state, read=read, sleep=sleeps.append)
+    assert result == [{"number": 12111, "head": HEAD1, "run": 52084824098, "attempt": 1}]
+    assert sleeps == [1, 2, 1]
+
+
+def test_current_validations_fails_closed_after_persistent_empty_head_sha_listing():
+    state, _ = _pr_validation_fixture()
+    owner = queue._module("verify-queue-entry-reuses-pr-validation.py", "empty_retry_owner")
+    calls = 0
+    sleeps = []
+
+    def read(path):
+        nonlocal calls
+        assert "/runs?" in path
+        calls += 1
+        return {"total_count": 0, "workflow_runs": []}
+
+    with (
+        patch.object(queue, "_module", return_value=owner),
+        pytest.raises(
+            owner.QueueEntryRejected,
+            match=f"no PR Validation run exists for PR head {HEAD1}",
+        ),
+    ):
+        queue.current_validations(state, read=read, sleep=sleeps.append)
+    assert calls == 4
+    assert sleeps == [1, 2, 4]

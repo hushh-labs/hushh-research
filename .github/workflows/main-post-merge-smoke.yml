@@ -161,6 +161,20 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           protocol-dir: ./consent-protocol
 
+      # Main Post-Merge Smoke is the single saver of the mypy incremental cache;
+      # PR Validation's Protocol (Python) shard 1 restores it from main and
+      # never saves PR-scoped entries into the shared 10GB budget. Path, key,
+      # and restore-keys must match protocol-check in ci.yml
+      # (scripts/ci/test_ci_cache_scopes.py).
+      - name: Restore mypy incremental cache
+        id: mypy-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: consent-protocol/.mypy_cache
+          key: ${{ runner.os }}-mypy-py${{ env.PYTHON_VERSION }}-${{ hashFiles('consent-protocol/uv.lock', 'consent-protocol/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-mypy-py${{ env.PYTHON_VERSION }}-
+
       - name: Resolve change-aware verification plan
         id: verification-plan
         shell: bash
@@ -201,6 +215,18 @@ jobs:
         with:
           path: hushh-webapp/.next/cache
           key: ${{ steps.nextjs-cache.outputs.cache-primary-key }}
+
+      - name: Warm mypy incremental cache
+        if: github.ref == 'refs/heads/main' && !inputs.production_restoration && steps.mypy-cache.outputs.cache-hit != 'true'
+        working-directory: consent-protocol
+        run: uv run mypy --config-file pyproject.toml --ignore-missing-imports
+
+      - name: Save mypy incremental cache
+        if: github.ref == 'refs/heads/main' && !inputs.production_restoration && steps.mypy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: consent-protocol/.mypy_cache
+          key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
 
       - name: Upload verification-plan artifact
         if: always()
