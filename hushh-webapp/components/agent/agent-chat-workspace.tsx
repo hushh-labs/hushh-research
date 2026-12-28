@@ -10299,7 +10299,8 @@ export function AgentChatWorkspace({
     const receiveCalendarDirective = (received: SpecialistDirectiveEvent) => {
       const directive = { ...received, sourceAssistantMessageId: assistantMessageId };
       const { payload } = received.directive;
-      if (payload.type !== "calendar.execute_proposal") {
+      const changesCalendar = payload.type === "calendar.execute_proposal";
+      if (!changesCalendar) {
         setPendingSpecialistDirective(directive);
         if (payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
         return;
