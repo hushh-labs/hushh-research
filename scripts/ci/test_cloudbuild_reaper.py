@@ -39,7 +39,7 @@ class Reaper(unittest.TestCase):
 
     def test_only_older_active_pr_heads(self):
         queued = build("queued", "QUEUED")
-        queued["tags"].append("machine-n2d-standard-8")
+        queued["tags"].append("machine-E2_HIGHCPU_8")
         self.api.list_builds.return_value = [
             build(),
             queued,

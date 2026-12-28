@@ -10,19 +10,45 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from tests import hosted_pilot_readiness_cases as _readiness_cases
-from tests.helpers.private_agent_adoption import canonical_database, install_legacy_guards
-from tests.pkm_conformance import postgres_harness
+from tests.helpers.private_agent_adoption import install_legacy_guards
 from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
-from tests.test_byoc_setup_job_azure_admission_postgres import ROOT, _Client
+from tests.test_byoc_setup_job_azure_admission_postgres import (
+    ROOT,
+    _canonical_pre420_recipe_key,
+    _Client,
+    _populate_canonical_pre420,
+    apply_canonical_env,
+    module_template_pool_scope,
+    release_template_pool,
+)
 
 psycopg2 = pytest.importorskip("psycopg2")
 pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
 POLICY = "11111111-1111-4111-8111-111111111111"
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _hosted_module_template_pool():
+    with module_template_pool_scope():
+        yield
+
+
 @pytest.fixture
 def pg(monkeypatch):
     yield from _readiness_cases.pg.__wrapped__(monkeypatch)
+
+
+@pytest.fixture
+def isolated_pg():
+    release_template_pool()
+    server = TempPostgres()
+    server.start_with_recipe(
+        _readiness_cases._hosted_pilot_recipe_key(), _readiness_cases._populate_hosted_pilot
+    )
+    try:
+        yield server
+    finally:
+        server.stop()
 
 
 def _assignment(owner: str, number: int) -> dict:
@@ -639,8 +665,9 @@ def test_dev_profile_keeps_complete_979_family_checks_and_420_421_binding(monkey
 
 
 def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_drift(
-    pg, monkeypatch, request, tmp_path
+    isolated_pg, monkeypatch, request, tmp_path
 ):
+    pg = isolated_pg
     import db.hosted_custody_qualification as custody_qualification
     from db.hosted_custody_adoption import _successor_qualification
     from hushh_mcp.services.pod_files.capability_contract import hosted_schema_ready
@@ -792,21 +819,14 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
     rollback = _readiness_cases._read_rollback_marker_and_trigger(pg)
     owner_connection.close()
     pg.stop()
-    empty_prelude = tmp_path / "empty-postgres-prelude.sql"
-    empty_prelude.write_text("SELECT 1;\n", encoding="utf-8")
-    monkeypatch.setattr(postgres_harness, "PRELUDE", empty_prelude)
-    monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
     target_server = TempPostgres()
-    target_server.start()
+    target_server.start_with_recipe(_canonical_pre420_recipe_key(), _populate_canonical_pre420)
     request.addfinalizer(target_server.stop)
-
-    canonical_connection, database = canonical_database(
-        target_server, monkeypatch, database="postgres"
-    )
-    request.addfinalizer(canonical_connection.close)
+    database = "postgres"
+    apply_canonical_env(monkeypatch, target_server, database)
+    canonical_connection = target_server._conn
     install_legacy_guards(canonical_connection)
     target_server.execute("CREATE ROLE hushh_uat_app LOGIN SUPERUSER")
-    canonical_connection.close()
 
     target_connection = psycopg2.connect(
         host=target_server.dir,

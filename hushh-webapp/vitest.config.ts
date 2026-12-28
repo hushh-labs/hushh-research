@@ -1,8 +1,25 @@
 /// <reference types="vitest" />
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import os from "os";
 import path from "path";
 import { directIconImports } from "./scripts/testing/direct-icon-imports";
+
+function defaultMaxWorkers(): number {
+  // Local shells can set CI=true too. Keep local runs bounded to 2 workers.
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    return 2;
+  }
+  const cpus = Math.max(1, os.cpus().length);
+  const totalMemGiB = os.totalmem() / 1024 ** 3;
+  if (totalMemGiB <= 10 || cpus <= 4) {
+    return 2;
+  }
+  if (totalMemGiB >= 20) {
+    return Math.min(6, cpus);
+  }
+  return 2;
+}
 
 export default defineConfig({
   plugins: [directIconImports(__dirname), react()],
@@ -14,8 +31,7 @@ export default defineConfig({
       },
     },
     globals: true,
-    // Local shells can set CI=true too. Reserve the runner default for Actions.
-    maxWorkers: process.env.GITHUB_ACTIONS === "true" ? undefined : 2,
+    maxWorkers: defaultMaxWorkers(),
     // The Cloud Build mirror runs the same tests two to five times slower than GitHub.
     testTimeout: process.env.HUSSH_CI_COMPUTE === "cloudbuild" ? 15_000 : 5_000,
     setupFiles: ["./__tests__/setup.ts"],

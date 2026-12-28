@@ -644,6 +644,48 @@ BACKEND_TEST_SELECTION_PREFIXES = (
     "scripts/ci/",
 )
 
+# Operational, CI, release, schema, and native-build contract checks only need
+# to run when those surfaces change, on release/diagnostic validation, on
+# release-train merge groups, or on selection errors. Pure product PRs keep
+# only true universal invariants and their direct domain owners.
+OPS_AND_RELEASE_PATH_PREFIXES = (
+    "scripts/",
+    ".github/",
+    "deploy/",
+    "config/",
+    "consent-protocol/db/",
+    "consent-protocol/migrations/",
+    "consent-protocol/scripts/",
+    "consent-protocol/ops/",
+    "bin/",
+    "hushh-webapp/scripts/architecture/",
+    "hushh-webapp/ios/",
+    "hushh-webapp/android/",
+    "hushh-webapp/next.config.ts",
+    "hushh-webapp/.env",
+    ".agents/skills/client-env-parity/",
+)
+OPS_PATH_GATED_CHECKS = frozenset({
+    "uat-verification-plan",
+    "change-aware-verification-wiring",
+    "main-sync",
+    "sync-base-regenerate",
+    "database-lane-selection",
+    "owner-route-selection",
+    "ui-contract-gate",
+    "pkm-upgrade-gate-scope",
+    "private-native-artifact",
+    "ios-appstore-dispatch",
+    "android-store-dispatch",
+    "ios-build-number",
+    "ci-cache-scopes",
+})
+RELEASE_TRAIN_BASE_REFS = frozenset({"main", "uat", "uat-isolated", "integration/pr-train"})
+# Fast product-safety invariants that must always execute on product PRs even
+# when operational/release governance checks are path-gated.
+UNIVERSAL_INVARIANT_IDS = frozenset({"protected-behavior-tests", "live-memory-source"})
+_UV_PROTOCOL_PYTHON_PREFIX = ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
+
 # Checks that temporarily create directories inside the repository tree run
 # after the parallel wave so read-only walkers never observe transient files.
 SERIAL_CHECK_IDS = frozenset({"web-lane-partition"})
@@ -688,15 +730,39 @@ def build_selection(env: dict[str, str]) -> Selection:
         if env.get("PRODUCTION_RECOVERY_SHA"):
             # Main owns these controller checks; historical Protocol cannot cover them.
             requested_groups.add("controller")
+    base_ref = (
+        env.get("CI_GOVERNANCE_BASE_REF") or env.get("GITHUB_BASE_REF") or ""
+    ).strip().removeprefix("refs/heads/")
+    # On merge_group, widen fail-closed whenever the target base ref is anything
+    # other than a confirmed `dev` queue (blank, release trains, or future branches).
+    merge_group_requires_operations = (
+        env.get("GITHUB_EVENT_NAME") == "merge_group" and base_ref != "dev"
+    )
+    include_operations = (
+        level == "release"
+        or bool(selection_error)
+        or "controller" in requested_groups
+        or merge_group_requires_operations
+        or any(path.startswith(OPS_AND_RELEASE_PATH_PREFIXES) for path in files)
+    )
+    effective_groups = set(requested_groups)
+    if include_operations:
+        effective_groups.add("operations")
+    gated_groups = {"controller", "retention", "agent", "release", "operations"}
     ids = tuple(
         check.check_id
         for check in CHECKS
         if not check.diagnostic_only
         and (
-            not check.groups.intersection({"controller", "retention", "agent", "release"})
-            or bool(check.groups.intersection(requested_groups))
+            check.check_id in UNIVERSAL_INVARIANT_IDS
+            or not check.groups.intersection(gated_groups)
+            or bool(check.groups.intersection(effective_groups))
             or (check.check_id == "capability-graph-integrity"
                 and bool(GENERATED_MIRROR_INPUTS.intersection(files)))
+        )
+        and (
+            check.check_id not in OPS_PATH_GATED_CHECKS
+            or include_operations
         )
         and (check.check_id not in GENERATED_MIRROR_CHECKS
              or selection_error or bool(GENERATED_MIRROR_INPUTS.intersection(files)))
@@ -772,6 +838,35 @@ def _checks_for_selection(selection: Selection, env: dict[str, str]) -> tuple[Ch
     return tuple(result)
 
 
+def _host_memory_gib() -> float | None:
+    try:
+        if hasattr(os, "sysconf"):
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                return (pages * page_size) / float(1024**3)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                if kb > 0:
+                    return kb / float(1024**2)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _resolve_exec_argv(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """Use consent-protocol/.venv/bin/python directly when present to avoid repeated uv startup."""
+    if argv[: len(_UV_PROTOCOL_PYTHON_PREFIX)] == _UV_PROTOCOL_PYTHON_PREFIX:
+        venv_python = ROOT / "consent-protocol/.venv/bin/python"
+        if venv_python.is_file() and os.access(venv_python, os.X_OK):
+            return (str(venv_python), *argv[len(_UV_PROTOCOL_PYTHON_PREFIX) :])
+    return argv
+
+
 def _governance_workers(env: Mapping[str, str]) -> int:
     raw = env.get("CI_GOVERNANCE_WORKERS", "").strip()
     if raw:
@@ -779,9 +874,18 @@ def _governance_workers(env: Mapping[str, str]) -> int:
             raise ValueError(f"Invalid CI_GOVERNANCE_WORKERS: {raw!r} (expected positive integer)")
         return min(8, int(raw))
     cpus = max(1, os.cpu_count() or 1)
-    if env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 8:
-        return min(8, cpus)
+    ram_gib = _host_memory_gib()
+    if ram_gib is not None and ram_gib <= 10.0:
+        return min(3, cpus)
+    if env.get("HUSSH_CI_COMPUTE") == "cloudbuild":
+        if ram_gib is not None and ram_gib >= 20.0:
+            return min(6, cpus)
+        if ram_gib is None and cpus >= 8:
+            return min(6, cpus)
+        return min(4, cpus)
     if env.get("GITHUB_ACTIONS") == "true":
+        if ram_gib is not None and ram_gib >= 20.0:
+            return min(6, cpus)
         return min(4, cpus)
     return min(2, cpus)
 
@@ -797,7 +901,17 @@ def _check_env(check: Check, base_env: dict[str, str], *, parallel_pytest: bool)
         if "-n" not in tokens and not any(tok.startswith("-n") for tok in tokens):
             env = dict(base_env)
             cpus = max(1, os.cpu_count() or 1)
-            workers = 6 if base_env.get("HUSSH_CI_COMPUTE") == "cloudbuild" and cpus >= 12 else 2
+            ram_gib = _host_memory_gib()
+            if ram_gib is not None and ram_gib <= 10.0:
+                workers = min(3, cpus)
+            elif (ram_gib is not None and ram_gib >= 20.0) or (
+                ram_gib is None
+                and base_env.get("HUSSH_CI_COMPUTE") == "cloudbuild"
+                and cpus >= 12
+            ):
+                workers = min(6, cpus)
+            else:
+                workers = min(3, cpus) if cpus >= 3 else max(1, cpus)
             env["PYTEST_ADDOPTS"] = f"{existing} -n {workers} --dist=loadfile".strip()
             return env
     return base_env
@@ -842,9 +956,10 @@ def _run_checks(
     if max_workers <= 1 or len(runnable) <= 1:
         failures: list[tuple[str, str]] = []
         for check in runnable:
-            print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
+            exec_argv = _resolve_exec_argv(check.argv)
+            print(f"\n[governance:{check.check_id}] {' '.join(exec_argv)}", flush=True)
             try:
-                result = subprocess.run(check.argv, cwd=ROOT, env=child_env, check=False)
+                result = subprocess.run(exec_argv, cwd=ROOT, env=child_env, check=False)
                 status = result.returncode
             except OSError as exc:
                 status = 127
@@ -884,6 +999,7 @@ def _run_checks(
         if abort_event.is_set():
             return
         env = _check_env(check, child_env, parallel_pytest=True)
+        exec_argv = _resolve_exec_argv(check.argv)
         with tempfile.TemporaryFile() as capture:
             proc: subprocess.Popen[bytes] | None = None
             start_error: str | None = None
@@ -892,7 +1008,7 @@ def _run_checks(
                     return
                 try:
                     proc = subprocess.Popen(
-                        check.argv,
+                        exec_argv,
                         cwd=ROOT,
                         env=env,
                         stdout=capture,
@@ -913,7 +1029,7 @@ def _run_checks(
             output = capture.read().decode("utf-8", errors="replace")
 
         with print_lock:
-            print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
+            print(f"\n[governance:{check.check_id}] {' '.join(exec_argv)}", flush=True)
             if output:
                 sys.stdout.write(output)
                 if not output.endswith("\n"):
@@ -954,9 +1070,10 @@ def _run_checks(
         return 128 - status if status < 0 else status
 
     for idx, check in serial_items:
-        print(f"\n[governance:{check.check_id}] {' '.join(check.argv)}", flush=True)
+        exec_argv = _resolve_exec_argv(check.argv)
+        print(f"\n[governance:{check.check_id}] {' '.join(exec_argv)}", flush=True)
         try:
-            result = subprocess.run(check.argv, cwd=ROOT, env=child_env, check=False)
+            result = subprocess.run(exec_argv, cwd=ROOT, env=child_env, check=False)
             status = result.returncode
         except OSError as exc:
             status = 127
