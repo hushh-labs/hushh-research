@@ -6,7 +6,7 @@ import { fontSizes, routeInsights } from "./fixtures/calendar-insights-routes";
 registerCalendarConnectedFixture("e2e/fixtures/calendar-insights-page.tsx");
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [390, 820, 1200]) {
+  for (const width of [390, 820, 1200, 1280]) {
     test(`Insights with kept follow-ups at ${width}px in ${scheme}`, async ({ page }) => {
       test.setTimeout(90_000);
       const fixture = await openFixture(page, width, false, "empty", false, true, { beforeOpen: () => routeInsights(page) });

@@ -318,6 +318,19 @@ async def test_calendar_proposal_requires_verified_clocks_and_zone_and_only_refr
     for change in ({"start": "10:45"}, {"date": "2026-12-29"}, {"time_zone": "UTC"}):
         [older] = verify(packet, {**ask, "meeting_proposal": {**proposal, **change}})
         assert "meeting_proposal" not in older["obligations"][0]
+    for interval, candidate, expected in (
+        ("10:45 PM–11:00 PM (Asia/Kolkata)", proposal, proposal),
+        ("10:45 PM–11:00 PM (Asia/Kolkata)", {**proposal, "start": "10:45", "end": "11:00"}, None),
+        ("22:45-23:00 UTC-5", {**proposal, "time_zone": "UTC"}, None),
+        ("22:45-23:00 UTC -05:00", {**proposal, "time_zone": "UTC"}, None),
+    ):
+        evidence = f"Proposed time: Mon 28 Dec 2026, {interval}."
+        sample = build_packet(await read(_gmail_message("a", text=evidence)), now=NOW)
+        raw = decision(
+            sample.messages[0], request_type="meeting_request", meeting_proposal=candidate
+        )
+        [review] = verify(sample, raw)
+        assert review["obligations"][0].get("meeting_proposal") == expected
     ledger = MailboxLedger("slot", "subject", "rules")
     ledger.put("meeting", "s", 1, [older], [])
     del ledger.threads["meeting"][2][0]["_meeting_proposals_checked"]

@@ -311,6 +311,15 @@ def test_cursor_is_bound_to_account_day_and_grant(monkeypatch):
         "next_cursor"
     ]
     assert cursor
+    range_cursor = run(
+        insights.library(user_id="owner", date="2026-10-14", days=14, time_zone="UTC")
+    )["next_cursor"]
+    with pytest.raises(GoogleConnectionError, match="Calendar or search changed"):
+        run(
+            insights.library(
+                user_id="owner", date="2026-10-14", time_zone="UTC", cursor=range_cursor
+            )
+        )
     with pytest.raises(GoogleConnectionError):
         run(insights.library(user_id="owner", date="2026-10-15", time_zone="UTC", cursor=cursor))
     insights.calendar.connections.read_calendar_grant_identity.return_value = CalendarGrantIdentity(

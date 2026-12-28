@@ -6,7 +6,7 @@ import { fontSizes, routeInsights } from "./fixtures/calendar-insights-routes";
 registerCalendarConnectedFixture();
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [390, 820, 1200]) {
+  for (const width of [390, 820, 1200, 1280]) {
     test(`Calendar Insights page and sheets at ${width}px in ${scheme}`, async ({ page }) => {
       test.setTimeout(90_000);
       const fixture = await openFixture(page, width, false, "standard", false, true, { beforeOpen: () => routeInsights(page) });

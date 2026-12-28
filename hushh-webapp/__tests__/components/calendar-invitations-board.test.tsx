@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
 import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import type { InvitationCheck } from "@/lib/calendar/calendar-invitation-model";
@@ -236,6 +237,30 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.answerPrivately).not.toHaveBeenCalled();
   });
 
+  it("drops an open conflict confirmation when the invitation moves", async () => {
+    load("private", [invite()], busy);
+    board();
+    await waitForCheck();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(await screen.findByRole("button", { name: "Accept anyway" })).toBeVisible();
+    load("private", [invite({ start: { dateTime: at("12:00") }, end: { dateTime: at("12:30") } })]);
+    act(() => { notifyCalendarChanged("owner"); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+  });
+
+  it("rechecks an aborted read when returning to the same invitation", async () => {
+    load("private", [invite()]);
+    mock.readInvitationCheck.mockReturnValueOnce(new Promise(() => {}));
+    const previous = board();
+    await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1));
+    previous.unmount();
+    board();
+    await waitForCheck();
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+  });
+
   it("shows an all-day event as all day, never as a meeting at that time", async () => {
     load("private", [invite()], { ...busy, clashes: [{ title: "Annual leave", start: { date: "2026-11-25" }, end: { date: "2026-11-26" }, accountEmail: null }] });
     board();
@@ -322,7 +347,12 @@ describe("Invitations for a private agent's own login", () => {
     board();
     expect(await screen.findByText("Declined")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    expect(mock.readInvitationCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
+    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
   });
 
   it("lists an answered invitation under Responded and opens the Schedule on its day", async () => {

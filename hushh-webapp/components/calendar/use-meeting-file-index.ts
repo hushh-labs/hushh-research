@@ -6,6 +6,7 @@ import { fileKey, type FileKind } from "@/lib/calendar/calendar-insights-library
 import { coalescedInsightsRead, insightsResourceKey, insightsSnapshot, storeInsightsSnapshot } from "@/lib/calendar/calendar-insights-resource";
 import type { MeetingLibrary } from "@/lib/services/calendar-insights-service";
 import { readPrivateMeetingLibrary, type PrivateMeetingLibrary } from "@/lib/calendar/calendar-schedule-reads";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CacheService } from "@/lib/services/cache-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { readLibrary } from "./calendar-meeting-files";
@@ -87,8 +88,18 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
             while (current() && library.meeting_file_access === "ready" && library.next_cursor
               && seen.size < 10 && !seen.has(library.next_cursor)) {
               seen.add(library.next_cursor);
-              const next = await page(library.next_cursor);
-              library = { ...next, meetings: [...library.meetings, ...next.meetings] };
+              try {
+                const next = await page(library.next_cursor);
+                library = { ...next, meetings: [...library.meetings, ...next.meetings] };
+              } catch (error) {
+                // A transient failure leaves earlier verified pages usable, but never cache
+                // the partial index or keep files across an account or grant rejection.
+                const transient = error instanceof GoogleCalendarError
+                  ? error.recovery === "retry" && (error.status >= 500 || [0, 408, 429].includes(error.status))
+                  : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
+                if (!transient || !current()) throw error;
+                break;
+              }
             }
             if (!library.complete || library.next_cursor) failed += 1;
             return library;

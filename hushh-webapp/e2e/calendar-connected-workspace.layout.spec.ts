@@ -301,7 +301,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByRole("heading", { name: "6 available slots today", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Next day", exact: true }).click();
     await expect(page.getByLabel("Selected date")).toHaveValue("2026-10-15");
-    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/day/2026/10/15?authuser=qa-owner%40example.com");
+    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
     failAvailability();
@@ -366,7 +366,7 @@ for (const width of [320, 390, 1440]) {
     const empty = await openFixture(page, width, false, "empty");
     await expect(page.getByText("No events today.", { exact: true })).toBeVisible();
     await expect(page.locator("[data-calendar-event]")).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/day/2026/10/14?authuser=qa-owner%40example.com");
+    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveCount(0);
     await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
     const emptyChrome = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
     const emptyDisconnect = (await disconnectCalendarButton(page).boundingBox())!;

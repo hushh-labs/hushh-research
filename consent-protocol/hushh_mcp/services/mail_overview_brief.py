@@ -906,6 +906,40 @@ def _authored_text(body: str) -> str:
     return "\n".join(parts)
 
 
+def _quoted_clocks(quote: str, zone: str) -> list[str]:
+    # Verify the zone before splitting ranges. UTC-5 must never attest to UTC.
+    tokens = quote.translate(str.maketrans(dict.fromkeys("(),;", " "))).split()
+    positions = [i for i, token in enumerate(tokens) if token.rstrip(".") == zone]
+    if len(positions) != 1:
+        return []
+    after = tokens[positions[0] + 1 :]
+    if after and after[0].startswith(("+", "-", "−")):
+        return []
+    words = quote.translate(str.maketrans(dict.fromkeys("(),;–—-", " "))).split()
+    clocks = []
+    for i, word in enumerate(words):
+        if ":" not in word or not word[0].isdigit():
+            continue
+        clock = word.rstrip(".")
+        following = words[i + 1].rstrip(".") if i + 1 < len(words) else ""
+        for literal, pattern in (
+            (clock + following, "%I:%M%p"),
+            (clock, "%I:%M%p"),
+            (clock, "%H:%M"),
+        ):
+            try:
+                value = datetime.strptime(literal, pattern)
+            except ValueError:
+                continue
+            clocks.append((value.strftime("%H:%M"), pattern))
+            break
+        else:
+            return []
+    if len(clocks) != 2 or clocks[0][1] != clocks[1][1]:
+        return []
+    return [value for value, _ in clocks]
+
+
 def _verified_meeting_proposal(raw: dict, quote: str, anchor: date) -> dict | None:
     """Validate the model's proposed slot against the same verbatim evidence as the ask."""
     proposal = raw.get("meeting_proposal")
@@ -925,37 +959,32 @@ def _verified_meeting_proposal(raw: dict, quote: str, anchor: date) -> dict | No
         or not isinstance(zone, str)
     ):
         return None
-    if ("/" not in zone and zone not in ("UTC", "GMT")) or not re.fullmatch(
-        r"[A-Za-z0-9_+/-]{1,64}", zone
-    ):
+    # Validate structured values only. The Mail agent chooses the interval, never
+    # the host. Do not guess a zone from an ambiguous abbreviation or a deadline.
+    if len(zone) > 64 or ("/" not in zone and zone not in ("UTC", "GMT")):
         return None
     try:
         tz = ZoneInfo(zone)
+        times = []
+        for key in ("start", "end"):
+            clock = proposal.get(key)
+            if not isinstance(clock, str) or len(clock) != 5:
+                return None
+            value = datetime.strptime(clock, "%H:%M")
+            if value.strftime("%H:%M") != clock:
+                return None
+            local = datetime.combine(day, value.time(), tz)
+            if local.utcoffset() != local.replace(fold=1).utcoffset():
+                return None
+            times.append(local)
     except (ValueError, ZoneInfoNotFoundError):
         return None
-    # Require exactly the two quoted clocks, in order. Never infer duration or pick
-    # between alternative slots. A shared AM/PM suffix can qualify both clocks.
-    clocks = re.findall(r"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)(?:\s*([ap])\.?m\.?)?", quote, re.I)
-    if len(clocks) != 2:
+    start, end = times
+    if not 300 <= (end - start).total_seconds() <= 10800:
         return None
-    values = []
-    for clock, (hours, minutes, period) in zip(("start", "end"), clocks, strict=True):
-        hour = int(hours)
-        period = period or clocks[-1][2]
-        if period:
-            if not 1 <= hour <= 12:
-                return None
-            hour = hour % 12 + (12 if period.lower() == "p" else 0)
-        if hour > 23 or int(minutes) > 59 or proposal.get(clock) != f"{hour:02}:{minutes}":
-            return None
-        local = datetime(day.year, day.month, day.day, hour, int(minutes), tzinfo=tz)
-        if local.utcoffset() != local.replace(fold=1).utcoffset():
-            return None
-        values.append(local)
-    # A bare abbreviation like CST or IST cannot identify a unique IANA zone.
-    if values[1] <= values[0] or not re.search(
-        rf"(?<![\w/]){re.escape(zone)}(?![\w/]|\s*[+-]\d)", quote, re.I
-    ):
+    # Compare the two clock literals in order against the verified quotation.
+    # A second range or an unstated time zone leaves the fields editable and empty.
+    if _quoted_clocks(quote, zone) != [proposal["start"], proposal["end"]]:
         return None
     return {key: proposal[key] for key in ("date", "start", "end", "time_zone")}
 
