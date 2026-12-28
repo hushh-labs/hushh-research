@@ -1,7 +1,6 @@
 "use client";
 
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
-import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { NativeLocationLayer, useNativeLocationEnabled, useNativeLocationClose } from "../native-location-workspace";
@@ -76,7 +75,6 @@ import {
   CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME,
   CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME,
   CIRCLE_LEAVE_ACTION_CLASSNAME,
-  CIRCLE_PROCEED_TO_SMS_CLASSNAME,
   CIRCLE_MEMBER_ACTION_CLASSNAME,
   CIRCLE_MEMBER_ACTION_COPY_CLASSNAME,
   CIRCLE_MEMBER_STACKED_ACTION_CLASSNAME,
@@ -119,13 +117,12 @@ import {
   isSmsSystemCircle,
 } from "@/lib/one-location/system-circles";
 import { BLOCKED_CTA } from "@/components/one-location/redesign/circles/blocked-cta";
-import { LOCATION_ACTION_SHAPE } from "../location-action-styles";
 import { CirclePersonSelectionRow } from "./circle-person-selection-row";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import connectStyles from "@/components/connect/connect-workspace.module.css";
 import { LivingCirclePanel } from "@/components/connect/circles/living-circle-panel";
 import { CirclePhotoEditor } from "@/components/connect/circles/circle-photo-editor";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { ActionMenu } from "@/components/app-ui/action-menu";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
@@ -1724,7 +1721,7 @@ export function CircleDetailFlow({
   onCancelMemberInvite,
   onLeave,
   onDelete,
-  onProceedToSms,
+  onProceedToSms: _onProceedToSms,
   livingCircleExperience = false,
   renderChat,
   onStartChat,
@@ -1836,7 +1833,7 @@ export function CircleDetailFlow({
   const [loadedCircle, setCircle] = useState<
     OneLocationCircleDetail | OneLocationCircleOverview | null
   >(null);
-  const [detailView, setDetailView] = useState(memberSetup && !chatIntent ? "members" : "chat");
+  const [, setDetailView] = useState(memberSetup && !chatIntent ? "members" : "chat");
   const initialViewCircleRef = useRef<string | null>(null);
   const entryChatIntentRef = useRef(chatIntent);
   useEffect(() => {
@@ -1870,7 +1867,7 @@ export function CircleDetailFlow({
   const [circleName, setCircleName] = useState("");
   const [peopleSheetOpen, setPeopleSheetOpen] = useState(false);
   const [renameSheetOpen, setRenameSheetOpenState] = useState(false);
-  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  const [, setPhotoSheetOpen] = useState(false);
   const [inviteCodeSheetOpen, setInviteCodeSheetOpen] = useState(false);
   const [generatingInviteCode, setGeneratingInviteCode] = useState(false);
   const [replaceCodeConfirmOpen, setReplaceCodeConfirmOpen] = useState(false);
@@ -2102,9 +2099,6 @@ export function CircleDetailFlow({
     circle?.inviteCodeNeedsOwnerRotation,
   );
   const members = memberRows;
-  const hasOtherMember = members.some(
-    (member) => member.userId !== currentUserId,
-  );
   // One request in flight at a time: the roster re-renders from the reloaded
   // Circle, and two overlapping sends would leave the wrong row spinning.
   const [connectingUserId, setConnectingUserId] = useState<string | null>(null);

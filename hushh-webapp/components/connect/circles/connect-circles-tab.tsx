@@ -51,7 +51,6 @@ import {
   JoinCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
 import { createConnectCircleActions, loadCircleDraftConnections } from "@/components/connect/circles/connect-circle-actions";
-import { CircleChat } from "@/components/connect/circles/circle-chat";
 import type { ConnectCirclesSnapshot } from "@/components/connect/circle-discovery";
 import { CONNECT_CIRCLE_GRID_CLASSNAME } from "@/components/connect/connect-living-layout";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -68,7 +67,6 @@ import {
   readConnectCircleAction,
   type ConnectCircleAction,
 } from "@/lib/navigation/connect-routes";
-import { systemCircleDetails } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import type { DirectoryPerson } from "@/lib/services/connections-service";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -273,11 +271,6 @@ export function ConnectCirclesTab({
         : null,
     [currentUserId, vaultOwnerToken, vault?.vaultKey, circleIdParam],
   );
-  const consumeChatIntent = useCallback(() => {
-    const next = new URLSearchParams(searchParams.toString());
-    next.delete("circleChat");
-    router.replace(`${ROUTES.CONNECT}?${next.toString()}`, { scroll: false });
-  }, [router, searchParams]);
   const finishMemberSetup = useCallback(() => {
     const next = new URLSearchParams(searchParams.toString());
     next.delete("circleSetup");

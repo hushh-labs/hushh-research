@@ -97,15 +97,10 @@ describe("the circle row's second line", () => {
       }),
     ]);
 
-    expect(screen.getByText("SMS")).toBeTruthy();
-    expect(screen.getByText("Save My Soul emergency alerts · 2 members including you · 1 contact. Joining doesn’t share live location.")).toBeTruthy();
-    expect(screen.queryByTestId("siren")).toBeNull();
-
-    // 36px here, because these rows are 60px tall with their own padding
-    // overrides; Connect's Circles tab draws the same red disc at 28px to sit
-    // in its compact icon well. Connect used to draw a `Siren` in the indigo
-    // well instead, so the same Circle looked like two different things.
     const mark = screen.getByTestId("one-location-circle-sms-mark");
+    expect(mark.querySelector("[data-one-sms-text-icon]")).toBeTruthy();
+    expect(screen.getByText("Add emergency contacts here to alert them with your live location during a Save My Soul emergency. · 2 members including you · 1 contact.")).toBeTruthy();
+    expect(screen.queryByTestId("siren")).toBeNull();
     expect(mark.className).toContain("bg-[color:var(--app-destructive)]");
     expect(mark.className).toContain("rounded-full");
     expect(mark.className).toContain("h-9");
@@ -153,8 +148,8 @@ describe("the circle row's second line", () => {
     expect(within(owned).getByText("Family")).toBeTruthy();
     expect(within(owned).getByText("Close Friends")).toBeTruthy();
     expect(within(owned).getByText("Trusted")).toBeTruthy();
-    expect(within(owned).getByText("Emergency Circle")).toBeTruthy();
-    expect(within(owned).getByText("Save My Soul emergency alerts · Only you · 0 contacts. Joining doesn’t share live location.")).toBeTruthy();
+    expect(within(owned).getByText("Save My Soul Circle")).toBeTruthy();
+    expect(within(owned).getByText("Add emergency contacts here to alert them with your live location during a Save My Soul emergency. · Only you · 0 contacts.")).toBeTruthy();
     expect(within(owned).queryByText("Road Trip")).toBeNull();
 
     expect(within(joined).getByText("Joined circles")).toBeTruthy();

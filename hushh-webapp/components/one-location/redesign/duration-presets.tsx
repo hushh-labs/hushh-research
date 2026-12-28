@@ -216,6 +216,7 @@ export function DurationPresetPicker({
     if (!isUntilStop) setLastTimed(value);
   }, [isUntilStop, value]);
 
+  const [maxLimitNotice, setMaxLimitNotice] = useState(false);
   const pickRung = useCallback(
     (next: string) => {
       setWheelOpen(false);
@@ -244,7 +245,6 @@ export function DurationPresetPicker({
   const [focusedField, setFocusedField] = useState<"hours" | "minutes" | null>(
     null,
   );
-  const [maxLimitNotice, setMaxLimitNotice] = useState(false);
   const [hoursDraft, setHoursDraft] = useState(String(wholeHours));
   const [minutesDraft, setMinutesDraft] = useState(
     String(wholeMinutes).padStart(2, "0"),

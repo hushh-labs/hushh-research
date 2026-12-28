@@ -3590,7 +3590,7 @@ describe("Connect — Circles", () => {
       fireEvent.change(filter, { target: { value: "Trip" } });
       expect(filter).toHaveValue("Trip");
       expect(screen.getByLabelText("Search people")).toHaveValue("");
-      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      fireEvent.click(await screen.findByTestId("connect-circle-clear-search"));
       expect(filter).toHaveValue("");
     } finally {
       list.mockRestore();

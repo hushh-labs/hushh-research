@@ -48,7 +48,6 @@ import {
   Loader2,
   Copy,
   Link2,
-  MapPin,
   Pencil,
   Plus,
   RefreshCw,
@@ -211,8 +210,6 @@ import {
   PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
   PUBLIC_LINK_CREATE_BUTTON_CLASSNAME,
   PUBLIC_LINK_SELECT_CLASSNAME,
-  SHARE_CONFIRM_ACTIONS_CLASSNAME,
-  SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME,
   PUBLIC_LINK_CONTROLS_CLASSNAME,
 } from "./location-cta-layout";
 import {
@@ -1112,8 +1109,6 @@ function resolveLocationNotificationFocus(
 // and let them scroll internally so a large Circle doesn't stretch the page into
 // an endless column. ~max-h fits roughly 5 cards before scrolling; a thin,
 // touch-friendly scrollbar keeps it unobtrusive on mobile.
-const PEOPLE_LIST_SCROLL_CLASS =
-  "space-y-5 overflow-visible md:max-h-[420px] md:space-y-3 md:overflow-y-auto md:overscroll-contain md:pr-1 md:[scrollbar-width:thin] md:[&::-webkit-scrollbar]:w-1.5 md:[&::-webkit-scrollbar-track]:bg-transparent md:[&::-webkit-scrollbar-thumb]:rounded-full md:[&::-webkit-scrollbar-thumb]:bg-black/15 dark:md:[&::-webkit-scrollbar-thumb]:bg-white/20";
 const FLOW_STEP_ONE_CLASSNAME =
   "min-w-0 w-full space-y-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]";
 // Ask details stays in document flow as its inline fields grow. The shared
