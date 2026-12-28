@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import { LifecycleEmailPreferencePanel } from "@/components/account/lifecycle-email-preference-panel";
 import {
@@ -103,21 +104,23 @@ afterEach(() => {
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (lightweight single-question opt-in prompt)", () => {
-  it("renders a simple toggle-free prompt and dismisses on Not now with ZERO write requests", async () => {
+describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", () => {
+  it("renders a single-line toggle-free floating pill without h2 and dismisses on X with ZERO write requests", async () => {
     render(<EmailOptInBanner />);
 
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner).toBeInTheDocument();
-    expect(screen.getByText("Get email reminders?")).toBeInTheDocument();
+    expect(screen.getByText("Email reminders?")).toBeInTheDocument();
+    // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
+    expect(banner.querySelector("h2")).toBeNull();
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    expect(screen.getByRole("link", { name: "More options" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Options" })).toHaveAttribute(
       "href",
       "/one/profile/account#email-updates",
     );
 
-    // Clicking "Not now" dismisses with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    // Clicking dismiss closes the overlay with ZERO write requests
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss email reminders prompt" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
@@ -192,10 +195,32 @@ describe("EmailOptInBanner (lightweight single-question opt-in prompt)", () => {
       },
     ]);
 
-  it("is part of the page, never floating over other content", async () => {
-    render(<EmailOptInBanner />);
+  it("portals as a fixed top-center floating overlay outside the Dashboard container without blocking page clicks", async () => {
+    const { container } = render(<EmailOptInBanner />);
+    const overlay = await screen.findByTestId("one-email-optin-overlay");
     const banner = await screen.findByTestId("one-email-optin-banner");
-    expect(banner.className).not.toMatch(/(?:^|\s)(?:fixed|absolute|sticky|z-)/);
+    // Portaled to document.body outside the Dashboard page div so it never pushes cards down
+    expect(container.contains(overlay)).toBe(false);
+    expect(document.body.contains(overlay)).toBe(true);
+    expect(overlay.className).toContain("fixed");
+    expect(overlay.className).toContain("pointer-events-none");
+    expect(banner.className).toContain("pointer-events-auto");
+  });
+
+  it("unmounts its floating portal immediately when the retained Dashboard tab goes inactive", async () => {
+    const { rerender } = render(
+      <RetainedTabActiveProvider active={true}>
+        <EmailOptInBanner />
+      </RetainedTabActiveProvider>,
+    );
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    rerender(
+      <RetainedTabActiveProvider active={false}>
+        <EmailOptInBanner />
+      </RetainedTabActiveProvider>,
+    );
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
   });
 
   it.each([
