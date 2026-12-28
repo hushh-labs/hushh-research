@@ -965,6 +965,11 @@ async def run_mail(
     return result
 
 
+# Rows already read, in memory only, so looking for new mail reads only what changed.
+_ROWS_KEPT = 500
+_rows: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+
+
 async def _inbox_page(
     selection: InboxPage, reader, place: dict[str, Any], notices_reader
 ) -> dict[str, Any]:
@@ -1003,7 +1008,11 @@ async def _inbox_page(
         except ValueError:
             # Another list's position, or an altered one. Starting again recovers from both.
             raise GmailMetadataError("page_token_expired") from None
-    page = await reader.conversation_page(**asked, page_token=page_token, limit=selection.limit)
+    page = await reader.conversation_page(
+        **asked, page_token=page_token, limit=selection.limit, known=_rows
+    )
+    while len(_rows) > _ROWS_KEPT:
+        _rows.popitem(last=False)
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
     await add_calendar_notices(

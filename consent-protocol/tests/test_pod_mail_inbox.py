@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import OrderedDict
 from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -55,6 +56,7 @@ class Gmail:
         self.unread: Any = 12
         self.sent: list[dict[str, Any]] = []
         self.own_labels: list[dict[str, Any]] = []
+        self.states: dict[str, dict[str, str]] = {}
 
     def add(self, thread_id: str, *messages: dict[str, Any]) -> None:
         self.threads[thread_id] = [
@@ -150,7 +152,8 @@ class Gmail:
                 kept = list(self.threads)
             ids = [t for t in kept if any(wanted <= labels for labels in self.labels(t))]
             more = {"nextPageToken": str(start + size)} if start + size < len(ids) else {}
-            return {"threads": [{"id": i} for i in ids[start : start + size]], **more}, 200
+            page = [{"id": i, **self.states.get(i, {})} for i in ids[start : start + size]]
+            return {"threads": page, **more}, 200
         kind, identity, verb = re.fullmatch(r"/(\w+)/(\w+)(?:/(\w+))?", path).groups()
         found = [
             m
@@ -302,6 +305,31 @@ def test_a_first_screenful_and_the_rest_are_the_same_page_and_read_nothing_twice
     assert [row["source"] for row in after["items"]] == [_source(f"t{i}m1") for i in (50, 51, 52)]
     for wrong in (0, 51):
         assert _page(client, limit=wrong).status_code == 422
+
+
+def test_a_second_look_reads_only_the_conversations_that_changed(gmail, client, monkeypatch):
+    monkeypatch.setattr("hushh_mcp.services.pod_mail_followups._rows", OrderedDict())
+    for index in range(3):
+        gmail.add(f"t{index}")
+        gmail.states[f"t{index}"] = {"historyId": "7"}
+
+    def read_now() -> list[str]:
+        paths = [r.url.path.rpartition("/")[2] for r in gmail.requests if "/threads/" in r.url.path]
+        gmail.requests.clear()
+        return sorted(paths)
+
+    first = _page(client).json()["items"]
+    assert read_now() == ["t0", "t1", "t2"]
+    gmail.threads["t1"][0]["labelIds"] = ["INBOX", "UNREAD"]
+    gmail.states["t1"] = {"historyId": "8"}
+    again = _page(client).json()["items"]
+    assert read_now() == ["t1"]
+    assert [row["unread"] for row in again] == [False, True, False]
+    assert [row["source"] for row in again] == [row["source"] for row in first]
+
+    _connect(_login(generation=2))
+    assert _page(client).status_code == 200
+    assert read_now() == ["t0", "t1", "t2"], "another grant starts from nothing"
 
 
 def test_a_long_conversation_is_one_row_told_by_its_newest_message(gmail, client):

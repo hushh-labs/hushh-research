@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 import ssl
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
@@ -1097,6 +1097,7 @@ class GmailMetadataReader:
         page_token: str = "",
         limit: int = CONVERSATION_PAGE_SIZE,
         label: str = "",
+        known: OrderedDict[tuple[Any, ...], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """One page of conversations, ordered by the time each one shows.
 
@@ -1111,6 +1112,10 @@ class GmailMetadataReader:
         them before anything leaves the agent. With the attachment filter on, only conversations
         whose row shows a file are returned. A conversation that vanished or could not be read
         is left out. A failure of the connection itself, or of every conversation, is raised.
+
+        ``known`` holds rows the caller keeps between pages. One is used again only under the same
+        grant and while Gmail's listing gives the conversation the same history id, which any new
+        message or label moves.
         """
         if (
             (folder == "label") != bool(re.fullmatch(USER_LABEL_PATTERN, label))
@@ -1121,6 +1126,8 @@ class GmailMetadataReader:
             raise GmailMetadataError("invalid_argument")
         everywhere = bool(_ASKS_FOR_SPAM_OR_TRASH.search(query))
         params = self._listing_params(folder, query, filters, limit, label)
+        if known is not None:
+            params["fields"] = "threads(id,historyId),nextPageToken"
         labels = _CONVERSATION_LABELS.get(folder, ())
         searched = _LABEL_SEARCHES.get(query) if folder == "all" else None
         told_by = labels[0] if labels else searched
@@ -1168,6 +1175,8 @@ class GmailMetadataReader:
                 label_counts(client, token),
             )
             seen: set[str] = set()
+            states: dict[str, str] = {}
+            grant = self.observed_grant_fingerprint()
 
             def new_ids(listing: dict[str, Any], most: int) -> list[str]:
                 entries = listing.get("threads", [])
@@ -1181,12 +1190,18 @@ class GmailMetadataReader:
                     if identity not in seen:
                         seen.add(identity)
                         ids.append(identity)
+                        if isinstance(entry.get("historyId"), str):
+                            states[identity] = entry["historyId"]
                 return ids
 
             unread_codes: list[str] = []
             read_any = False
 
             async def fetch(identity: str) -> dict[str, Any]:
+                row = (grant, everywhere, told_by, identity, states.get(identity))
+                if known is not None and row in known:
+                    known.move_to_end(row)
+                    return dict(known[row])
                 request: dict[str, Any] = {"format": "full", "fields": _CONVERSATION_FIELDS}
                 if lean := self._remaining < _CONVERSATION_LEAN_BELOW:
                     request |= {"format": "metadata", "metadataHeaders": _HEADERS}
@@ -1207,6 +1222,8 @@ class GmailMetadataReader:
                         item["has_attachment"] = True
                     if lean:
                         item.pop("recipients", None)  # Who it is to was not read.
+                    elif known is not None and identity in states:
+                        known[row] = dict(item)
                     return item
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:
