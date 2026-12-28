@@ -6,6 +6,7 @@ tests/test_runtime_readiness.py
 tests/test_server_startup_guards.py
 
 # PLG exports are signed, production-only and limited to enrolled task metadata.
+tests/services/test_calendar_undo.py
 tests/services/test_plg_evidence.py
 tests/services/test_plg_audience_index.py
 tests/services/test_product_activity_postgres.py
@@ -119,6 +120,7 @@ tests/agents/test_calendar_attendee_follow_up.py
 tests/agents/test_calendar_insights_tool.py
 # Calendar current-turn authority and existing Follow-ups producer/read contracts.
 tests/test_calendar_routes.py
+tests/agents/test_calendar_owner_change_check.py
 tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py

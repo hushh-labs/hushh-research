@@ -5,6 +5,8 @@ import { calendarError, scheduleRequest } from "@/lib/services/google-calendar-t
 export type CalendarExecution = {
   action: "create" | "reschedule" | "cancel";
   gmail_reply?: { status: "sent" | "not_sent" | "outcome_unknown"; message_id?: string };
+  /** The way back, prepared by the server. Read it with `readCalendarUndo`. */
+  undo?: unknown;
   event: {
     id?: string | null;
     /** A private agent's keyed name for the created event, matching the one its later day reads carry. */

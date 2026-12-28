@@ -120,7 +120,7 @@ describe("private-agent chat shell contract", () => {
     expect(workspace.match(/queue\.offer\(/g)).toHaveLength(1);
     expect(workspace).toContain("enqueueCalendarDirective");
     // Calendar and reviewed Gmail changes share one serialized runner.
-    expect(workspace).toContain('pendingText: "Scheduling…"');
+    expect(workspace).toContain("pendingText: CALENDAR_PENDING_TEXT[");
     expect(workspace).toContain("enqueueWorkspaceOperation({");
     expect(workspace).not.toContain("streamAbortControllerRef.current?.abort();\n    streamAbortControllerRef.current = streamAbortController");
   });

@@ -16,6 +16,7 @@ from hushh_mcp.one_adk.computer_use_agent import current_browser_invocation
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXTERNAL_READ,
     STATE_OWNER_AVAILABILITY_ONLY,
+    note_read_source,
 )
 from hushh_mcp.services.chat_key import current_request_chat_key
 from hushh_mcp.services.pod_browser.contracts import BrowserRefused
@@ -59,6 +60,7 @@ async def wait_for_browser_task(tool_context: ToolContext) -> dict:
     invocation = getattr(tool_context, "invocation_id", None)
     if isinstance(invocation, str) and invocation:
         # Raise the barrier before any await so a parallel call cannot act.
+        note_read_source(tool_context, "browser")
         tool_context.state[STATE_EXTERNAL_READ] = invocation
         tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
     current = current_browser_invocation()

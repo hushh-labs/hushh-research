@@ -27,6 +27,7 @@ import httpx
 from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import calendar_proposal_options as proposal_options
+from hushh_mcp.services import calendar_undo
 from hushh_mcp.services import google_calendar_booking as booking
 from hushh_mcp.services.calendar_opening_selection import SpacedSearch
 from hushh_mcp.services.calendar_read_runtime import (
@@ -1609,6 +1610,7 @@ class GoogleCalendarService:
         linked_reply: dict[str, Any] | None = None,
         chat_conversation_id: str | None = None,
         agent_initiated: bool = False,
+        offer_undo: bool = False,
     ) -> dict[str, Any]:
         if action == "reschedule" and contact_selection is not None:
             additions = payload.get("add_attendees", [])
@@ -1620,6 +1622,8 @@ class GoogleCalendarService:
         plan = self._validate_plan(action=action, payload=payload)
         if agent_initiated and action in {"reschedule", "cancel"}:
             plan["insights_agent"] = True
+        if offer_undo:
+            plan["offer_undo"] = True
         if (
             action == "create"
             and isinstance(chat_conversation_id, str)
@@ -1775,6 +1779,9 @@ class GoogleCalendarService:
         if plan.get("named_conflicts") and plan.get("board_conflicts"):
             plan["alternatives"] = await booking.board_alternatives(self, user_id, plan)
         await self._check_read_binding(user_id, binding)
+        undoable = offer_undo and calendar_undo.can_be_undone(
+            action, plan, None if action == "create" else event
+        )
         plan = proposal_options.seal_review_plan(action=action, plan=plan)
         proposal_id, expires_at = await self.proposals.issue(
             user_id=user_id, action=action, plan=plan, expected_etag=expected_etag
@@ -1789,6 +1796,7 @@ class GoogleCalendarService:
             "expires_at": expires_at.isoformat(),
             "plan": plan,
             "confirmation_required": True,
+            **({"undoable": True} if undoable else {}),
         }
 
     def _validate_plan(self, *, action: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2349,6 +2357,7 @@ class GoogleCalendarService:
         cancellation_receipt_id: str | None = None
 
         insights_receipt = None
+        before: dict[str, Any] | None = None
         try:
             plan = proposal_options.open_review_plan(
                 action=proposal["action"], plan=plan, client_review_contract=client_review_contract
@@ -2422,11 +2431,19 @@ class GoogleCalendarService:
                 )
                 booking.review_event(plan, current, execution=True)
                 self._check_secondary_event_copy(plan, current)
-                if current.get("etag") != proposal.get("expected_event_etag"):
+                before = current
+                if calendar_undo.is_undo(plan):
+                    calendar_undo.require_unchanged(plan, current)
+                elif current.get("etag") != proposal.get("expected_event_etag"):
                     raise GoogleConnectionError(
                         "Calendar event changed; review it again before confirming", status_code=409
                     )
-                if action == "reschedule" and plan.get("booking_source") != "board":
+                # An undo puts back what the owner already had, so an overlap is not a surprise.
+                if (
+                    action == "reschedule"
+                    and plan.get("booking_source") != "board"
+                    and not calendar_undo.is_undo(plan)
+                ):
                     self._reject_new_conflicts(
                         planned=plan.get("primary_conflicts", plan.get("conflicts")),
                         current=await booking.plan_conflicts(
@@ -2532,6 +2549,15 @@ class GoogleCalendarService:
                 await self.proposals.settle_cancellation(
                     user_id=user_id, receipt_id=cancellation_receipt_id, executed=True
                 )
+            undo = await calendar_undo.prepare_undo(
+                self,
+                user_id=user_id,
+                proposal_id=proposal_id,
+                action=action,
+                plan=plan,
+                before=before,
+                after=response,
+            )
             execution_result: dict[str, Any] = {
                 "status": "confirmed",
                 "action": action,
@@ -2539,6 +2565,7 @@ class GoogleCalendarService:
                 "calendar_id": plan["calendar_id"],
                 "event": self._event_summary(response) if response.get("id") else response,
                 **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
+                **({"undo": undo} if undo is not None else {}),
             }
             finish_chat = getattr(self.proposals, "finish_confirmed_chat_booking", None)
             finish_receipt = getattr(self.proposals, "finish_with_receipt", None)
