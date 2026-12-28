@@ -140,11 +140,11 @@ export function EmailOptInBanner() {
   return createPortal(
     <div
       data-testid="one-email-optin-overlay"
-      className="pointer-events-none fixed inset-x-0 top-[calc(var(--top-inset,0px)+var(--top-systembar-row-gap,4px)+var(--top-bar-h,56px)+4px)] z-[60] flex justify-center px-3 md:top-[calc(var(--top-inset,0px)+var(--top-systembar-row-gap,4px)+7px)]"
+      className="pointer-events-none fixed inset-x-0 top-[calc(var(--top-inset,0px)+var(--top-systembar-row-gap,4px)+var(--top-bar-h,56px)+4px)] z-[60] flex justify-center px-3 lg:top-[calc(var(--top-inset,0px)+var(--top-systembar-row-gap,4px)+7px)]"
     >
       <aside
         role="region"
-        aria-label="Email reminders"
+        aria-label="Email alerts"
         data-testid="one-email-optin-banner"
         className="pointer-events-auto flex max-w-full flex-col items-center animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
       >
@@ -157,7 +157,10 @@ export function EmailOptInBanner() {
           </span>
           {/* Use <p> instead of <h2> so @layer base h2 title2 locks in globals.css never blow up font size. */}
           <p className="truncate whitespace-nowrap text-[13px] font-medium leading-[18px] tracking-[-0.01em] text-[color:var(--app-primary-label)]">
-            Email reminders?
+            <span className="hidden sm:inline">
+              Get email alerts for requests, invites &amp; shares
+            </span>
+            <span className="sm:hidden">Get email alerts for requests</span>
           </p>
           <span
             aria-hidden="true"
@@ -167,10 +170,10 @@ export function EmailOptInBanner() {
             type="button"
             disabled={busy}
             onClick={() => void handleAllowEmails()}
-            aria-label="Allow emails"
+            aria-label="Turn on email alerts"
             className="relative inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors before:absolute before:-inset-x-1 before:-inset-y-2 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
           >
-            {busy ? "Saving…" : "Allow"}
+            {busy ? "Saving…" : "Turn on"}
           </button>
           <Link
             href="/one/profile/account#email-updates"
@@ -183,7 +186,7 @@ export function EmailOptInBanner() {
             type="button"
             onClick={dismiss}
             disabled={busy}
-            aria-label="Dismiss email reminders prompt"
+            aria-label="Dismiss email alerts prompt"
             className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors before:absolute before:-inset-2 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
           >
             <X className="size-3.5" aria-hidden="true" />
