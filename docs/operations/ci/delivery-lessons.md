@@ -44,6 +44,9 @@ If `iOS Native (Xcode)` has no machine after five minutes, cancel the run, wait 
 | --- | --- |
 | Bring UAT and Main back into Dev first. | Work that landed directly on UAT is lost or conflicts later. |
 | Cut the UAT release branch from current UAT and merge Dev into it. Never push Dev itself as that branch. | The branch policy checks the order and refuses a Dev copy, even when the content is the same. |
+| Give every parametrized test a fixed name. Never put the current time in it. | Parallel workers collected different names on 28 December, so a full UAT check failed and had to be rerun. |
+| Start one full UAT check at a time, and tell the board before starting another. | A second run cancels the first. On 28 December this threw away a nearly finished check. |
+| Open the Main pull request while the UAT iPhone check runs, and build TestFlight alongside the dark stage deploy with `production_deploy_run_id`. | Run in sequence, these two steps add about 40 minutes. |
 | Start the UAT test run with `scope=all` and `uat_base_sha` set to the commit UAT serves. | The deploy refuses to start without that evidence. |
 | Compare each branch with the revision that is really serving. | A merged change is not a deployed change. |
 | Stage Production at 0% and keep public traffic a separate decision. | Staging proves the release without exposing anyone to it. |

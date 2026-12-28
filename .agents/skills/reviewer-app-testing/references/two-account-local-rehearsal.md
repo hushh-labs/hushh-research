@@ -10,10 +10,23 @@ read-only unless the exact exchange is authorized. Choose the authorized journey
    `cloud-sql-proxy` on `127.0.0.1:6543` before the backend. For a local reviewer overlay only,
    confirm `ENVIRONMENT` is development, local or test, `APP_REVIEW_MODE=true` and
    `HUSHH_DEPLOY_ENV` is empty. Run preflight before opening Chromium. Leave hosted settings intact.
-2. **Isolate credentials.** Supply `REVIEWER_UID` and `REVIEWER_VAULT_PASSPHRASE` for the primary
-   account and `REVIEWER_COUNTERPART_UID` and `REVIEWER_COUNTERPART_VAULT_PASSPHRASE` for the
-   counterpart through the authorized process environments only. Keep identifiers, emails,
-   passphrases and vault hashes out of files, screenshots and logs.
+2. **Load both accounts.** Every developer uses the same two test accounts and the same four names:
+   `REVIEWER_UID`, `REVIEWER_VAULT_PASSPHRASE`, `REVIEWER_COUNTERPART_UID` and
+   `REVIEWER_COUNTERPART_VAULT_PASSPHRASE`. UAT Secret Manager is the source. The preflight reads both
+   accounts into its own process, so nothing is typed, copied or saved:
+
+   ```bash
+   REVIEWER_SECRET_PROJECT=hushh-pda-uat REVIEWER_COUNTERPART_REQUIRED=true \
+   REVIEWER_APP_ORIGIN=http://localhost:3000 \
+   node .agents/skills/reviewer-app-testing/scripts/reviewer-rehearsal-preflight.mjs
+   ```
+
+   Expect `accounts=2`. Without `REVIEWER_SECRET_PROJECT` it uses a maintainer's ignored local settings.
+   A permission error means your developer group cannot read these secrets yet. Ask an administrator;
+   do not ask for the values in chat. Keep identifiers, emails, passphrases and vault hashes out of
+   files, screenshots, logs, pull requests and chat.
+   These accounts are for local, Dev and UAT tests. On the dark stage, which uses Production accounts,
+   the account owner signs in and unlocks by hand.
 3. **Separate sessions.** Hold the shared browser lock (`/tmp/hushh-browser-test.lock`) and use one
    headless Chromium instance with `--disable-gpu` and `--workers=1`. Create two isolated
    `BrowserContext` instances, each with its own `createReviewerSessionHarness`. Never share cookies,
