@@ -196,8 +196,12 @@ export function ConnectCirclesTab({
   onStateChange,
   createDialogOpen,
   onCreateDialogOpenChange,
+  searchHost,
+  isActive,
 }: {
   onStateChange?: (state: unknown) => void;
+  searchHost?: HTMLElement | null;
+  isActive?: boolean;
   createDialogOpen?: boolean;
   onCreateDialogOpenChange?: (open: boolean) => void;
 }) {
@@ -235,7 +239,11 @@ export function ConnectCirclesTab({
     return () => window.clearTimeout(timer);
   }, [onStateChange]);
   if (document.documentElement.dataset.realCircles === "1") {
-    return <ProductionCirclesTab createDialogOpen={dataset().createModal === "1" || createDialogOpen} onCreateDialogOpenChange={onCreateDialogOpenChange} />;
+    return <ProductionCirclesTab
+      createDialogOpen={dataset().createModal === "1" || createDialogOpen}
+      onCreateDialogOpenChange={onCreateDialogOpenChange}
+      {...(dataset().circleSearchPortal === "1" ? { searchHost, isActive } : {})}
+    />;
   }
   return createDialogOpen ? <ProductionCirclesTab createDialogOpen onCreateDialogOpenChange={onCreateDialogOpenChange} /> : <div data-fixture-circles-tab="">Circles</div>;
 }
