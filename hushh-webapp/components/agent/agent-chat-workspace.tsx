@@ -18352,6 +18352,9 @@ export function AgentChatWorkspace({
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
+  const headerChat = nativeHistoryPort.ready
+    ? nativeHistoryPort.conversations.find((chat) => chat.id === conversationId && chat.is_main_chat === false)
+    : undefined;
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&
       workspaceOwnerIdRef.current === scope.ownerId && isVaultSessionEpochCurrent(scope.epoch);
@@ -19533,10 +19536,9 @@ export function AgentChatWorkspace({
                     activeToolCalls: headerToolCalls,
                     statusText,
                     nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
-                    conversationTitle: nativeHistoryPort.conversations.find(
-                      (chat) => chat.id === conversationId && chat.is_main_chat === false,
-                    )?.title,
-                  })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                    conversationTitle: headerChat?.title,
+                  })} key={`${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${conversationId}:${Boolean(headerChat)}`}
+                    working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                     icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
                     id={agentHeaderStatusId} />
                 )}

@@ -1663,7 +1663,8 @@ export function chatHeaderSubtitle(input: {
   const current = input.activeToolCalls.at(-1);
   if (current) return `${current.activity || current.label}…`;
   if (input.statusText === "Ready") {
-    const label = input.conversationTitle || "Ready";
+    const title = typeof input.conversationTitle === "string" ? input.conversationTitle.trim() : "";
+    const label = title || "Ready";
     return input.nonDefaultModelLabel ? `${label} · ${input.nonDefaultModelLabel}` : label;
   }
   return input.statusText || IDLE_AGENT_SUBTITLE;

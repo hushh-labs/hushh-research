@@ -839,6 +839,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await page.screenshot({ path: info.outputPath("chat-titles.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Close chat history", exact: true }).click();
     await expect(header).toContainText("My daily planning and priority notes");
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-sign-out")));
+    await expect(header).not.toContainText("My daily planning and priority notes");
     await page.reload();
     await history.click();
     await expect(label).toContainText("My daily planning and priority notes");

@@ -258,6 +258,12 @@ describe("the chat header during a turn", () => {
     expect(chatHeaderSubtitle({
       isPuppySurface: false,
       activeToolCalls: [],
+      statusText: "Ready",
+      conversationTitle: { invalid: true } as never,
+    })).toBe("Ready");
+    expect(chatHeaderSubtitle({
+      isPuppySurface: false,
+      activeToolCalls: [],
       statusText: "Thinking…",
       nonDefaultModelLabel: hydrogenLabel,
     })).toBe("Thinking…");

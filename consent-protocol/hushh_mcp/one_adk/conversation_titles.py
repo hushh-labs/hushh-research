@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -24,8 +23,8 @@ GENERATED_TITLE = "hussh:thread_summary_title"
 TITLE_ATTEMPTS = "hussh:thread_title_attempts"
 NEW_CHAT_TITLE = "New chat"
 MAX_TITLE_TURNS = 3
-# Only a plain phrase, with optional apostrophes or hyphens inside words.
-_TITLE_PHRASE = re.compile(r"[A-Za-z]+(?:['’-][A-Za-z]+)*(?: [A-Za-z]+(?:['’-][A-Za-z]+)*){2,5}")
+# These separators are allowed only inside a plain title word.
+_WORD_SEPARATORS = str.maketrans({"'": " ", "’": " ", "-": " "})
 # Content-free, bounded process-local backoff; never cache prompts or keys.
 _retry_after: OrderedDict[str, float] = OrderedDict()
 
@@ -40,7 +39,13 @@ class ConversationTitle(BaseModel):
     def concise_complete_title(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if not _TITLE_PHRASE.fullmatch(value) or clean_title_input(value) != value:
+        words = value.split(" ")
+        simple_phrase = 3 <= len(words) <= 6 and all(
+            part.isascii() and part.isalpha()
+            for word in words
+            for part in word.translate(_WORD_SEPARATORS).split(" ")
+        )
+        if not simple_phrase or clean_title_input(value) != value:
             raise ValueError("Title must be a plain phrase of three to six words")
         return value
 
@@ -63,7 +68,8 @@ def clean_title_input(text: str) -> str:
 
 def title_copies_owner(title: str, user_lines: list[str]) -> bool:
     def words(value: str) -> str:
-        return " ".join(re.findall(r"[a-z]+", value.casefold()))
+        folded = "".join(letter if "a" <= letter <= "z" else " " for letter in value.casefold())
+        return " ".join(folded.split())
 
     normalized = f" {words(title)} "
     return any(normalized in f" {words(line)} " for line in user_lines)

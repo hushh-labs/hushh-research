@@ -122,7 +122,9 @@ def title_context(
         tools: set[str] = set()
         for event in events:
             names = {
-                part.name for part in (*event.get_function_calls(), *event.get_function_responses())
+                part.name
+                for part in (*event.get_function_calls(), *event.get_function_responses())
+                if isinstance(part.name, str)
             }
             if names & _TITLE_ACTIVITIES:
                 source_ids.append(event.id)
@@ -191,7 +193,7 @@ async def evaluate_title(owner: Any, thread_id: str, *, run_id: str | None, mode
             app_name="hussh_one", user_id=owner.owner, session_id=thread_id
         )
         if (
-            session is None
+            not isinstance(session, Session)
             or session.user_id != owner.owner
             or main_chat_role(session) is not False
             or session.state.get(MANUAL_TITLE)
