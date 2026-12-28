@@ -2098,7 +2098,9 @@ article[data-message-role] .messageActions .messageActionButton {
 .fileMessageCard span { overflow-wrap: anywhere; }
 .recordingControls { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-end; gap: 4px; }
 .recordingControls > span { margin-inline-end: auto; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recordingDiscardButton { min-height: var(--messages-control-size); padding: 0 8px; border: 0; background: transparent; color: var(--chat-muted); font-size: 12px; }
+.recordingDiscardButton { display: grid; place-items: center; width: var(--messages-control-size); height: var(--messages-control-size); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--chat-muted); }
+.recordingDiscardButton:hover { color: var(--app-destructive); }
+.recordingDiscardIcon { width: 14px; height: 14px; }
 .recordingPauseButton:hover:not(:focus-visible) { outline: none; }
 .recordingStopIcon { width: 14px; height: 14px; }
 .recordingSendIcon { width: 20px; height: 20px; transform: rotate(180deg); }
