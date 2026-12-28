@@ -203,6 +203,21 @@ describe("One Agent single-source typography scale", () => {
 
     const goalsWorkspace = read("components/goals/goals-workspace.tsx");
     expect(goalsWorkspace).toContain('import { Progress } from "@/components/ui/progress"');
+    expect(goalsWorkspace).toContain(`data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`);
+
+    const goalsSchemaFiles = [
+      "components/goals/goals-workspace.tsx",
+      "components/goals/goal-steps.tsx",
+      "components/goals/goal-detail-extensions.tsx",
+      "components/goals/chat-saved-goals-card.tsx",
+      "components/goals/chat-goal-plan-card.tsx",
+    ];
+    for (const file of goalsSchemaFiles) {
+      const content = read(file);
+      expect(content).not.toContain("text-muted-foreground");
+      expect(content).not.toMatch(/\b(?:amber|emerald)-\d{3}\b/);
+      expect(content).not.toMatch(/\brounded-(?:xl|2xl|md)\b/);
+    }
 
     const chatStyles = read("components/agent/chat-message-styles.tsx");
     expect(chatStyles).toMatch(
