@@ -1837,7 +1837,8 @@ async def open_gmail_email_draft(
     """Open an editable Gmail draft for an explicit personal-email request.
 
     Write a complete, ready-to-review subject and body in every call, never blank for a
-    second pass. To revise the open draft in PENDING MAIL DRAFT, always call this again with
+    second pass. Greet the reader by first name when known, else start with the message;
+    never a bare Hello. To revise the open draft in PENDING MAIL DRAFT, always call this again with
     the complete fields (unchanged to, cc, bcc, subject, body and drive_file_id carried
     forward); never claim in chat that a draft was updated without calling this tool. An
     empty string removes Cc, Bcc or the attached file; one left out stays.
@@ -1847,8 +1848,9 @@ async def open_gmail_email_draft(
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
     For ordinary mail draft directly with a supplied address or no recipient.
-    Leave role-only recipients blank without searching contacts. Use verified
-    saved facts or leave gaps for the owner.
+    Leave role-only recipients blank without searching contacts. Mail about a meeting
+    is for its guests: read the event first. Use verified saved facts or leave gaps for
+    the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches active connections,

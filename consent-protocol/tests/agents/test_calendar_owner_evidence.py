@@ -604,6 +604,21 @@ async def test_a_no_guest_answer_needs_the_owners_exact_words(
     chat.service.propose.assert_not_awaited()
 
 
+def _second_look(monkeypatch, *roles):
+    """Stand in for the second reading: (name, role) pairs, or the error it ends in."""
+    asked = []
+
+    async def look(_context, request):
+        asked.append(request)
+        if roles and isinstance(roles[0], Exception):
+            raise roles[0]
+        return participant_intake.SecondLook(names=[{"name": n, "role": r} for n, r in roles])
+
+    monkeypatch.setattr(participant_intake, "_look_again", look)
+    return asked
+
+
+@pytest.mark.parametrize("role", ["guest", "unclear", "silent", "late"])
 @pytest.mark.parametrize(
     ("text", "people", "word", "quote", "passed"),
     [
@@ -614,11 +629,17 @@ async def test_a_no_guest_answer_needs_the_owners_exact_words(
     ],
 )
 async def test_a_known_person_in_a_guests_place_is_never_set_aside_quietly(
-    chat, turns, text, people, word, quote, passed
+    monkeypatch, chat, turns, text, people, word, quote, passed, role
 ):
+    answers = {"silent": [], "late": [TimeoutError()]}.get(role, [(word, role)])
+    asked = _second_look(monkeypatch, *answers)
     reading = _aside(text, people, word, quote)
     calls = [{"attendee_names": passed}, {}, {"attendee_names": passed}]
     results, _model = await turns(text, *calls, reading=reading)
+    # One look a turn, and it is never told what the first reading said.
+    assert asked == [
+        {"change": "create", "messages": [{"index": 0, "text": text}], "names": [word]}
+    ]
     assert {result["status"] for result in results} == {"input_required"}
     assert results[0]["reason_code"] == "calendar_guest_mentioned"
     assert [n.casefold() for n in results[0]["unlisted_names"]] == [word]
@@ -629,7 +650,8 @@ async def test_a_known_person_in_a_guests_place_is_never_set_aside_quietly(
     chat.service.propose.assert_not_awaited()
 
 
-async def test_the_owner_can_say_a_known_person_was_only_mentioned(chat, turns):
+async def test_the_owner_can_say_a_known_person_was_only_mentioned(monkeypatch, chat, turns):
+    _second_look(monkeypatch, ("jhumma", "guest"))
     reading = _aside(JHUMMA, ["giri"], "jhumma", "giri, jhumma at 5")
     await turns(JHUMMA, {"attendee_names": ["Giri"]}, reading=reading)
     [done], _model = await turns("no", {"attendee_names": ["Giri"]})
@@ -645,21 +667,75 @@ async def test_the_owner_can_say_a_known_person_was_only_mentioned(chat, turns):
         ("meet giri in may 5", ["giri"], "may", "in may 5", "May Lin"),
     ],
 )
-def test_ordinary_words_that_match_a_known_name_still_pass(text, people, word, quote, known):
+async def test_ordinary_words_that_match_a_known_name_still_pass(
+    monkeypatch, text, people, word, quote, known
+):
+    asked = _second_look(monkeypatch, (word.title(), "no_guest"))
     one = {"word": word, "quote": quote, "message_index": 0}
     rest = [w for w in participant_intake._words(text) if w not in [*people, word]]
     said = intake(people, messages=rest, not_guests=[one])
     assert participant_intake._problem(said, [text], [], [word]) == ""
-    unsure = participant_intake.left_unsure(
-        said, [text], known=[known], on_list=[], change="create"
+    context = SimpleNamespace(state={}, invocation_id="turn")
+    unsure = await participant_intake.left_unsure(
+        context, said, [text], known=[known], on_list=[], change="create"
     )
-    assert unsure == []
+    assert unsure == [] and len(asked) == 1
+
+
+@pytest.mark.parametrize("whole_word", [True, False])
+@pytest.mark.parametrize(
+    ("text", "known"),
+    [
+        ("block 3pm to read Ankit's doc", "Ankit Rao"),
+        ("block 3pm to read Ankit’s doc", "Ankit Rao"),
+        ("bloque 15h pour le doc d'Ankit", "Ankit Rao"),
+        ("block 3pm for राहुल's doc", "राहुल शर्मा"),
+    ],
+)
+def test_a_known_persons_thing_is_a_whole_reading(text, known, whole_word):
+    """Guards the people check: it refused "Ankit's", so nothing could be booked."""
+    [said] = [piece for piece in text.split() if "'" in piece or "’" in piece]
+    [name] = participant_intake._words(said)
+    assert participant_intake._known_words([text], [known], []) == [name]
+    quote = " ".join(text.split()[-2:])
+    one = {"word": said if whole_word else name, "quote": quote, "message_index": 0}
+    rest = [piece for piece in text.split() if piece != said]
+    whole = intake([], messages=rest, not_guests=[one], attendance="only_owner")
+    assert participant_intake._problem(whole, [text], [], [name]) == ""
+    # The name still has to be placed. Listing it as just another word is not enough.
+    hidden = intake([], messages=text.split(), attendance="only_owner")
+    assert name in participant_intake._problem(hidden, [text], [], [name])
+
+
+async def test_a_second_look_happens_only_when_a_known_person_was_set_aside(monkeypatch):
+    asked = _second_look(monkeypatch, ("jhumma", "no_guest"), ("jhumma", "guest"))
+    context = SimpleNamespace(state={}, invocation_id="turn")
+    aside = [{"word": "jhumma", "quote": "giri, jhumma at 5", "message_index": 0}]
+
+    async def look(said, known=("Jhumma Sen",), on_list=()):
+        return await participant_intake.left_unsure(
+            context, said, [JHUMMA], known=list(known), on_list=list(on_list), change="create"
+        )
+
+    assert await look(intake(["giri", "jhumma"])) == []
+    assert await look(intake(["giri"], not_guests=aside), known=["Dee Rao"]) == []
+    assert await look(intake(["giri"], not_guests=aside), on_list=["Jhumma Sen"]) == []
+    assert await look(intake([], not_guests=aside, attendance="only_owner")) == []
+    assert asked == []
+    # Two answers about one name clear nobody, and a second call this turn asks nothing.
+    for _call in range(2):
+        assert await look(intake(["giri"], not_guests=aside)) == ["jhumma"]
+    assert len(asked) == 1
+    context.invocation_id = "next"
+    await look(intake(["giri"], not_guests=aside))
+    assert len(asked) == 2
 
 
 async def test_will_you_book_it_makes_a_card_although_will_is_a_connection(monkeypatch, turns):
     will = {**ROWS[0], "displayName": "Will Hart", "email": "will@example.com"}
     chat = Chat(monkeypatch, [*ROWS, will])
     monkeypatch.setattr(participant_intake, "_ask", REAL_ASK)
+    _second_look(monkeypatch, ("will", "no_guest"))
     text = "will you book it"
     reading = _aside(text, [], "will", "will you book")
     [done], _model = await turns(text, {"attendee_names": []}, reading=reading)

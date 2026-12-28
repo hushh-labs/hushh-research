@@ -49,7 +49,7 @@ import { useOneConversationSession } from "@/lib/agent/one-conversation-session"
 import { isNative } from "@/lib/capacitor/platform";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
-import { isFoundationPublicRoute } from "@/lib/navigation/routes";
+import { isFoundationPublicRoute, ROUTES } from "@/lib/navigation/routes";
 import {
   useVoiceSessionState,
   useVoiceSessionStore,
@@ -294,9 +294,10 @@ export function OneVoiceControl({
     useOneConversationSession.getState().createHandoff({
       reason: "user_requested",
       transcript: text,
+      fromMail: pathname.startsWith(ROUTES.GMAIL),
     });
     navigateToAgentChat();
-  }, []);
+  }, [pathname]);
 
   const submitTyped = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

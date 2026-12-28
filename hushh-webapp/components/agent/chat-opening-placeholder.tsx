@@ -17,7 +17,7 @@ export function ChatOpeningPlaceholder({ title }: { title: string }) {
       role="status"
       aria-label={`Opening ${title}`}
       data-testid="agent-chat-opening"
-      className={cn(CHAT_TRANSCRIPT_CLASSNAME, "absolute inset-0 !overflow-hidden")}
+      className={cn(CHAT_TRANSCRIPT_CLASSNAME, "pointer-events-none absolute inset-0 !overflow-hidden")}
     >
       <div className={cn(CHAT_COLUMN_CLASSNAME, "justify-end pb-10")} aria-hidden="true">
         {["w-2/5", "w-3/5"].map((width) => (

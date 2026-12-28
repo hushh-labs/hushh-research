@@ -168,23 +168,14 @@ def request_for(
 
 async def _ask(context: Any, request: dict[str, Any]) -> ChoiceAnswer:
     """One reading. The gene has no tools, so asking a slow or failed call again changes nothing."""
-    started = time.monotonic()
-    calls = [asyncio.create_task(_call(context, request, TIMEOUT_SECONDS))]
-    try:
-        await asyncio.wait(calls, timeout=SECOND_CALL_AFTER_SECONDS)
-        if not calls[0].done() or calls[0].exception() is not None:
-            left = max(1.0, TIMEOUT_SECONDS - (time.monotonic() - started))
-            calls.append(asyncio.create_task(_call(context, request, left)))
-        failure: Exception | None = None
-        for answer in asyncio.as_completed(calls):
-            try:
-                return await answer
-            except Exception as error:  # noqa: BLE001 - the other call may still answer
-                failure = error
-        raise failure or RuntimeError("no reading")
-    finally:
-        for call in calls:
-            call.cancel()
+    from hushh_mcp.hushh_adk.single_turn import first_answer
+
+    answer: ChoiceAnswer = await first_answer(
+        lambda seconds: _call(context, request, seconds),
+        seconds=TIMEOUT_SECONDS,
+        second_after=SECOND_CALL_AFTER_SECONDS,
+    )
+    return answer
 
 
 async def _call(context: Any, request: dict[str, Any], timeout_seconds: float) -> ChoiceAnswer:

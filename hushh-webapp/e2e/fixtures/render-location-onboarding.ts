@@ -22,7 +22,7 @@ export async function buildOnboardingFixture() {
     "@/lib/one-location/use-google-maps": "export const useGoogleMaps = () => ({ status: 'error', isLoaded: false });",
     "@/lib/one-location/use-current-location": "export const useCurrentLocation = () => ({ snapshot: null });",
     "@/components/app-ui/native-test-beacon": "export const NativeTestBeacon = () => null;",
-    "@/lib/observability/client": "export const trackEvent = () => {}; export const toDurationBucket = () => 'fast'; export const trackApiRequestCompleted = () => {}; export const trackCacheResourceResolved = () => {}; export const trackWarmupCompleted = () => {}; export const trackRouteReadinessCompleted = () => {}; export const trackRouteRefreshCompleted = () => {};",
+    "@/lib/observability/client": "export const trackEvent = () => {}; export const toCountBucket = () => '0'; export const toDurationBucket = () => 'fast'; export const trackApiRequestCompleted = () => {}; export const trackCacheResourceResolved = () => {}; export const trackWarmupCompleted = () => {}; export const trackRouteReadinessCompleted = () => {}; export const trackRouteRefreshCompleted = () => {};",
     "@/lib/observability/growth": "export const trackLocationFunnelStepCompleted = () => {}; export const trackLocationActivationCompleted = () => {}; export const trackGrowthFunnelStepCompleted = () => {};",
     "../redesign/native-location-workspace": "export const useNativeLocationEnabled = () => false; export const NativeLocationLayer = ({ children }) => children;",
   };

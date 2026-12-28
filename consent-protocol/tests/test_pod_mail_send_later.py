@@ -814,3 +814,40 @@ async def test_a_scheduled_gmail_draft_that_changed_never_promises_its_old_send(
         "at": new.json()["next_run_at"],
         "changed": False,
     }
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_a_gmail_draft_scheduled_twice_goes_out_once_at_the_new_time(
+    gmail, client, agent, ended
+):
+    """The app ends the old schedule last, or never when it is closed. Saving already stops that send."""
+    drafts = saved_drafts.Drafts(gmail)
+    drafts.put(saved_drafts._written())
+    first = saved_drafts._opened(client, _source("dm1"))
+    old = _schedule(client, agent, saved_drafts._propose(client, "send_email", first).json())
+    saved = saved_drafts._confirm(client, saved_drafts._propose(client, "save_draft", first))
+    assert saved.status_code == 200, saved.text
+    again = {**first, **saved.json()["result"]["saved"]}
+    if not ended:
+        # Closed right here, the window says on return that the old time does not hold.
+        assert saved_drafts._opened(client, again["source"])["scheduled"]["changed"] is True
+    offered_old = agent.delivery.offer.call_args
+    new = _schedule(
+        client,
+        agent,
+        saved_drafts._propose(client, "send_email", again).json(),
+        due=agent.now + 9000,
+    )
+    assert new.status_code == 200, new.text
+    offered_new = agent.delivery.offer.call_args
+    if ended:
+        cancel = {"schedule_id": old.json()["id"], "revision": old.json()["revision"]}
+        cancel |= {"operation": "cancel", "confirmed": False}
+        assert client.post(f"{TASKS}/control", headers=SESSION, json=cancel).status_code == 200
+    else:
+        agent.delivery.offer.call_args_list.append(offered_old)
+        assert (await agent.due(old.json()))["state"] == "needs_review"
+    assert gmail.sent == []
+    agent.delivery.offer.call_args_list.append(offered_new)
+    assert (await agent.due(new.json()))["state"] == "completed"
+    assert len(gmail.sent) == 1

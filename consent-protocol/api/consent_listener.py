@@ -1018,11 +1018,11 @@ def build_consent_push_content(
         }.get(normalized_action, "consent_resolved")
         show_alert = normalized_action == "REQUESTED"
         if show_alert and delivery_reason == "final_reminder":
-            title, body = "Consent expires soon", f"{who}'s request is still waiting for you."
+            title, body = "Request expires soon", f"{who} is still waiting on your reply."
         elif show_alert:
-            title, body = "Consent request", f"{who} asked to see your information"
+            title, body = "Permission request", f"{who} wants to view your info. Tap to review."
         else:
-            title, body = "Consent updated", "A request changed"
+            title, body = "Permission updated", "A request changed"
         tag = f"consent-request:{bundle_id or request_id}"
 
     message_data = _as_string_map(

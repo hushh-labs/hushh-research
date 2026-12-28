@@ -2769,6 +2769,8 @@ export function AgentChatWorkspace({
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [emailDrafts, setEmailDrafts] = useState<OpenEmailDraft[]>([]);
   const emailDraftsRef = useRef(emailDrafts);
+  /** The request in progress was typed in Mail. The first draft it opens leads back there. */
+  const askedInMailRef = useRef(false);
   /** The only way the open emails change, so a send or a new answer never reads an older list. */
   const updateEmailDrafts = useCallback((change: (drafts: OpenEmailDraft[]) => OpenEmailDraft[]) => {
     emailDraftsRef.current = change(emailDraftsRef.current);
@@ -5576,8 +5578,9 @@ export function AgentChatWorkspace({
     }
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
-    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? false, from: reply ? replyIds(reply) : [], ...opened,
+    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
       slot, openedAt: openedNow(drafts) });
+    askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
     updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
     return true;
@@ -6375,12 +6378,14 @@ export function AgentChatWorkspace({
         return;
       }
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: emailDraftInstruction });
       consumeHandoff(handoff.id);
       return;
     }
     if (handoff.reason === "user_requested" && transcript) {
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: transcript });
       consumeHandoff(handoff.id);
       return;
@@ -8776,6 +8781,10 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
+  // An invite or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
+  const conversationOnScreen = messages.some((message) => message.id !== "agent-greeting" &&
+    !getOneStreamEventPayload(message.specialistDirective ?? null) &&
+    !getPendingConsentRequestPayload(message.specialistDirective ?? null));
   const modelSwitch = useModelSwitchNotice({
     ownerId: isVaultUnlocked ? applicationOwnerId : null,
     threadId: openingConversationId ?? conversationId,
@@ -16306,6 +16315,11 @@ export function AgentChatWorkspace({
   };
 
   handoffPromptSubmitRef.current = async (prompt: string, meeting?: MeetingSelection, timeZoneOverride?: string) => {
+    // Asked on another screen, but still a send: chat opens at the question and shows the answer.
+    transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = transcriptMessages[transcriptMessages.length - 1]?.id ?? null;
+    scrollToSubmittedTurnRef.current = true;
     enqueuePrompt(prompt, undefined, { calendarMeeting: meeting, timeZoneOverride });
   };
 
@@ -16396,7 +16410,7 @@ export function AgentChatWorkspace({
     (!historyReadyForSlot || isLoadingHistory) && !slotHistoryFailed;
   const sidebarHistoryLoading = !isPuppySurface &&
     (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
-  const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
+  const restoringFirstChat = waitingForHistory && !conversationOnScreen && !voiceActive &&
     !chatOnboarding.pending;
   const calendarConnectDirective =
     pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
@@ -17064,7 +17078,7 @@ export function AgentChatWorkspace({
         </StructuredExperienceErrorBoundary>
       </div>
     ));
-  // Offered only while a draft that Mail's Overview opened is on screen.
+  // Offered only while a draft that was asked for in Mail is on screen.
   const renderMailReturn = () =>
     mailReturnDraft ? (
       <div className="pt-2">
@@ -19845,7 +19859,9 @@ export function AgentChatWorkspace({
 
                   // A smooth jump after Send emits intermediate scroll events
                   // far from the bottom. They are not reader gestures.
-                  if (transcriptProgrammaticScrollRef.current && scrollTop >= previousScrollTop - 2) {
+                  // A wheel or touch ends this state itself, so what moves here is
+                  // the glide, or rows above taking their real height.
+                  if (transcriptProgrammaticScrollRef.current) {
                     const target = transcriptProgrammaticTargetRef.current;
                     if (target === null || Math.abs(scrollTop - Math.min(target, maxScrollTop)) <= 3)
                       clearTranscriptProgrammaticScroll();
@@ -20821,7 +20837,7 @@ export function AgentChatWorkspace({
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
-              {slotHistoryFailed && !isPuppySurface && (!hasStartedConversation || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
+              {slotHistoryFailed && !isPuppySurface && (!conversationOnScreen || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
                 <p>{calendarRestorePending
                   ? "Your conversation could not be restored. Your Calendar selection is retained."
                   : "Your conversation could not be restored."}</p>

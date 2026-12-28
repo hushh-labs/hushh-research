@@ -85,6 +85,13 @@ STATE_RECEIPT_PENDING = "hussh:receipt_pending_calls"
 PRIVATE_RECEIPT_ANSWER = "Receipt analysis was shown for that turn. Ask again for a fresh analysis."
 
 
+# The model corrects its call from this, so it says what a range looks like.
+_RANGE_NEEDED = (
+    "Invalid receipt range. It needs from_date and to_date as YYYY-MM-DD, to_date after "
+    "from_date, and an IANA timezone. When the person named no period, use the last 12 months."
+)
+
+
 def receipt_tool_declaration(name: str) -> dict:
     return {
         "name": name,
@@ -98,20 +105,23 @@ def validate_request(name: str, value: Any) -> dict:
         return validate_account_context_request(value)
     if name == PORTFOLIO_CONTEXT_TOOL:
         return validate_portfolio_context_request(value)
-    if (
-        not isinstance(name, str)
-        or name not in RECEIPT_TOOL_NAMES
-        or not isinstance(value, dict)
-        or set(value) - {"from_date", "to_date", "timezone", "group_by", "limit", "attention"}
-    ):
+    if not isinstance(name, str) or name not in RECEIPT_TOOL_NAMES or not isinstance(value, dict):
         raise ValueError("Invalid receipt request.")
+    if set(value) - {"from_date", "to_date", "timezone", "group_by", "limit", "attention"}:
+        # The model corrects its call from this, so it says what the tool takes.
+        raise ValueError(
+            "It takes from_date, to_date, timezone and limit (1 to 25), and group_by for "
+            "totals. It cannot filter by merchant or words. For the receipts of one named "
+            "shop, call gmail_scan_receipts with merchant instead (load "
+            "gmail_insights first if you do not have it)."
+        )
     result = dict(value)
     # Read the limit as the device does: null is the default and JSON's 5.0 is 5.
     limit = result.get("limit")
     whole = isinstance(limit, float) and limit.is_integer()
     result["limit"] = 10 if limit is None else int(limit) if whole else limit
     if not all(isinstance(result.get(k), str) for k in ("from_date", "to_date", "timezone")):
-        raise ValueError("Invalid receipt range.")
+        raise ValueError(_RANGE_NEEDED)
     start, end = date.fromisoformat(result["from_date"]), date.fromisoformat(result["to_date"])
     if (
         start.isoformat() != result["from_date"]
@@ -119,10 +129,10 @@ def validate_request(name: str, value: Any) -> dict:
         or start >= end
         or len(result["timezone"]) > 80
     ):
-        raise ValueError("Invalid receipt range.")
+        raise ValueError(_RANGE_NEEDED)
     ZoneInfo(result["timezone"])
     if type(result["limit"]) is not int or not 1 <= result["limit"] <= 25:
-        raise ValueError("Invalid receipt limit.")
+        raise ValueError("Invalid receipt limit. Use 1 to 25.")
     grouped = name in {"receipt_spending", "highest_receipt_spend"}
     if (
         grouped

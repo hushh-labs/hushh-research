@@ -637,11 +637,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
 
   return (
     <>
-      <MailTabs value={section} onChange={goTo} />
+      <MailTabs value={section} name={label?.name} onChange={goTo} />
       {openedNow ? (
         <>
           {allow}
-          <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
+          <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : label?.name ?? placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
             tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} />
               : openedNow.invitation && kind === "mail" ? <MailInvitation invitation={invitationOf(openedNow)} subject={openedNow.subject} onAct={(wants) => void onInvitation(openedNow, wants)} /> : null}
             onChange={(action) => {
