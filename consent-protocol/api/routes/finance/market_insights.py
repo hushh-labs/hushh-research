@@ -1030,7 +1030,7 @@ def _normalize_market_news_rows(
     for article in rows:
         if not isinstance(article, dict):
             continue
-        title = str(article.get("title") or "").strip()
+        title = _repair_mojibake(str(article.get("title") or "").strip())
         url = str(article.get("url") or "").strip()
         if not title or not url:
             continue
@@ -1044,7 +1044,7 @@ def _normalize_market_news_rows(
                     continue
             except ValueError:
                 published_at = ""
-        summary = str(article.get("description") or "").strip()
+        summary = _repair_mojibake(str(article.get("description") or "").strip())
         resolved_symbol = _resolve_news_article_symbol(
             requested_symbol=symbol,
             title=title,
@@ -1571,6 +1571,51 @@ async def _legacy_fetch_market_status(exchange: str = DEFAULT_EXCHANGE) -> dict[
         }
 
 
+def _repair_mojibake(value: str) -> str:
+    """Repair common UTF-8-decoded-as-Latin1/CP1252 sequences from third-party news feeds."""
+    if not value or not any(marker in value for marker in ("â€", "Ã", "Â")):
+        return value
+    fixed = value
+    for bad, good in (
+        ("â€™", "’"),
+        ("â€˜", "‘"),
+        ("â€œ", "“"),
+        ("â€\x9d", "”"),
+        ("â€”", " - "),
+        ("â€“", "–"),
+        ("â€¦", "..."),
+        ("Â ", " "),
+        ("Â", ""),
+    ):
+        if bad in fixed:
+            fixed = fixed.replace(bad, good)
+    return fixed
+
+
+def _market_status_is_stale_for_exchange(status_payload: dict[str, Any], exchange: str) -> bool:
+    code = _normalize_exchange(exchange)
+    schedule = EXCHANGE_SCHEDULE.get(code, EXCHANGE_SCHEDULE[DEFAULT_EXCHANGE])
+    try:
+        tz = ZoneInfo(str(schedule["tz"]))
+        local_now = datetime.now(tz)
+    except Exception:
+        return False
+    value_lc = str(status_payload.get("value") or "").strip().lower()
+    if "weekend" in value_lc and local_now.weekday() < 5:
+        return True
+    as_of_raw = str(status_payload.get("as_of") or "").strip()
+    if as_of_raw:
+        try:
+            parsed = datetime.fromisoformat(as_of_raw.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            if parsed.astimezone(tz).date() != local_now.date():
+                return True
+        except ValueError:
+            return False
+    return False
+
+
 async def _fetch_market_status_for_exchange(exchange: str) -> dict[str, Any]:
     """Cached, exchange-specific market status wrapped in provider_status shape.
 
@@ -1600,7 +1645,9 @@ async def _fetch_market_status_for_exchange(exchange: str) -> dict[str, Any]:
         fetcher=fetcher,
     )
     if isinstance(value, dict) and isinstance(value.get("market_status"), dict):
-        return value["market_status"]
+        cached_status = value["market_status"]
+        if not _market_status_is_stale_for_exchange(cached_status, code):
+            return cached_status
     return _scheduled_market_status_fallback(code)
 
 
@@ -3903,21 +3950,30 @@ async def _get_india_market_payload(user_id: str, days_back: int) -> dict[str, A
         return empty
     result = dict(value)
     if cache_hit:
-        # Quotes, news and movers advance independently of the aggregate and sectors.
-        index_rows, mover_rows, news_rows = await asyncio.gather(
-            indices(), movers(), news(), return_exceptions=True
+        # Quotes, market status, news and movers advance independently of the cached aggregate.
+        index_rows, mover_rows, news_rows, status_row = await asyncio.gather(
+            indices(),
+            movers(),
+            news(),
+            _fetch_market_status_for_exchange("NS"),
+            return_exceptions=True,
         )
+        fresh_status = (
+            status_row
+            if isinstance(status_row, dict)
+            and not _market_status_is_stale_for_exchange(status_row, "NS")
+            else _scheduled_market_status_fallback("NS")
+        )
+        overview_rows = list(result.get("market_overview", []))
         if isinstance(index_rows, dict):
             latest = [
                 row
-                for row in india_market.build_india_overview(
-                    index_rows, _scheduled_market_status_fallback("NS")
-                )
+                for row in india_market.build_india_overview(index_rows, fresh_status)
                 if row.get("symbol") in index_rows
             ]
-            result["market_overview"] = overlay_index_rows(
-                result.get("market_overview", []), latest
-            )
+            overview_rows = overlay_index_rows(overview_rows, latest)
+        overview_rows = [row for row in overview_rows if row.get("label") != "Market Status"]
+        result["market_overview"] = [*overview_rows, fresh_status]
         if isinstance(mover_rows, dict) and any(
             mover_rows.get(bucket) for bucket in ("gainers", "losers", "active")
         ):

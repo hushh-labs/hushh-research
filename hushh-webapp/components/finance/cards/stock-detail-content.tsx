@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { StockHistoryPanel, type StockHistoryLoader } from "@/components/finance/charts/stock-history-panel";
 import { RenaissanceVerdictCard } from "@/components/finance/cards/renaissance-verdict-card";
 import type { KaiHomeNewsItem, KaiHomeRenaissanceItem, KaiMarketCompanyFacts } from "@/lib/services/api-service";
@@ -12,8 +12,9 @@ import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { StockQuoteHeader } from "./stock-quote-header";
 import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
 import type { SavedAnalysisDecision } from "@/lib/services/finance-history-service";
+import { resolveLocalPortfolioPosition } from "@/lib/finance/local-portfolio-position";
 
-import { formatMoney } from "@/lib/finance/market-value-format";
+import { formatMoney, formatNativeCurrency } from "@/lib/finance/market-value-format";
 import { formatShortWrittenDate, isSameLocalCalendarDay } from "@/lib/finance/market-quote-time";
 export type { StockHistoryLoader } from "@/components/finance/charts/stock-history-panel";
 const ratio = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}×` : "Unavailable";
@@ -23,13 +24,15 @@ const asOf = (value: string | null | undefined) => value && Number.isFinite(Date
   ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Unavailable";
 
 /** The shared sheet owns focus/dismissal; this body owns only the selected quote. */
-export function StockDetailContent({ row, facts = row.company_facts, factsLoading = false, quoteCurrency, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false, onLiveQuote, savedDecision = null }: {
+export function StockDetailContent({ row, facts = row.company_facts, factsLoading = false, quoteCurrency, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false, onLiveQuote, savedDecision = null, userId = null, isVaultUnlocked = false }: {
   row: KaiHomeRenaissanceItem; facts?: KaiMarketCompanyFacts; loadHistory?: StockHistoryLoader; loadQuote?: StockQuoteLoader; news?: KaiHomeNewsItem[];
   factsLoading?: boolean; quoteCurrency?: string | null;
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
   market?: "US" | "IN"; marketMover?: boolean;
   onLiveQuote?: (quote: PublicStockQuote) => void;
   savedDecision?: SavedAnalysisDecision | null;
+  userId?: string | null;
+  isVaultUnlocked?: boolean;
 }) {
   const symbol = row.quote_symbol || row.symbol;
   const [liveQuote, setLiveQuote] = useState<PublicStockQuote | null>(null);
@@ -66,6 +69,20 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
     : "Unavailable";
   const waitingForFacts = factsLoading && !facts;
   const effectivePrice = activeLiveQuote?.price ?? row.price ?? null;
+  const liveDetailPrice =
+    typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
+      ? effectivePrice
+      : null;
+  const localPosition = useMemo(
+    () =>
+      resolveLocalPortfolioPosition({
+        userId,
+        isVaultUnlocked,
+        symbol,
+        livePrice: liveDetailPrice,
+      }),
+    [isVaultUnlocked, liveDetailPrice, symbol, userId],
+  );
   const effectiveChangePct =
     typeof activeLiveQuote?.changePct === "number" && Number.isFinite(activeLiveQuote.changePct)
       ? activeLiveQuote.changePct
@@ -164,6 +181,18 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       market={market}
       onLiveQuote={handleHeaderLiveQuote}
     />
+    {localPosition?.hasPortfolio ? (
+      <section
+        aria-label="Your position"
+        data-testid="stock-detail-your-position"
+        className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-compact)] px-4 py-3 text-xs text-muted-foreground"
+      >
+        <span className="font-semibold text-foreground">Your position: </span>
+        {localPosition.owned
+          ? `${localPosition.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })} shares · ${formatNativeCurrency(localPosition.marketValue, market === "IN" ? "INR" : "USD")}${localPosition.weightPct !== null ? ` (${localPosition.weightPct.toFixed(1)}% of portfolio)` : ""}`
+          : "Not held in your portfolio"}
+      </section>
+    ) : null}
     {showHistoryWithDecision ? (
       <div className="space-y-3">
         {soWhatLine ? (

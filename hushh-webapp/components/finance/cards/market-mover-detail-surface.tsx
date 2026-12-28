@@ -84,6 +84,8 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
           loadQuote={loadMoverQuote}
           loadCompanyNews={loadCompanyNews}
           savedDecision={savedDecisionForSymbol(savedDecisions, selection.row.symbol)}
+          userId={userId}
+          isVaultUnlocked={Boolean(vaultKey || vaultOwnerToken)}
         />
       ) : null}
     </KaiControlSurface>
