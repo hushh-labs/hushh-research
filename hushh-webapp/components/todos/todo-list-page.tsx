@@ -669,7 +669,7 @@ function OwnerTodoListPage({
                 </Button>
               ) : null}
               {goalScoped ? <Button asChild variant="none" disabled={!activeGoal || !writeReady}>
-                <Link href={activeGoal ? goalHref(activeGoal.id) : ROUTES.ONE_GOALS}>Add step</Link>
+                <Link href={activeGoal ? goalHref(activeGoal.id) : ROUTES.ONE_GOALS}>Open goal</Link>
               </Button> : <AddItemButton
                 buttonRef={addItemRef}
                 disabled={!writeReady || itemsLoading}
