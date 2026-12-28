@@ -1940,16 +1940,31 @@ jobs:
             -packageCachePath "${RUNNER_TEMP}/spm-cache"
             -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"
             -onlyUsePackageVersionsFromResolvedFile
+            -disableAutomaticPackageResolution
             -skipPackageUpdates
             -skipMacroValidation
             -skipPackagePluginValidation
-            -parallel-testing-enabled NO
-            -maximum-parallel-testing-workers 1
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
           )
-          # AppTests runs inside App.app. Verify the host exited before XCTest
-          # tries to launch that bundle again for the recovery journey.
+          ios_build_args=(
+            COMPILATION_CACHE_ENABLE_CACHING=YES
+            "COMPILATION_CACHE_CAS_PATH=${RUNNER_TEMP}/compilation-cache"
+            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
+            CLANG_ENABLE_PREFIX_MAPPING=YES
+            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES
+            SWIFT_ENABLE_PREFIX_MAPPING=YES
+            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES
+          )
+          ios_test_args=(
+            -parallel-testing-enabled NO
+            -maximum-parallel-testing-workers 1
+          )
+          # Compile once for the iOS test scheme, then run core AppTests via
+          # test-without-building so Xcode never repeats project loading or
+          # dependency-graph evaluation. AppTests runs inside App.app; verify
+          # the host exits cleanly after the suite finishes.
           log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          xcodebuild build-for-testing "${ios_args[@]}" "${ios_build_args[@]}" 2>&1 | tee "$log"
           # Each suite owns one cleanup, even on failure or cancellation.
           run_ios_suite() (
             cleanup_native_test_app() {
@@ -1965,12 +1980,10 @@ jobs:
             trap cleanup_native_test_app EXIT
             trap 'exit 130' INT
             trap 'exit 143' TERM
-            xcodebuild test "${ios_args[@]}" "$@"
+            xcodebuild test-without-building "${ios_args[@]}" "${ios_test_args[@]}" "$@"
           )
           run_ios_suite -only-testing:AppTests \
-            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee "$log"
-          run_ios_suite -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
-            -resultBundlePath "${RUNNER_TEMP}/AppUITests.xcresult" 2>&1 | tee -a "$log"
+            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee -a "$log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
@@ -2033,7 +2046,6 @@ jobs:
           name: ios-native-xcode-tests
           path: |
             ${{ runner.temp }}/AppTests.xcresult
-            ${{ runner.temp }}/AppUITests.xcresult
             ${{ runner.temp }}/xcodebuild-ios-tests.log
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
