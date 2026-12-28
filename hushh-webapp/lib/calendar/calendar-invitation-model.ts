@@ -151,6 +151,15 @@ export function civilDate(instant: number, zone: string): string {
 export function dayLabel(instant: number, zone: string, options: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...options }).format(new Date(instant));
 }
+/** Calendar dates have no clock or offset. The end is the first day outside the invitation. */
+export function allDayInvitationLabel({ start, end }: { start?: CalendarEventTime; end?: CalendarEventTime }): string {
+  if (!start?.date || start.dateTime) return "";
+  const from = Date.parse(start.date + "T00:00:00Z");
+  if (!Number.isFinite(from)) return "";
+  const through = end?.date ? Date.parse(end.date + "T00:00:00Z") - 86400000 : from;
+  const first = dayLabel(from, "UTC");
+  return through > from ? first + " – " + dayLabel(through, "UTC") : first;
+}
 export function sameCivilDay(a: number, b: number, zone: string): boolean {
   return civilDate(a, zone) === civilDate(b, zone);
 }

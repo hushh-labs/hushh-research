@@ -309,6 +309,7 @@ async def read_activity(
         "events": rows,
         "memory_complete": memory_complete,
         "complete": complete,
+        **({"page_limited": True} if mode == "archive" and result.get("page_limited") else {}),
         "next_offset": next_offset,
     }
 
@@ -448,6 +449,7 @@ async def read_activity_combined(
             "events": archive_result["meetings"],
             "memory_complete": saved["memory_complete"],
             "complete": archive_result["complete"],
+            **({"page_limited": True} if archive_result.get("page_limited") else {}),
             "next_offset": archive_result["next_offset"],
         },
     }

@@ -217,11 +217,14 @@ async def _calendar_history(
         ),
         reverse=True,
     )
+    coverage = (
+        len(readable) == len(in_scope)
+        and history_ready
+        and all(isinstance(result, tuple) and result[1] for result in pages)
+    )
     return {
         "meetings": items[:200],
-        "complete": len(readable) == len(in_scope)
-        and history_ready
-        and len(items) <= 200
-        and all(isinstance(result, tuple) and result[1] for result in pages),
+        "complete": coverage and len(items) <= 200,
+        **({"page_limited": True} if coverage and len(items) > 200 else {}),
         "next_offset": offset + 1 if offset < 1199 and first_date.year > 1900 else None,
     }

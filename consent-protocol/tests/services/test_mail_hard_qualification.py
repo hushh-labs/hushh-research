@@ -304,3 +304,28 @@ async def test_current_summary_cannot_inherit_an_uncited_amount_from_a_signature
     assert "9,000" not in card["summary"]
     assert "permit" in card["summary"].lower()
     assert card["obligations"][0]["auto_track"] is True
+
+
+async def test_calendar_proposal_requires_verified_clocks_and_zone_and_only_refreshes_legacy_once():
+    from hushh_mcp.services.pod_mail_sync_state import MailboxLedger
+
+    text = "Proposed time: Mon 28 Dec 2026, 22:45 – 23:00 (Asia/Kolkata), 15 minutes."
+    packet = build_packet(await read(_gmail_message("a", text=text)), now=NOW)
+    proposal = {"date": "2026-12-28", "start": "22:45", "end": "23:00", "time_zone": "Asia/Kolkata"}
+    ask = decision(packet.messages[0], request_type="meeting_request", meeting_proposal=proposal)
+    [card] = verify(packet, ask)
+    assert card["obligations"][0]["meeting_proposal"] == proposal
+    for change in ({"start": "10:45"}, {"date": "2026-12-29"}, {"time_zone": "UTC"}):
+        [older] = verify(packet, {**ask, "meeting_proposal": {**proposal, **change}})
+        assert "meeting_proposal" not in older["obligations"][0]
+    ledger = MailboxLedger("slot", "subject", "rules")
+    ledger.put("meeting", "s", 1, [older], [])
+    del ledger.threads["meeting"][2][0]["_meeting_proposals_checked"]
+    assert ledger.due_again(2) == ["meeting"]
+    ledger.queue_legacy_meetings(2)
+    assert list(ledger.waiting) == ["meeting"]
+    ledger.put("meeting", "s", 3, [card], [])
+    assert ledger.due_again(4) == []
+    ledger.queue_legacy_meetings(4)
+    assert not ledger.waiting
+    assert ledger.view(4)[0][0]["obligations"][0]["meeting_proposal"] == proposal

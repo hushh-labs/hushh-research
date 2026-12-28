@@ -35,7 +35,7 @@ import {
 } from "@/lib/calendar/calendar-invitation-replies";
 import {
   civilDate, compactRange, dayLabel, intervalOf, invitationStatus, occursOnDay, offerMode, offerRange, organizerFirstName, organizerName,
-  uncheckedAccountNames, type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
+  type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
 import { answerSeries, canAnswerSeries, reviewExpired, seriesFailure, seriesNotice, seriesReview } from "@/lib/calendar/invitation-series";
 import type { Decision } from "@/lib/calendar/invitation-review";
@@ -75,7 +75,7 @@ type Sheet =
   | { kind: "detail" | "overlaps" | "withdraw"; event: CalendarInvitation }
   /** Offering another time. `again` is the time it opens on: the card's suggestion, or what the owner had chosen. */
   | { kind: "suggest"; event: CalendarInvitation; again?: Proposed }
-  | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; uncheckedNames?: string[]; review?: CalendarAttendanceReview }
+  | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; review?: CalendarAttendanceReview }
   /** A repeating invitation: every date, or only the next one. */
   | { kind: "series"; event: CalendarInvitation; response: "accepted" | "tentative" }
   | { kind: "decline"; event: CalendarInvitation; reason: string }
@@ -90,19 +90,17 @@ const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 const invitationCheckFlights = new Map<string, Promise<InvitationCheck>>();
 
-type AcceptFacts = { clashes: InvitationClash[]; unchecked: boolean; uncheckedNames: string[] };
+type AcceptFacts = { clashes: InvitationClash[]; unchecked: boolean };
 /** What a check of one invitation's time found. No check, or a failed one, is never called free. */
 function acceptFacts(entry: InvitationCheck | "failed" | undefined): AcceptFacts {
-  return entry && entry !== "failed" ? { clashes: entry.clashes, unchecked: !entry.complete || (entry.state !== "free" && !entry.clashes.length), uncheckedNames: entry.uncheckedNames ?? [] }
-    : { clashes: [], unchecked: true, uncheckedNames: [] };
+  return entry && entry !== "failed" ? { clashes: entry.clashes, unchecked: !entry.complete || (entry.state !== "free" && !entry.clashes.length) }
+    : { clashes: [], unchecked: true };
 }
 /** The same facts from a shared account's accept review. */
 function reviewFacts(review: CalendarAttendanceReview): AcceptFacts {
-  const named = uncheckedAccountNames(review.availability?.accounts ?? []);
   return {
     clashes: (review.conflicts ?? []).map(clash => ({ title: clash.title, start: clash.start, end: clash.end, accountEmail: clash.account_email ?? null })),
     unchecked: review.availability?.state === "unknown" || Boolean(review.unchecked_calendars?.length),
-    uncheckedNames: named,
   };
 }
 
@@ -374,22 +372,6 @@ export function CalendarInvitationsBoard(props: Props) {
     finish(await confirmReview(context, review, "rsvp"), event);
   });
 
-  /** Read the same time once more for an open accept question. It changes what the question says and never replies. */
-  const recheckAccept = (event: CalendarInvitation) => run(async () => {
-    if (!data) return;
-    const context = reply(event), key = invitationKey(event.calendar_id, event.id!);
-    let facts: ReturnType<typeof acceptFacts>, review: CalendarAttendanceReview | undefined;
-    if (context.custody === "private") {
-      const value = await readInvitationCheck({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf });
-      setChecks(previous => ({ ...previous, [key]: value }));
-      facts = acceptFacts(value);
-    } else {
-      review = await reviewAccept(context);
-      facts = reviewFacts(review);
-    }
-    setSheet(open => open?.kind === "accept" && open.event === event ? { kind: "accept", event, ...facts, review } : open);
-  });
-
   const review = useMemo(() => seriesReview(data?.review), [data?.review]);
   const isSeries = (event: CalendarInvitation) => canAnswerSeries(event, review);
   const hasStarted = (event: CalendarInvitation) => { const span = intervalOf(event.start, event.end); return Boolean(span && span.start <= now); };
@@ -540,7 +522,7 @@ export function CalendarInvitationsBoard(props: Props) {
         />;
       }
       case "overlaps": return <OverlapSheet title={event.title} when={when} clashes={active?.check?.clashes ?? []} zone={zone} onClose={close} />;
-      case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} uncheckedNames={sheet.uncheckedNames} zone={zone} busy={working} onRecheck={() => recheckAccept(event)} onConfirm={() => void accept(event, sheet.review || sheet.clashes.length || sheet.unchecked ? { review: sheet.review } : undefined)} onClose={close} />;
+      case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} zone={zone} busy={working} onConfirm={() => void accept(event, sheet.review || sheet.clashes.length || sheet.unchecked ? { review: sheet.review } : undefined)} onClose={close} />;
       case "series": return <SeriesReplySheet event={event} response={sheet.response} incomplete={!data?.complete} started={hasStarted(event)} busy={working} onClose={close}
         onConfirm={scope => { if (scope === "series") void answerAll(event, sheet.response); else void (sheet.response === "accepted" ? accept(event) : maybe(event)); }} />;
       case "decline": return <DeclineInvitationDialog event={event} organizer={name} accountEmail={emailOf} initial={sheet.reason} series={isSeries(event)} started={hasStarted(event)} busy={working} notice={notice}

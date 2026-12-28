@@ -220,37 +220,20 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: true });
   });
 
-  it("names the calendars it could not read, checks once more on ask, and never answers by itself", async () => {
+  it("keeps an uncertain acceptance explicit without disclosing other calendars or polling", async () => {
     const partial: InvitationCheck = { ...free, state: "unknown", complete: false, uncheckedNames: ["work@example.test"] };
     load("private", [invite()], partial);
     board();
     await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    expect(within(sheet).getByText(/Couldn’t check work@example\.test/)).toBeInTheDocument();
-    const reads = mock.readInvitationCheck.mock.calls.length;
-    mock.readInvitationCheck.mockResolvedValue(partial);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(within(sheet).getByRole("button", { name: "Checking…" }));
-    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Check again" })).toBeDisabled());
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    // Three taps, one read: it rests after a check, so it cannot flood the agent.
-    expect(mock.readInvitationCheck.mock.calls.length).toBe(reads + 1);
+    expect(within(sheet).getByText(/couldn’t confirm you’re free/)).toBeVisible();
+    expect(within(sheet).queryByText(/work@example|Check again/)).toBeNull();
+    const cancel = within(sheet).getByRole("button", { name: "Cancel" });
+    const accept = within(sheet).getByRole("button", { name: "Accept anyway" });
+    expect(cancel.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(cancel);
     expect(mock.answerPrivately).not.toHaveBeenCalled();
-  });
-
-  it("accepts plainly once Check again finds the time free, and keeps the question when the check fails", async () => {
-    load("private", [invite()], { ...free, state: "unknown", complete: false });
-    board();
-    await waitForCheck();
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    mock.readInvitationCheck.mockResolvedValue(free);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(await within(sheet).findByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
-    // Nothing clashed, so nothing is waved through: a meeting booked since is still caught by the agent.
-    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
   });
 
   it("shows an all-day event as all day, never as a meeting at that time", async () => {

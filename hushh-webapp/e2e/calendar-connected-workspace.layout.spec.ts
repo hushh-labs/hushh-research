@@ -140,7 +140,8 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(page.locator('[data-date="2026-10-17"]').first()).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Find free time" }).click();
     const free = page.getByRole("region", { name: "Free time" });
-    const all = free.getByRole("button", { name: "Show all hours" });
+    await free.getByRole("button", { name: "Weekday hours" }).click();
+    const all = free.getByRole("button", { name: "All hours" });
     await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
     await expect(free.locator("[data-opening]")).toHaveCount(0);
     await all.scrollIntoViewIfNeeded();
@@ -148,7 +149,7 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
     await all.click();
     await expect(free.locator("[data-opening]")).toHaveCount(2);
-    await expect(free.getByRole("button", { name: "Show weekday hours" })).toBeVisible();
+    await expect(free.getByRole("button", { name: "Weekday hours" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(unexpectedRequests).toEqual([]);
     expect(errors).toEqual([]);

@@ -35,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import (
@@ -905,6 +906,60 @@ def _authored_text(body: str) -> str:
     return "\n".join(parts)
 
 
+def _verified_meeting_proposal(raw: dict, quote: str, anchor: date) -> dict | None:
+    """Validate the model's proposed slot against the same verbatim evidence as the ask."""
+    proposal = raw.get("meeting_proposal")
+    if (
+        not isinstance(proposal, dict)
+        or raw.get("request_type") != "meeting_request"
+        or raw.get("kind") != "reply"
+        or raw.get("reschedule_missed")
+    ):
+        return None
+    day = parse_stated_date(quote, anchor)
+    zone = proposal.get("time_zone")
+    if (
+        not day
+        or day < anchor
+        or proposal.get("date") != day.isoformat()
+        or not isinstance(zone, str)
+    ):
+        return None
+    if ("/" not in zone and zone not in ("UTC", "GMT")) or not re.fullmatch(
+        r"[A-Za-z0-9_+/-]{1,64}", zone
+    ):
+        return None
+    try:
+        tz = ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    # Require exactly the two quoted clocks, in order. Never infer duration or pick
+    # between alternative slots. A shared AM/PM suffix can qualify both clocks.
+    clocks = re.findall(r"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)(?:\s*([ap])\.?m\.?)?", quote, re.I)
+    if len(clocks) != 2:
+        return None
+    values = []
+    for clock, (hours, minutes, period) in zip(("start", "end"), clocks, strict=True):
+        hour = int(hours)
+        period = period or clocks[-1][2]
+        if period:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if period.lower() == "p" else 0)
+        if hour > 23 or int(minutes) > 59 or proposal.get(clock) != f"{hour:02}:{minutes}":
+            return None
+        local = datetime(day.year, day.month, day.day, hour, int(minutes), tzinfo=tz)
+        if local.utcoffset() != local.replace(fold=1).utcoffset():
+            return None
+        values.append(local)
+    # A bare abbreviation like CST or IST cannot identify a unique IANA zone.
+    if values[1] <= values[0] or not re.search(
+        rf"(?<![\w/]){re.escape(zone)}(?![\w/]|\s*[+-]\d)", quote, re.I
+    ):
+        return None
+    return {key: proposal[key] for key in ("date", "start", "end", "time_zone")}
+
+
 def _verify_obligation(
     raw: Any,
     packet: Packet,
@@ -1137,6 +1192,9 @@ def _verify_obligation(
         "reason": reason,
         "summary": summary,
         "auto_track": eligible,
+        "meeting_proposal": _verified_meeting_proposal(raw, first_quote, primary.at.date())
+        if status == "open" and not delegated
+        else None,
         "request_type": raw.get("request_type")
         if raw.get("request_type") in ("meeting_request", "document_or_information", "other")
         else None,
@@ -1190,6 +1248,7 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "reason": item["reason"],
         "summary": item["summary"],
         **({"auto_track": True} if item.get("auto_track") else {}),
+        **({"meeting_proposal": item["meeting_proposal"]} if item.get("meeting_proposal") else {}),
         **({"request_type": item["request_type"]} if item.get("request_type") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],
