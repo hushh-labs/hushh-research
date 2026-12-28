@@ -135,7 +135,7 @@ function CircularCheckbox({
         hapticTick();
         onChange();
       }}
-      className="group/todo-check h-10 w-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent disabled:cursor-wait"
+      className="group/todo-check h-10 w-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-wait"
     >
       {checked ? (
         <span
@@ -242,7 +242,7 @@ export function TodoRow({
       >
         <div className="min-w-0">
           <MediumRowLabel
-            as="h3"
+            as={onOpen ? "div" : "h3"}
             data-profile-role="name"
             className={cn(
               "break-words [overflow-wrap:anywhere]",
@@ -252,7 +252,7 @@ export function TodoRow({
             {onOpen ? (
               <button
                 type="button"
-                className="min-h-10 w-full py-1.5 text-left"
+                className="min-h-10 w-full rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 disabled={saving}
                 onClick={() => onOpen(task)}
               >
@@ -341,7 +341,7 @@ export function TodoRow({
             onChange={() => onToggle(task, task.status !== "done")}
           />
           <ShellActionSurface
-            className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive"
+            className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
             aria-label={`Delete ${task.title}`}
             onClick={(event) => onDelete(task, event.currentTarget)}
             disabled={saving || readOnly}
