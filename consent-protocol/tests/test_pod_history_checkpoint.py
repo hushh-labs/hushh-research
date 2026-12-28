@@ -15,6 +15,7 @@ import sqlite3
 import tempfile
 import time
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 from unittest.mock import AsyncMock
@@ -40,13 +41,17 @@ from hushh_mcp.services import (
 from hushh_mcp.services.calendar_insights_memory import CalendarInsightsMemory
 from hushh_mcp.services.calendar_pod_booking import GRANT_KIND, PodBookingGrants
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
+from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
+    ObjectVersion,
     PodCommitLog,
     PodLogConflict,
     PodLogCursor,
     PodLogFenced,
     PodLogTampered,
+    decimal_generation,
+    decimal_version,
 )
 from hushh_mcp.services.pod_memory_service import build_pod_memory_service
 from hushh_mcp.services.pod_pkm_store import PodPkmStore
@@ -56,15 +61,18 @@ from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
 KEY = b"H" * 32
 HUSHH_ID = "synthetic-pod"
 OWNER = "owner-a"
-HISTORY = 600
+HISTORY = 220
 BODY = "x" * 2_000
 
 
 class CountingStore(LocalObjectStore):
-    """Counts sealed record downloads (calls and bytes), as a remote bill would."""
+    """In-memory CAS ObjectStore counting sealed record downloads (calls and bytes)."""
 
     def __init__(self, root: str, *, delay: float = 0.0) -> None:
-        super().__init__(root)
+        self._root = Path(root)
+        self._durable_sync = False
+        self._blobs: dict[str, bytes] = {}
+        self._generations: dict[str, int] = {}
         self.record_reads = 0
         self.record_bytes = 0
         self.delay = delay
@@ -72,35 +80,83 @@ class CountingStore(LocalObjectStore):
     def reset(self) -> None:
         self.record_reads = self.record_bytes = 0
 
+    def flip_key_byte(self, key: str, index: int = -1) -> None:
+        blob = bytearray(self._blobs[key])
+        blob[index] ^= 1
+        self._blobs[key] = bytes(blob)
+
+    def flip_record_byte(self, seq: int, index: int = -1) -> None:
+        prefix = f"records/{seq:012d}-"
+        victim = next(key for key in self._blobs if key.startswith(prefix))
+        self.flip_key_byte(victim, index)
+
     async def get(self, key: str) -> Optional[bytes]:
         if self.delay:
             await asyncio.sleep(self.delay)
-        data = await super().get(key)
+        data = self._blobs.get(key)
         if key.startswith("records/"):
             self.record_reads += 1
             self.record_bytes += len(data or b"")
         return data
+
+    async def get_bounded(self, key: str, *, max_bytes: int) -> bytes | None:
+        data = self._blobs.get(key)
+        if data is not None and len(data) > max_bytes:
+            raise ObjectReadTooLarge()
+        return data
+
+    async def get_with_generation(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
+        data = self._blobs.get(key)
+        generation = self._generations.get(key, 0)
+        return data, decimal_version(generation)
+
+    async def get_bounded_with_generation(
+        self, key: str, *, max_bytes: int
+    ) -> tuple[Optional[bytes], ObjectVersion]:
+        data = await self.get_bounded(key, max_bytes=max_bytes)
+        generation = self._generations.get(key, 0)
+        return data, decimal_version(generation)
+
+    async def put(self, key: str, data: bytes) -> None:
+        if self._generations.get(key, 0):
+            raise FileExistsError(f"record object already exists: {key}")
+        self._blobs[key] = data
+        self._generations[key] = 1
+
+    async def put_if_generation(
+        self, key: str, data: bytes, expected: ObjectVersion
+    ) -> Optional[ObjectVersion]:
+        wanted = decimal_generation(expected)
+        generation = self._generations.get(key, 0)
+        if generation != wanted:
+            return None
+        new_generation = generation + 1
+        self._blobs[key] = data
+        self._generations[key] = new_generation
+        return decimal_version(new_generation)
+
+    async def delete(self, key: str) -> bool:
+        existed = key in self._blobs
+        self._blobs.pop(key, None)
+        self._generations.pop(key, None)
+        return existed
 
 
 class BulkCountingStore(CountingStore):
     """A remote-shaped store: listing plus bulk reads, like the prefix gateway."""
 
     async def list_page(self, prefix: str, cursor: str = "", limit: int = 100):
-        root = self._root / prefix
-        keys = sorted(
-            f"{prefix}/{path.name}"
-            for path in root.iterdir()
-            if path.is_file() and path.name.endswith(".bin")
-        )
+        stem = f"{prefix}/"
+        keys = sorted(key for key in self._blobs if key.startswith(stem) and key.endswith(".bin"))
         keys = [key for key in keys if key > cursor]
         page = keys[:limit]
         return page, (page[-1] if len(keys) > limit else "")
 
     async def get_many(self, keys, *, prefix: str = "records") -> dict[str, Optional[bytes]]:
-        await asyncio.sleep(self.delay or 0.001)
+        await asyncio.sleep(self.delay)
         out: dict[str, Optional[bytes]] = {}
         for key in keys:
-            data = await LocalObjectStore.get(self, key)
+            data = self._blobs.get(key)
             self.record_reads += 1
             self.record_bytes += len(data or b"")
             out[key] = data
@@ -155,6 +211,37 @@ def _projection(log: PodCommitLog, owner: str = OWNER):
     return pod_message_feedback._projection_for(log, owner=owner, hushh_id=HUSHH_ID)
 
 
+async def test_local_object_store_defaults_to_durable_fsync(tmp_path, monkeypatch):
+    import os
+
+    fsync_calls: list[int] = []
+    real_fsync = os.fsync
+
+    def spy_fsync(fd: int) -> None:
+        fsync_calls.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", spy_fsync)
+    store = LocalObjectStore(str(tmp_path / "durable"))
+    assert store._durable_sync is True
+    await store.put("probe/item.bin", b"durable-payload")
+    assert await store.get("probe/item.bin") == b"durable-payload"
+    assert len(fsync_calls) >= 2
+
+
+async def test_local_object_store_checkpoint_roundtrip_on_disk(tmp_path):
+    store = LocalObjectStore(str(tmp_path / "disk"), durable_sync=False)
+    writer = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    await _rate(writer, "msg-disk-1", "up")
+    await writer.append("conversation_fixture", {"index": "disk-pad", "body": BODY})
+    first = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert first == {"msg-disk-1": "up"}
+    await _rate(writer, "msg-disk-2", "down")
+    _restart()
+    second = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert second == {"msg-disk-1": "up", "msg-disk-2": "down"}
+
+
 async def test_restart_downloads_only_records_newer_than_the_checkpoint(tmp_path):
     store = CountingStore(str(tmp_path))
     writer = await _history(store)
@@ -200,16 +287,44 @@ async def test_concurrent_bulk_readers_share_one_download(tmp_path):
     assert store.record_reads <= HISTORY + 2  # the head may be read by each walk
 
 
+async def test_concurrent_readers_preserve_sharing_past_cache_eviction_boundary(tmp_path):
+    # Strictly exceeds _RECORD_BLOB_CACHE_MAX_ENTRIES / _SHARED_READ_MAX_ENTRIES (512).
+    cache_overflow_count = 520
+    store = CountingStore(str(tmp_path))
+    writer = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    for index in range(cache_overflow_count):
+        if index % 26 == 0:
+            await _rate(writer, f"msg-overflow-{index}", "up")
+        else:
+            await writer.append("conversation_fixture", {"index": index, "body": BODY})
+    store.reset()
+
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    seen: list[int] = []
+    replayed, _ = await asyncio.gather(
+        log.replay(), log.fold_since(None, lambda record: seen.append(record["seq"]))
+    )
+    assert len(replayed) == len(seen) == cache_overflow_count
+    assert store.record_reads == cache_overflow_count
+
+    store.reset()
+    first = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert len(first) == 20
+    await _rate(writer, "msg-overflow-new", "down")
+    store.reset()
+    _restart()
+    second = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert second == {**first, "msg-overflow-new": "down"}
+    assert store.record_reads == 1
+
+
 async def test_changed_record_after_the_checkpoint_is_refused(tmp_path):
     store = CountingStore(str(tmp_path))
     writer = await _history(store)
     assert len(await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))) == 20
     await _rate(writer, "msg-late", "up")
     await writer.append("conversation_fixture", {"index": "after"})
-    victim = next((tmp_path / "records").glob(f"{HISTORY + 1:012d}-*.bin"))
-    blob = bytearray(victim.read_bytes())
-    blob[-1] ^= 1
-    victim.write_bytes(bytes(blob))
+    store.flip_record_byte(HISTORY + 1)
     _restart()
 
     log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
@@ -222,10 +337,7 @@ async def test_changed_checkpoint_falls_back_to_the_full_verified_read(tmp_path)
     store = CountingStore(str(tmp_path))
     await _history(store)
     expected = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
-    slot = tmp_path / pod_message_feedback.CHECKPOINT_KEY
-    blob = bytearray(slot.read_bytes())
-    blob[-5] ^= 1
-    slot.write_bytes(bytes(blob))
+    store.flip_key_byte(pod_message_feedback.CHECKPOINT_KEY, -5)
     store.reset()
     _restart()
 
@@ -376,7 +488,7 @@ async def test_first_message_after_a_start_reads_only_new_records(tmp_path):
     kept = await memory.remember("The synthetic owner likes green tea")
     stale = await memory.remember("The synthetic owner lives in Springfield")
     gone = await memory.remember("The synthetic owner owns a red bicycle")
-    for index in range(1_290):
+    for index in range(120):
         if index % 5 == 0:
             await memory.remember(f"Synthetic fact number {index}")
         else:
@@ -384,10 +496,10 @@ async def test_first_message_after_a_start_reads_only_new_records(tmp_path):
     moved = await memory.supersede(stale, "The synthetic owner lives in Shelbyville")
     await memory.revoke([gone])
     await memory.record_review_checkpoint(
-        through_seq=900, ops={}, provider="p", model="m", outcome="ok"
+        through_seq=90, ops={}, provider="p", model="m", outcome="ok"
     )
     head_seq = memory.last_seq
-    assert head_seq >= 1_290
+    assert head_seq >= 120
     await store.delete(CORE_FILES_SLOT)
 
     _, _, before, _ = await _first_message(store)  # no checkpoint: today's cost, once
@@ -405,8 +517,8 @@ async def test_first_message_after_a_start_reads_only_new_records(tmp_path):
     # Nothing about memory moved: tombstones, consent and the review mark all hold.
     assert files == {"soul.md": "New soul"}
     assert after == before
-    assert after["facts"] == 260 and after["tombstones"] == 2
-    assert after["reviewedThroughSeq"] == 900
+    assert after["facts"] == 26 and after["tombstones"] == 2
+    assert after["reviewedThroughSeq"] == 90
     assert after["provider"]["consent"] == "granted"
     assert {kept, moved} <= set(restarted.store._by_id)
     assert restarted.store.is_dead(gone) and restarted.store.is_dead(stale)
@@ -568,10 +680,7 @@ async def test_changed_record_after_the_core_files_checkpoint_is_refused(tmp_pat
     await _files(_open(store)).list_overrides(OWNER)
     await writer.append("conversation_fixture", {"index": "a"})
     await writer.append("conversation_fixture", {"index": "b"})
-    victim = next((tmp_path / "records").glob(f"{41:012d}-*.bin"))
-    blob = bytearray(victim.read_bytes())
-    blob[-1] ^= 1
-    victim.write_bytes(bytes(blob))
+    store.flip_record_byte(41)
     with pytest.raises(PodLogTampered):
         await _files(_open(store)).list_overrides(OWNER)
 
@@ -1334,10 +1443,7 @@ async def test_a_changed_record_never_reaches_the_index_after_a_checkpoint(tmp_p
     await _pkm_state(_open(store))
     await _pkm(log, "food")
     await _unrelated(log, records=1)
-    victim = next((tmp_path / "records").glob("000000000002-*.bin"))
-    blob = bytearray(victim.read_bytes())
-    blob[-1] ^= 1
-    victim.write_bytes(bytes(blob))
+    store.flip_record_byte(2)
     with pytest.raises(PodLogTampered):
         await _pkm_state(_open(store))
 

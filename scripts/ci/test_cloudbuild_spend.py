@@ -76,7 +76,7 @@ class SpendTest(unittest.TestCase):
                 ]
             }
         )
-        self.assertEqual(result["estimated_usd"], 0.045372)
+        self.assertEqual(result["estimated_usd"], 0.079124)
         self.assertEqual(result["legacy_builds"], 1)
         self.assertEqual(result["uncertainty"], "legacy_max_rate")
 
@@ -117,13 +117,19 @@ class SpendTest(unittest.TestCase):
                 api.pool_config.return_value = config
                 api._build_page.return_value = {"builds": [dict(BUILD, tags=[])]}
                 report = spend.snapshot(api, POLICY, now=NOW)
-                self.assertEqual(report["estimated_usd"], 0.030248)
+                self.assertEqual(report["estimated_usd"], 0.064)
                 self.assertEqual(report["max_rate_builds"], 1)
                 self.assertEqual(report["uncertainty"], "legacy_max_rate")
 
     def test_overrides_and_tags_do_not_inherit_pool_pricing(self):
         api = Mock()
-        for machine, price in (("e2-standard-8", 0.024), ("OTHER", 0.030248)):
+        for machine, price in (
+            ("e2-standard-8", 0.024),
+            ("e2-standard-16", 0.048),
+            ("e2-highcpu-16", 0.032),
+            ("e2-highcpu-32", 0.064),
+            ("OTHER", 0.064),
+        ):
             options = dict(BUILD["options"], machineType=machine)
             api._build_page.return_value = {"builds": [dict(BUILD, options=options, tags=[])]}
             self.assertEqual(spend.snapshot(api, POLICY, now=NOW)["estimated_usd"], price)
@@ -151,13 +157,15 @@ class SpendTest(unittest.TestCase):
         outside = dict(row, startTime="2026-12-25T18:33:00Z", finishTime="2026-12-25T18:34:00Z")
         api._build_page.return_value = {"builds": [outside]}
         later = NOW.replace(hour=19)
-        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.030248)
+        self.assertEqual(spend.snapshot(api, policy, now=later)["estimated_usd"], 0.064)
         api._build_page.return_value = {"builds": [row]}
         api.pool_config.return_value = ("e2-standard-8", BUILD["startTime"])
         self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.024)
+        api.pool_config.return_value = ("e2-standard-16", BUILD["startTime"])
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.048)
         api.pool_config.return_value = None
-        policy.raw["worker_pool_machine_type"] = "e2-standard-8"
-        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.030248)
+        policy.raw["worker_pool_machine_type"] = "e2-standard-16"
+        self.assertEqual(spend.snapshot(api, policy, now=NOW)["estimated_usd"], 0.064)
 
     def test_actual_cap_with_pool_evidence(self):
         api = Mock()
@@ -230,8 +238,8 @@ class SpendTest(unittest.TestCase):
         }
         report = spend.snapshot(api, policy, now=NOW)
         # 1m mirror e2-standard-4 (0.012) + 1m untyped default pool (0.064)
-        # + 1m E2_HIGHCPU_8 (0.016) + 1m E2_HIGHCPU_32 (0.064)
-        self.assertAlmostEqual(report["estimated_usd"], 0.156, places=6)
+        # + 1m E2_HIGHCPU_8 (0.0156) + 1m E2_HIGHCPU_32 (0.064)
+        self.assertAlmostEqual(report["estimated_usd"], 0.1556, places=6)
         self.assertEqual(report["builds_examined"], 4)
         self.assertEqual(report["outside_pool_builds"], 3)
         self.assertEqual(report["max_rate_builds"], 1)
@@ -244,7 +252,8 @@ class SpendTest(unittest.TestCase):
             {"startTime": None},
             {"finishTime": "2026-12-24T12:02:00"},
             {"status": "STATUS_UNKNOWN"},
-            {"tags": ["machine-unknown"]},
+            {"tags": ["machine-c4-standard-192"]},
+            {"tags": ["machine-unknown", "machine-e2-standard-4"]},
             {"tags": ["machine-e2-standard-4", "machine-n2d-standard-8"]},
             {"options": {"pool": {"name": "elsewhere"}}},
             {"options": {"machineType": "E2_HIGHCPU_8"}, "tags": ["machine-E2_HIGHCPU_32"]},
@@ -281,3 +290,103 @@ class SpendTest(unittest.TestCase):
             result = estimate(first)
             self.assertIsNone(result["estimated_usd"])
             self.assertEqual(result["uncertainty"], "page_limit")
+
+    def test_private_pool_machine_unknown_tag_prices_conservatively_without_blocking(self):
+        # Older branches emit machine-unknown when the live private pool runs a newer SKU.
+        unknown_row = dict(BUILD, id="legacy-unknown", tags=["machine-unknown"])
+        policy = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=200)
+        api = Mock()
+        api._build_page.return_value = {"builds": [BUILD, unknown_row]}
+        # Pool resized AFTER unknown_row started: cannot apply current SKU, so bill at ceiling.
+        api.pool_config.return_value = ("e2-standard-16", "2026-12-25T11:59:30Z")
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m e2-standard-4 (0.012) + 1m conservative max rate (0.064) = 0.076
+        self.assertAlmostEqual(report["estimated_usd"], 0.076, places=6)
+        self.assertEqual(report["legacy_builds"], 1)
+        self.assertEqual(report["pool_priced_builds"], 0)
+        self.assertEqual(report["max_rate_builds"], 1)
+        self.assertEqual(report["uncertainty"], "legacy_max_rate")
+        self.assertIsNone(spend_fallback(report, policy))
+        # When pool updateTime precedes unknown_row startTime, pool SKU prices it accurately.
+        api.pool_config.return_value = ("e2-standard-16", BUILD["startTime"])
+        priced = spend.snapshot(api, policy, now=NOW)
+        # 1m e2-standard-4 (0.012) + 1m e2-standard-16 (0.048) = 0.060
+        self.assertAlmostEqual(priced["estimated_usd"], 0.060, places=6)
+        self.assertEqual(priced["pool_priced_builds"], 1)
+        self.assertEqual(priced["max_rate_builds"], 0)
+        self.assertIsNone(priced["uncertainty"])
+        self.assertIsNone(spend_fallback(priced, policy))
+        # Conservative ceiling still enforces the daily spend cap (never under-counts).
+        tight = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=0.05)
+        self.assertEqual(spend_fallback(report, tight), "daily_spend_cap_exceeded")
+
+    def test_dual_region_us_central1_and_global_sums_without_duplicates(self):
+        policy = SimpleNamespace(
+            region="us-central1",
+            worker_pool="pool",
+            global_pool_enabled=True,
+            global_pool_region="global",
+            daily_spend_cap_usd=200,
+        )
+        global_build = {
+            "id": "global-e2-8",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:58:00Z",
+            "finishTime": "2026-12-25T11:59:00Z",
+            "options": {"machineType": "E2_HIGHCPU_8"},
+            "tags": ["machine-E2_HIGHCPU_8"],
+        }
+        regional_page = {"builds": [BUILD]}
+        global_page = {"builds": [global_build, BUILD]}
+        opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps(global_page).encode()),
+            ]
+        )
+        api = CloudBuildApi("project", "us-central1", lambda: "test", opener)
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m regional e2-standard-4 (0.012) + 1m global E2_HIGHCPU_8 (0.0156), duplicate BUILD skipped.
+        self.assertAlmostEqual(report["estimated_usd"], 0.0276, places=6)
+        self.assertEqual(report["builds_examined"], 2)
+        self.assertEqual(report["outside_pool_builds"], 1)
+        self.assertIsNone(report["uncertainty"])
+        urls = [urlparse(call.args[0].full_url).path for call in opener.call_args_list]
+        self.assertEqual(
+            urls,
+            [
+                "/v1/projects/project/locations/us-central1/builds",
+                "/v1/projects/project/locations/global/builds",
+            ],
+        )
+
+        # Even when global_pool_enabled is toggled off during drain, global 24h spend stays counted.
+        drain_policy = SimpleNamespace(
+            region="us-central1",
+            worker_pool="pool",
+            global_pool_enabled=False,
+            global_pool_region="global",
+            daily_spend_cap_usd=200,
+        )
+        drain_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [global_build]}).encode()),
+            ]
+        )
+        drain_api = CloudBuildApi("project", "us-central1", lambda: "test", drain_opener)
+        drain_report = spend.snapshot(drain_api, drain_policy, now=NOW)
+        self.assertAlmostEqual(drain_report["estimated_usd"], 0.0276, places=6)
+
+        # Conflicting metadata for the same build ID across regions fails closed.
+        conflicting = dict(BUILD, tags=["machine-e2-standard-16"])
+        conflict_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [conflicting]}).encode()),
+            ]
+        )
+        conflict_api = CloudBuildApi("project", "us-central1", lambda: "test", conflict_opener)
+        conflict_report = spend.snapshot(conflict_api, policy, now=NOW)
+        self.assertIsNone(conflict_report["estimated_usd"])
+        self.assertEqual(conflict_report["uncertainty"], "invalid_or_unpriced_build")

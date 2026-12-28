@@ -17,15 +17,15 @@
 #     --config=deploy/ci-dependency-cache-seed.cloudbuild.yaml \
 #     --substitutions="_TRUSTED_SHA=${TRUSTED_SHA},_LANE_IMAGE=${LANE_IMAGE},_KINDS=web mcp uv next gradle,_CACHE_BUCKET=hussh-ci-dependency-cache"
 #
-# Runs inside the private hussh-ci-mirror worker pool (e2-standard-4) with an
-# explicit machine-e2-standard-4 tag so rolling 24h spend admission prices it
+# Runs inside the private hussh-ci-mirror worker pool (e2-standard-16) with an
+# explicit machine-e2-standard-16 tag so rolling 24h spend admission prices it
 # accurately without falling back to default-pool estimates.
 #
 # Shell variables are written as $$name because Cloud Build expands $NAME.
 tags:
   - hussh-ci
   - cache-seed
-  - machine-e2-standard-4
+  - machine-e2-standard-16
 
 steps:
   - name: "gcr.io/cloud-builders/git"

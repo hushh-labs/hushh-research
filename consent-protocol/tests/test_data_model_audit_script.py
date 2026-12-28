@@ -15,6 +15,78 @@ assert SPEC is not None and SPEC.loader is not None
 data_model_audit = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(data_model_audit)
 
+_REQUIRED_RETENTION_FAMILIES = (
+    "kai_gmail_receipts_provider_cache",
+    "pkm_encrypted_memory",
+    "one_action_directive_authority",
+    "one_capability_runtime",
+    "one_location_agent",
+    "information_marketplace_requests",
+    "one_email_kyc_workflow",
+)
+
+
+@pytest.fixture(scope="module")
+def live_repo_audit():
+    tables = data_model_audit._migration_tables()
+    original_tables = data_model_audit._migration_tables
+    data_model_audit._migration_tables = lambda: tables
+    try:
+        report, code = data_model_audit.build_report()
+    finally:
+        data_model_audit._migration_tables = original_tables
+    return tables, report, code
+
+
+@pytest.fixture
+def synthetic_repo_audit(tmp_path, monkeypatch):
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    (migrations_dir / "001_synthetic.sql").write_text(
+        "CREATE TABLE public.synthetic_control_rows (id BIGINT PRIMARY KEY);\n",
+        encoding="utf-8",
+    )
+    contract = {
+        "allowed_data_classes": ["control_plane"],
+        "table_families": [
+            {
+                "id": family_id,
+                "owner": "platform",
+                "data_class": "control_plane",
+                "lifecycle_status": "current",
+                "primary_access_path": "service",
+                "retention_policy": "bounded",
+                "deletion_behavior": "cascade",
+                "trust_boundary": "control_plane",
+                "plaintext_posture": "metadata_only",
+                "expected_row_growth": "bounded",
+                "exact_tables": ["synthetic_control_rows"]
+                if index == 0
+                else [f"synthetic_reserved_{index}"],
+            }
+            for index, family_id in enumerate(_REQUIRED_RETENTION_FAMILIES)
+        ],
+        "retention_registry": [
+            {
+                "family_id": family_id,
+                "job_id": f"job_{index}",
+                "mode": "report_only",
+            }
+            for index, family_id in enumerate(_REQUIRED_RETENTION_FAMILIES)
+        ],
+        "growth_watch_tables": [],
+    }
+    contract_path = tmp_path / "contract.json"
+    contract_path.write_text(json.dumps(contract), encoding="utf-8")
+    monkeypatch.setattr(data_model_audit, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(data_model_audit, "MIGRATIONS_DIR", migrations_dir)
+    monkeypatch.setattr(data_model_audit, "CONTRACT_PATH", contract_path)
+    monkeypatch.setattr(
+        data_model_audit, "LEGACY_INIT_SCHEMA_PATH", tmp_path / "missing_init_legacy.sql"
+    )
+    monkeypatch.setattr(data_model_audit, "FROZEN_UNINDEXED_IDENTITY_COLUMNS", frozenset())
+    return migrations_dir, contract_path
+
 
 def _fake_live_connection(monkeypatch, *, rows=(), error_at=None, pgcode=None):
     calls = []
@@ -159,7 +231,7 @@ def test_live_query_error_codes_are_mapped_without_diagnostics(monkeypatch, code
     assert "private" not in json.dumps(result)
 
 
-def test_missing_requested_database_fails_report_and_retains_static_results():
+def test_missing_requested_database_fails_report_and_retains_static_results(synthetic_repo_audit):
     report, code = data_model_audit.build_report(database_url="")
     assert code == 1
     assert report["migration_table_count"] > 0
@@ -169,7 +241,9 @@ def test_missing_requested_database_fails_report_and_retains_static_results():
 
 
 @pytest.mark.parametrize("present", [True, False])
-def test_cli_environment_reference_never_emits_connection_value(monkeypatch, capsys, present):
+def test_cli_environment_reference_never_emits_connection_value(
+    monkeypatch, capsys, present, synthetic_repo_audit
+):
     monkeypatch.setattr(
         sys, "argv", ["data_model_audit.py", "--json", "--database-url-env", "AUDIT_TEST_DSN"]
     )
@@ -242,7 +316,7 @@ def test_pkm_malformed_aggregate_cannot_publish_a_partial_success(rows):
         data_model_audit._pkm_structure(cursor)
 
 
-def test_pkm_findings_fail_report_without_exposing_records(monkeypatch):
+def test_pkm_findings_fail_report_without_exposing_records(monkeypatch, synthetic_repo_audit):
     cursor = _PkmCursor(results=[[(2, 1, 1)], [(12, 2)], [(2, 2)], [(2, 1, 1)], [(5, 1, 2)]])
     observation = data_model_audit._pkm_structure(cursor)
     monkeypatch.setattr(
@@ -360,8 +434,10 @@ def test_top_level_ddl_scan_can_ignore_quoted_function_bodies() -> None:
     assert "CREATE TABLE account_rows" in code
 
 
-def test_live_migration_inventory_has_no_prose_tables_and_keeps_dynamic_tables() -> None:
-    tables = data_model_audit._migration_tables()
+def test_live_migration_inventory_has_no_prose_tables_and_keeps_dynamic_tables(
+    live_repo_audit,
+) -> None:
+    tables, _, _ = live_repo_audit
 
     assert "AS" not in tables
     assert "safety" not in tables
@@ -409,8 +485,8 @@ def test_equal_field_names_in_separate_family_objects_remain_valid(tmp_path):
     assert data_model_audit._load_json(path) == expected
 
 
-def test_repo_contract_and_migration_459_pass_control_plane_audit():
-    report, code = data_model_audit.build_report()
+def test_repo_contract_and_migration_459_pass_control_plane_audit(live_repo_audit):
+    _, report, code = live_repo_audit
     assert code == 0, report["failures"]
     assert report["unclassified_tables"] == []
     assert report["failures"] == []
@@ -441,7 +517,7 @@ def test_provider_cache_admission_freezes_existing_tables_and_rejects_globs():
     assert f"{target['id']}:provider_cache_glob_forbidden" in errors
 
 
-def test_enforced_retention_and_growth_watch_contracts_fail_closed():
+def test_enforced_retention_and_growth_watch_contracts_fail_closed(live_repo_audit):
     contract = data_model_audit._load_json(data_model_audit.CONTRACT_PATH)
     valid = json.loads(json.dumps(contract))
     valid["retention_registry"][0]["mode"] = "enforced"
@@ -458,7 +534,7 @@ def test_enforced_retention_and_growth_watch_contracts_fail_closed():
     assert f"retention_registry:invalid_retention_days:{fam_id}" in errors
     assert f"retention_registry:missing_enforced_handler:{fam_id}" in errors
 
-    tables = data_model_audit._migration_tables()
+    tables, _, _ = live_repo_audit
     classified, _ = data_model_audit._table_classification(tables, contract)
     bad_watch = {"growth_watch_tables": ["one_kyc_workflows", "nonexistent_table_xyz"]}
     watch_errors = data_model_audit._validate_growth_watch_tables(bad_watch, tables, classified)

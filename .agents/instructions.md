@@ -220,6 +220,7 @@ These rules apply to parent sessions, subagents, verification workers and local 
    removed paths and metadata are gone, and report reclaimed checkout disk
    separately from process or memory changes.
 10. Make agent-authored runtime and verification code release its resources on success, failure and cancellation: use context managers or `try/finally`, close files, sockets and database pools, cancel timers/subscriptions, and settle owned workers and temporary resources. Bound buffered results and retained artifacts. Verify the actual terminal state; returning a result, dropping a reference or deleting a cache does not prove that descendants exited or RAM was reclaimed.
+11. Keep live multi-host and multi-agent coordination mailboxes bounded to the active wave window. Periodically archive completed, acknowledged exchanges into dated archive subdirectories rather than letting stale handoff files accumulate into thousands of entries that degrade directory scans, slow watcher loops, or bloat rolling agent context. Preserve every active, unclaimed, or unresolved handoff intact, and never archive or delete a thread whose claimed work, patch, or verification receipt is still in flight.
 
 ## Project-Wide Agent Architecture Doctrine
 

@@ -262,13 +262,13 @@ class LocalObjectStore:
 
     _JOURNAL = ".pending-write.json"
 
-    def __init__(self, root: str) -> None:
+    def __init__(self, root: str, *, durable_sync: bool = True) -> None:
         self._root = Path(root)
+        self._durable_sync = durable_sync
         self._ensure_directory(self._root)
 
-    @staticmethod
-    def _sync_directory(directory: Path) -> None:
-        if os.name == "nt":
+    def _sync_directory(self, directory: Path) -> None:
+        if os.name == "nt" or not self._durable_sync:
             return
         descriptor = os.open(directory, os.O_RDONLY)
         try:
@@ -304,7 +304,8 @@ class LocalObjectStore:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(data)
                 handle.flush()
-                os.fsync(handle.fileno())
+                if self._durable_sync:
+                    os.fsync(handle.fileno())
             os.replace(temporary_path, path)
             self._sync_directory(path.parent)
         finally:

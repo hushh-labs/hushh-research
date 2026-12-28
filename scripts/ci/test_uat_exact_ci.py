@@ -710,7 +710,7 @@ class ExactUatAttemptTest(unittest.TestCase):
             for job in jobs
             if job["name"] in {"Exact UAT Candidate", f"Exact UAT Candidate ({base})"}
         )
-        database = next(job for job in jobs if job["name"] == "Protocol Database (1/4)")
+        database = next(job for job in jobs if job["name"] == "Protocol Database (1/8)")
         runs = [run]
         check = _attempt_check(candidate)
 
@@ -974,6 +974,33 @@ class ExactUatAttemptTest(unittest.TestCase):
         with self.assertRaises(subject.Refused):
             subject.verify_attempt(api, candidate, base, 123, 1)
 
+    def test_database_shards_require_one_complete_generation(self):
+        candidate, base = "a" * 40, "b" * 40
+        run = _attempt_run(candidate)
+        jobs = _attempt_jobs(candidate, base)
+        other = [job for job in jobs if not job["name"].startswith("Protocol Database (")]
+        last = next(job for job in jobs if job["name"] == "Protocol Database (8/8)")
+        four = [{**last, "name": f"Protocol Database ({index}/4)"} for index in range(1, 5)]
+        workflow = "".join(f'    name: "{job["name"]}"\n' for job in four).encode()
+
+        def verify(inventory, **kwargs):
+            api = _AttemptAPI(run, inventory, [run], _attempt_check(candidate))
+            subject._verify_run_jobs(api, run, candidate, base, 123, 1, **kwargs)
+
+        for invalid in ([job for job in jobs if job is not last], [*jobs, last],
+                        [*jobs, four[0]], [*other, *four, last]):
+            with self.assertRaises(subject.Refused):
+                verify(invalid)
+        with patch.object(subject, "git", return_value=workflow):
+            verify(other + four)
+            with self.assertRaises(subject.Refused):
+                verify(other + four, isolated_candidate="d" * 40)
+        for invalid in (workflow.replace(b'    name: "Protocol Database (2/4)"', b''),
+                        workflow + b'    name: "Protocol Database (5/8)"\n'):
+            with patch.object(subject, "git", return_value=invalid), self.assertRaises(subject.Refused):
+                verify(other + four)
+        verify(other + four, current=False)
+
     def test_pre_sharded_candidate_workflow_qualifies_only_when_proven_in_git(self):
         candidate, base = "a" * 40, "b" * 40
         run = _attempt_run(candidate)
@@ -1004,7 +1031,7 @@ class ExactUatAttemptTest(unittest.TestCase):
         post_cutover_workflow = (
             '  protocol-check:\n    name: "Protocol (Python)"\n'
             '  protocol-check-two:\n    name: "Protocol (Python) (2/3)"\n'
-            '  protocol-database-check:\n    name: "Protocol Database (1/4)"\n'
+            '  protocol-database-check:\n    name: "Protocol Database (1/8)"\n'
         )
         with patch.object(subject, "git", return_value=pre_cutover_workflow.encode()) as observed:
             self.assertEqual(

@@ -721,3 +721,79 @@ def test_emergency_admission_and_published_tag_shas_preserve_closed_boundaries(
     )
     with pytest.raises(ValueError, match="emergency_receipt_baseline_not_preserved"):
         admission.validate_emergency_receipt(receipt_path, root=worktree)
+
+
+def test_emergency_admission_blocks_promisor_network_fetches_on_partial_clones(
+    monkeypatch, tmp_path
+):
+    import time
+
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    admission = importlib.import_module("emergency_admission")
+    env = admission._local_git_env()
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ALLOW_PROTOCOL"] == ""
+
+    bare = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    partial = tmp_path / "partial"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(bare), "config", "uploadpack.allowFilter", "true"], check=True
+    )
+    subprocess.run(["git", "init", "-q", str(seed)], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(seed), "config", "user.email", "ci@example.com"], check=True
+    )
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "CI"], check=True)  # noqa: S603
+    (seed / "a.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "a.txt"], check=True)  # noqa: S603
+    subprocess.run(["git", "-C", str(seed), "commit", "-qm", "base"], check=True)  # noqa: S603
+    ancestor = subprocess.check_output(  # noqa: S603
+        ["git", "-C", str(seed), "rev-parse", "HEAD"], text=True
+    ).strip()
+    (seed / "a.txt").write_text("tip\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "commit", "-qam", "tip"], check=True)  # noqa: S603
+    tip = subprocess.check_output(  # noqa: S603
+        ["git", "-C", str(seed), "rev-parse", "HEAD"], text=True
+    ).strip()
+    blob_oid = subprocess.check_output(  # noqa: S603
+        ["git", "-C", str(seed), "rev-parse", "HEAD:a.txt"], text=True
+    ).strip()
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(bare), "fetch", "-q", str(seed), "HEAD:refs/heads/hotfix/test"],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        [
+            "git",
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            f"file://{bare}",
+            str(partial),
+        ],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(partial), "remote", "set-url", "origin", "https://10.255.255.1/x.git"],
+        check=True,
+    )
+    # Packed ancestor and tip resolve cleanly; non-commit blob OID is rejected.
+    assert admission._local_object_exists(partial, ancestor) is True
+    assert admission.is_published_production_or_emergency_source(partial, tip) is True
+    assert admission.is_published_production_or_emergency_source(partial, ancestor) is True
+    assert admission.is_published_production_or_emergency_source(partial, blob_oid) is False
+
+    # Missing SHA must short-circuit locally without spawning git at all (< 100ms),
+    # eliminating Git < 2.45 promisor git-fetch subprocess stalls on partial clones.
+    assert admission._local_object_exists(partial, "e" * 40) is False
+    monkeypatch.setattr(
+        admission.subprocess,
+        "run",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("unexpected git subprocess")),
+    )
+    started = time.monotonic()
+    assert admission.is_published_production_or_emergency_source(partial, "e" * 40) is False
+    assert (time.monotonic() - started) < 0.1

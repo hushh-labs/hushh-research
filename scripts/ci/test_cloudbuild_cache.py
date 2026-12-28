@@ -171,10 +171,15 @@ class DependencyCacheTest(unittest.TestCase):
                 self.assertTrue(action("actions/cache/restore", inputs))
                 self.assertEqual(job.cache.restore.call_args.args[0], "next")
                 self.assertEqual(job.steps_ctx["check"]["outputs"]["cache-hit"], "true")
+                mypy_inputs = {"path": "consent-protocol/.mypy_cache"}
+                self.assertTrue(action("actions/cache/restore", mypy_inputs))
+                self.assertEqual(job.cache.restore.call_args.args[0], "mypy")
+                self.assertEqual(job.steps_ctx["check"]["outputs"]["cache-hit"], "true")
                 with patch.object(cache, "transfer") as transfer:
                     self.assertTrue(action("actions/cache/save", inputs))
+                    self.assertTrue(action("actions/cache/save", mypy_inputs))
                     transfer.assert_not_called()
-                self.assertEqual(job.cache.restore.call_count, 5)
+                self.assertEqual(job.cache.restore.call_count, 6)
 
     @patch.object(cache.http.client, "HTTPConnection")
     @patch.object(cache.http.client, "HTTPSConnection")
@@ -236,14 +241,28 @@ class DependencyCacheTest(unittest.TestCase):
             self.assertEqual(job.cache.restore.call_args.args[0], "next")
             self.assertEqual(job.steps_ctx["next-restore"]["outputs"]["cache-hit"], "true")
 
-            # Negative controls: save and unrelated paths never restore "next".
-            job.cache.restore.reset_mock()
-            save_step = dict(restore_step, id="next-save", uses="actions/cache/save@v5")
-            other_step = {
+            mypy_step = {
                 "id": "mypy-restore",
                 "uses": "actions/cache/restore@v5",
                 "with": {
                     "path": "consent-protocol/.mypy_cache",
+                    "key": "${{ hashFiles('consent-protocol/uv.lock') }}",
+                },
+            }
+            job.cache.restore.reset_mock()
+            self.assertTrue(job._execute(mypy_step, {}, {}, 0))
+            job.cache.restore.assert_called_once()
+            self.assertEqual(job.cache.restore.call_args.args[0], "mypy")
+            self.assertEqual(job.steps_ctx["mypy-restore"]["outputs"]["cache-hit"], "true")
+
+            # Negative controls: save and unrelated paths never restore.
+            job.cache.restore.reset_mock()
+            save_step = dict(restore_step, id="next-save", uses="actions/cache/save@v5")
+            other_step = {
+                "id": "pytest-restore",
+                "uses": "actions/cache/restore@v5",
+                "with": {
+                    "path": "consent-protocol/.pytest_cache",
                     "key": "${{ hashFiles('consent-protocol/uv.lock') }}",
                 },
             }
@@ -252,7 +271,7 @@ class DependencyCacheTest(unittest.TestCase):
                 self.assertTrue(job._execute(other_step, {}, {}, 0))
                 transfer.assert_not_called()
             job.cache.restore.assert_not_called()
-            self.assertEqual(job.steps_ctx["mypy-restore"]["outputs"]["cache-hit"], "false")
+            self.assertEqual(job.steps_ctx["pytest-restore"]["outputs"]["cache-hit"], "false")
 
     def test_shipped_policy_enables_cache_and_fails_open_on_miss(self):
         repo_root = Path(__file__).resolve().parents[2]
@@ -356,7 +375,8 @@ class DependencyCacheTest(unittest.TestCase):
         ]
         seed_cfg = gha.load_yaml(repo_root / "deploy/ci-dependency-cache-seed.cloudbuild.yaml")
         self.assertEqual(seed_cfg["options"]["pool"]["name"], shipped["worker_pool"])
-        self.assertIn("machine-e2-standard-4", seed_cfg["tags"])
+        self.assertIn(f"machine-{shipped['worker_pool_machine_type']}", seed_cfg["tags"])
+        self.assertIn("machine-e2-standard-16", seed_cfg["tags"])
         self.assertIn("_CACHE_BUCKET", seed_cfg["substitutions"])
         self.assertEqual(
             seed_cfg["substitutions"]["_KINDS"], "web mcp uv next gradle"
@@ -375,6 +395,24 @@ class DependencyCacheTest(unittest.TestCase):
         self.assertEqual((dest / "webpack/chunk.pack").read_bytes(), b"pack")
         self.assertEqual((dest / ".tsbuildinfo").read_text(), '{"version":"5.9.3"}')
         self.assertFalse((dest / "fetch-cache").exists())
+
+    def test_mypy_cache_packs_and_restores_version_tree(self):
+        seed = self.repo / "mypy-seed"
+        (seed / "3.13/hushh_mcp").mkdir(parents=True)
+        (seed / "3.13/hushh_mcp/mod.meta.json").write_text('{"id":"hushh_mcp.mod"}')
+        (seed / "3.13/hushh_mcp/mod.data.json").write_text('{"names":{}}')
+        (seed / "3.13/file.lock").write_text("excluded")
+        (seed / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
+        (seed / "secret.txt").write_text("excluded")
+        cache.pack("mypy", seed, self.archive)
+        dest = self.repo / "mypy-out"
+        cache.unpack("mypy", self.archive, dest)
+        self.assertEqual(
+            (dest / "3.13/hushh_mcp/mod.meta.json").read_text(), '{"id":"hushh_mcp.mod"}'
+        )
+        self.assertTrue((dest / "CACHEDIR.TAG").is_file())
+        self.assertFalse((dest / "3.13/file.lock").exists())
+        self.assertFalse((dest / "secret.txt").exists())
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ class OwnerRouteWiringTests(unittest.TestCase):
         self.assertIn("id: owner-route", WORKFLOW)
         self.assertIn("python3 scripts/ci/owner_route_selection.py --event pull_request", WORKFLOW)
         self.assertIn("owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}", WORKFLOW)
-        self.assertIn("unit_selection: ${{ needs.paths.outputs.unit_selection }}", WORKFLOW)
+        self.assertIn("unit_selection: ${{ needs['preflight-checks'].outputs.unit_selection }}", WORKFLOW)
 
     def test_backend_database_mcp_and_integration_are_not_deferred_on_the_owner_route(self) -> None:
         self.assertIn("steps.owner-route.outputs.owner_route == 'false' &&\n"

@@ -55,7 +55,7 @@ def _superseded(
     (key,) = (tag for tag in tags if re.fullmatch("ck-[0-9a-f]{40}", tag))
     lane = cb.Lane(old["job"], old["shard"])
     expected = cb.lane_tags(lane, old, key)
-    machine = [tag for tag in tags if re.fullmatch("machine-[a-z0-9-]+", tag)]
+    machine = [tag for tag in tags if re.fullmatch("machine-[A-Za-z0-9_-]+", tag)]
     return (
         len(machine) <= 1
         and sorted(tags) == sorted(expected + machine)
@@ -82,21 +82,36 @@ def reap(
         and _SHA.fullmatch(facts.sha)
     ):
         return
-    try:
-        builds = api.list_builds(
-            f'tags="hussh-ci" AND tags="pr-{facts.pr}" AND tags="origin-github" '
-            'AND tags="ev-pull_request" AND (status="WORKING" OR status="QUEUED")',
-            page_size=200,
-        )
-        if not isinstance(builds, list):
-            raise ValueError("invalid builds list")
-    except Exception as error:
-        print(f"Cloud Build reaper list failed ({type(error).__name__}).", file=sys.stderr)
-        return
-    for build in builds:
+    apis = [api]
+    global_region = getattr(policy, "global_pool_region", "")
+    for_region = getattr(api, "for_region", None)
+    if (
+        global_region
+        and global_region != getattr(api, "region", policy.region)
+        and callable(for_region)
+    ):
+        candidate = for_region(global_region)
+        if candidate is not None and candidate is not api and isinstance(api, cb.CloudBuildApi):
+            apis.append(candidate)
+    for client in apis:
         try:
-            if _superseded(build, policy, config, facts, run_id):
-                api.cancel(build["id"])
-                print(f"Cancelled superseded build {build['id']}")
+            builds = client.list_builds(
+                f'tags="hussh-ci" AND tags="pr-{facts.pr}" AND tags="origin-github" '
+                'AND tags="ev-pull_request" AND (status="WORKING" OR status="QUEUED")',
+                page_size=200,
+            )
+            if not isinstance(builds, list):
+                raise ValueError("invalid builds list")
         except Exception as error:
-            print(f"Cloud Build reaper skipped build ({type(error).__name__}).", file=sys.stderr)
+            print(f"Cloud Build reaper list failed ({type(error).__name__}).", file=sys.stderr)
+            continue
+        for build in builds:
+            try:
+                if _superseded(build, policy, config, facts, run_id):
+                    client.cancel(build["id"])
+                    print(f"Cancelled superseded build {build['id']}")
+            except Exception as error:
+                print(
+                    f"Cloud Build reaper skipped build ({type(error).__name__}).",
+                    file=sys.stderr,
+                )

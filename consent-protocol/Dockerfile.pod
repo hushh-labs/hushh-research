@@ -9,6 +9,17 @@
 # source is honored. The runtime stage receives only the built environment and app
 # source; it never installs dependencies or reaches a package registry.
 
+# Stage 0: dependency inputs without this project's own version.
+# A release bump changes only that version, yet it used to change these files and
+# reinstall, recompress and re-upload the whole locked graph. Dependencies, hashes
+# and sources are untouched, so a real lock change still rebuilds.
+FROM python:3.13-slim AS dependency-inputs
+WORKDIR /inputs
+COPY pyproject.toml uv.lock ./
+RUN sed -i '/^name = "hushh-consent-protocol"$/{n;s/^version = ".*"$/version = "0.0.0"/;}' pyproject.toml uv.lock \
+    && grep -A1 -x 'name = "hushh-consent-protocol"' pyproject.toml | grep -qx 'version = "0.0.0"' \
+    && grep -A1 -x 'name = "hushh-consent-protocol"' uv.lock | grep -qx 'version = "0.0.0"'
+
 # Stage 1: build dependencies
 FROM python:3.13-slim as builder
 WORKDIR /app
@@ -17,17 +28,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends gcc \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install uv
-COPY pyproject.toml uv.lock ./
+COPY --from=dependency-inputs /inputs/pyproject.toml /inputs/uv.lock ./
 RUN uv venv /opt/venv
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project --active --compile-bytecode
-# Pin Browser dependencies independently. Chromium starts only on admitted demand
-# inside the same owner container; the dependency tree is not a trust boundary.
-COPY browser_runtime/requirements.lock /tmp/browser-requirements.lock
-RUN uv venv /opt/browser/venv \
-    && uv pip sync --python /opt/browser/venv/bin/python --require-hashes /tmp/browser-requirements.lock
 
 # Private command retrieval and Drive use the same pinned local embedding
 # model as the hub. Fetch and exercise it at build time, never on an owner turn.
@@ -38,19 +44,25 @@ COPY hushh_mcp/services/email_oss/routing.py hushh_mcp/services/email_oss/routin
 COPY scripts/ops/bake_email_router_model.py scripts/ops/bake_email_router_model.py
 RUN python -m scripts.ops.bake_email_router_model
 
-# Stage 2: production runtime
+# Pin Browser dependencies independently. Chromium starts only on admitted demand
+# inside the same owner container; the dependency tree is not a trust boundary.
+# Its own stage: an application dependency change must not reinstall Chromium.
+FROM python:3.13-slim AS browser-dependencies
+RUN pip install uv
+COPY browser_runtime/requirements.lock /tmp/browser-requirements.lock
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv venv /opt/browser/venv \
+    && uv pip sync --python /opt/browser/venv/bin/python --require-hashes /tmp/browser-requirements.lock
+
+# Stage 2: production runtime. Slowest-changing layers first.
 FROM python:3.13-slim
-# The build tag, baked in so the running process can say which build it is
-# without asking anyone (`/pod/info` and the heartbeat report it). Empty when
-# built outside Cloud Build; the pod then reports nothing rather than a guess.
-ARG POD_IMAGE_TAG=""
 WORKDIR /app
-COPY --from=builder /opt/venv /opt/venv
-COPY --from=builder /opt/hushh/models /opt/hushh/models
-COPY --from=builder /opt/browser/venv /opt/browser/venv
+COPY --from=browser-dependencies /opt/browser/venv /opt/browser/venv
 RUN PLAYWRIGHT_BROWSERS_PATH=/opt/browser/browsers \
        /opt/browser/venv/bin/playwright install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/hushh/models /opt/hushh/models
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VIRTUAL_ENV=/opt/venv \
@@ -58,12 +70,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HUSHH_DRIVE_EMBEDDING_MODEL_DIR=/opt/hushh/models/multilingual-e5-small \
     HUSHH_EMAIL_ROUTER_MODEL_CACHE=/opt/hushh/models/email-router-fastembed \
     HF_HUB_OFFLINE=1 \
-    HUSSH_POD_MODE=1 \
-    HUSSH_POD_IMAGE_TAG=${POD_IMAGE_TAG}
+    HUSSH_POD_MODE=1
 COPY . .
 # Action catalog vectors are a checked-in hosted-embedding artifact copied above;
 # no local model embeds them in the image or on a chat path (2026-12-18).
-RUN python -m compileall -q .
+RUN python -m compileall -q -j 0 .
 # Fixed Browser worker imports; these paths do not isolate it from One.
 COPY hushh_mcp/services/pod_browser/launch_protocol.py \
      hushh_mcp/services/pod_browser/launch_service.py \
@@ -101,6 +112,13 @@ RUN groupadd --gid 10001 agent && useradd --system --uid 10001 --gid 10001 --hom
 # gunicorn's control server writes a runtime dir under CWD/HOME; the code tree is
 # root-owned + read-only for the runtime user, so give it one writable path.
 RUN mkdir -p /app/.gunicorn && chown 10001:10001 /app/.gunicorn && chmod 0700 /app/.gunicorn
+# The build tag, baked in so the running process can say which build it is
+# without asking anyone (`/pod/info` and the heartbeat report it). Empty when
+# built outside Cloud Build; the pod then reports nothing rather than a guess.
+# Keep it below every RUN: an ARG joins the cache key of each RUN after it, and
+# this value is new on every build, which used to reinstall Chromium every time.
+ARG POD_IMAGE_TAG=""
+ENV HUSSH_POD_IMAGE_TAG=${POD_IMAGE_TAG}
 EXPOSE 8080
 # Slim pod entrypoint: agent + storage + enforcement only (no consent control plane).
 #

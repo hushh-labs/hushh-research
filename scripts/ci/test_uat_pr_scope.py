@@ -307,13 +307,19 @@ class IsolatedQualificationTest(unittest.TestCase):
         )
         jobs = definition["jobs"]
         by_name = {job["name"]: job for job in jobs.values() if "name" in job}
-        for name in (subject.REQUIRED_JOBS | {subject.IOS_WEB_EXPORT_JOB}) - subject.AGGREGATE_JOBS:
+        expected = (subject.REQUIRED_JOBS | {subject.IOS_WEB_EXPORT_JOB}) - subject.AGGREGATE_JOBS
+        if subject.PREFLIGHT_CHECKS_JOB in by_name:
+            expected = (expected - subject.SPLIT_PREFLIGHT_JOBS) | {subject.PREFLIGHT_CHECKS_JOB}
+        for name in expected:
             steps = by_name[name]["steps"]
             prepared = next(i for i, step in enumerate(steps) if step.get("name") == "Prepare isolated UAT source")
             self.assertEqual(prepared, 1, name)
             self.assertEqual(steps[0]["uses"], "actions/checkout@v6")
+        if subject.PREFLIGHT_CHECKS_JOB in by_name:
+            step_names = {step.get("name") for step in by_name[subject.PREFLIGHT_CHECKS_JOB]["steps"]}
+            self.assertTrue(set(subject.PREFLIGHT_CHECKS_STEPS).issubset(step_names))
+            self.assertNotIn("if", jobs["preflight-checks"])
         self.assertIn("uat_candidate_sha", jobs["uat-exact-source"]["if"])
-        self.assertIn("uat_candidate_sha", jobs["pr-base-policy"]["if"])
 
 
 if __name__ == "__main__":
