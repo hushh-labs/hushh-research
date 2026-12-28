@@ -79,7 +79,7 @@ class _Mailbox:
         return self.ids
 
 
-async def _ask(mailbox, plan, answer, *, offer=None, typed=True):
+async def _ask(mailbox, plan, answer, *, offer=None, typed=True, **port):
     prompts = []
 
     async def gene(**kwargs):
@@ -87,7 +87,7 @@ async def _ask(mailbox, plan, answer, *, offer=None, typed=True):
         return plan if kwargs["gene_id"] == "agent_email_read_planner" else answer
 
     result = await run_delegated_mail_read(
-        gmail=SimpleNamespace(assert_read_ready=AsyncMock()),
+        gmail=SimpleNamespace(assert_read_ready=AsyncMock(), **port),
         user_id="owner",
         consent_token="synthetic",  # noqa: S106 - synthetic test authority
         conversation_id="chat",
@@ -129,6 +129,75 @@ async def test_two_things_in_one_ask_are_one_read_and_one_answer_with_links():
     assert f"[Open in Gmail]({GMAIL}2)" in text
     assert "Pet food sale" not in text
     assert "selected_ordinal" not in result["offer"]  # Two found: "open it" must ask which.
+
+
+def _place(name, **more):
+    return {
+        "source": f"ms1.{name}",
+        "account": "a1",
+        "connection": "c1",
+        "address": "me@example.com",
+        **more,
+    }
+
+
+async def test_an_email_the_app_opens_itself_never_sends_the_owner_to_gmail():
+    """Report pages 13 to 16: found mail came as a table that cut "Open in Gmail" short."""
+    asked = []
+
+    async def places(*, emails, **_):
+        asked.extend(emails)
+        file = {"index": 1, "name": "Visit.pdf", "size": 2048, "type": "application/pdf"}
+        return [
+            _place(identity, files=[file] if identity == "m2" else []) for _, identity in emails
+        ]
+
+    result, prompts = await _ask(
+        _Mailbox(ROWS, ("m1", "m2", "m3")), PLAN, ANSWER, mail_places=places
+    )
+    assert asked == [("default", "m1"), ("default", "m2"), ("default", "m3")]
+    assert "mail.google.com" not in result["response"]
+    assert "[Biscuit's visit is confirmed](#one-mail-read-2), Dec 22, 2026" in result["response"]
+    # Every email listed has its row, and nothing else does.
+    assert [row["number"] for row in result["rows"]] == [1, 2]
+    assert result["rows"][1]["files"][0]["name"] == "Visit.pdf"
+    # Where an email is kept is for the live turn only, so the chat's history never has it.
+    turn = _email_result(SimpleNamespace(conversation_id="chat", user_id="owner"), result)
+    assert turn.mail_rows == result["rows"]
+    payload = {"status": "ok", "structured": result["structured"], "mail_rows": turn.mail_rows}
+    assert "ms1." not in json.dumps(redacted_read_receipt(payload))
+    # The model reads a file's name. It never sees where an email is kept.
+    given = json.loads(prompts[1])
+    assert given["listed_below"] is True
+    listed = given["retrieved_metadata"]["untrusted_external_content"]
+    assert [row["attachments"] for row in listed] == [[], ["Visit.pdf"], []]
+    assert "ms1." not in prompts[1]
+
+
+async def test_a_long_list_says_how_many_it_leaves_out():
+    rows = [{**ROWS[2], "source_ref": f"mail:{n}"} for n in range(1, 13)]
+    found = {"answer": "Twelve offers.", "source_refs": [row["source_ref"] for row in rows]}
+    ids = tuple(f"m{n}" for n in range(1, 13))
+    result, _ = await _ask(_Mailbox(rows, ids), {**PLAN, "limit": 5}, found)
+    assert result["response"].count("(#one-mail-read-") == 10
+    assert result["response"].endswith("These are the first 10 of 12.")
+
+
+async def test_an_opened_email_keeps_its_number_and_its_actions():
+    async def places(*, emails, **_):
+        return [_place(identity) for _, identity in emails]
+
+    offer = {"message_ids": ["m1", "m2"], "account": _Mailbox.account, "mailbox": "anywhere"}
+    plan = {"operation": "read_offered", "ordinal": 2, "target_origin": "offered"}
+    result, _ = await _ask(
+        _Mailbox(ROWS[:1], ("m2",)),
+        plan,
+        {"answer": "It says hi.", "source_refs": ["mail:1"]},
+        offer=offer,
+        mail_places=places,
+    )
+    assert "(#one-mail-read-2)" in result["response"]
+    assert [row["number"] for row in result["rows"]] == [2]
 
 
 async def test_a_blank_extra_search_does_not_lose_the_answer():

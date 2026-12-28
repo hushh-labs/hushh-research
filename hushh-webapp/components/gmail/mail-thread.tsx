@@ -9,15 +9,15 @@ import { emailPage } from "@/lib/mail/email-page";
 import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 import { openIntent } from "@/lib/mail/open-intent";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
-import { bytesOf, forwardOf, type MailFile, type MailForward } from "@/lib/mail/mail-forward";
+import { forwardOf, type MailFile, type MailForward } from "@/lib/mail/mail-forward";
 import { plainSubject, toLine } from "@/lib/mail/mail-inbox-copy";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { readableEmailText } from "@/lib/mail/readable-email-text";
 import { MailFollowupsService, type MailConversationPage } from "@/lib/services/mail-followups-service";
-import { downloadFileBlob } from "@/lib/utils/native-download";
 import { MailEmailFrame } from "./mail-email-frame";
 import { MailLinkedText } from "./mail-linked-text";
 import { MailThreadFiles } from "./mail-thread-files";
+import { useMailFile } from "./use-mail-file";
 import styles from "./mail-thread.module.css";
 
 type Props = {
@@ -67,7 +67,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [unfolded, setUnfolded] = useState(false);
   const [texts, setTexts] = useState<Record<string, Text>>({});
-  const [downloading, setDownloading] = useState(false);
+  const files = useMailFile(mailbox, mail);
   const [summaries, setSummaries] = useState<Record<string, Summary>>({});
   const [forwarding, setForwarding] = useState<string | null>(null);
   const lifetime = useRef<AbortSignal | null>(null);
@@ -146,25 +146,6 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
   function reach(email: Email) {
     const busy = Object.values(texts).filter(({ state }) => state === "loading").length;
     if (email.body === undefined && !texts[email.source] && busy < 2) readText(email.source, lifetime.current);
-  }
-
-  async function fetchFile(file: MailFile, from: string): Promise<Uint8Array<ArrayBuffer> | null> {
-    const signal = lifetime.current;
-    if (!signal || downloading) return null;
-    setDownloading(true);
-    try {
-      return bytesOf((await mail.document(mailbox, from, file.name, signal, file.index)).content);
-    } catch {
-      if (!signal.aborted) toast.error("Couldn’t open this file. Try again.");
-      return null;
-    } finally {
-      setDownloading(false);
-    }
-  }
-  async function download(file: MailFile, from: string) {
-    const signal = lifetime.current;
-    const found = await fetchFile(file, from);
-    if (found) await downloadFileBlob(new Blob([found], { type: "application/octet-stream" }), file.name, () => !signal?.aborted);
   }
 
   function summarize(from: string) {
@@ -265,8 +246,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
             <Words source={email.source} heights={heights} pictures={pictures} onPictures={onPictures} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
               cut={text?.state === "ready" ? text.body_truncated : email.body_truncated}
               onRead={() => readText(email.source, lifetime.current)} />
-            <MailThreadFiles files={whole?.files ?? filesOf(email)} busy={downloading} read={(file) => fetchFile(file, email.source)}
-              onDownload={(file) => void download(file, email.source)} />
+            <MailThreadFiles files={whole?.files ?? filesOf(email)} busy={files.busy} read={(file) => files.read(file, email.source)}
+              onDownload={(file) => void files.download(file, email.source)} />
             {onReply || onForward ? (
               <div className={styles.answers}>
                 {onReply ? (
