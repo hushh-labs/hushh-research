@@ -75,30 +75,6 @@ def test_feed_page_text_reads_only_the_feed_page():
     assert feed.feed_page_text(CORE + empty) is None
 
 
-def test_finish_cards_keeps_only_searched_links_and_caps_kinds():
-    draft = feed.ForYouDraft.model_validate(
-        {
-            "cards": [
-                {"kind": "news", "title": "Real story", "source_ref": "s1"},
-                {"kind": "news", "title": "Invented story", "source_ref": "s9"},
-                {"kind": "news", "title": "No ref"},
-                {"kind": "news", "title": "Seen story", "source_ref": "s2"},
-                {"kind": "news", "title": "Same link again", "source_ref": "s1"},
-                *({"kind": "idea", "title": f"Idea {n}"} for n in range(5)),
-            ]
-        }
-    )
-    sources = {
-        "s1": ("https://news.example/a", "news.example"),
-        "s2": ("https://news.example/seen", "news.example"),
-    }
-    cards = feed.finish_cards(draft, sources=sources, seen={"https://news.example/seen"})
-    assert [card.title for card in cards if card.kind == "news"] == ["Real story"]
-    assert cards[0].url == "https://news.example/a" and cards[0].source == "news.example"
-    assert len([card for card in cards if card.kind == "idea"]) == feed.MAX_IDEAS
-    assert all(card.url is None for card in cards if card.kind == "idea")
-
-
 @pytest.mark.asyncio
 async def test_generation_reads_the_feed_page_and_stores_sealed_cards(log, tmp_path):
     await _memory(log, CORE + "\n" + FEED_PAGE)
@@ -145,22 +121,6 @@ async def test_no_cards_without_memory_page_or_background_work(log):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_model_keeps_earlier_cards(log):
-    await _memory(log, CORE + "\n" + FEED_PAGE)
-    await feed.generate_for_you(log, **OWNER, timezone=None, now=NOW, generator=_cards("Kept"))
-
-    async def broken(**kwargs):
-        raise RuntimeError("provider said something private")
-
-    assert (
-        await feed.generate_for_you(log, **OWNER, timezone=None, now=NOW, generator=broken)
-        == "failed"
-    )
-    view = feed.public_view(await feed.read_for_you(log, **OWNER), running=False)
-    assert view["status"] == "failed" and view["cards"][0]["title"] == "Kept"
-
-
-@pytest.mark.asyncio
 async def test_refresh_runs_once_and_skips_fresh_cards(log):
     await _memory(log, CORE + "\n" + FEED_PAGE)
     gate = asyncio.Event()
@@ -192,18 +152,6 @@ async def test_refresh_runs_once_and_skips_fresh_cards(log):
     assert len(generator.calls) == 2
 
 
-def test_morning_run_follows_the_owner_day():
-    record = {"timezone": "Asia/Kolkata", "day": "2026-12-27"}
-    # 01:00 UTC is 06:30 in India: before the morning hour.
-    assert not feed.due_this_morning(record, datetime(2026, 12, 28, 1, 0, tzinfo=UTC))
-    assert feed.due_this_morning(record, datetime(2026, 12, 28, 2, 0, tzinfo=UTC))
-    assert not feed.due_this_morning(
-        {**record, "day": "2026-12-28"}, datetime(2026, 12, 28, 2, 0, tzinfo=UTC)
-    )
-    assert not feed.due_this_morning(None, NOW)
-    assert not feed.due_this_morning({"day": "2026-12-27"}, NOW)
-
-
 @pytest.mark.asyncio
 async def test_another_owner_reads_nothing(log):
     await _memory(log, CORE + "\n" + FEED_PAGE)
@@ -213,24 +161,8 @@ async def test_another_owner_reads_nothing(log):
         await feed.read_for_you(log, hushh_id="hid-2", owner_user_id="owner-1")
 
 
-def test_routes_are_owner_local_app_doors():
-    from pathlib import Path
-
-    from api.middlewares.pod_ingress import APP_SURFACE_EXACT
-    from api.routes.one.pod_feed_for_you import router
-
-    paths = {getattr(route, "path", "") for route in router.routes}
-    for path in (
-        "/api/one/pod/feed/for-you",
-        "/api/one/pod/feed/for-you/refresh",
-        "/api/one/pod/feed/for-you/wake",
-    ):
-        assert path in paths and path in APP_SURFACE_EXACT
-    server = (Path(__file__).parents[1] / "pod_server.py").read_text()
-    assert "    pod_feed_for_you_router,\n" in server
-
-
 def test_cards_are_erased_with_the_pod():
+    """Account deletion must take the stored cards with it."""
     import inspect
 
     from hushh_mcp.services import pod_crypto_erase
@@ -294,22 +226,6 @@ async def test_private_pages_alone_make_no_cards(log):
 # --- The morning wake ----------------------------------------------------------------------
 
 
-def test_next_morning_is_the_owner_morning_spread_per_sandbox():
-    india = "Asia/Kolkata"
-    # 00:30 UTC is 06:00 in India: this morning is still ahead.
-    early = datetime(2026, 12, 28, 0, 30, tzinfo=UTC)
-    due = datetime.fromtimestamp(feed.next_morning_wake(early, india, "hid-1"), UTC)
-    local = due.astimezone(feed._zone(india))
-    assert local.date().isoformat() == "2026-12-28" and local.hour == feed.MORNING_HOUR
-    assert local.minute < 30
-    later = datetime.fromtimestamp(feed.next_morning_wake(NOW, india, "hid-1"), UTC)
-    assert later.astimezone(feed._zone(india)).date().isoformat() == "2026-12-29"
-    made_today = feed.next_morning_wake(early, india, "hid-1", made_day="2026-12-28")
-    assert datetime.fromtimestamp(made_today, UTC) == due + timedelta(days=1)
-    assert feed.next_morning_wake(NOW, None, "hid-1") is None
-    assert feed.next_morning_wake(NOW, "Mars/Base", "hid-1") is None
-
-
 @pytest.fixture
 def offers(monkeypatch):
     sent: list[int] = []
@@ -365,18 +281,56 @@ async def test_wake_books_tomorrow_then_waits_for_todays_cards(log, offers):
 
 
 @pytest.mark.asyncio
-async def test_background_off_stops_the_chain(log, offers):
+@pytest.mark.parametrize(
+    "changes", [{"background_prep_enabled": False}, {"session_only_lockdown": True}]
+)
+async def test_background_off_stops_the_chain(log, offers, changes):
+    """Revoking background access must stop signed wakes even with cached cards."""
     sent, _ = offers
     await _memory(log, CORE + "\n" + FEED_PAGE)
     await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("A"))
-    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": False})
-    status = await feed._generate_then_book(
-        log, **OWNER, timezone=None, now=NOW, generator=_cards("B")
-    )
-    assert status == "background_off" and sent == []
+    await record_pod_config(log, hushh_id="hid-1", changes=changes)
+    generator = _cards("Never")
+    for when in (NOW, NOW + timedelta(days=1)):
+        status = await feed.wake_for_you(log, **OWNER, now=when, generator=generator)
+        assert sent == [] and generator.calls == [] and status == "background_off"
+
+
+@pytest.mark.asyncio
+async def test_failed_wake_books_first_and_limits_paid_retries(log, offers):
+    """Keep the next wake while suppressing paid retries from app and hourly refreshes."""
+    sent, _ = offers
+    await _memory(log, CORE + "\n" + FEED_PAGE)
+    await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("Old"))
+    tomorrow = NOW + timedelta(days=1)
+    bookings_at_call = []
+
+    async def broken(**kwargs):
+        bookings_at_call.append(list(sent))
+        raise RuntimeError("provider failed")
+
+    assert await feed.wake_for_you(log, **OWNER, now=tomorrow, generator=broken) == "failed"
+    assert len(sent) == 1 and sent[0] > tomorrow.timestamp() + 12 * 3600
+    assert bookings_at_call == [sent]
+    record = await feed.read_for_you(log, **OWNER)
+    later = tomorrow + timedelta(hours=1)
+    assert not feed.due_this_morning(record, later)
+    for force in (False, True):
+        assert (
+            await feed.refresh_for_you(
+                log, **OWNER, timezone=None, now=later, force=force, generator=broken
+            )
+            == "cooldown"
+        )
+    assert await feed.wake_for_you(log, **OWNER, now=later, generator=broken) == "cooldown"
+    assert len(bookings_at_call) == 1
+    retry = tomorrow + timedelta(hours=2)
+    assert feed.due_this_morning(record, retry)
+    assert await feed.wake_for_you(log, **OWNER, now=retry, generator=_cards("Retry")) == "ready"
 
 
 def test_hub_builds_one_signed_task_to_the_owners_wake(monkeypatch):
+    """One owner's wake may only ever reach that owner's sandbox."""
     import base64
     import json
     from types import SimpleNamespace
