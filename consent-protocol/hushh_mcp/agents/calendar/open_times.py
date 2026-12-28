@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -309,14 +309,25 @@ def _day_and_time(moment: datetime, zone: ZoneInfo) -> str:
     return f"{local:%a} {local.day} {local:%b}, {_clock(local)}"
 
 
-def spoken_time(start: datetime, end: datetime, zone: ZoneInfo, *, today: Any = None) -> str:
-    """One time in words: "Today, Thu 24 Dec, 4:00 to 4:30 PM IST"."""
+def spoken_day(day: date, today: date | None = None) -> str:
+    """One day in words: "Today, Thu 24 Dec"."""
+    said = f"{day:%a} {day.day} {day:%b}"
+    if today is not None and day in (today, today + timedelta(days=1)):
+        return f"{'Today' if day == today else 'Tomorrow'}, {said}"
+    return said
+
+
+def spoken_clock(start: datetime, end: datetime, zone: tzinfo) -> str:
+    """The clock part of one time: "4:00 to 4:30 PM"."""
     first, last = start.astimezone(zone), end.astimezone(zone)
-    day = f"{first:%a} {first.day} {first:%b}"
-    if today is not None and first.date() in (today, today + timedelta(days=1)):
-        day = f"{'Today' if first.date() == today else 'Tomorrow'}, {day}"
     same_half = (first.hour < 12) == (last.hour < 12)
-    return f"{day}, {_clock(first, half=not same_half)} to {_clock(last)} {first.tzname()}"
+    return f"{_clock(first, half=not same_half)} to {_clock(last)}"
+
+
+def spoken_time(start: datetime, end: datetime, zone: tzinfo, *, today: Any = None) -> str:
+    """One time in words: "Today, Thu 24 Dec, 4:00 to 4:30 PM IST"."""
+    first = start.astimezone(zone)
+    return f"{spoken_day(first.date(), today)}, {spoken_clock(start, end, zone)} {first.tzname()}"
 
 
 def next_steps(
@@ -380,5 +391,7 @@ __all__ = [
     "next_steps",
     "search_people",
     "shown_attendees",
+    "spoken_clock",
+    "spoken_day",
     "spoken_time",
 ]

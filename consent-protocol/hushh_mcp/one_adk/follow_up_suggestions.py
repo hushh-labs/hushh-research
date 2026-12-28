@@ -223,7 +223,7 @@ def split_next_steps(steps: list[dict[str, str]]) -> dict[str, Any]:
 
 
 # Our own tools that already know the next choices. A connector's words never become a button.
-_TOOLS_WITH_NEXT_STEPS = frozenset({"calendar_free_slots"})
+_TOOLS_WITH_NEXT_STEPS = frozenset({"calendar_events", "calendar_free_slots", "calendar_summary"})
 
 
 def tool_next_steps(name: str, response: Any) -> list[dict[str, str]]:
