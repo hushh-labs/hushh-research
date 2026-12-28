@@ -2,7 +2,9 @@
 
 import { Capacitor } from "@capacitor/core";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
 import { LocationChatActionCard, type LocationChatActionModel } from "@/components/agent/location-chat-action/location-chat-action-card";
 import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
@@ -135,6 +137,25 @@ const needsTime = (action: MainLocationAction) =>
   action === "share_live" || action === "set_duration" || action === "extend" || action === "ask_extension";
 
 class LocationReviewChanged extends Error {}
+
+const URGENT_DISTRESS_RE = /\b(i['’]?m not safe|not safe|come get me|in danger|help me|need help|emergency|save my soul|save me)\b/i;
+
+function isUrgentDistressText(value?: string | null): boolean {
+  return Boolean(value && URGENT_DISTRESS_RE.test(value));
+}
+
+function compactChatAreaPreview(rawAddress: string): string {
+  const cleaned = stripPlusCodeSegment(rawAddress)?.trim() || rawAddress.trim();
+  const segments = cleaned
+    .split(",")
+    .map((part) => part.replace(/\b\d{5,6}\b/g, "").trim())
+    .filter((part) => part.length > 0 && !/^(india|united states|usa|uk|united kingdom)$/i.test(part));
+  if (segments.length <= 1) return cleaned;
+  if (segments.length === 2) return `${segments[0]}, ${segments[1]}`;
+  const first = segments[0]!;
+  const city = segments[segments.length - 2] ?? segments[segments.length - 1]!;
+  return first.toLowerCase() === city.toLowerCase() ? first : `${first}, ${city}`;
+}
 
 const previewAddressByCoordKey = new Map<string, string>();
 function previewCoordKey(lat: number, lng: number): string {
@@ -809,6 +830,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PlainLocationPoint | null>(null);
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
+  const [showExactReviewAddress, setShowExactReviewAddress] = useState(false);
+  useEffect(() => {
+    setShowExactReviewAddress(false);
+  }, [proposal.id]);
   const [cancelledActiveShares, setCancelledActiveShares] = useState<CancelledActiveShareSummary[]>([]);
   const [stoppingCancelledShares, setStoppingCancelledShares] = useState(false);
   const [points, setPoints] = useState<Record<string, PlainLocationPoint>>({});
@@ -2267,6 +2292,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             : "Which person or circle would you like to share your location with? Choose an option below or type a name.";
       }
     }
+    const urgentDistressDetected =
+      isUrgentDistressText(intent.checkInMessage) ||
+      isUrgentDistressText(proposal.checkInMessage) ||
+      isUrgentDistressText(intent.taskLabel);
+    const urgentSafetyPrefix = urgentDistressDetected
+      ? "If you're in immediate danger, call 112 (or your local emergency number) right now, or open SMS alert (Save My Soul) below to alert your emergency contacts with your live location. "
+      : "";
     if (stage === "choose" && !chosenOrSingle && currentChoice) {
       if (allMissingRecipients.length > 1) {
         const formattedMissing = allMissingRecipients.map(formatPersonDisplayCase);
@@ -2291,9 +2323,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
-        question = tierNotes.length
+        question = urgentSafetyPrefix + (tierNotes.length
           ? `${namesList} aren’t in your connections yet, so ${actionClause}. ${tierNotes.join(" ")}`
-          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below, share an invite link, or create a temporary public link (anyone with the link can see your live location until it ends).`;
+          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below, share an invite link, or create a temporary public link (anyone with the link can see your live location until it ends).`);
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 =
@@ -2304,7 +2336,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           tier2Matches.length > 0 ? directoryMatchNote(tier2Matches, "") : "",
           uncheckedPeopleNote(uncheckedPeople),
         ].filter(Boolean).join(" ");
-        question = choicePage.text
+        question = urgentSafetyPrefix + (choicePage.text
           ? `${currentChoice.promptQuestion ?? `Which ${displayMissing} did you mean? Reply with the number.`}\n${choicePage.text}`
           : viewCanOfferAsk
             ? `${displayMissing} isn’t sharing their location with you right now. Would you like me to ask ${displayMissing} to share their location? Reply yes to ask or no to cancel.`
@@ -2319,16 +2351,19 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                   ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, pick from your connections below, or create a temporary public link (anyone with the link can see your live location until it ends).`
                   : intent.action === "ask"
                     ? `${displayMissing} isn’t in your connections yet. Pick from your connections below, or copy an invite link to connect with them first.`
-                    : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`);
+                    : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`));
       }
     }
     if (stage === "terms") question = intent.action === "ask" ? `How long would you like ${subject} to share their location?`
       : intent.action === "extend" || intent.action === "ask_extension" ? `How much extra time would you like for the location share with ${subject}?`
       : `How long would you like to share your location with ${subject}?`;
     if (stage === "review") {
+      const shortReviewArea = previewAddress ? compactChatAreaPreview(previewAddress) : null;
       const pinNote =
         isPublish(intent.action) && previewAddress
-          ? ` Current pin: ${previewAddress}.`
+          ? showExactReviewAddress
+            ? ` Exact address: ${previewAddress}.`
+            : ` Near ${shortReviewArea || previewAddress}.`
           : "";
       const nextCompanion = remainingCompanionsAfterAsk[0];
       const nextStepNote = nextCompanion
@@ -2979,15 +3014,43 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     !paused && allowReview && stage === "choose" && !chosenOrSingle && Boolean(currentChoice) && !viewCanOfferAsk;
   const { connect: pendingTier2Matches, choose: unsettledTier2Matches } =
     directoryRequestTargets(tier2Matches, chosenMatchIds);
+  const hasUrgentSafetyNeed =
+    isUrgentDistressText(intent.checkInMessage) ||
+    isUrgentDistressText(proposal.checkInMessage) ||
+    isUrgentDistressText(intent.taskLabel);
   const hasThreeTierActions =
     !paused &&
     allowReview &&
     (stage === "choose" || stage === "terms" || stage === "review" || stage === "settled") &&
-    (pendingTier2Matches.length > 0 || unsettledTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
+    (hasUrgentSafetyNeed || pendingTier2Matches.length > 0 || unsettledTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
   const embedThreeTierInChoicePills =
     showDualChoicePills && (currentChoice?.targets.length ?? 0) === 0;
   const threeTierActionButtons = hasThreeTierActions ? (
     <>
+      {hasUrgentSafetyNeed ? (
+        <>
+          <Button
+            asChild
+            size="sm"
+            variant="destructive"
+            className="min-h-11 rounded-full px-4"
+            data-testid="location-chat-urgent-sms-cta"
+          >
+            <Link href={`${ROUTES.ONE_LOCATION}?action=sos`}>
+              Open SMS alert (Save My Soul)
+            </Link>
+          </Button>
+          <Button
+            asChild
+            size="sm"
+            variant="outline"
+            className="min-h-11 rounded-full border-destructive/40 px-4 text-destructive"
+            data-testid="location-chat-urgent-dial-cta"
+          >
+            <a href="tel:112">Dial 112</a>
+          </Button>
+        </>
+      ) : null}
       {unsettledTier2Matches.map((match) => (
         <Button
           key={match.userId}
@@ -3190,7 +3253,21 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         label={conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }}
         onCancel={dismiss}
-        footer={asksWithoutQuestion ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null} /> : null}
+        footer={
+          <>
+            {isPublish(intent.action) && previewAddress && compactChatAreaPreview(previewAddress) !== previewAddress ? (
+              <button
+                type="button"
+                onClick={() => setShowExactReviewAddress((prev) => !prev)}
+                data-testid="location-chat-toggle-exact-address"
+                className="text-xs font-medium text-[color:var(--app-accent)] underline underline-offset-2"
+              >
+                {showExactReviewAddress ? "Hide exact address" : "Show exact address"}
+              </button>
+            ) : null}
+            {asksWithoutQuestion ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null}
+          </>
+        } /> : null}
     {askedByItself && settled.length ? <AutoAllowedNote ownerId={ownerId} category="location_requests" /> : null}
     {!paused && allowReview && inRecovery && recoveryConfirmLabel ? (
       <LocationChatSend host={sendHost}

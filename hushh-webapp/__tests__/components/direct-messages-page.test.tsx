@@ -1871,6 +1871,22 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
   });
 
+  it("repopulates the warm inbox cache after a cache invalidation and background refresh", async () => {
+    mocks.search = "";
+    const first = renderConnectionThread();
+    expect(await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
+    CacheSyncService.onDirectMessagesMutated("viewer-1");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    first.unmount();
+
+    mocks.listConversations.mockImplementationOnce(() => new Promise(() => {}));
+    renderConnectionThread();
+    expect(screen.getByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
+    expect(screen.queryByText("Loading conversations…")).toBeNull();
+    expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
+  });
+
   it("hides connections with existing chats from the default New chat list while still allowing explicit search", async () => {
     mocks.search = "";
     const existingPeer = {

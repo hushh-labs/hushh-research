@@ -485,6 +485,17 @@ export function LocationPickerMap({
       typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
         ? window.requestAnimationFrame(flushMapSize)
         : null;
+    // Radix dialogs/sheets animate transform over ~200-350ms, which ResizeObserver
+    // does not observe; re-flush Google Maps after entrance settles so dark-mode
+    // edit modals never stop at a partial top tile strip.
+    const settleTimers =
+      typeof window !== "undefined"
+        ? [150, 350, 700].map((delayMs) => window.setTimeout(flushMapSize, delayMs))
+        : [];
+    const dialogAncestor = container.closest?.('[role="dialog"]') ?? null;
+    const onDialogSettled = () => flushMapSize();
+    dialogAncestor?.addEventListener("animationend", onDialogSettled);
+    dialogAncestor?.addEventListener("transitionend", onDialogSettled);
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => flushMapSize())
@@ -495,6 +506,11 @@ export function LocationPickerMap({
       if (frameId !== null && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(frameId);
       }
+      for (const timer of settleTimers) {
+        window.clearTimeout(timer);
+      }
+      dialogAncestor?.removeEventListener("animationend", onDialogSettled);
+      dialogAncestor?.removeEventListener("transitionend", onDialogSettled);
       resizeObserver?.disconnect();
       dragStart.remove();
       idle.remove();

@@ -88,7 +88,7 @@ function LocationAgentDefaultsGroup({
       />
       <SettingsRow
         title="In an emergency"
-        description="What a bare phrase like 'save me' or 'SOS' does. Still confirmed before anything sends."
+        description="What a bare phrase like 'save me' or 'Save My Soul' does. Still confirmed before anything sends."
         trailing={
           <Select
             value={defaults.sosDefaultAction}

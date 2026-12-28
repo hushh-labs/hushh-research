@@ -210,7 +210,7 @@ describe("circleRowDescription", () => {
       "People you choose · 8 members including you. Joining doesn’t share live location.",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 4, "sms"))).toBe(
-      "Emergency alerts · 4 members including you · 3 contacts. Joining doesn’t share live location.",
+      "Save My Soul emergency alerts · 4 members including you · 3 contacts. Joining doesn’t share live location.",
     );
   });
 
@@ -219,7 +219,7 @@ describe("circleRowDescription", () => {
       "People you choose · Only you. Joining doesn’t share live location.",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 1, "sms"))).toBe(
-      "Emergency alerts · Only you · 0 contacts. Joining doesn’t share live location.",
+      "Save My Soul emergency alerts · Only you · 0 contacts. Joining doesn’t share live location.",
     );
   });
 
@@ -228,7 +228,7 @@ describe("circleRowDescription", () => {
     // the ones you do not own -- "Alice's SMS Circle" -- because three
     // friends' rosters would otherwise be three identical rows.
     const theirs = circle("s", "Alice's SMS Circle", 4, "sms", "member");
-    expect(circleRowDescription(theirs)).toBe("Emergency contacts for the owner · 4 members including the owner. Joining doesn’t share live location.");
+    expect(circleRowDescription(theirs)).toBe("Save My Soul emergency contacts for the owner · 4 members including the owner. Joining doesn’t share live location.");
   });
 
   it("never tells a member it is their own SMS", () => {
@@ -242,7 +242,7 @@ describe("circleRowDescription", () => {
 
   it("still recognises an SMS Circle from a server that predates systemKind", () => {
     const legacy = { ...circle("s", "SMS Circle", 3, "sms"), systemKind: null };
-    expect(circleRowDescription(legacy)).toBe("Emergency alerts · 3 members including you · 2 contacts. Joining doesn’t share live location.");
+    expect(circleRowDescription(legacy)).toBe("Save My Soul emergency alerts · 3 members including you · 2 contacts. Joining doesn’t share live location.");
   });
 });
 

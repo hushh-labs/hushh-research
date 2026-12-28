@@ -971,7 +971,7 @@ export function LocationImmersiveMap({
   const [privateSharesExpanded, setPrivateSharesExpanded] = useState(false);
   const [selected, setSelected] = useState<RenderMarker | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [trayExpanded, setTrayExpanded] = useState(true);
+  const [trayExpanded, setTrayExpanded] = useState(demoMode);
   const [closing, setClosing] = useState(false);
   const interactionIntents = useInteractionIntents();
   const [mapReady, setMapReady] = useState(false);
@@ -1003,6 +1003,20 @@ export function LocationImmersiveMap({
   >(null);
   const [nearbyCheckInOpen, setNearbyCheckInOpen] = useState(false);
   const [checkInStartupReady, setCheckInStartupReady] = useState(false);
+  const [loadingOverlaySlow, setLoadingOverlaySlow] = useState(false);
+  const loadingOverlayVisible =
+    status !== "unavailable" &&
+    (!mapReady ||
+      rendererPreparationPending ||
+      (isCheckInSurface && nearbyCheckInOpen && !checkInStartupReady));
+  useEffect(() => {
+    if (!loadingOverlayVisible) {
+      setLoadingOverlaySlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoadingOverlaySlow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [loadingOverlayVisible]);
   const [nearbySearchPoint, setNearbySearchPoint] =
     useState<PlainLocationPoint | null>(null);
   const [nearbyPlaceFocus, setNearbyPlaceFocus] =
@@ -4413,17 +4427,6 @@ export function LocationImmersiveMap({
         </div>
       ) : null}
       {status !== "unavailable" && (!mapReady || rendererPreparationPending || (isCheckInSurface && nearbyCheckInOpen && !checkInStartupReady)) ? (
-        // The map now starts initializing as soon as this screen opens --
-        // before consent it's a neutral world view with zero markers, no
-        // different in privacy terms from Preview-with-fictional-people,
-        // which already loads this same renderer with no consent gate at
-        // all. What consent actually governs is this owner's own coordinate
-        // and private recipient markers, applied later by the entry-location
-        // and marker effects below, never by this one. Until GoogleMap.create()
-        // resolves (a real async wait either way) this covers the native
-        // view, which is composited under the WebView and stays fully
-        // transparent until then -- without this the whole surface reads as
-        // a blank flash of the app's native background.
         <div
           className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#eef2f7] px-6 text-center dark:bg-[#10151d]"
           data-testid="one-location-map-loading"
@@ -4455,6 +4458,22 @@ export function LocationImmersiveMap({
               Loading your map…
             </p>
           )}
+          {loadingOverlaySlow ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              data-testid="one-location-map-loading-retry"
+              className="relative mt-1 min-h-11 rounded-full px-5"
+              onClick={() => {
+                setLoadingOverlaySlow(false);
+                setCheckInStartupReady(true);
+                handleRetryMap();
+              }}
+            >
+              Try again
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {!rendererReady && !rendererPreparationPending && rendererPreparationError ? (
@@ -4826,14 +4845,9 @@ export function LocationImmersiveMap({
                             lastSeen={lastSeen} selectedClassName={MAP_ACCENT_ACTIVE_CLASSNAME} onFocus={() => void focusMarker(person)} />
                       );
                     })}
-                    {filteredPeople.length === 0 ? (
+                    {filteredPeople.length === 0 && markers.length > 0 ? (
                       <p data-location-type-role="row-description" className="py-2 pl-1 text-sm text-muted-foreground">
-                        {markers.length > 0
-                          ? "No matches."
-                          : // The header already says no one is sharing. This
-                            // line spends itself on the part the header cannot:
-                            // what it takes to appear here.
-                            "Pins appear when someone shares."}
+                        No matches.
                       </p>
                     ) : null}
                   </div>
