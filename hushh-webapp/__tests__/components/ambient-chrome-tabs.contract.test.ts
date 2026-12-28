@@ -221,13 +221,12 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain(
       '[data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after',
     );
-    expect(styles).not.toContain("--message-bar-floor-feather");
-    expect(styles).toContain("--message-bar-floor-surface");
-    expect(styles).toContain("inset: 0 auto -12rem 50%;");
-    // Mail scopes its crisp top-bar backing without affecting the global transparent dissolve shell.
-    expect(styles).toContain(
-      '[data-app-shell-root="true"]:has(:is([data-mail-hero], [data-mail-line], [data-solid-floor])) .ambient-chrome-mask--top',
-    );
+    // Chat and Mail fade under the bars like every other screen, with no solid block of their own.
+    for (const block of ["message-bar-floor", "data-solid-floor"]) {
+      expect(styles).not.toContain(block);
+      expect(bottomShell).not.toContain(block);
+      expect(read("components/agent/agent-bar-surface.tsx")).not.toContain(block);
+    }
     // Keep the embedded Chat composer dissolve scroll-driven and theme-mirrored.
     expect(styles).toContain(
       '[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before',
