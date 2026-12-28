@@ -163,6 +163,9 @@ def default_env(gh: Mapping[str, Any], temp: Path) -> dict[str, str]:
         "GITHUB_SHA": gh["sha"],
         "GITHUB_REF": gh["ref"],
         "GITHUB_BASE_REF": gh["base_ref"],
+        "CI_GOVERNANCE_BASE_REF": str(
+            (gh["event"].get("merge_group") or {}).get("base_ref") or gh["base_ref"]
+        ),
         "GITHUB_HEAD_REF": gh["head_ref"],
         "GITHUB_EVENT_NAME": gh["event_name"],
         "GITHUB_EVENT_PATH": gh["event_path"],

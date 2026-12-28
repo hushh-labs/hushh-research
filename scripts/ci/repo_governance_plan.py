@@ -681,6 +681,9 @@ OPS_PATH_GATED_CHECKS = frozenset({
     "ci-cache-scopes",
 })
 RELEASE_TRAIN_BASE_REFS = frozenset({"main", "uat", "uat-isolated", "integration/pr-train"})
+# Fast product-safety invariants that must always execute on product PRs even
+# when operational/release governance checks are path-gated.
+UNIVERSAL_INVARIANT_IDS = frozenset({"protected-behavior-tests", "live-memory-source"})
 _UV_PROTOCOL_PYTHON_PREFIX = ("uv", "run", "--frozen", "--project", "consent-protocol", "python")
 
 # Checks that temporarily create directories inside the repository tree run
@@ -727,15 +730,19 @@ def build_selection(env: dict[str, str]) -> Selection:
         if env.get("PRODUCTION_RECOVERY_SHA"):
             # Main owns these controller checks; historical Protocol cannot cover them.
             requested_groups.add("controller")
-    base_ref = env.get("GITHUB_BASE_REF", "").removeprefix("refs/heads/")
+    base_ref = (
+        env.get("CI_GOVERNANCE_BASE_REF") or env.get("GITHUB_BASE_REF") or ""
+    ).strip().removeprefix("refs/heads/")
+    # On merge_group, widen fail-closed whenever the target base ref is unknown/blank
+    # or targets a release train (only a confirmed dev merge_group narrows operations).
+    merge_group_requires_operations = env.get("GITHUB_EVENT_NAME") == "merge_group" and (
+        not base_ref or base_ref in RELEASE_TRAIN_BASE_REFS
+    )
     include_operations = (
         level == "release"
         or bool(selection_error)
         or "controller" in requested_groups
-        or (
-            env.get("GITHUB_EVENT_NAME") == "merge_group"
-            and base_ref in RELEASE_TRAIN_BASE_REFS
-        )
+        or merge_group_requires_operations
         or any(path.startswith(OPS_AND_RELEASE_PATH_PREFIXES) for path in files)
     )
     effective_groups = set(requested_groups)
@@ -747,7 +754,8 @@ def build_selection(env: dict[str, str]) -> Selection:
         for check in CHECKS
         if not check.diagnostic_only
         and (
-            not check.groups.intersection(gated_groups)
+            check.check_id in UNIVERSAL_INVARIANT_IDS
+            or not check.groups.intersection(gated_groups)
             or bool(check.groups.intersection(effective_groups))
             or (check.check_id == "capability-graph-integrity"
                 and bool(GENERATED_MIRROR_INPUTS.intersection(files)))

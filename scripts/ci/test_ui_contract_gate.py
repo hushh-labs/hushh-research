@@ -381,9 +381,19 @@ esac
             (web / "components/ui/other.tsx").write_text("export const y = 2;\n")
             (web / "package-lock.json").touch()
             (web / "next.config.ts").touch()
+            (web / "tsconfig.json").write_text(json.dumps({
+                "include": ["app/**/*.ts", "components/**/*.tsx", ".next/types/**/*.ts"],
+                "exclude": ["node_modules", ".next"],
+            }))
             (root / "node").write_text("#!/bin/sh\nexit 0\n")
             (web / "node_modules/.bin/next").write_text(
-                '#!/usr/bin/env bash\nprintf "next %s\\n" "$*" >> "$CALL_LOG"\nexit "${NEXT_EXIT:-0}"\n'
+                '#!/usr/bin/env bash\n'
+                'printf "next %s\\n" "$*" >> "$CALL_LOG"\n'
+                'if [ "${1:-}" = "typegen" ] && [ "${SKIP_VALIDATOR_EMIT:-0}" != "1" ] && [ "${NEXT_EXIT:-0}" = "0" ]; then\n'
+                '  mkdir -p "${NEXT_DIST_DIR:-.next}/types"\n'
+                '  printf "export {};\\n" > "${NEXT_DIST_DIR:-.next}/types/validator.ts"\n'
+                'fi\n'
+                'exit "${NEXT_EXIT:-0}"\n'
             )
             (web / "node_modules/.bin/eslint").write_text(
                 '#!/usr/bin/env bash\n'
@@ -465,12 +475,53 @@ esac
             fast_calls = log.read_text().splitlines()
             fast_args = args_log.read_text().splitlines()
             self.assertIn("next typegen", fast_calls)
+            self.assertIn(
+                "npm run typecheck -- -p .next/cache/tsconfig.fast-dev-pr.json "
+                "--declarationMap false --emitDeclarationOnly false --tsBuildInfoFile .next/cache/.tsbuildinfo",
+                fast_calls,
+            )
+            fast_ts = json.loads((web / ".next/cache/tsconfig.fast-dev-pr.json").read_text())
+            self.assertIn("../../.next/types/**/*.ts", fast_ts["include"])
+            self.assertNotIn("../../.next", fast_ts["exclude"])
             self.assertNotIn("npm run build", fast_calls)
             self.assertNotIn("npm run lint -- --concurrency 8", fast_calls)
             self.assertIn("arg:--max-warnings=0", fast_args)
             self.assertIn("arg:--", fast_args)
             self.assertIn("arg:components/ui/card item.tsx", fast_args)
             self.assertIn("arg:components/ui/other.tsx", fast_args)
+
+            # Fast dev PR mode MUST fail closed to full build if next typegen emits no validator.ts
+            shutil.rmtree(web / ".next", ignore_errors=True)
+            no_val = run_core({
+                "GITHUB_ACTIONS": "true",
+                "HUSHH_HOST_CPUS": "16",
+                "HUSHH_HOST_MEM_GIB": "62",
+                "WEB_CORE_FAST_DEV_PR": "1",
+                "WEB_CORE_CHANGED_FILES_FILE": str(changed),
+                "SKIP_VALIDATOR_EMIT": "1",
+            })
+            self.assertEqual(no_val.returncode, 0, no_val.stderr)
+            self.assertIn("npm run build", log.read_text().splitlines())
+
+            # Fast dev PR mode with WEB_CORE_BASE_SHA MUST use --no-renames so renamed boundary files fail closed
+            git_env = {**env, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+            (web / "app").mkdir(parents=True, exist_ok=True)
+            (web / "app/layout.tsx").write_text("export default function Layout() { return null; }\n")
+            subprocess.run(["git", "add", "."], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=root, env=git_env, check=True)
+            base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, env=git_env, capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "mv", "hushh-webapp/app/layout.tsx", "hushh-webapp/components/ui/moved-layout.tsx"], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "rename boundary"], cwd=root, env=git_env, check=True)
+            renamed = run_core({
+                "GITHUB_ACTIONS": "true",
+                "HUSHH_HOST_CPUS": "16",
+                "HUSHH_HOST_MEM_GIB": "62",
+                "WEB_CORE_FAST_DEV_PR": "1",
+                "WEB_CORE_BASE_SHA": base_sha,
+            })
+            self.assertEqual(renamed.returncode, 0, renamed.stderr)
+            self.assertIn("npm run build", log.read_text().splitlines())
+            self.assertIn("boundary or config file changed: hushh-webapp/app/layout.tsx", renamed.stdout)
 
             # Fast dev PR mode MUST fail hard if next typegen fails (no || true!)
             bad_typegen = run_core({

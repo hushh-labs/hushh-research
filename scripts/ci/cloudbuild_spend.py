@@ -126,14 +126,26 @@ def _apis_for_snapshot(api, policy, extra_apis):
     apis = [api]
     if extra_apis:
         apis.extend(extra_apis)
-    elif getattr(policy, "global_pool_enabled", False):
-        global_region = getattr(policy, "global_pool_region", "global")
+    else:
+        # Always retain global 24h spend visibility whenever global_pool_region is
+        # configured, even if global_pool.enabled is toggled off during drain.
+        global_region = getattr(policy, "global_pool_region", "")
         for_region = getattr(api, "for_region", None)
         if global_region and global_region != getattr(api, "region", policy.region) and callable(for_region):
             candidate = for_region(global_region)
             if candidate is not None and candidate is not api:
                 apis.append(candidate)
     return apis
+
+
+def _build_fingerprint(build):
+    return (
+        build.get("status"),
+        build.get("startTime"),
+        build.get("finishTime"),
+        build.get("options"),
+        tuple(build.get("tags", ())) if isinstance(build.get("tags"), list) else build.get("tags"),
+    )
 
 
 def snapshot(api, policy, *, now=None, extra_apis=()):
@@ -158,7 +170,7 @@ def snapshot(api, policy, *, now=None, extra_apis=()):
         f'finish_time >= "{cutoff.isoformat()}" OR status="WORKING" '
         'OR status="PENDING" OR status="QUEUED"'
     )
-    all_seen_ids = set()
+    all_seen_builds = {}
     dollar_seconds = Decimal(0)
     pool_checked = False
     pool_source = None
@@ -188,9 +200,12 @@ def snapshot(api, policy, *, now=None, extra_apis=()):
                     if not isinstance(build_id, str) or not build_id or build_id in region_seen_ids:
                         raise ValueError
                     region_seen_ids.add(build_id)
-                    if build_id in all_seen_ids:
+                    fingerprint = _build_fingerprint(build)
+                    if build_id in all_seen_builds:
+                        if all_seen_builds[build_id] != fingerprint:
+                            raise ValueError
                         continue
-                    all_seen_ids.add(build_id)
+                    all_seen_builds[build_id] = fingerprint
                     seconds = _overlap(build, cutoff, now)
                     if seconds:
                         machine = _machine(build, policy)

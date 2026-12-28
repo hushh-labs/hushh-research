@@ -279,10 +279,13 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert "web-lane-partition" not in selection.check_ids
     assert "backend-test-selection" not in selection.check_ids
     assert "governance-teams" not in selection.check_ids
-    # Pure product PRs run only true universal invariants (~3-4 checks), never
-    # the 19 operations checks or 13 CI/release/native-dispatch checks.
+    # Pure product PRs run only true universal invariants (including
+    # protected-behavior-tests and live-memory-source), never the remaining
+    # operational or CI/release/native-dispatch checks.
     assert set(selection.check_ids) == {
         "agent-map-integrity",
+        "protected-behavior-tests",
+        "live-memory-source",
         "release-version-parity",
         "apache-license-surface",
     }
@@ -296,6 +299,8 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert backend_product.groups == ()
     assert set(backend_product.check_ids) == {
         "agent-map-integrity",
+        "protected-behavior-tests",
+        "live-memory-source",
         "release-version-parity",
         "backend-test-selection",
         "apache-license-surface",
@@ -317,17 +322,35 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
             "db-release-contract",
             "deploy-secret-coverage",
         } <= set(ops_sel.check_ids), ops_path
-    train_mg = build_selection(
+    # merge_group propagates CI_GOVERNANCE_BASE_REF: dev narrows pure product
+    # changes, while release trains and blank/unknown base_ref widen fail-closed.
+    dev_mg = build_selection(
         {
             "CI_VALIDATION_LEVEL": "focused",
             "CI_CHANGED_FILES": "hushh-webapp/app/page.tsx",
             "GITHUB_EVENT_NAME": "merge_group",
-            "GITHUB_BASE_REF": "uat",
+            "CI_GOVERNANCE_BASE_REF": "refs/heads/dev",
         }
     )
-    assert {"pr-governance-sections", "ci-cache-scopes", "db-release-contract"} <= set(
-        train_mg.check_ids
-    )
+    assert "ci-cache-scopes" not in dev_mg.check_ids
+    assert {"protected-behavior-tests", "live-memory-source"} <= set(dev_mg.check_ids)
+    for mg_env in (
+        {"GITHUB_EVENT_NAME": "merge_group", "CI_GOVERNANCE_BASE_REF": "refs/heads/uat"},
+        {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_BASE_REF": ""},
+    ):
+        train_mg = build_selection(
+            {
+                "CI_VALIDATION_LEVEL": "focused",
+                "CI_CHANGED_FILES": "hushh-webapp/app/page.tsx",
+                **mg_env,
+            }
+        )
+        assert {"pr-governance-sections", "ci-cache-scopes", "db-release-contract"} <= set(
+            train_mg.check_ids
+        ), mg_env
+    # resolve-ci-changed-files.sh uses --no-renames so both sides of a rename are kept.
+    resolver_src = (ROOT / "scripts/ci/resolve-ci-changed-files.sh").read_text(encoding="utf-8")
+    assert 'git diff --no-renames --name-only "$base" "$head"' in resolver_src
     # Owning package/fixture changes retain the topology check without turning
     # ordinary package edits into the entire release-controller regression group.
     from repo_governance_plan import WEB_LANE_INPUTS

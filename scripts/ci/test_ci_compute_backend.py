@@ -1753,22 +1753,41 @@ class LaneRunnerParity(unittest.TestCase):
         self.assertEqual(POLICY.global_pool_region, "global")
         self.assertEqual(POLICY.global_pool_machine_type, "E2_HIGHCPU_8")
         self.assertEqual(POLICY.global_pool_max_ongoing_builds, 10)
-        for heavy_web in ("web-core-check", "web-targeted-check", "web-full-suite-check", "android-native-check"):
-            self.assertNotIn(heavy_web, POLICY.global_pool_lanes)
-        for ram_safe in ("repo-governance", "protocol-check", "protocol-database-check", "integration-check", "mcp-package-check"):
-            self.assertIn(ram_safe, POLICY.global_pool_lanes)
+        self.assertEqual(
+            set(POLICY.global_pool_lanes),
+            {"repo-governance", "mcp-package-check", "integration-check"},
+        )
+        for regional_only in (
+            "web-core-check",
+            "web-targeted-check",
+            "web-full-suite-check",
+            "android-native-check",
+            "protocol-check",
+            "protocol-check-two",
+            "protocol-check-three",
+            "protocol-database-check",
+            "protocol-database-check-two",
+            "protocol-database-check-three",
+            "protocol-database-check-four",
+            "protocol-database-check-five",
+            "protocol-database-check-six",
+            "protocol-database-check-seven",
+            "protocol-database-check-eight",
+        ):
+            self.assertNotIn(regional_only, POLICY.global_pool_lanes)
 
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
         lanes = [
+            cb.Lane("repo-governance"),
+            cb.Lane("mcp-package-check"),
             cb.Lane("protocol-check"),
-            cb.Lane("protocol-database-check"),
             cb.Lane("web-core-check"),
         ]
         runs = cb.prepare(lanes, facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="1", run_attempt="1")
 
-        # 9 ongoing builds on global -> only 1 global slot left; second RAM-safe lane
-        # and web-core-check both land on regional hussh-ci-mirror.
+        # 9 ongoing builds on global -> only 1 global slot left; second lightweight lane
+        # plus protocol-check and web-core-check land on regional hussh-ci-mirror.
         global_api = Mock()
         global_api.region = "global"
         global_api.ongoing.return_value = 9
@@ -1780,7 +1799,7 @@ class LaneRunnerParity(unittest.TestCase):
         regional_api.region = "us-central1"
         regional_api.pool_machine.return_value = "e2-standard-16"
         regional_api.list_builds.return_value = []
-        regional_api.create.side_effect = ["r-1", "r-2"]
+        regional_api.create.side_effect = ["r-1", "r-2", "r-3"]
         regional_api.for_region.side_effect = lambda r: global_api if r == "global" else regional_api
 
         cb.start_lanes(runs, regional_api, POLICY, config)
@@ -1790,6 +1809,8 @@ class LaneRunnerParity(unittest.TestCase):
         self.assertEqual(runs[1].machine, "e2-standard-16")
         self.assertEqual(runs[2].region, "us-central1")
         self.assertEqual(runs[2].machine, "e2-standard-16")
+        self.assertEqual(runs[3].region, "us-central1")
+        self.assertEqual(runs[3].machine, "e2-standard-16")
         global_body = global_api.create.call_args.args[0]
         self.assertEqual(global_body["options"]["machineType"], "E2_HIGHCPU_8")
         self.assertNotIn("pool", global_body["options"])
@@ -1797,6 +1818,64 @@ class LaneRunnerParity(unittest.TestCase):
         regional_body = regional_api.create.call_args_list[0].args[0]
         self.assertEqual(regional_body["options"]["pool"]["name"], POLICY.worker_pool)
         self.assertIn("machine-e2-standard-16", regional_body["tags"])
+
+        # Dual-region attach/adopt BEFORE placement: even when global is full (10/10)
+        # or global_pool_enabled is toggled off, an existing trusted build in global
+        # is attached in-place and bound to run.region == "global" (zero duplicate submit).
+        for policy_variant in (POLICY, replace(POLICY, global_pool_enabled=False)):
+            dup_runs = cb.prepare(
+                [cb.Lane("repo-governance")],
+                facts,
+                WORKFLOW,
+                policy_variant,
+                "cfg",
+                origin="github",
+                run_id="2",
+                run_attempt="1",
+            )
+            existing_body = cb.build_body(
+                policy_variant,
+                config,
+                dup_runs[0].payload,
+                cb.lane_tags(dup_runs[0].lane, dup_runs[0].payload, dup_runs[0].key),
+                dup_runs[0].timeout_minutes,
+                use_global_pool=True,
+            )
+            existing_global = as_google_returns(existing_body, "g-existing", "WORKING")
+            g_api = Mock()
+            g_api.region = "global"
+            g_api.ongoing.return_value = 10
+            g_api.list_builds.return_value = [existing_global]
+            g_api.for_region.side_effect = lambda r: g_api if r == "global" else None
+            r_api = Mock()
+            r_api.region = "us-central1"
+            r_api.pool_machine.return_value = "e2-standard-16"
+            r_api.list_builds.return_value = []
+            r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
+            cb.start_lanes(dup_runs, r_api, policy_variant, config)
+            self.assertEqual(dup_runs[0].action, "attach")
+            self.assertEqual(dup_runs[0].build_id, "g-existing")
+            self.assertEqual(dup_runs[0].region, "global")
+            g_api.create.assert_not_called()
+            r_api.create.assert_not_called()
+
+        # Cloud Build lane runner propagates merge_group base_ref into CI_GOVERNANCE_BASE_REF.
+        with tempfile.TemporaryDirectory() as tmp:
+            mg_facts = {
+                "event": "merge_group",
+                "sha": "a" * 40,
+                "base_sha": "b" * 40,
+                "base_ref": "uat",
+                "pr": "",
+                "pr_head_sha": "",
+                "repository": POLICY.repository,
+                "job": "repo-governance",
+                "shard": "",
+                "needs": {},
+            }
+            gh = runner.github_context(mg_facts, Path(tmp) / "event.json")
+            env = runner.default_env(gh, Path(tmp))
+            self.assertEqual(env["CI_GOVERNANCE_BASE_REF"], "refs/heads/uat")
 
 
 if __name__ == "__main__":

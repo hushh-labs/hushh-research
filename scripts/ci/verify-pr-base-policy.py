@@ -460,6 +460,7 @@ def main() -> int:
     print(message)
     branch_flow = policy.get("branch_flow") or {}
     uat_branch = str(branch_flow.get("uat_branch") or "uat")
+    base_sha = args.base_sha or os.environ.get("PR_BASE_SHA", "")
     if ok and base_ref == uat_branch and head_ref.startswith(UAT_PROMOTION_PREFIXES):
         ok, message = verify_promotion_source(
             _repo_root(),
@@ -467,7 +468,7 @@ def main() -> int:
             head_sha=args.head_sha,
             intake_branch=str(branch_flow.get("intake_branch") or "dev"),
             uat_branch=uat_branch,
-            base_sha=args.base_sha,
+            base_sha=base_sha,
         )
         print(message)
     return 0 if ok else 1

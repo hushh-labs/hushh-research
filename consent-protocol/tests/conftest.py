@@ -59,36 +59,128 @@ _PG_WORKER_PASSTHROUGH_MODULES = frozenset(
     }
 )
 _PG_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+_PSYCOPG2_PY_KWARGS = frozenset({"connection_factory", "cursor_factory", "async_", "async"})
 
 
-def _rewrite_worker_pg_dsn(dsn: str, *, base_port: int, base_db: str, worker_db: str) -> str:
-    if dsn.startswith(("postgresql://", "postgresql+psycopg2://", "postgres://")):
-        from sqlalchemy.engine import make_url
+def _parse_pg_port(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return -1
 
-        try:
-            parsed = make_url(dsn)
-        except Exception:  # noqa: BLE001 -- leave malformed/non-URL DSNs untouched.
-            return dsn
-        if (
-            parsed.host in _PG_LOCAL_HOSTS
-            and (parsed.port or 5432) == base_port
-            and parsed.database == base_db
-        ):
-            return parsed.set(database=worker_db).render_as_string(hide_password=False)
-        return dsn
-    if re.search(rf"\bdbname\s*=\s*{re.escape(base_db)}(?:\s|$)", dsn):
-        host_match = re.search(r"\bhost\s*=\s*(\S+)", dsn)
-        port_match = re.search(r"\bport\s*=\s*(\d+)", dsn)
-        host_ok = host_match is None or host_match.group(1) in _PG_LOCAL_HOSTS
-        port_ok = port_match is None or int(port_match.group(1)) == base_port
-        if host_ok and port_ok:
-            return re.sub(
-                rf"(\bdbname\s*=\s*){re.escape(base_db)}(?=\s|$)",
-                rf"\g<1>{worker_db}",
-                dsn,
-                count=1,
-            )
-    return dsn
+
+def _rewrite_psycopg2_connect_args(
+    args: tuple,
+    kwargs: dict,
+    *,
+    base_port: int,
+    base_db: str,
+    worker_db: str,
+) -> tuple[tuple, dict]:
+    from psycopg2.extensions import make_dsn, parse_dsn
+
+    raw_dsn = None
+    extra_args = args
+    if args:
+        if not isinstance(args[0], str):
+            return args, kwargs
+        raw_dsn = args[0]
+        extra_args = args[1:]
+    elif "dsn" in kwargs:
+        if not isinstance(kwargs["dsn"], str):
+            return args, kwargs
+        raw_dsn = kwargs["dsn"]
+
+    py_kwargs = {k: v for k, v in kwargs.items() if k in _PSYCOPG2_PY_KWARGS}
+    dsn_kwargs = {
+        k: v
+        for k, v in kwargs.items()
+        if k not in _PSYCOPG2_PY_KWARGS and k != "dsn" and v is not None
+    }
+    try:
+        effective_dsn = (
+            make_dsn(raw_dsn, **dsn_kwargs) if raw_dsn is not None else make_dsn(**dsn_kwargs)
+        )
+        parsed = parse_dsn(effective_dsn)
+    except Exception:  # noqa: BLE001 -- preserve malformed or non-libpq inputs untouched.
+        return args, kwargs
+
+    eff_host = parsed.get("host")
+    eff_port = _parse_pg_port(parsed.get("port"))
+    eff_db = parsed.get("dbname")
+    host_ok = eff_host in (None, "") or eff_host in _PG_LOCAL_HOSTS
+    port_ok = eff_port is None or eff_port == base_port
+    if host_ok and port_ok and eff_db == base_db:
+        rewritten_dsn = make_dsn(effective_dsn, dbname=worker_db)
+        return (rewritten_dsn, *extra_args), py_kwargs
+    return args, kwargs
+
+
+def _rewrite_asyncpg_connect_args(
+    args: tuple,
+    kwargs: dict,
+    *,
+    base_port: int,
+    base_db: str,
+    worker_db: str,
+) -> tuple[tuple, dict]:
+    from sqlalchemy.engine import make_url
+
+    raw_dsn = None
+    dsn_in_args = False
+    if args and isinstance(args[0], str):
+        raw_dsn = args[0]
+        dsn_in_args = True
+    elif isinstance(kwargs.get("dsn"), str):
+        raw_dsn = kwargs["dsn"]
+
+    dsn_host: object = None
+    dsn_port: object = None
+    dsn_db: object = None
+    dsn_is_uri = False
+    if raw_dsn is not None:
+        if raw_dsn.startswith(("postgresql://", "postgres://", "postgresql+psycopg2://")):
+            try:
+                parsed_url = make_url(raw_dsn)
+                dsn_host = parsed_url.host
+                dsn_port = parsed_url.port
+                dsn_db = parsed_url.database
+                dsn_is_uri = True
+            except Exception:  # noqa: BLE001 -- fall back cleanly on unparseable DSN.
+                return args, kwargs
+        else:
+            try:
+                from psycopg2.extensions import parse_dsn
+
+                parsed = parse_dsn(raw_dsn)
+                dsn_host = parsed.get("host")
+                dsn_port = parsed.get("port")
+                dsn_db = parsed.get("dbname")
+            except Exception:  # noqa: BLE001 -- leave non-libpq DSNs untouched.
+                return args, kwargs
+
+    eff_host = kwargs["host"] if kwargs.get("host") not in (None, "") else dsn_host
+    eff_port = _parse_pg_port(kwargs["port"] if kwargs.get("port") not in (None, "") else dsn_port)
+    eff_db = kwargs["database"] if kwargs.get("database") not in (None, "") else dsn_db
+    host_ok = eff_host in (None, "") or (isinstance(eff_host, str) and eff_host in _PG_LOCAL_HOSTS)
+    port_ok = eff_port is None or eff_port == base_port
+    if not (host_ok and port_ok and eff_db == base_db):
+        return args, kwargs
+
+    updated = dict(kwargs)
+    if kwargs.get("database") not in (None, ""):
+        updated["database"] = worker_db
+        return args, updated
+    if raw_dsn is not None and dsn_is_uri:
+        rewritten = make_url(raw_dsn).set(database=worker_db).render_as_string(hide_password=False)
+        if dsn_in_args:
+            return (rewritten, *args[1:]), updated
+        updated["dsn"] = rewritten
+        return args, updated
+    updated["database"] = worker_db
+    return args, updated
 
 
 def _rewrite_worker_pg_connect_args(
@@ -99,33 +191,13 @@ def _rewrite_worker_pg_connect_args(
     base_db: str,
     worker_db: str,
 ) -> tuple[tuple, dict]:
-    if args and isinstance(args[0], str):
-        rewritten = _rewrite_worker_pg_dsn(
-            args[0], base_port=base_port, base_db=base_db, worker_db=worker_db
-        )
-        if rewritten != args[0]:
-            return (rewritten, *args[1:]), kwargs
-        return args, kwargs
-    if isinstance(kwargs.get("dsn"), str):
-        rewritten = _rewrite_worker_pg_dsn(
-            kwargs["dsn"], base_port=base_port, base_db=base_db, worker_db=worker_db
-        )
-        if rewritten != kwargs["dsn"]:
-            updated = dict(kwargs)
-            updated["dsn"] = rewritten
-            return args, updated
-        return args, kwargs
-    for db_key in ("dbname", "database"):
-        if kwargs.get(db_key) == base_db:
-            host = kwargs.get("host")
-            port = kwargs.get("port")
-            host_ok = host in (None, "") or host in _PG_LOCAL_HOSTS
-            port_ok = port in (None, "") or int(port) == base_port
-            if host_ok and port_ok:
-                updated = dict(kwargs)
-                updated[db_key] = worker_db
-                return args, updated
-    return args, kwargs
+    return _rewrite_psycopg2_connect_args(
+        args,
+        kwargs,
+        base_port=base_port,
+        base_db=base_db,
+        worker_db=worker_db,
+    )
 
 
 def _caller_in_pg_passthrough() -> bool:
@@ -156,7 +228,7 @@ def _install_worker_postgres_db_router(base_url_str: str, worker_db: str) -> boo
 
             def _routed_psycopg2_connect(*args, **kwargs):
                 if not _caller_in_pg_passthrough():
-                    args, kwargs = _rewrite_worker_pg_connect_args(
+                    args, kwargs = _rewrite_psycopg2_connect_args(
                         args,
                         kwargs,
                         base_port=base_port,
@@ -181,7 +253,7 @@ def _install_worker_postgres_db_router(base_url_str: str, worker_db: str) -> boo
             def _make_routed(original):
                 def _routed(*args, **kwargs):
                     if not _caller_in_pg_passthrough():
-                        args, kwargs = _rewrite_worker_pg_connect_args(
+                        args, kwargs = _rewrite_asyncpg_connect_args(
                             args,
                             kwargs,
                             base_port=base_port,
@@ -203,7 +275,7 @@ _PG_WORKER_PREFIX = os.environ.get("HUSSH_POSTGRES_WORKER_DB_PREFIX", "")
 if (
     _XDIST_WORKER
     and re.fullmatch(r"gw[0-9]+", _XDIST_WORKER)
-    and re.fullmatch(r"command_test_[a-z0-9_]{1,32}", _PG_WORKER_PREFIX)
+    and re.fullmatch(r"command_test_w_[0-9a-f]{8}_", _PG_WORKER_PREFIX)
     and os.environ.get("ONE_COMMAND_TEST_DATABASE_URL")
 ):
     _install_worker_postgres_db_router(

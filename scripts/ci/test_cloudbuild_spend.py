@@ -359,3 +359,34 @@ class SpendTest(unittest.TestCase):
                 "/v1/projects/project/locations/global/builds",
             ],
         )
+
+        # Even when global_pool_enabled is toggled off during drain, global 24h spend stays counted.
+        drain_policy = SimpleNamespace(
+            region="us-central1",
+            worker_pool="pool",
+            global_pool_enabled=False,
+            global_pool_region="global",
+            daily_spend_cap_usd=200,
+        )
+        drain_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [global_build]}).encode()),
+            ]
+        )
+        drain_api = CloudBuildApi("project", "us-central1", lambda: "test", drain_opener)
+        drain_report = spend.snapshot(drain_api, drain_policy, now=NOW)
+        self.assertAlmostEqual(drain_report["estimated_usd"], 0.0276, places=6)
+
+        # Conflicting metadata for the same build ID across regions fails closed.
+        conflicting = dict(BUILD, tags=["machine-e2-standard-16"])
+        conflict_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [conflicting]}).encode()),
+            ]
+        )
+        conflict_api = CloudBuildApi("project", "us-central1", lambda: "test", conflict_opener)
+        conflict_report = spend.snapshot(conflict_api, policy, now=NOW)
+        self.assertIsNone(conflict_report["estimated_usd"])
+        self.assertEqual(conflict_report["uncertainty"], "invalid_or_unpriced_build")

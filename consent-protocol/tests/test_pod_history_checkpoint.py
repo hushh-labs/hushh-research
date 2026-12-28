@@ -61,7 +61,7 @@ from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
 KEY = b"H" * 32
 HUSHH_ID = "synthetic-pod"
 OWNER = "owner-a"
-HISTORY = 60
+HISTORY = 220
 BODY = "x" * 2_000
 
 
@@ -285,6 +285,37 @@ async def test_concurrent_bulk_readers_share_one_download(tmp_path):
     )
     assert len(replayed) == len(seen) == HISTORY
     assert store.record_reads <= HISTORY + 2  # the head may be read by each walk
+
+
+async def test_concurrent_readers_preserve_sharing_past_cache_eviction_boundary(tmp_path):
+    # Strictly exceeds _RECORD_BLOB_CACHE_MAX_ENTRIES / _SHARED_READ_MAX_ENTRIES (512).
+    cache_overflow_count = 520
+    store = CountingStore(str(tmp_path))
+    writer = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    for index in range(cache_overflow_count):
+        if index % 26 == 0:
+            await _rate(writer, f"msg-overflow-{index}", "up")
+        else:
+            await writer.append("conversation_fixture", {"index": index, "body": BODY})
+    store.reset()
+
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    seen: list[int] = []
+    replayed, _ = await asyncio.gather(
+        log.replay(), log.fold_since(None, lambda record: seen.append(record["seq"]))
+    )
+    assert len(replayed) == len(seen) == cache_overflow_count
+    assert store.record_reads == cache_overflow_count
+
+    store.reset()
+    first = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert len(first) == 20
+    await _rate(writer, "msg-overflow-new", "down")
+    store.reset()
+    _restart()
+    second = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert second == {**first, "msg-overflow-new": "down"}
+    assert store.record_reads == 1
 
 
 async def test_changed_record_after_the_checkpoint_is_refused(tmp_path):

@@ -222,9 +222,10 @@ if [ -z "${OFFLINE_DB_PATH:-}" ]; then
 fi
 
 cleanup_worker_postgres_dbs() {
+  local rc=0
   if [ -n "${CI_WORKER_PG_DBS_FILE:-}" ] && [ -f "$CI_WORKER_PG_DBS_FILE" ]; then
     if [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ]; then
-      PYTHONPATH=. "$PYTHON_BIN" - "$CI_WORKER_PG_DBS_FILE" <<'PY' >/dev/null 2>&1 || true
+      PYTHONPATH=. "$PYTHON_BIN" - "$CI_WORKER_PG_DBS_FILE" <<'PY' || rc=$?
 import os, re, sys
 from pathlib import Path
 import psycopg2
@@ -237,40 +238,72 @@ if not names:
     sys.exit(0)
 url = make_url(os.environ["ONE_COMMAND_TEST_DATABASE_URL"])
 if url.host not in {"127.0.0.1", "localhost"} or url.database != "command_test":
-    sys.exit(0)
-conn = psycopg2.connect(
-    host=url.host,
-    port=url.port or 5432,
-    dbname=url.database,
-    user=url.username,
-    password=url.password,
-    connect_timeout=3,
-)
+    print(f"Refusing worker PostgreSQL cleanup against non-isolated target: {url.host}/{url.database}", file=sys.stderr)
+    sys.exit(1)
+
+remaining = []
+errors = []
+try:
+    conn = psycopg2.connect(
+        host=url.host,
+        port=url.port or 5432,
+        dbname=url.database,
+        user=url.username,
+        password=url.password,
+        connect_timeout=3,
+    )
+except Exception as exc:
+    print(f"ERROR: failed to connect for worker PostgreSQL cleanup (retained {dbs_file}): {exc}", file=sys.stderr)
+    sys.exit(1)
+
 try:
     conn.autocommit = True
     with conn.cursor() as cur:
         for name in names:
-            if not re.fullmatch(r"command_test_[a-z0-9_]{1,40}", name):
+            if not re.fullmatch(r"command_test_w_[0-9a-f]{8}_gw[0-9]+", name):
+                errors.append(f"{name}: invalid worker DB identifier")
+                remaining.append(name)
                 continue
-            cur.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE datname = %s AND pid <> pg_backend_pid()",
-                (name,),
-            )
-            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+            try:
+                cur.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = %s AND pid <> pg_backend_pid()",
+                    (name,),
+                )
+                cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+                remaining.append(name)
 finally:
     conn.close()
+
+if remaining:
+    dbs_file.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+    print(
+        f"ERROR: failed to drop {len(remaining)} worker PostgreSQL database(s); "
+        f"retained manifest at {dbs_file}: {'; '.join(errors)}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 PY
     fi
-    rm -f "$CI_WORKER_PG_DBS_FILE"
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$CI_WORKER_PG_DBS_FILE"
+      CI_WORKER_PG_DBS_FILE=""
+    fi
   fi
+  return "$rc"
 }
 
 cleanup_offline_db() {
-  cleanup_worker_postgres_dbs
+  local pg_rc=0
+  cleanup_worker_postgres_dbs || pg_rc=$?
   rm -f "$CI_PYTEST_ARGS_FILE"
   if [ -n "$CI_OFFLINE_DB_DIR" ] && [ -d "$CI_OFFLINE_DB_DIR" ]; then
     rm -rf "$CI_OFFLINE_DB_DIR"
+  fi
+  if [ "$pg_rc" -ne 0 ]; then
+    echo "ERROR: worker PostgreSQL database cleanup exited $pg_rc on shell exit." >&2
   fi
 }
 trap cleanup_offline_db EXIT
@@ -296,6 +329,32 @@ detect_host_cpus() {
   fi
 }
 
+detect_host_mem_gib() {
+  if [ -n "${HUSHH_HOST_MEM_GIB:-}" ] && [[ "${HUSHH_HOST_MEM_GIB}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$HUSHH_HOST_MEM_GIB"
+    return
+  fi
+  local mem_gib=""
+  if [ -r /proc/meminfo ]; then
+    local mem_kb
+    mem_kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+    if [[ "$mem_kb" =~ ^[1-9][0-9]*$ ]]; then
+      mem_gib="$((mem_kb / 1048576))"
+    fi
+  elif command -v sysctl >/dev/null 2>&1; then
+    local mem_bytes
+    mem_bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
+    if [[ "$mem_bytes" =~ ^[1-9][0-9]*$ ]]; then
+      mem_gib="$((mem_bytes / 1073741824))"
+    fi
+  fi
+  if [[ "$mem_gib" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$mem_gib"
+  else
+    printf '8\n'
+  fi
+}
+
 prepare_worker_postgres_dbs() {
   local worker_count="$1"
   local prefix="$2"
@@ -310,7 +369,7 @@ from sqlalchemy.engine import make_url
 count = int(sys.argv[1])
 prefix = sys.argv[2]
 dbs_file = Path(sys.argv[3])
-if not re.fullmatch(r"command_test_[a-z0-9_]{1,32}", prefix):
+if not re.fullmatch(r"command_test_w_[0-9a-f]{8}_", prefix):
     sys.exit(2)
 raw_url = os.environ.get("ONE_COMMAND_TEST_DATABASE_URL", "")
 if not raw_url:
@@ -327,25 +386,20 @@ conn = psycopg2.connect(
     password=url.password,
     connect_timeout=3,
 )
-created = []
 try:
     conn.autocommit = True
-    with conn.cursor() as cur:
+    with conn.cursor() as cur, dbs_file.open("a", encoding="utf-8") as manifest:
         for index in range(count):
             name = f"{prefix}gw{index}"
-            if not re.fullmatch(r"command_test_[a-z0-9_]{1,40}", name):
+            if not re.fullmatch(r"command_test_w_[0-9a-f]{8}_gw[0-9]+", name):
                 sys.exit(2)
-            cur.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE datname = %s AND pid <> pg_backend_pid()",
-                (name,),
-            )
-            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+            # Create brand-new nonce-scoped databases only; never drop a pre-existing DB.
             cur.execute(sql.SQL("CREATE DATABASE {} ENCODING 'UTF8'").format(sql.Identifier(name)))
-            created.append(name)
+            manifest.write(f"{name}\n")
+            manifest.flush()
+            os.fsync(manifest.fileno())
 finally:
     conn.close()
-dbs_file.write_text("\n".join(created) + "\n", encoding="utf-8")
 PY
 }
 
@@ -382,14 +436,21 @@ if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${#PARALLEL_TESTS[@]}" -gt
 fi
 if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt 0 ]; then
   DB_HOST_CPUS="$(detect_host_cpus)"
+  DB_HOST_MEM_GIB="$(detect_host_mem_gib)"
   if [ -n "${PROTOCOL_DB_PARALLEL_WORKERS:-}" ]; then
     if ! [[ "${PROTOCOL_DB_PARALLEL_WORKERS}" =~ ^[1-9][0-9]*$ ]]; then
       echo "PROTOCOL_DB_PARALLEL_WORKERS must be a positive integer, got '${PROTOCOL_DB_PARALLEL_WORKERS}'." >&2
       exit 2
     fi
     DB_WORKERS="$PROTOCOL_DB_PARALLEL_WORKERS"
-  elif [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ] && [ "$DB_HOST_CPUS" -ge 4 ] && [ "${#POSTGRES_TESTS[@]}" -ge 2 ]; then
-    DB_WORKERS=$((DB_HOST_CPUS < 4 ? DB_HOST_CPUS : 4))
+  elif [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ] && [ "${#POSTGRES_TESTS[@]}" -ge 2 ]; then
+    if [ "$DB_HOST_MEM_GIB" -le 10 ]; then
+      DB_WORKERS=$((DB_HOST_CPUS < 2 ? DB_HOST_CPUS : 2))
+    elif [ "$DB_HOST_MEM_GIB" -ge 20 ] && [ "$DB_HOST_CPUS" -ge 4 ]; then
+      DB_WORKERS=$((DB_HOST_CPUS < 4 ? DB_HOST_CPUS : 4))
+    else
+      DB_WORKERS=$((DB_HOST_CPUS < 2 ? DB_HOST_CPUS : 2))
+    fi
   else
     DB_WORKERS=1
   fi
@@ -398,16 +459,29 @@ if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt
   fi
 
   if [ "$DB_WORKERS" -gt 1 ] && [ -n "${ONE_COMMAND_TEST_DATABASE_URL:-}" ]; then
-    WORKER_PG_PREFIX="command_test_p$$_"
-    CI_WORKER_PG_DBS_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-worker-pg-dbs.XXXXXX")"
-    if prepare_worker_postgres_dbs "$DB_WORKERS" "$WORKER_PG_PREFIX" "$CI_WORKER_PG_DBS_FILE"; then
-      echo "== Shared-database tests (parallel: $DB_WORKERS isolated worker databases) =="
-      HUSSH_POSTGRES_WORKER_DB_PREFIX="$WORKER_PG_PREFIX" \
-        run_pytest -n "$DB_WORKERS" --dist loadfile "${POSTGRES_TESTS[@]}"
+    WORKER_PG_NONCE="$("$PYTHON_BIN" -c 'import secrets; print(secrets.token_hex(4))' 2>/dev/null || true)"
+    if [[ "$WORKER_PG_NONCE" =~ ^[0-9a-f]{8}$ ]]; then
+      WORKER_PG_PREFIX="command_test_w_${WORKER_PG_NONCE}_"
+      CI_WORKER_PG_DBS_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-worker-pg-dbs.XXXXXX")"
+      if prepare_worker_postgres_dbs "$DB_WORKERS" "$WORKER_PG_PREFIX" "$CI_WORKER_PG_DBS_FILE"; then
+        echo "== Shared-database tests (parallel: $DB_WORKERS isolated worker databases) =="
+        HUSSH_POSTGRES_WORKER_DB_PREFIX="$WORKER_PG_PREFIX" \
+          run_pytest -n "$DB_WORKERS" --dist loadfile "${POSTGRES_TESTS[@]}"
+        pg_cleanup_rc=0
+        cleanup_worker_postgres_dbs || pg_cleanup_rc=$?
+        validation_record "Worker PostgreSQL cleanup" "$pg_cleanup_rc"
+      else
+        echo "Per-worker PostgreSQL DB setup unavailable; unwinding partial setup and falling back to serial execution." >&2
+        unwind_rc=0
+        cleanup_worker_postgres_dbs || unwind_rc=$?
+        if [ "$unwind_rc" -ne 0 ]; then
+          echo "ERROR: failed to unwind partially created worker PostgreSQL databases (exit $unwind_rc)." >&2
+        fi
+        echo "== Shared-database tests (serial) =="
+        run_pytest "${POSTGRES_TESTS[@]}"
+      fi
     else
-      echo "Per-worker PostgreSQL DB setup unavailable; falling back to serial execution." >&2
-      rm -f "$CI_WORKER_PG_DBS_FILE"
-      CI_WORKER_PG_DBS_FILE=""
+      echo "Could not generate worker PostgreSQL nonce; falling back to serial execution." >&2
       echo "== Shared-database tests (serial) =="
       run_pytest "${POSTGRES_TESTS[@]}"
     fi

@@ -46,7 +46,7 @@ git rev-parse --verify "${base}^{commit}" >/dev/null
 git rev-parse --verify "${head}^{commit}" >/dev/null
 file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/hushh-ci-changed-files-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 umask 077
-git diff --name-only "$base" "$head" > "$file"
+git diff --no-renames --name-only "$base" "$head" > "$file"
 if [ -n "${GITHUB_ENV:-}" ]; then
   printf 'CI_CHANGED_FILES_FILE=%s\nCI_IMPACT_BASE_SHA=%s\nCI_IMPACT_HEAD_SHA=%s\n' "$file" "$base" "$head" >> "$GITHUB_ENV"
 else

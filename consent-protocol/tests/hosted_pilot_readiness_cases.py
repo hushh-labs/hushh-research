@@ -222,6 +222,10 @@ def _assert_adoption_preserves_family(pg, family, monkeypatch):
     original_worker_definition = pg.execute(
         "SELECT pg_get_functiondef(%s::regprocedure)", ("public." + worker_signature,)
     )[0][0]
+    # Release the source fixture cleanly before leasing the canonical template
+    # cluster so standalone callers outside module_template_pool_scope never
+    # hold two disposable Postgres clusters simultaneously.
+    pg.stop()
     canonical_db = lease_template_database(
         _canonical_pre420_recipe_key(), _populate_canonical_pre420
     )

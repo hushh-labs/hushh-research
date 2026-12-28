@@ -83,17 +83,16 @@ def reap(
     ):
         return
     apis = [api]
-    if getattr(policy, "global_pool_enabled", False):
-        global_region = getattr(policy, "global_pool_region", "global")
-        for_region = getattr(api, "for_region", None)
-        if (
-            global_region
-            and global_region != getattr(api, "region", policy.region)
-            and callable(for_region)
-        ):
-            candidate = for_region(global_region)
-            if candidate is not None and candidate is not api and isinstance(api, cb.CloudBuildApi):
-                apis.append(candidate)
+    global_region = getattr(policy, "global_pool_region", "")
+    for_region = getattr(api, "for_region", None)
+    if (
+        global_region
+        and global_region != getattr(api, "region", policy.region)
+        and callable(for_region)
+    ):
+        candidate = for_region(global_region)
+        if candidate is not None and candidate is not api and isinstance(api, cb.CloudBuildApi):
+            apis.append(candidate)
     for client in apis:
         try:
             builds = client.list_builds(

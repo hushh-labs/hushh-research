@@ -90,8 +90,13 @@ def test_cancels_absent_and_replaced_refs_while_preserving_live_refs():
     ]
     cancelled: list[str] = []
 
+    runs_by_id = {r["id"]: r for r in runs}
+
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/actions/runs/" in cmd[2]:
+                rid = int(cmd[2].rsplit("/", 1)[1])
+                return _cp(0, json.dumps(runs_by_id[rid]))
             if "status=queued" in cmd[2]:
                 return _cp(0, json.dumps({"workflow_runs": [r for r in runs if r["status"] != "in_progress"]}))
             if "status=in_progress" in cmd[2]:
@@ -139,15 +144,19 @@ def test_in_progress_reap_preserves_current_run_and_cancels_owned_cloudbuild(mon
 
     runs = [
         _run_row(501, BRANCH_DEAD, SHA_A, status="in_progress"),
-        _run_row(502, BRANCH_DEAD, SHA_A, status="in_progress"),
+        _run_row(502, BRANCH_LIVE, SHA_B, status="in_progress"),
     ]
     runs[0]["run_attempt"] = 2
+    runs_by_id = {r["id"]: r for r in runs}
 
     def fake_cmd(cmd, **kwargs):
         if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if "/actions/runs/" in cmd[2]:
+                rid = int(cmd[2].rsplit("/", 1)[1])
+                return _cp(0, json.dumps(runs_by_id[rid]))
             return _cp(0, json.dumps({"workflow_runs": runs if "status=in_progress" in cmd[2] else []}))
         if "--heads" in cmd:
-            return _cp(0, "")
+            return _cp(0, f"{SHA_B}\trefs/heads/{BRANCH_LIVE}\n")
         if "--exit-code" in cmd:
             return _cp(2, "")
         if cmd[:4] == ["gh", "api", "--method", "POST"]:
@@ -158,10 +167,15 @@ def test_in_progress_reap_preserves_current_run_and_cancels_owned_cloudbuild(mon
 
     def fake_opener(req):
         cb_requests.append((req.method, req.full_url))
+        tags = ["hussh-ci", "ev-merge_group", "run-501-a2", f"sha-{SHA_A}"]
         if req.method == "GET" and "/locations/us-central1/" in req.full_url:
-            return io.BytesIO(json.dumps({"builds": [{"id": "cb-reg-1"}]}).encode())
+            return io.BytesIO(
+                json.dumps({"builds": [{"id": "cb-reg-1", "tags": tags, "substitutions": {"_SHA": SHA_A}}]}).encode()
+            )
         if req.method == "GET" and "/locations/global/" in req.full_url:
-            return io.BytesIO(json.dumps({"builds": [{"id": "cb-glb-1"}]}).encode())
+            return io.BytesIO(
+                json.dumps({"builds": [{"id": "cb-glb-1", "tags": tags, "substitutions": {"_SHA": SHA_A}}]}).encode()
+            )
         return io.BytesIO(b"{}")
 
     monkeypatch.setenv("CLOUDSDK_AUTH_ACCESS_TOKEN", "test-token")
@@ -183,6 +197,58 @@ def test_in_progress_reap_preserves_current_run_and_cancels_owned_cloudbuild(mon
     assert len(post_urls) == 2
     assert any("/locations/us-central1/builds/cb-reg-1:cancel" in url for url in post_urls)
     assert any("/locations/global/builds/cb-glb-1:cancel" in url for url in post_urls)
+
+    # Active-consumer protection: when a live ref shares SHA_A, Cloud Build jobs are preserved.
+    cb_shared_requests: list[tuple[str, str]] = []
+
+    def shared_sha_cmd(cmd, **kwargs):
+        if "--heads" in cmd:
+            return _cp(0, f"{SHA_A}\trefs/heads/{BRANCH_LIVE}\n")
+        return fake_cmd(cmd, **kwargs)
+
+    reaper.reap_orphaned_runs(
+        reaper.REPOSITORY,
+        apply=True,
+        current_run_id=502,
+        run_cmd=shared_sha_cmd,
+        cloudbuild_opener=lambda req: (cb_shared_requests.append((req.method, req.full_url)) or io.BytesIO(b"{}")),
+    )
+    assert cb_shared_requests == []
+
+
+def test_paginates_beyond_100_runs_and_skips_ambiguous_refetch():
+    page1 = [_run_row(1000 + i, BRANCH_LIVE, SHA_B) for i in range(100)]
+    orphan = _run_row(2001, BRANCH_DEAD, SHA_A)
+    ambiguous = _run_row(2002, BRANCH_DEAD, SHA_A)
+    page2 = [orphan, ambiguous]
+    cancelled: list[str] = []
+
+    def fake_cmd(cmd, **kwargs):
+        if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if cmd[2].endswith("/actions/runs/2001"):
+                return _cp(0, json.dumps(orphan))
+            if cmd[2].endswith("/actions/runs/2002"):
+                # Already completed right before cancel -> skip cleanly.
+                return _cp(0, json.dumps({**ambiguous, "status": "completed"}))
+            if "status=queued" in cmd[2] and cmd[2].endswith("&page=1"):
+                return _cp(0, json.dumps({"workflow_runs": page1}))
+            if "status=queued" in cmd[2] and cmd[2].endswith("&page=2"):
+                return _cp(0, json.dumps({"workflow_runs": page2}))
+            return _cp(0, json.dumps({"workflow_runs": []}))
+        if "--heads" in cmd:
+            return _cp(0, f"{SHA_B}\trefs/heads/{BRANCH_LIVE}\n")
+        if "--exit-code" in cmd:
+            return _cp(2, "")
+        if cmd[:4] == ["gh", "api", "--method", "POST"]:
+            cancelled.append(cmd[4])
+            return _cp(0, "{}")
+        pytest.fail(f"Unexpected command: {cmd}")
+
+    summary = reaper.reap_orphaned_runs(reaper.REPOSITORY, apply=True, run_cmd=fake_cmd)
+    assert summary["cancelled"] == [2001]
+    assert summary["skipped_unproven"] == [2002]
+    assert len(summary["skipped_live"]) == 100
+    assert cancelled == [f"repos/{reaper.REPOSITORY}/actions/runs/2001/cancel"]
 
 
 def test_fails_safe_when_ls_remote_fails_or_ref_reappears():

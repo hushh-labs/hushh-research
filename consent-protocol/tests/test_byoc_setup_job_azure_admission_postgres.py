@@ -112,14 +112,23 @@ class _TemplateServerPool:
             return
         self.release()
         server = TempPostgres()
-        server.start_with_recipe(recipe_key, populate)
-        if server._conn is not None and not server._conn.closed:
-            server._conn.close()
-        server._conn = None
-        admin = psycopg2.connect(
-            host=server.dir, port=server.port, user="hushh", dbname="template1"
-        )
-        admin.autocommit = True
+        admin = None
+        try:
+            server.start_with_recipe(recipe_key, populate)
+            if server._conn is not None and not server._conn.closed:
+                server._conn.close()
+            server._conn = None
+            admin = psycopg2.connect(
+                host=server.dir, port=server.port, user="hushh", dbname="template1"
+            )
+            admin.autocommit = True
+        except BaseException:
+            try:
+                if admin is not None and not admin.closed:
+                    admin.close()
+            finally:
+                server.stop()
+            raise
         self.server = server
         self._recipe_key = recipe_key
         self._admin_conn = admin
@@ -132,10 +141,19 @@ class _TemplateServerPool:
         dbname = f"t_{self._counter}"
         with self._admin_conn.cursor() as cur:
             cur.execute(f"CREATE DATABASE {dbname} TEMPLATE postgres")
-        conn = psycopg2.connect(
-            host=self.server.dir, port=self.server.port, user="hushh", dbname=dbname
-        )
-        conn.autocommit = True
+        conn = None
+        try:
+            conn = psycopg2.connect(
+                host=self.server.dir, port=self.server.port, user="hushh", dbname=dbname
+            )
+            conn.autocommit = True
+        except BaseException:
+            try:
+                if conn is not None and not conn.closed:
+                    conn.close()
+            finally:
+                self.drop_database(self.server, dbname)
+            raise
         return _ClonedDatabase(self, self.server, dbname, conn)
 
     def drop_database(self, server: TempPostgres, dbname: str) -> None:
@@ -368,6 +386,30 @@ def test_failed_schema_setup_closes_its_temporary_database(monkeypatch):
     with pytest.raises(RuntimeError, match="synthetic schema setup failure"):
         _server(monkeypatch, last=951)
     server.stop.assert_called_once_with()
+
+
+def test_template_pool_stops_server_if_admin_connect_fails(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    server = SimpleNamespace(
+        dir=str(tmp_path),
+        port=5432,
+        _conn=None,
+        start_with_recipe=Mock(),
+        stop=Mock(),
+    )
+    monkeypatch.setattr(f"{__name__}.TempPostgres", lambda: server)
+    monkeypatch.setattr(
+        psycopg2,
+        "connect",
+        Mock(side_effect=RuntimeError("synthetic admin connect failure")),
+    )
+    pool = _TemplateServerPool()
+    with pytest.raises(RuntimeError, match="synthetic admin connect failure"):
+        pool.ensure("synthetic-recipe", lambda _cluster: None)
+    server.stop.assert_called_once_with()
+    assert pool.server is None
+    assert pool._admin_conn is None
 
 
 @pytest.fixture

@@ -340,9 +340,77 @@ class PolicyRouting(unittest.TestCase):
         self.assertLess(workflow.index('git switch --detach "$PR_BASE_SHA"'),
                         workflow.index("python3 scripts/ci/verify-pr-base-policy.py"))
         self.assertIn("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}", workflow)
-        self.assertIn('--base-sha "$PR_BASE_SHA"', workflow)
+        self.assertNotIn("--base-sha", workflow)
         self.assertIn('--head-sha "$PR_HEAD_SHA"', workflow)
         self.assertIn("github.base_ref == 'uat') && '0' || '1'", workflow)
+
+    def test_pr_base_sha_env_var_fallback_rejects_stale_uat_promotion(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(repo),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.com",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.com",
+            }
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                ).stdout.strip()
+
+            git("init", "-q", "-b", "dev")
+            (repo / "app.txt").write_text("base\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            git("branch", "uat")
+            git("branch", "main")
+            (repo / "feature.txt").write_text("dev\n", encoding="utf-8")
+            git("add", "-A")
+            stale_head = git("commit", "-q", "-m", "dev feature") or git("rev-parse", "HEAD")
+            git("checkout", "-q", "uat")
+            (repo / "uat-hotfix.txt").write_text("hotfix\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "uat hotfix")
+            uat_sha = git("rev-parse", "HEAD")
+            for branch in ("dev", "uat", "main"):
+                git("update-ref", f"refs/remotes/origin/{branch}", branch)
+
+            # Exercise main() via PR_BASE_SHA env var without passing --base-sha on CLI.
+            from unittest.mock import patch
+            import io
+            from contextlib import redirect_stdout
+            out = io.StringIO()
+            with (
+                patch.object(policy, "_repo_root", return_value=repo),
+                patch.dict(os.environ, {"PR_BASE_SHA": uat_sha}, clear=False),
+                patch(
+                    "sys.argv",
+                    [
+                        "verify-pr-base-policy.py",
+                        "--policy-file",
+                        str(ROOT / "config/ci-governance.json"),
+                        "--base-ref",
+                        "uat",
+                        "--head-ref",
+                        "ops/promote-dev-to-uat-stale",
+                        "--head-sha",
+                        stale_head,
+                    ],
+                ),
+                redirect_stdout(out),
+            ):
+                rc = policy.main()
+            self.assertEqual(rc, 1, out.getvalue())
+            self.assertIn("first-parent history", out.getvalue())
+            self.assertIn(uat_sha[:12], out.getvalue())
 
 
 if __name__ == "__main__":

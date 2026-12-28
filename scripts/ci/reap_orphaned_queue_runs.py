@@ -38,6 +38,8 @@ REAPABLE_STATUSES = ("queued", "waiting", "pending", "requested", "in_progress")
 SUPPORTED_EVENTS = frozenset({"pull_request", "merge_group"})
 CLOUDBUILD_PROJECT = "hussh-ci-compute"
 CLOUDBUILD_REGIONS = ("us-central1", "global")
+RUN_PAGE_SIZE = 100
+MAX_RUN_PAGES = 10
 
 
 def _parse_ls_remote_rows(stdout: str) -> list[list[str]]:
@@ -143,40 +145,81 @@ def fetch_queued_runs(
     *,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> list[dict[str, Any]]:
-    """Fetch queued/waiting/pending/requested Queue Validation runs."""
+    """Fetch all pages of queued/waiting/pending/requested/in_progress Queue Validation runs."""
     seen: dict[int, dict[str, Any]] = {}
     for status in REAPABLE_STATUSES:
-        path = (
-            f"repos/{repository}/actions/workflows/{QUEUE_WORKFLOW_FILE}"
-            f"/runs?event=merge_group&status={status}&per_page=100"
-        )
-        try:
-            result = _gh_api(path, run_cmd=run_cmd)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if result.returncode != 0:
-            continue
-        try:
-            payload = json.loads(result.stdout)
-        except ValueError:
-            continue
-        rows = payload.get("workflow_runs")
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if _is_candidate_run(row):
-                seen[row["id"]] = row
+        for page in range(1, MAX_RUN_PAGES + 1):
+            path = (
+                f"repos/{repository}/actions/workflows/{QUEUE_WORKFLOW_FILE}"
+                f"/runs?event=merge_group&status={status}&per_page={RUN_PAGE_SIZE}&page={page}"
+            )
+            try:
+                result = _gh_api(path, run_cmd=run_cmd)
+            except (OSError, subprocess.SubprocessError):
+                break
+            if result.returncode != 0:
+                break
+            try:
+                payload = json.loads(result.stdout)
+            except ValueError:
+                break
+            rows = payload.get("workflow_runs")
+            if not isinstance(rows, list):
+                break
+            for row in rows:
+                if _is_candidate_run(row):
+                    seen[row["id"]] = row
+            if len(rows) < RUN_PAGE_SIZE:
+                break
     return sorted(seen.values(), key=lambda item: item["id"])
+
+
+def _refetch_run(
+    repository: str,
+    run_id: int,
+    *,
+    expected_branch: str,
+    expected_sha: str,
+    run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> dict[str, Any] | None:
+    """Re-fetch exact run metadata immediately before cancelling; return None on any ambiguity."""
+    try:
+        result = _gh_api(f"repos/{repository}/actions/runs/{run_id}", run_cmd=run_cmd)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        fresh = json.loads(result.stdout)
+    except ValueError:
+        return None
+    if not _is_candidate_run(fresh):
+        return None
+    if (
+        fresh.get("id") != run_id
+        or fresh.get("head_branch") != expected_branch
+        or fresh.get("head_sha") != expected_sha
+    ):
+        return None
+    return fresh
 
 
 def _cancel_cloudbuild_for_run(
     run_id: int,
     run_attempt: int,
     *,
+    head_sha: str,
+    active_shas: set[str] | frozenset[str] = frozenset(),
     token: str | None = None,
     opener: Callable[[urllib.request.Request], Any] | None = None,
 ) -> list[str]:
-    """Best-effort cancel of owned Cloud Build jobs for an orphaned in_progress run."""
+    """Best-effort cancel of owned Cloud Build jobs for an orphaned in_progress run.
+
+    Never cancels builds whose tested SHA still has an active live queue ref or
+    live workflow run (preserving adopted/attached builds for active consumers).
+    """
+    if not SHA_RE.fullmatch(head_sha) or head_sha in active_shas:
+        return []
     access_token = token if token is not None else os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN", "")
     if not access_token:
         return []
@@ -200,9 +243,22 @@ def _cancel_cloudbuild_for_run(
         except (OSError, ValueError, urllib.error.URLError):
             continue
         for build in payload.get("builds") or []:
-            build_id = build.get("id") if isinstance(build, dict) else None
+            if not isinstance(build, dict):
+                continue
+            build_id = build.get("id")
             if not isinstance(build_id, str) or not re.fullmatch(r"[a-zA-Z0-9-]+", build_id):
                 continue
+            tags = build.get("tags")
+            if isinstance(tags, list):
+                if tag not in tags or "hussh-ci" not in tags or "ev-merge_group" not in tags:
+                    continue
+                sha_tags = [t.removeprefix("sha-") for t in tags if isinstance(t, str) and t.startswith("sha-")]
+                if sha_tags and (sha_tags != [head_sha] or any(s in active_shas for s in sha_tags)):
+                    continue
+            subs = build.get("substitutions")
+            if isinstance(subs, dict) and "_SHA" in subs:
+                if subs.get("_SHA") != head_sha or subs.get("_SHA") in active_shas:
+                    continue
             try:
                 req = urllib.request.Request(
                     f"{base}/{build_id}:cancel",
@@ -245,6 +301,16 @@ def reap_orphaned_runs(
         summary["skipped_unproven"].extend(run["id"] for run in runs)
         return summary
 
+    # Track every SHA that still has a live queue ref or non-orphaned run so
+    # Cloud Build cancellation never disrupts an active attached consumer.
+    active_shas: set[str] = set(live_refs.values())
+    for run in runs:
+        head_ref = f"refs/heads/{run['head_branch']}"
+        if (current_run_id is not None and run["id"] == current_run_id) or (
+            live_refs.get(head_ref) == run["head_sha"]
+        ):
+            active_shas.add(run["head_sha"])
+
     for run in runs:
         run_id = run["id"]
         if current_run_id is not None and run_id == current_run_id:
@@ -261,6 +327,16 @@ def reap_orphaned_runs(
         if not apply:
             summary["would_cancel"].append(run_id)
             continue
+        fresh = _refetch_run(
+            repository,
+            run_id,
+            expected_branch=run["head_branch"],
+            expected_sha=head_sha,
+            run_cmd=run_cmd,
+        )
+        if fresh is None:
+            summary["skipped_unproven"].append(run_id)
+            continue
         try:
             response = _gh_api(
                 f"repos/{repository}/actions/runs/{run_id}/cancel",
@@ -272,10 +348,16 @@ def reap_orphaned_runs(
             continue
         if response.returncode == 0:
             summary["cancelled"].append(run_id)
-            if run.get("status") == "in_progress":
-                raw_attempt = run.get("run_attempt", 1)
+            if fresh.get("status") == "in_progress":
+                raw_attempt = fresh.get("run_attempt", 1)
                 attempt = raw_attempt if type(raw_attempt) is int and raw_attempt > 0 else 1
-                _cancel_cloudbuild_for_run(run_id, attempt, opener=cloudbuild_opener)
+                _cancel_cloudbuild_for_run(
+                    run_id,
+                    attempt,
+                    head_sha=head_sha,
+                    active_shas=active_shas,
+                    opener=cloudbuild_opener,
+                )
         else:
             summary["cancel_failed"].append(run_id)
     return summary

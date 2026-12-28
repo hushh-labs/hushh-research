@@ -339,7 +339,6 @@ jobs:
           fi
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
-            --base-sha "$PR_BASE_SHA" \
             --head-ref "$PR_HEAD_REF" \
             --head-sha "$PR_HEAD_SHA" \
             --actor "$PR_AUTHOR"
@@ -1501,6 +1500,7 @@ jobs:
         run: bash scripts/ci/orchestrate.sh governance
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
+          CI_GOVERNANCE_BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
           CI_PROTOCOL_CONTROLLER_OWNER: ${{ inputs.production_recovery_sha == '' && needs['preflight-gate'].outputs.backend || 'false' }}
           CAPABILITY_GRAPH_BASE_REF: ${{ inputs.uat_candidate_sha && inputs.uat_base_sha || github.event.merge_group.base_sha || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/uat' || github.ref == 'refs/heads/uat-isolated') && inputs.scope == 'all' && inputs.uat_base_sha || format('origin/{0}', github.base_ref || 'main') }}
           # Protected pipeline edit classification already ran in the GitHub
@@ -1572,6 +1572,10 @@ jobs:
         shell: bash
         run: |
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
+            if [ "${WEB_CORE_FAST_DEV_PR:-0}" = "1" ] && git rev-parse --verify --quiet HEAD^2 >/dev/null 2>&1; then
+              export WEB_CORE_BASE_SHA="$(git rev-parse --verify HEAD^1)"
+              export WEB_CORE_HEAD_SHA="$(git rev-parse --verify HEAD)"
+            fi
             bash scripts/ci/orchestrate.sh web-core
           else
             # Keep Main validators outside the sealed application checkout.
@@ -1587,6 +1591,8 @@ jobs:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
           CI_NATIVE_PARITY_REQUIRED: ${{ env.CI_NATIVE_PARITY_REQUIRED }}
           WEB_CORE_FAST_DEV_PR: ${{ needs['preflight-gate'].outputs.web_core_fast_dev_pr || '0' }}
+          WEB_CORE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          WEB_CORE_HEAD_SHA: ${{ github.sha }}
           NEXT_PUBLIC_BACKEND_URL: https://api.example.com
           NEXT_PUBLIC_DEVELOPER_API_URL: https://api.example.com
           NEXT_PUBLIC_FIREBASE_API_KEY: "test-api-key"
