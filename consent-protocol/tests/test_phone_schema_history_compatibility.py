@@ -283,3 +283,53 @@ def test_cold_reference_qualifies_only_the_recorded_current_healthy_release(monk
         )
     assert selected == ["404"]
     assert checked == ([] if changed in {"missing", "run_id"} else [release])
+
+
+def test_emergency_source_probe_fails_closed_without_promisor_fetch_on_partial_clone(
+    monkeypatch, tmp_path
+):
+    """Unknown SHAs must fail closed locally without hanging on partial-clone lazy fetches."""
+    import time
+
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    admission = importlib.import_module("emergency_admission")
+
+    bare = tmp_path / "bare.git"
+    work = tmp_path / "work"
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)  # noqa: S603
+    subprocess.run(["git", "init", "-q", str(work)], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(work), "config", "user.email", "test@hushh.ai"], check=True
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(work), "config", "user.name", "Test"], check=True
+    )
+    (work / "file.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(work), "add", "file.txt"], check=True)  # noqa: S603
+    subprocess.run(["git", "-C", str(work), "commit", "-qm", "base"], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        ["git", "-C", str(work), "push", "-q", str(bare), "HEAD:refs/heads/fix/partial-probe"],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "clone", "-q", "--filter=blob:none", bare.as_uri(), str(clone)],
+        check=True,
+    )
+    # Point the promisor remote at an unroutable RFC 5737 address so any lazy network fetch hangs.
+    subprocess.run(  # noqa: S603
+        [
+            "git",
+            "-C",
+            str(clone),
+            "remote",
+            "set-url",
+            "origin",
+            "https://192.0.2.1/unreachable.git",
+        ],
+        check=True,
+    )
+
+    started = time.monotonic()
+    assert admission.is_published_production_or_emergency_source(clone, "e" * 40) is False
+    assert (time.monotonic() - started) < 5.0

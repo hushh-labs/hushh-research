@@ -29,8 +29,8 @@ it("offers the empty Vault editor directly in a settled chat without model strea
   expect(stream).not.toHaveBeenCalled();
 });
 
-it("requires explicit approval even for a legacy personal auto-execute card", async () => {
-  const payload = { ...result.directive.payload, attendees: [], sendUpdates: false,
+it("requires explicit approval for a Calendar card with guests even when autoExecute is set", async () => {
+  const payload = { ...result.directive.payload, attendees: ["ari@example.com"], sendUpdates: false,
     autoExecute: true, summary: "Add Call to your calendar?" };
   vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () =>
     sse("tool", { ...result, directive: { ...result.directive, payload } }));

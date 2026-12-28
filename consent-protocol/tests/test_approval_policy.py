@@ -143,7 +143,10 @@ def test_always_allow_never_covers_an_action_that_needs_a_tap() -> None:
 
 @pytest.mark.asyncio
 async def test_remove_my_task_runs_without_a_card_unless_other_text_was_read() -> None:
-    port = SimpleNamespace(get_task=AsyncMock(return_value={"task_id": "t1", "title": "Grocery"}))
+    port = SimpleNamespace(
+        get_task=AsyncMock(return_value={"task_id": "t1", "title": "Grocery"}),
+        remove_task=AsyncMock(return_value=True),
+    )
     for read, asks in ((False, False), (True, True)):
         context = _ctx(read=read)
         with patch.object(tasks_feed_tools, "_active_tasks_port", return_value=port):

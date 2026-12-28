@@ -238,6 +238,8 @@ export type ScheduledTask = {
   review_available?: boolean;
   /** An agent update ended this approval. Only the owner's own tap restores it. */
   approval_needed?: boolean;
+  /** The model it runs on once approved. Older agents do not send it. */
+  approval_model?: string;
   authorization_expires_at: number;
   last_run: (ScheduledRun & { sent_source?: string }) | null;
   recent_runs?: RecentScheduledRun[];
@@ -255,6 +257,8 @@ export type ScheduledTasksStatus = {
   files_via_schedule?: boolean;
   goal_links_available?: boolean;
   mail_send_later?: boolean;
+  /** The agent can keep an email's files until its time. An older one cannot. */
+  mail_send_later_files?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
 };
@@ -349,6 +353,9 @@ function parseTask(value: unknown): ScheduledTask {
     ...(row.run_now_pending !== undefined ? { run_now_pending: row.run_now_pending } : {}),
     ...(row.review_available === true ? { review_available: true } : {}),
     ...(row.approval_needed === true ? { approval_needed: true } : {}),
+    ...(row.approval_needed === true && typeof row.approval_model === "string" &&
+        row.approval_model.trim() && row.approval_model.length <= 128
+      ? { approval_model: row.approval_model.trim() } : {}),
     authorization_expires_at: row.authorization_expires_at,
     last_run: row.last_run === null ? null : {
       ...parseRun(row.last_run),
@@ -571,6 +578,7 @@ export class PodScheduledTasksClient {
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
       ...(body.mail_send_later === true ? { mail_send_later: true } : {}),
+      ...(body.mail_send_later_files === true ? { mail_send_later_files: true } : {}),
       tasks: capability ? tasks.filter(task => task.capability === capability) : tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
@@ -652,7 +660,8 @@ export class PodScheduledTasksClient {
   async sendMailFollowup(box: FollowupMailbox, item: MailFollowup, draft: NonNullable<MailFollowup["draft"]>,
     due: number, signal: AbortSignal): Promise<ScheduledTask> {
     if (box.account !== item.account || box.connection !== item.connection) throw new Error("Mailbox changed.");
-    const task = parseTask(await this.request("tasks", {method:"POST",headers:{"Content-Type":"application/json"},
+    const files = draft.attachments ?? [];
+    const task = parseTask(await this.request("tasks", {method:"POST",...(files.length?{timeoutMs:scheduleWriteTimeoutMs()}:{}),headers:{"Content-Type":"application/json"},
       body:JSON.stringify({request_id:item.key, title:"Approved Mail follow-up", capability:MAIL_FOLLOWUP_TEMPLATE,
         parameters:{account:box.account,connection:box.connection,address:box.address,source:item.source,quote:item.quote,
           fulfilment:item.fulfilment,debtor:item.debtor,document:item.document,
@@ -661,6 +670,7 @@ export class PodScheduledTasksClient {
           // not know them still accepts an ordinary reply.
           draft:{to:draft.to,subject:draft.subject,body:draft.body,
             ...(draft.cc?.length?{cc:draft.cc}:{}),...(draft.bcc?.length?{bcc:draft.bcc}:{})},
+          ...(files.length?{attachments:files.map(({id,size,sha256})=>({id,size,sha256}))}:{}),
           ...(draft.replyAll===true?{reply_all:true}:{}),...(draft.handOver===true?{hand_over:true}:{}),due},
         first_run_at:due,repeat:"once",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         authorization_expires_at:due+300,confirmed:true})},signal));

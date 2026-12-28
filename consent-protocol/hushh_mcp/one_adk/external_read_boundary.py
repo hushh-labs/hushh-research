@@ -28,6 +28,8 @@ STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
 # Set when an OUTSIDE_TEXT_TOOLS answer entered this turn. It keeps the card and blocks nothing.
 STATE_OUTSIDE_TEXT = "temp:one_outside_text_invocation"
 STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
+# {"invocation": id, "only": bool}. False from the first read of anything but the owner's Calendar.
+STATE_CALENDAR_ONLY_READS = "temp:one_calendar_only_reads"
 STATE_PROBE_UNTRUSTED = "temp:one_probe_untrusted_invocation"
 STATE_CHAINED_READ_COUNT = "temp:one_chained_read_count"
 STATE_CALENDAR_REVIEW_EPOCH = "temp:one_calendar_review_epoch"
@@ -136,6 +138,8 @@ _CALENDAR_READ_TOOLS = frozenset(
         "calendar_free_slots",
     }
 )
+# Meeting notes come from documents other people can edit, so they are not the Calendar itself.
+_OWN_CALENDAR_READ_TOOLS = _CALENDAR_READ_TOOLS - {"calendar_meeting_notes"}
 _CALENDAR_REASON_TO_OUTCOME = {
     "google_not_connected": "connect_required",
     "calendar_not_connected": "connect_required",
@@ -303,8 +307,26 @@ def _open_reads(context: Any) -> int:
     return 0
 
 
-def _count_read(context: Any) -> None:
+def note_read_source(context: Any, tool_name: str) -> None:
+    """Remember whether everything read in this turn came from the owner's Calendar.
+
+    Call before the barrier is set. A barrier nobody described here counts as something else.
+    """
+    invocation = getattr(context, "invocation_id", None)
+    record = context.state.get(STATE_CALENDAR_ONLY_READS)
+    if isinstance(record, Mapping) and record.get("invocation") == invocation:
+        so_far = record.get("only") is True
+    else:
+        so_far = not external_read_active(context)
+    context.state[STATE_CALENDAR_ONLY_READS] = {
+        "invocation": invocation,
+        "only": so_far and tool_name in _OWN_CALENDAR_READ_TOOLS,
+    }
+
+
+def _count_read(context: Any, tool_name: str = "") -> None:
     """Count one more read. Call before dispatch, and before this read sets the barrier."""
+    note_read_source(context, tool_name)
     # A barrier with no counted read was set by someone else, so it counts as one.
     held = _open_reads(context) or int(external_read_active(context))
     context.state[STATE_OPEN_READS] = {"invocation": context.invocation_id, "count": held + 1}
@@ -344,6 +366,29 @@ def owner_typed_turn_untainted(context: Any) -> bool:
         state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
         and not external_read_active(context)
         and not calendar_untrusted_read(context)
+        and state.get(STATE_OUTSIDE_TEXT) != invocation
+        and state.get(STATE_PROBE_UNTRUSTED) != invocation
+        and state.get(STATE_CHAT_INSPECTION) != invocation
+        and state.get(STATE_RECEIPT_HANDBACK) != invocation
+    )
+
+
+def only_calendar_was_read(context: Any) -> bool:
+    """True in the owner's own typed turn when its only outside text is their Calendar.
+
+    That text can still hold words from other people, so this alone approves nothing. It says
+    the owner's own message may be checked against one exact change (`owner_change_check`).
+    """
+    invocation = getattr(context, "invocation_id", None)
+    if not isinstance(invocation, str) or not invocation:
+        return False
+    state = context.state
+    record = state.get(STATE_CALENDAR_ONLY_READS)
+    return bool(
+        state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and isinstance(record, Mapping)
+        and record.get("invocation") == invocation
+        and record.get("only") is True
         and state.get(STATE_OUTSIDE_TEXT) != invocation
         and state.get(STATE_PROBE_UNTRUSTED) != invocation
         and state.get(STATE_CHAT_INSPECTION) != invocation
@@ -961,6 +1006,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             )
         ):
             return {"status": "blocked", "reason": "invocation_required"}
+        # Its name is chosen elsewhere, so it never counts as the owner's Calendar.
         _count_read(tool_context)
         tool_context.state[STATE_EXTERNAL_READ] = invocation
         tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
@@ -979,7 +1025,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "consumed": True,
             }
-            _count_read(tool_context)
+            _count_read(tool_context, getattr(tool, "name", ""))
             return None
         if (
             _mail_ordinal_drilldown_tool(tool, args, tool_context)
@@ -990,7 +1036,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": _mail_drilldown_count(tool_context) + 1,
             }
-            _count_read(tool_context)
+            _count_read(tool_context, getattr(tool, "name", ""))
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
         surface_admitted = tool_context.state.get(
@@ -1014,7 +1060,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": count + 1,
             }
-            _count_read(tool_context)
+            _count_read(tool_context, getattr(tool, "name", ""))
             if getattr(tool, "name", "") in {"list_chats", "search_chats"}:
                 tool_context.state[STATE_CHAT_INSPECTION] = tool_context.invocation_id
                 tool_context.state[STATE_CHAT_TARGETS] = []
@@ -1031,7 +1077,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         ):
             # Counted, so an empty scan cannot lift the barrier the hand-back left up.
             allow_receipt_search(tool_context, (_receipt_scans_left(tool_context) or 1) - 1)
-            _count_read(tool_context)
+            _count_read(tool_context, getattr(tool, "name", ""))
             return None
         if (
             (
@@ -1111,7 +1157,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 if retried
                 else "Nothing was read. Call this tool again with the owner's request.",
             }
-        _count_read(tool_context)
+        _count_read(tool_context, getattr(tool, "name", ""))
         # Set before any await/dispatch so parallel tool calls cannot race the
         # receipt of retrieved text into a second action.
         tool_context.state[STATE_EXTERNAL_READ] = invocation

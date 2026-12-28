@@ -26,6 +26,8 @@ export type InvitationCheck = {
   clashes: InvitationClash[];
   calendars: InvitationCalendar[];
   unchecked: InvitationCalendar[];
+  /** What could not be read, in words for the owner: an account, or a calendar on one. */
+  uncheckedNames?: string[];
   /** Openings that fit the full requested duration, soonest first. */
   openings: InvitationOpening[];
 };
@@ -72,6 +74,22 @@ export function invitationStatus(input: {
 export function overlapMinutes(interval: ScheduleInterval, clashes: InvitationClash[]): number {
   const spans = clashes.flatMap(clash => { const span = intervalOf(clash.start, clash.end); return span ? [span] : []; });
   return mergedMinutes(spans, interval);
+}
+
+/** Each account that was not fully read, named once, with the calendars it could not read when those are known. */
+export function uncheckedAccountNames(accounts: readonly { account_email: string | null; status: string; reason_code?: string; unchecked_calendars?: { name?: string; id?: string }[] }[]): string[] {
+  return accounts.filter(account => account.status !== "checked").map(account => {
+    const email = account.account_email || "Another Google account";
+    if (account.reason_code === "calendar_reauthorization_required") return `${email} (sign in again)`;
+    const names = (account.unchecked_calendars ?? []).map(calendar => calendar.name || "").filter(name => name && name !== account.account_email).slice(0, 3);
+    return names.length ? `${names.join(", ")} on ${email}` : email;
+  });
+}
+
+/** Clashes at a set time, apart from the ones that last the whole day: leave or a holiday is not a double booking. */
+export function splitClashes(clashes: readonly InvitationClash[]): { timed: InvitationClash[]; allDay: InvitationClash[] } {
+  const whole = (clash: InvitationClash) => Boolean(clash.start?.date) && !clash.start?.dateTime;
+  return { timed: clashes.filter(clash => !whole(clash)), allDay: clashes.filter(whole) };
 }
 
 /** "A", "A and B", "A, B and C". */

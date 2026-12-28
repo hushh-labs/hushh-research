@@ -9,6 +9,8 @@ import * as connections from "@/lib/connections/google-connect-in-place";
 import { reviewRow } from "@/lib/agent/chat-card-ledger";
 import * as watchdog from "@/lib/agent/chat-finalization-watchdog";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
+import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1260,11 +1262,11 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return vi.spyOn(PersonProfileService, "createInformationRequest").mockReturnValue(new Promise(() => {}) as never);
   }
 
-  async function open(calendar: unknown, request?: unknown) {
+  async function open(calendar: unknown, request?: unknown, delivery: "tool" | "state" = "tool") {
     const frames = calendar === undefined
       ? [{ type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" }, { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" }]
         .map((frame) => `data: ${JSON.stringify(frame)}`).concat("")
-      : (await sse("tool", calendar).text()).split("\n\n");
+      : (await sse(delivery, calendar).text()).split("\n\n");
     const more = request ? [
       { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: "propose_information_request" },
       { type: "TOOL_CALL_ARGS", toolCallId: "call-ask", delta: "{}" },
@@ -1284,13 +1286,67 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     return { stream, execute, send };
   }
 
-  it("requires explicit approval even for an old auto-execute event with no guests", async () => {
-    const { execute } = await open(event({ autoExecute: true }));
-    const approve = await screen.findByRole("button", { name: "Add to Calendar" });
-    expect(execute).not.toHaveBeenCalled();
-    fireEvent.click(approve);
+  it.each(["tool", "state"] as const)("adds an event with no guests by itself, once (%s)", async (delivery) => {
+    const { execute } = await open(event({ autoExecute: true }), undefined, delivery);
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
+  });
+
+  it("runs both changes one message asked for, then puts one back with a tap", async () => {
+    const change = { autoExecute: true, eventId: "e1", proposalId: "gcal_gym", title: "Gym", action: "cancel" };
+    const move = { ...change, eventId: "e2", proposalId: "gcal_lunch", title: "Lunch", action: "reschedule",
+      attendeesAdded: [], attendeesRemoved: [], locationCleared: false, descriptionCleared: false };
+    const { execute } = await open(event({ ...move, also: [{ ...solo, ...change }, { ...solo, ...move }] }));
+    execute.mockImplementation(async ({ proposalId }) => ({ event: { title: "x" },
+      action: proposalId === "gcal_gym" ? "cancel" : "reschedule",
+      ...(proposalId === "gcal_gym" ? { undo: { proposal_id: "gcal_back", action: "create", expires_at: "2099-01-01T00:00:00Z", tells_guests: false } } : {}),
+    }) as never);
+    expect(await screen.findByText("Cancelled Gym.")).toBeVisible();
+    await waitFor(() => expect(execute.mock.calls.map(([call]) => call.proposalId)).toEqual(["gcal_gym", "gcal_lunch"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Book again: Gym" }));
+    expect(await screen.findByText("Booked Gym again.")).toBeVisible();
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ proposalId: "gcal_back", reviewContract: 1 }));
+    expect(screen.queryByText("Cancelled Gym.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Book again: Gym" })).toBeNull();
+  });
+
+  it("says a schedule shown earlier is out of date once the calendar changes", async () => {
+    const schedule = { version: "1.0", createSurface: { surfaceId: "today", catalogId: ONE_A2UI_CATALOG,
+      dataModel: { surfaceKind: "calendar_schedule" }, components: [
+        { id: "root", component: "SurfaceCard", title: "Schedule overview", children: ["table"] },
+        { id: "table", component: "DataTable", label: "Events", columns: ["When", "Event"], rows: [["4 PM", "Gym"]] },
+      ] } };
+    vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () => new Response([
+      { type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" },
+      { type: "ACTIVITY_SNAPSHOT", messageId: "schedule", activityType: "one.a2ui_surface.v1", content: { message: schedule } },
+      { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" },
+    ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } }));
+    workspace();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "what is on today?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Schedule overview");
+    expect(screen.queryByTestId("calendar-outdated")).toBeNull();
+    act(() => notifyCalendarChanged("someone-else"));
+    expect(screen.queryByTestId("calendar-outdated")).toBeNull();
+    act(() => notifyCalendarChanged("owner"));
+    expect(await screen.findByText("Your calendar changed after this.")).toBeVisible();
+  });
+
+  it.each(["tool", "state"] as const)("keeps the card for the change with guests while the other one runs (%s)", async (delivery) => {
+    const mine = { ...solo, autoExecute: true, eventId: "e1", proposalId: "gcal_gym", title: "Gym", action: "cancel" };
+    const { execute } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"], also: [mine] }), undefined, delivery);
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(execute.mock.calls[0]![0].proposalId).toBe("gcal_gym");
+    expect(await screen.findByRole("button", { name: "Add to Calendar" })).toBeVisible();
+  });
+
+  it("keeps the invitations One is asking about while another change runs", async () => {
+    const invitations = vi.spyOn(GoogleCalendarService, "invitations").mockReturnValue(new Promise(() => {}) as never);
+    const { execute } = await open({ directive: { kind: "action", delegateAgentId: "agent_calendar",
+      payload: { type: "calendar.invitations", filter: "pending" } } }, event({ autoExecute: true }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("region", { name: "Invitations" })).toBeInTheDocument();
+    expect(invitations).toHaveBeenCalled();
   });
 
   it.each([

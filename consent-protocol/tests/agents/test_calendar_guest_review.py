@@ -64,6 +64,7 @@ class Chat:
                 "proposal_id": f"gcal_{self.turn:024d}",
                 "expires_at": "2099-11-06T00:00:00Z",
                 "plan": plan,
+                "undoable": True,
             }
 
         self.service = SimpleNamespace(
@@ -151,16 +152,15 @@ async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     assert len(chat.invited()) == 3
 
 
-@pytest.mark.parametrize("reminders", [None, [10]])
-async def test_even_personal_events_and_reminders_wait_for_approval(chat, reminders):
+async def test_only_an_event_with_no_guests_is_added_without_a_question(chat):
     def runs():
         return chat.state[CARD]["payload"].get("autoExecute", False)
 
-    alone = await chat.say("block 5 PM for planning", reminder_minutes=reminders)
-    assert alone["status"] == "confirmation_required"
-    assert not runs() and chat.state[CARD]["payload"]["sendUpdates"] is False
+    alone = await chat.say("block 5 PM for planning")
+    assert runs() and chat.state[CARD]["payload"]["sendUpdates"] is False
+    # Nothing has been added yet when One replies, so it may not say so.
+    assert "Do not say it is done" in alone["message"]
     assert "meet.google.com" not in str(alone)
-    assert "No link is available yet" in alone["message"]
     chat.service.execute.assert_not_awaited()
     await chat.say("meet Ari at 5", attendee_names=["Ari"])
     assert not runs()

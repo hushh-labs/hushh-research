@@ -493,28 +493,41 @@ def test_request_start_clock_survives_later_sdk_retry():
     assert "Today=2026-11-05; tomorrow=2026-11-06" in turn_clock(context)
 
 
-async def test_parallel_calls_share_one_pending_deny_ceiling(monkeypatch):
-    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+@pytest.mark.parametrize("allowed", [[], ["cancel", "reschedule"], None])
+async def test_calls_made_side_by_side_wait_for_one_answer(monkeypatch, allowed):
+    """ "Move the gym and cancel the dentist" is two calls. Neither runs before the check."""
+    from hushh_mcp.one_adk import external_read_boundary as boundary
 
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def assess(context, messages):
         started.set()
         await finish.wait()
+        if allowed is None:
+            raise TimeoutError
         return request_scope.CalendarRequestScope(
-            read_only=True, allowed_actions=[], evidence=[{"message_index": 0, "quote": A07}]
+            read_only=not allowed,
+            allowed_actions=allowed,
+            evidence=[{"message_index": 0, "quote": A07}],
         )
 
     assessor = AsyncMock(side_effect=assess)
     monkeypatch.setattr(request_scope, "assess_scope", assessor)
     context = scope_context()
-    context.state[STATE_EXTERNAL_READ] = "current"
-    first = asyncio.create_task(request_scope.request_scope(context))
+    context.state[boundary.STATE_EXECUTION_SURFACE] = "typed_chat"
+    context.state[boundary.STATE_EXTERNAL_READ] = "current"
+    context.state[boundary.STATE_EXTERNAL_READ_CONTINUATION] = "current"
+    first = asyncio.create_task(request_scope.require_action(context, "cancel"))
     await started.wait()
-    assert await request_scope.require_action(context, "create")
+    second = asyncio.create_task(request_scope.require_action(context, "reschedule"))
+    third = asyncio.create_task(request_scope.require_action(context, "create"))
+    await asyncio.sleep(0)
+    assert not second.done() and not third.done()
     finish.set()
-    assert await first == ()
-    assert assessor.await_count == 1
+    refused = [answer is not None for answer in await asyncio.gather(first, second, third)]
+    # What was not asked for stays refused, and nothing is asked twice.
+    assert refused == ([False, False, True] if allowed else [True, True, True])
+    assert assessor.await_count == 1 and not request_scope._ASSESSING
 
 
 async def test_window_and_new_slot_recheck_batch_more_than_twenty_calendars(monkeypatch):

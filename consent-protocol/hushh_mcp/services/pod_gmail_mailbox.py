@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 
 import httpx
 
+from hushh_mcp.services import mail_scheduled_files as scheduled_files
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.gmail_conversation_changes import change_conversations
 from hushh_mcp.services.gmail_delivery_service import (
@@ -1128,6 +1129,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
         except AttachmentRefused as refusal:
             raise _error(refusal.code, "Review the attachments again.", _status(refusal)) from None
 
+    async def _files_to_send(self, proposal: dict[str, Any]) -> list[tuple[str, str, bytes]]:
+        """The reviewed files, checked again at the last moment and never left out of the email."""
+        reviewed = proposal.get("attachments") or []
+        if not reviewed:
+            return []
+        files: list[tuple[str, str, bytes]]
+        try:
+            if proposal.get("kept_files"):
+                # A scheduled email's files waited in storage, because memory ends with a restart.
+                files = await scheduled_files.take(
+                    self._proposals()._log(),
+                    owner=self._owner,
+                    key=proposal["kept_files"],
+                    refs=reviewed,
+                )
+            else:
+                files = attachment_staging().take(owner=self._owner, refs=reviewed)
+        except AttachmentRefused as refusal:
+            raise _error(refusal.code, "Attach the files again.", _status(refusal)) from None
+        return files
+
     async def _send_scoped_reply(
         self,
         proposal: dict[str, Any],
@@ -1154,13 +1176,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
         # The reviewed files are checked again at the last moment: a file that expired or changed is
         # refused before Gmail is asked, never left out of the email.
-        files: list[tuple[str, str, bytes]] = []
         reviewed = proposal.get("attachments") or []
-        if reviewed:
-            try:
-                files = attachment_staging().take(owner=self._owner, refs=reviewed)
-            except AttachmentRefused as refusal:
-                raise _error(refusal.code, "Attach the files again.", _status(refusal)) from None
+        files = await self._files_to_send(proposal)
         token = await connection.get_modify_access_token(
             user_id=self._owner,
             expected_google_sub=held.account_subject,
@@ -1328,13 +1345,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                     terms = await self._saved_terms(proposal, require_access)
                 reviewed = proposal.get("attachments") or []
                 if reviewed:
-                    # Checked again at the last moment, and never left out of the email.
-                    try:
-                        terms["files"] = attachment_staging().take(owner=self._owner, refs=reviewed)
-                    except AttachmentRefused as refusal:
-                        raise _error(
-                            refusal.code, "Attach the files again.", _status(refusal)
-                        ) from None
+                    terms["files"] = await self._files_to_send(proposal)
                 if require_access is not None:
                     await require_access()
                 if box:

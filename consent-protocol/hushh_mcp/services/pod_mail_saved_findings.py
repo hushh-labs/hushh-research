@@ -40,6 +40,9 @@ class SavedMailbox:
     # Mail newer than the saved findings was checked to the end.
     current: bool = False
     needs_reconnect: bool = False
+    # Newer mail that is not read yet, by sender and subject. None when it could not be listed.
+    new: list[dict[str, Any]] | None = None
+    more_new: bool = False
 
 
 def _readable(held: Any) -> bool:
@@ -117,6 +120,30 @@ async def _refresh(
     after = await store.read_login(store.active_mail_account, account)
     if not _readable(after) or after.credential_id != held.credential_id:
         box.picture, box.needs_reconnect = {}, True
+    elif not box.current:
+        await _list_new(box, owner, after, check)
+
+
+async def _list_new(box: SavedMailbox, owner: str, held: Any, check: Any) -> None:
+    """What came in after the saved findings, so the answer can show it and not only admit it."""
+    from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+    from hushh_mcp.services.mail_source_identity import open_source_id
+    from hushh_mcp.services.pod_mail_new import new_mail
+
+    waiting = (box.picture.get("pending") or {}).get("conversations") or ()
+    key = await asyncio.to_thread(resolve_pod_log_key) if waiting else b""
+    listed = await new_mail(
+        owner,
+        held,
+        check,
+        moment=box.picture.get("last_synced_at"),
+        waiting=[
+            open_source_id(item["source"], key=key, owner_user_id=owner).message_id
+            for item in waiting
+        ],
+    )
+    if listed is not None:
+        box.new, box.more_new = listed
 
 
 async def saved_mailboxes(

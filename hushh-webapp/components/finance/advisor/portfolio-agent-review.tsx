@@ -31,7 +31,7 @@ function scoreBand(score: number): {
   }
   if (score >= 60) {
     return {
-      label: "Balanced",
+      label: "Solid",
       stroke: "var(--app-accent)",
       badgeClass: "bg-blue-500/12 text-blue-700 dark:text-blue-400",
     };
@@ -157,7 +157,9 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 
       <SurfaceCard>
         <SurfaceCardContent className="space-y-1 p-3.5">
-          <p className="text-[11px] font-medium text-muted-foreground">Top 5 stocks</p>
+          <p className="text-[11px] font-medium text-muted-foreground">
+            {nonCashPositions.length <= 5 ? `All ${nonCashPositions.length} holdings` : "Top 5 stocks"}
+          </p>
           <p className="text-base font-semibold tabular-nums text-foreground">
             {top5Weight !== null ? `${top5Weight.toFixed(1)}%` : "—"}
           </p>
@@ -231,7 +233,10 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
         <div className="flex items-center justify-between gap-2">
           <h3 className="ui-text-section-label">Position weights &amp; concentration</h3>
           <span className="text-xs text-muted-foreground tabular-nums">
-            Top {topPositions.length} stocks · {listedWeightSum.toFixed(1)}%
+            {model.canonicalModel.positions.filter((p) => !p.isCashEquivalent && p.marketValue > 0).length <= 5
+              ? `All ${topPositions.length} holding${topPositions.length === 1 ? "" : "s"}`
+              : `Top ${topPositions.length} holdings`}{" "}
+            · {listedWeightSum.toFixed(1)}%
           </span>
         </div>
         <p className="text-sm leading-snug text-foreground" data-testid="position-weights-plain-summary">
@@ -311,6 +316,44 @@ export function PortfolioAgentReview({
   const [personaOpen, setPersonaOpen] = useState(false);
   const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
   const preferences = savedPreferences ?? input?.preferences;
+
+  const handoffTrigger = useMemo(() => {
+    if (!activeModel || activeModel.hero.totalValue <= 0) return null;
+    const nonCash = activeModel.canonicalModel.positions
+      .filter((p) => !p.isCashEquivalent && p.marketValue > 0)
+      .sort((a, b) => b.marketValue - a.marketValue);
+    const largest = nonCash[0];
+    const largestPct = largest ? (largest.marketValue / activeModel.hero.totalValue) * 100 : 0;
+    const losers = nonCash.filter((p) => (p.gainLossPct ?? 0) <= -15);
+    const bigWinners = nonCash.filter((p) => (p.gainLossPct ?? 0) >= 150);
+    if (largest && largestPct >= 12) {
+      return `Your top holding (${largest.displaySymbol} at ${largestPct.toFixed(1)}%) concentrates single-stock risk.`;
+    }
+    if (losers.length > 0) {
+      return `${losers.length} position${losers.length === 1 ? "" : "s"} are down more than 15% from cost basis.`;
+    }
+    if (bigWinners.length > 0) {
+      return `${bigWinners.length} highly appreciated position${bigWinners.length === 1 ? "" : "s"} may carry capital-gains tax tradeoffs when rebalancing.`;
+    }
+    return "Get a licensed second opinion on asset mix, fee efficiency, and rebalancing priorities.";
+  }, [activeModel]);
+
+  const scorePillars = useMemo(() => {
+    if (!activeModel || activeModel.hero.totalValue <= 0) return null;
+    const total = activeModel.hero.totalValue;
+    const nonCash = activeModel.canonicalModel.positions
+      .filter((p) => !p.isCashEquivalent && p.marketValue > 0)
+      .sort((a, b) => b.marketValue - a.marketValue);
+    const largestPct = nonCash[0] ? (nonCash[0].marketValue / total) * 100 : 0;
+    const cashPct = ((activeModel.canonicalModel.totals.cashValue ?? 0) / total) * 100;
+    const hasBonds = activeModel.canonicalModel.counts.fixedIncomePositions > 0;
+    return [
+      { label: "Spread", detail: `${nonCash.length} holding${nonCash.length === 1 ? "" : "s"}${hasBonds ? " · bonds present" : " · equities heavy"}` },
+      { label: "Concentration", detail: nonCash[0] ? `${nonCash[0].displaySymbol} ${largestPct.toFixed(1)}%` : "—" },
+      { label: "Cash buffer", detail: `${cashPct.toFixed(1)}% cash` },
+    ];
+  }, [activeModel]);
+
   const missing = input && [
     input.payload.horizon === null ? "withdrawal timing" : null,
     input.payload.loss_capacity === null ? "ability to absorb losses" : null,
@@ -402,31 +445,76 @@ export function PortfolioAgentReview({
               />
             ) : null}
             {review ? (
-              <div className={styles.row}>
-                <div>
-                  <h3 className="ui-text-section-label">Portfolio score</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    Overall fit across spread, concentration, and risk comfort
-                  </p>
-                </div>
-                {review.score !== null ? (
-                  <PortfolioScoreGauge score={review.score} />
-                ) : missing && preferences ? (
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    <p className="ui-text-helper-text">Add {missing}</p>
-                    <ShellActionSurface
-                      variant="pill"
-                      className="min-h-10 ui-text-compact-button-label"
-                      onClick={() => setPersonaOpen(true)}
-                    >
-                      Complete 3-step profile
-                    </ShellActionSurface>
+              <div className="space-y-2.5">
+                <div className={styles.row}>
+                  <div>
+                    <h3 className="ui-text-section-label">Portfolio score</h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      Overall fit across spread, concentration, and risk comfort
+                    </p>
                   </div>
-                ) : (
-                  <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
-                )}
+                  {review.score !== null ? (
+                    <PortfolioScoreGauge score={review.score} />
+                  ) : missing && preferences ? (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <p className="ui-text-helper-text">Add {missing}</p>
+                      <ShellActionSurface
+                        variant="pill"
+                        className="min-h-11 ui-text-compact-button-label"
+                        onClick={() => setPersonaOpen(true)}
+                      >
+                        Complete 3-step profile
+                      </ShellActionSurface>
+                    </div>
+                  ) : (
+                    <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
+                  )}
+                </div>
+                {review.score !== null && scorePillars ? (
+                  <div
+                    data-testid="portfolio-score-pillars"
+                    className="grid grid-cols-3 gap-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-[11px]"
+                  >
+                    {scorePillars.map((pillar) => (
+                      <div key={pillar.label} className="min-w-0">
+                        <p className="font-semibold text-foreground">{pillar.label}</p>
+                        <p className="truncate text-muted-foreground">{pillar.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
+          </SurfaceCardContent>
+        </SurfaceCard>
+      ) : null}
+      {activeModel && handoffTrigger ? (
+        <SurfaceCard data-testid="portfolio-post-analysis-advisor-handoff">
+          <SurfaceCardContent className="space-y-2 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <h3 className="ui-text-section-label">Review this analysis with a verified advisor</h3>
+                <p className="text-xs leading-relaxed text-foreground/90">
+                  <strong className="font-semibold">Why now: </strong>
+                  {handoffTrigger}
+                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  <strong className="font-semibold text-foreground">What you get: </strong>
+                  Portfolio-specific rebalancing, tax-lot, and diversification feedback from a verified human advisor.
+                </p>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  <strong className="font-semibold text-foreground">What gets shared: </strong>
+                  Nothing is shared until you choose an advisor, inspect their regulator and fees, and explicitly confirm a request.
+                </p>
+              </div>
+              <ShellActionSurface
+                variant="pill"
+                className="min-h-11 shrink-0 text-xs font-semibold"
+                onClick={onConnectAdvisor}
+              >
+                See matched advisors
+              </ShellActionSurface>
+            </div>
           </SurfaceCardContent>
         </SurfaceCard>
       ) : null}

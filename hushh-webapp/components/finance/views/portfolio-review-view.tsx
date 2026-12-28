@@ -39,6 +39,22 @@ import { holdingHasCompanyLogo, toHoldingViewModel } from "@/components/finance/
 import {
   Accordion,
 } from "@/components/ui/accordion";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
+import {
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotesStatus,
+} from "@/lib/finance/use-portfolio-live-quotes";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
@@ -75,9 +91,6 @@ import { normalizeStoredPortfolio } from "@/lib/utils/portfolio-normalize";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/finance/holding-positions";
 import type { Holding as PortfolioHolding } from "@/components/finance/types/portfolio";
 import { PortfolioReviewFrame, PortfolioReviewSection, PortfolioReviewHoldingsPanel } from "./portfolio-review-layout";
-import { ImportProgressStatus } from "./import-progress-view";
-
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
 import { formatReviewMoney, statementCurrencyCode } from "@/lib/finance/import/review-currency";
 import { isSampleOrDemoPortfolio } from "@/lib/finance/market-region";
@@ -126,6 +139,8 @@ export interface AssetAllocation {
   bonds_value?: number;
   real_assets_pct?: number;
   real_assets_value?: number;
+  receivables_pct?: number;
+  receivables_value?: number;
   other_pct?: number;
   other_value?: number;
 }
@@ -552,19 +567,15 @@ function hasAllocationValues(allocation: AssetAllocation): boolean {
     allocation.bonds_value !== undefined ||
     allocation.real_assets_pct !== undefined ||
     allocation.real_assets_value !== undefined ||
+    allocation.receivables_pct !== undefined ||
+    allocation.receivables_value !== undefined ||
     allocation.other_pct !== undefined ||
     allocation.other_value !== undefined
   );
 }
 
 function isCashLikeHolding(holding: Holding): boolean {
-  const symbol = String(holding.symbol || "").trim().toUpperCase();
-  const name = String(holding.name || "").trim().toLowerCase();
-  const assetType = String(holding.asset_type || "").trim().toLowerCase();
-  if (symbol === "CASH" || symbol === "SWEEP" || symbol === "MMF") return true;
-  if (name.includes("cash") || name.includes("sweep")) return true;
-  if (assetType.includes("cash") || assetType.includes("money market")) return true;
-  return false;
+  return classifyHoldingAssetBucket(holding) === "cash_equivalent";
 }
 
 function deriveCashFromHoldings(holdings: Holding[]): number | undefined {
@@ -572,41 +583,34 @@ function deriveCashFromHoldings(holdings: Holding[]): number | undefined {
   return cash.length ? cash.reduce((sum, holding) => sum + (toFiniteNumber(holding.market_value) ?? 0), 0) : undefined;
 }
 
+function resolveHoldingUnrealizedGainLoss(holding: Holding): number | undefined {
+  const explicit = toFiniteNumber(holding.unrealized_gain_loss);
+  if (explicit !== undefined) return explicit;
+  if (isCashLikeHolding(holding) || holding.is_cash_equivalent) return undefined;
+  const mv = toFiniteNumber(holding.market_value);
+  const cb = toFiniteNumber(holding.cost_basis);
+  if (mv !== undefined && cb !== undefined && cb > 0) {
+    return mv - cb;
+  }
+  return undefined;
+}
+
 function classifyReviewHoldingBucket(
   holding: Holding,
-): "cash" | "bonds" | "real_assets" | "equities" | "other" {
-  if (isCashLikeHolding(holding) || holding.is_cash_equivalent) return "cash";
-  const hint =
-    `${holding.instrument_kind || ""} ${holding.asset_type || ""} ${holding.name || ""}`.toLowerCase();
-  if (hint.includes("bond") || hint.includes("fixed income") || hint.includes("treasury")) {
-    return "bonds";
-  }
-  if (
-    hint.includes("real estate") ||
-    hint.includes("real asset") ||
-    hint.includes("reit") ||
-    hint.includes("commod")
-  ) {
-    return "real_assets";
-  }
-  if (
-    hint.includes("equit") ||
-    hint.includes("stock") ||
-    hint.includes("etf") ||
-    hint.includes("fund") ||
-    hint.includes("adr") ||
-    hint.includes("ads") ||
-    hint.includes("common")
-  ) {
-    return "equities";
-  }
+): "cash" | "bonds" | "real_assets" | "equities" | "receivables" | "other" {
+  const canonical = classifyHoldingAssetBucket(holding);
+  if (canonical === "cash_equivalent") return "cash";
+  if (canonical === "fixed_income") return "bonds";
+  if (canonical === "real_assets") return "real_assets";
+  if (canonical === "receivables") return "receivables";
+  if (canonical === "equities") return "equities";
   return "other";
 }
 
 function roundAllocationPercentagesTo100(
-  entries: Array<{ key: "cash" | "equities" | "bonds" | "real_assets" | "other"; value: number }>,
+  entries: Array<{ key: "cash" | "equities" | "bonds" | "real_assets" | "receivables" | "other"; value: number }>,
   total: number,
-): Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number>> {
+): Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "receivables" | "other", number>> {
   const positive = entries.filter((entry) => entry.value > 0);
   if (total <= 0 || positive.length === 0) return {};
   const scaled = positive.map((entry) => {
@@ -624,23 +628,26 @@ function roundAllocationPercentagesTo100(
     byRemainder[i]!.floored += 1;
     remainingTenths -= 1;
   }
-  const result: Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number>> = {};
+  const result: Partial<Record<"cash" | "equities" | "bonds" | "real_assets" | "receivables" | "other", number>> = {};
   for (const item of scaled) {
     result[item.key] = Number((item.floored / 10).toFixed(1));
   }
   return result;
 }
 
-function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation {
-  const bucketTotals: Record<"cash" | "equities" | "bonds" | "real_assets" | "other", number> = {
+function deriveAssetAllocationFromHoldings(
+  holdings: Holding[],
+  extraCashBalance = 0,
+  pendingReceivables = 0,
+): AssetAllocation {
+  const bucketTotals: Record<"cash" | "equities" | "bonds" | "real_assets" | "receivables" | "other", number> = {
     cash: 0,
     equities: 0,
     bonds: 0,
     real_assets: 0,
+    receivables: 0,
     other: 0,
   };
-
-  let totalMarketValue = 0;
 
   for (const holding of holdings) {
     const marketValue = toFiniteNumber(holding.market_value) ?? 0;
@@ -648,8 +655,22 @@ function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation
 
     const bucket = classifyReviewHoldingBucket(holding);
     bucketTotals[bucket] += marketValue;
-    totalMarketValue += marketValue;
   }
+
+  if (bucketTotals.cash <= 0 && Number.isFinite(extraCashBalance) && extraCashBalance > 0) {
+    bucketTotals.cash = extraCashBalance;
+  }
+  if (Number.isFinite(pendingReceivables) && pendingReceivables > 0) {
+    bucketTotals.receivables = Math.max(bucketTotals.receivables, pendingReceivables);
+  }
+
+  const totalMarketValue =
+    bucketTotals.cash +
+    bucketTotals.equities +
+    bucketTotals.bonds +
+    bucketTotals.real_assets +
+    bucketTotals.receivables +
+    bucketTotals.other;
 
   const pcts = roundAllocationPercentagesTo100(
     [
@@ -657,6 +678,7 @@ function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation
       { key: "equities", value: bucketTotals.equities },
       { key: "bonds", value: bucketTotals.bonds },
       { key: "real_assets", value: bucketTotals.real_assets },
+      { key: "receivables", value: bucketTotals.receivables },
       { key: "other", value: bucketTotals.other },
     ],
     totalMarketValue,
@@ -671,6 +693,8 @@ function deriveAssetAllocationFromHoldings(holdings: Holding[]): AssetAllocation
     bonds_value: bucketTotals.bonds || undefined,
     real_assets_pct: pcts.real_assets,
     real_assets_value: bucketTotals.real_assets || undefined,
+    receivables_pct: pcts.receivables,
+    receivables_value: bucketTotals.receivables || undefined,
     other_pct: pcts.other,
     other_value: bucketTotals.other || undefined,
   } satisfies AssetAllocation) as AssetAllocation;
@@ -941,10 +965,53 @@ export function PortfolioReviewView({
 
   const totalUnrealizedGainLoss = useMemo(() => {
     return activeHoldings.reduce(
-      (sum, h) => sum + (h.unrealized_gain_loss || 0),
+      (sum, h) => sum + (resolveHoldingUnrealizedGainLoss(h) || 0),
       0
     );
   }, [activeHoldings]);
+
+  const [startOverConfirmOpen, setStartOverConfirmOpen] = useState(false);
+  const [reimportSaveMode, setReimportSaveMode] = useState<"replace" | "merge">("replace");
+  const hasExistingSavedPortfolio = useMemo(() => {
+    if (!userId) return false;
+    const cached =
+      CacheService.getInstance().get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+      CacheService.getInstance().get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const portfolioObj =
+      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
+    return Boolean(portfolioObj && Array.isArray(portfolioObj.holdings) && portfolioObj.holdings.length > 0);
+  }, [userId]);
+
+  const { quotes: reviewLiveQuotes } = usePortfolioLiveQuotesStatus(
+    activeHoldings,
+    !multipleUnits && activeHoldings.length > 0,
+  );
+  const liveEstimateSummary = useMemo(() => {
+    if (multipleUnits || activeHoldings.length === 0 || Object.keys(reviewLiveQuotes).length === 0) {
+      return null;
+    }
+    const basePortfolio = {
+      holdings: activeHoldings,
+      total_value: totalValue,
+      cash_balance: liveCashBalance,
+      account_summary: {
+        ending_value: totalValue,
+        cash_balance: liveCashBalance,
+        pending_receivables: pendingReceivables,
+      },
+    } as unknown as PortfolioData;
+    const repriced = repricePortfolioWithLiveQuotes(basePortfolio as never, reviewLiveQuotes);
+    if (!repriced.hasLivePricing) return null;
+    const estimatedTotal = repriced.portfolio.total_value ?? totalValue ?? 0;
+    return {
+      estimatedTotal,
+      livePricedCount: repriced.livePricedCount,
+      quotableCount: repriced.quotableCount,
+      statementPricedCount: Math.max(0, repriced.quotableCount - repriced.livePricedCount),
+    };
+  }, [activeHoldings, liveCashBalance, multipleUnits, pendingReceivables, reviewLiveQuotes, totalValue]);
 
   const riskBucket = useMemo(
     () => deriveRiskBucket(activeHoldings, statementCash ?? 0),
@@ -963,35 +1030,45 @@ export function PortfolioReviewView({
 
   const displayAssetAllocation = useMemo(() => {
     if (multipleUnits) return assetAllocation;
-    const liveAllocation = deriveAssetAllocationFromHoldings(activeHoldings);
+    const liveAllocation = deriveAssetAllocationFromHoldings(
+      activeHoldings,
+      liveCashBalance,
+      pendingReceivables,
+    );
     if (hasAllocationValues(liveAllocation)) return liveAllocation;
     return assetAllocation;
-  }, [activeHoldings, assetAllocation, multipleUnits]);
+  }, [activeHoldings, assetAllocation, liveCashBalance, multipleUnits, pendingReceivables]);
 
   // Handlers
-  const handleDeleteHolding = useCallback(
-    (index: number) => {
-      const targetHolding = holdings[index];
-      if (!targetHolding) return;
-      const currentlyPendingDelete = Boolean(targetHolding.pending_delete);
-      setHoldings((prev) =>
-        prev.map((holding, i) =>
-          i === index
-            ? {
-                ...holding,
-                pending_delete: !currentlyPendingDelete,
-              }
-            : holding,
-        ),
-      );
-      if (currentlyPendingDelete) {
-        toast.info("Holding restored");
-        return;
+  const handleDeleteHolding = useCallback((index: number) => {
+    let feedback: "removed" | "restored" | "marked" | null = null;
+    setHoldings((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      const isUserAdded = Boolean((target as unknown as Record<string, unknown>).is_user_added);
+      if (isUserAdded) {
+        feedback = "removed";
+        return prev.filter((_, i) => i !== index);
       }
+      const currentlyPendingDelete = Boolean(target.pending_delete);
+      feedback = currentlyPendingDelete ? "restored" : "marked";
+      return prev.map((holding, i) =>
+        i === index
+          ? {
+              ...holding,
+              pending_delete: !currentlyPendingDelete,
+            }
+          : holding,
+      );
+    });
+    if (feedback === "removed") {
+      toast.info("Added holding removed");
+    } else if (feedback === "restored") {
+      toast.info("Holding restored");
+    } else if (feedback === "marked") {
       toast.info("Holding marked for removal");
-    },
-    [holdings],
-  );
+    }
+  }, []);
 
   const handleEditHolding = useCallback(
     (index: number) => {
@@ -1043,7 +1120,8 @@ export function PortfolioReviewView({
         next.push({
           ...normalizedHolding,
           pending_delete: false,
-        });
+          is_user_added: true,
+        } as Holding);
         return next;
       });
       closeHoldingModal();
@@ -1096,7 +1174,9 @@ export function PortfolioReviewView({
             )
           : [];
     return {
-      all: tableHoldingRows,
+      all: explicitCash.length === 0 && cashSweep.length > 0
+        ? [...tableHoldingRows, ...cashSweep]
+        : tableHoldingRows,
       analyzeEligible: tableHoldingRows.filter(
         (holding) => classifyReviewHoldingBucket(holding) === "equities",
       ),
@@ -1583,6 +1663,43 @@ export function PortfolioReviewView({
           docsSummary.last_quality_score = lastQualityScore;
         }
 
+        const existingPortfolioObj =
+          existingFinancial.portfolio &&
+          typeof existingFinancial.portfolio === "object" &&
+          !Array.isArray(existingFinancial.portfolio)
+            ? (existingFinancial.portfolio as Record<string, unknown>)
+            : null;
+        const existingHoldingsList =
+          reimportSaveMode === "merge" && existingPortfolioObj && Array.isArray(existingPortfolioObj.holdings)
+            ? (existingPortfolioObj.holdings as Holding[])
+            : [];
+        const finalCanonicalPortfolio =
+          reimportSaveMode === "merge" && existingHoldingsList.length > 0
+            ? (() => {
+                const incomingKeys = new Set(
+                  savedHoldings.map((h) => String(h.symbol || h.name || "").trim().toUpperCase()),
+                );
+                const preserved = existingHoldingsList.filter((h) => {
+                  const key = String(h?.symbol || h?.name || "").trim().toUpperCase();
+                  return key.length > 0 && !incomingKeys.has(key);
+                });
+                const mergedHoldings = [...savedHoldings, ...preserved];
+                const mergedTotal = mergedHoldings.reduce(
+                  (sum, h) => sum + (toFiniteNumber(h.market_value) ?? 0),
+                  0,
+                ) + (deriveCashFromHoldings(mergedHoldings) !== undefined ? 0 : (resolvedCashBalance ?? 0)) + pendingReceivables;
+                return {
+                  ...canonicalPortfolio,
+                  holdings: mergedHoldings,
+                  total_value: Number(mergedTotal.toFixed(2)),
+                  account_summary: {
+                    ...(canonicalPortfolio.account_summary || {}),
+                    ending_value: Number(mergedTotal.toFixed(2)),
+                  },
+                };
+              })()
+            : canonicalPortfolio;
+
         const nextFinancialDomain = {
           ...existingFinancial,
           schema_version: 3,
@@ -1592,7 +1709,7 @@ export function PortfolioReviewView({
             contract_version: 2,
             updated_at: nowIso,
           },
-          portfolio: canonicalPortfolio,
+          portfolio: finalCanonicalPortfolio,
           analytics: initialData.analytics_v2 || existingFinancial.analytics || null,
           documents: nextDocsDomain,
           sources: {
@@ -1823,7 +1940,6 @@ export function PortfolioReviewView({
           "Portfolio save failed. Review stayed open so you can try again."
         );
       }
-      toast.error(friendlySaveError);
     } finally {
       if (isMountedRef.current) {
         setIsSaving(false);
@@ -1836,17 +1952,14 @@ export function PortfolioReviewView({
   };
   handleSaveRef.current = handleSave;
 
-  const confirmDiscardChanges = useCallback((): boolean => {
-    if (!hasUnsavedChanges || isBusySaving) return true;
-    return window.confirm(
-      "You have unsaved portfolio changes. Leaving now will discard them."
-    );
-  }, [hasUnsavedChanges, isBusySaving]);
-
   const handleReimportAttempt = useCallback(() => {
-    if (!confirmDiscardChanges()) return;
+    if (isBusySaving) return;
+    if (hasUnsavedChanges) {
+      setStartOverConfirmOpen(true);
+      return;
+    }
     onReimport();
-  }, [confirmDiscardChanges, onReimport]);
+  }, [hasUnsavedChanges, isBusySaving, onReimport]);
 
   const statementCheck = initialData.quality_report_v2?.quality_gate;
   const statementCount = toFiniteNumber(statementCheck?.declared_security_count);
@@ -1855,7 +1968,7 @@ export function PortfolioReviewView({
   const hasValueMismatch = statementCheck?.reconciled_within_cent === false;
   const nonCashActiveHoldings = activeHoldings.filter((h) => !isCashEquivalentHolding(h));
   const gainLossCoveredHoldings = nonCashActiveHoldings.filter(
-    (h) => typeof h.unrealized_gain_loss === "number" && Number.isFinite(h.unrealized_gain_loss),
+    (h) => resolveHoldingUnrealizedGainLoss(h) !== undefined,
   );
   const effectiveTotalIncomePeriod =
     incomeSummary.total_income ?? accountSummary.total_income_period;
@@ -1871,10 +1984,42 @@ export function PortfolioReviewView({
     multipleUnits && !(reported && declaredCurrency) ? "—" : formatReviewMoney(value, reported ? reportCurrency : holdingCurrency);
   const allocationCurrency = displayAssetAllocation === assetAllocation ? reportCurrency : holdingCurrency;
 
+  const accountSummaryPreview = [accountInfo.brokerage, accountInfo.statement_period_end ? `As of ${accountInfo.statement_period_end}` : null]
+    .filter(Boolean)
+    .join(" · ") || null;
+  const allocationSummaryPreview = (() => {
+    const parts: string[] = [];
+    if (displayAssetAllocation.equities_pct) parts.push(`Equities ${displayAssetAllocation.equities_pct.toFixed(1)}%`);
+    if (displayAssetAllocation.cash_pct) parts.push(`Cash ${displayAssetAllocation.cash_pct.toFixed(1)}%`);
+    if (displayAssetAllocation.bonds_pct) parts.push(`Fixed Income ${displayAssetAllocation.bonds_pct.toFixed(1)}%`);
+    if (displayAssetAllocation.receivables_pct) parts.push(`Receivables ${displayAssetAllocation.receivables_pct.toFixed(1)}%`);
+    return parts.slice(0, 3).join(" · ") || null;
+  })();
+  const incomeSummaryPreview =
+    effectiveTotalIncomePeriod !== undefined
+      ? `Period ${formatReviewMoney(effectiveTotalIncomePeriod, reportCurrency)}`
+      : effectiveTotalIncomeYtd !== undefined
+        ? `YTD ${formatReviewMoney(effectiveTotalIncomeYtd, reportCurrency)}`
+        : null;
+
   return (
     <PortfolioReviewFrame className={className}
-      status={<ImportProgressStatus stage="complete" fileName={importFileName} />}
-      actions={<ShellActionSurface variant="pill" className="min-h-11 ui-text-compact-button-label motion-step-enter" onClick={handleReimportAttempt}>Start over</ShellActionSurface>}
+      status={
+        <p role="status" className="text-xs font-medium text-muted-foreground" data-testid="portfolio-review-ready-caption">
+          Ready to review{importFileName ? ` · ${importFileName}` : ""}
+        </p>
+      }
+      actions={
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="min-h-10 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={handleReimportAttempt}
+        >
+          Start over
+        </Button>
+      }
     >
       {saveError ? (
         <div
@@ -1915,6 +2060,22 @@ export function PortfolioReviewView({
         riskBucket={multipleUnits ? "Unavailable" : riskBucket}
         cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />
+      {liveEstimateSummary ? (
+        <div
+          data-testid="portfolio-review-live-preview"
+          className="rounded-xl border border-border/70 bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground"
+        >
+          <span className="font-semibold text-foreground">Estimated live value after save: </span>
+          <span className="font-semibold tabular-nums text-foreground">
+            {formatReviewMoney(liveEstimateSummary.estimatedTotal, reportCurrency || holdingCurrency)}
+          </span>{" "}
+          ({liveEstimateSummary.livePricedCount} of {liveEstimateSummary.quotableCount} holdings priced live
+          {liveEstimateSummary.statementPricedCount > 0
+            ? `, ${liveEstimateSummary.statementPricedCount} remain at statement prices`
+            : ""}
+          ). Review figures above reflect your uploaded statement verbatim.
+        </div>
+      ) : null}
       {unitemizedStatementGap !== null ? (
         <p className="ui-text-helper-text" data-testid="portfolio-review-unitemized-gap">
           Statement total includes{" "}
@@ -1926,7 +2087,7 @@ export function PortfolioReviewView({
         : !reportCurrency ? <p className="ui-text-helper-text">Currency not supplied in this statement.</p> : null}
       <Accordion type="multiple" className="w-full min-w-0 space-y-3">
 
-        <PortfolioReviewSection value="account" title="Account Information" icon={<Icon icon={Building2} size="sm" aria-hidden="true" />}>
+        <PortfolioReviewSection value="account" title="Account Information" summary={accountSummaryPreview} icon={<Icon icon={Building2} size="sm" aria-hidden="true" />}>
             <div className="grid gap-x-4 gap-y-3 pt-2 sm:grid-cols-2">
               <div>
                 <Label htmlFor="account-holder" className="ui-text-form-label">Account Holder</Label>
@@ -1996,7 +2157,7 @@ export function PortfolioReviewView({
           </PortfolioReviewSection>
 
         {/* Asset Allocation */}
-        <PortfolioReviewSection value="allocation" title="Asset Allocation" icon={<Icon icon={PieChart} size="sm" aria-hidden="true" />}>
+        <PortfolioReviewSection value="allocation" title="Asset Allocation" summary={allocationSummaryPreview} icon={<Icon icon={PieChart} size="sm" aria-hidden="true" />}>
               {!hasAllocationValues(displayAssetAllocation) ? <p className="ui-text-row-description text-muted-foreground">Not supplied in this statement.</p> : null}
 
               <div className="space-y-3 pt-2">
@@ -2054,6 +2215,20 @@ export function PortfolioReviewView({
                       </div>
                     </div>
                   )}
+                {displayAssetAllocation.receivables_pct !== undefined &&
+                  displayAssetAllocation.receivables_pct > 0 && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm">Receivables</span>
+                      <div className="text-right">
+                        <span className="font-medium">
+                          {displayAssetAllocation.receivables_pct?.toFixed(1)}%
+                        </span>
+                        <span className="text-muted-foreground text-sm ml-2">
+                          {formatReviewMoney(displayAssetAllocation.receivables_value, allocationCurrency)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 {displayAssetAllocation.other_pct !== undefined &&
                   displayAssetAllocation.other_pct > 0 && (
                     <div className="flex justify-between items-center">
@@ -2072,7 +2247,7 @@ export function PortfolioReviewView({
             </PortfolioReviewSection>
 
         {/* Income Summary */}
-        <PortfolioReviewSection value="income" title="Income Summary" icon={<Icon icon={Wallet} size="sm" aria-hidden="true" />}>
+        <PortfolioReviewSection value="income" title="Income Summary" summary={incomeSummaryPreview} icon={<Icon icon={Wallet} size="sm" aria-hidden="true" />}>
               {!hasAnyIncomeSummary ? (
                 <p className="ui-text-row-description text-muted-foreground">Not supplied in this statement.</p>
               ) : null}
@@ -2129,8 +2304,44 @@ export function PortfolioReviewView({
       </PortfolioReviewHoldingsPanel>
       <footer
         data-portfolio-review-save
-        className="flex flex-col items-end gap-2 pt-2"
+        className="flex flex-col items-end gap-2.5 pt-2"
       >
+        {hasExistingSavedPortfolio ? (
+          <div
+            data-testid="portfolio-review-save-mode"
+            className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/35 px-3.5 py-2 text-xs"
+          >
+            <span className="font-medium text-foreground">Existing portfolio found in vault</span>
+            <div className="inline-flex items-center gap-1 rounded-lg bg-background p-0.5 ring-1 ring-border/70" role="radiogroup" aria-label="Save mode">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reimportSaveMode === "replace"}
+                onClick={() => setReimportSaveMode("replace")}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  reimportSaveMode === "replace"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Replace existing
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={reimportSaveMode === "merge"}
+                onClick={() => setReimportSaveMode("merge")}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  reimportSaveMode === "merge"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Merge holdings
+              </button>
+            </div>
+          </div>
+        ) : null}
         <p className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
         <Button
           size="standard"
@@ -2173,6 +2384,29 @@ export function PortfolioReviewView({
         }}
         onAddEntry={handleAddEntry}
       />
+
+      <AlertDialog open={startOverConfirmOpen} onOpenChange={setStartOverConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Start over with a new statement?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You have unsaved edits in this review. Starting over will discard them and return to the import picker.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setStartOverConfirmOpen(false);
+                onReimport();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Discard &amp; start over
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <EditHoldingModal
         isOpen={Boolean(editingHolding)}

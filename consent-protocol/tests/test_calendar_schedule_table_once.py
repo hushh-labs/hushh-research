@@ -1,4 +1,4 @@
-"""The schedule table answers a question about the calendar. A review card stands alone."""
+"""An answer shows the calendar once: in One's words, in the table, or on a review card."""
 
 from __future__ import annotations
 
@@ -81,8 +81,40 @@ def _tables(frames):
     return sum(frame.count("Schedule overview") for frame in frames)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "You have one meeting: **Design review** at 11:00 AM.",
+        "Next up is design-review. Bring the mockups.",
+        "आपकी अगली मीटिंग Design Review है।",
+    ],
+)
+async def test_an_answer_that_names_the_meeting_is_the_only_view(answer):
+    assert _tables(await _stream(READS, answer=answer)) == 0
+
+
+@pytest.mark.parametrize(
+    "tool", ["open_gmail_email_draft", "calendar_event_detail", "create_task", "gmail_search"]
+)
+@pytest.mark.parametrize("read_first", [True, False])
+async def test_a_calendar_read_to_do_something_else_shows_no_table(tool, read_first):
+    other = _result(tool, {"status": "input_required"})
+    frames = await _stream(*([READS, other] if read_first else [other, READS]))
+    assert _tables(frames) == 0 and any("Here you go." in frame for frame in frames)
+
+
+async def test_two_calendar_reads_show_the_fuller_table():
+    week = {
+        "status": "ok",
+        "events": [*READ["events"], {**READ["events"][0], "title": "Budget sync"}],
+    }
+    for reads in ([READ, week], [week, READ]):
+        frames = await _stream(*(_result("calendar_events", read) for read in reads))
+        assert _tables(frames) == 1 and "Budget sync" in "".join(frames)
+
+
 async def test_a_plain_calendar_answer_gets_the_table_before_the_turn_settles():
-    frames = await _stream(READS)
+    frames = await _stream(_result("load_skill", {"status": "ok"}), READS)
     assert _tables(frames) == 1
     table = next(i for i, frame in enumerate(frames) if "Schedule overview" in frame)
     settling = next(i for i, frame in enumerate(frames) if frame.startswith("event: settling"))
@@ -120,18 +152,17 @@ async def test_other_calendar_cards_replace_it_too(card):
     assert _tables(await _stream(READS, card)) == 0
 
 
-async def test_a_proposal_that_only_asks_keeps_the_table():
+async def test_a_proposal_that_only_asks_shows_no_table():
     asked = {"status": "input_required", "message": "Which event?"}
-    assert _tables(await _stream(READS, _result("propose_calendar_event", asked))) == 1
-
-
-async def test_a_card_from_another_area_keeps_the_table():
-    task = _directive("tasks.created", actionId="tasks.create", task={"task_id": "t1"})
-    created = _result("create_task", {"status": "ok"}, tasks_create=task)
-    assert _tables(await _stream(READS, created)) == 1
+    assert _tables(await _stream(READS, _result("propose_calendar_event", asked))) == 0
 
 
 async def test_a_turn_that_fails_after_the_read_still_shows_the_table():
     failed = Event(author="one", error_code="MODEL", error_message="stopped")
     frames = await _stream(READS, failed)
     assert _tables(frames) == 1 and frames[-1].startswith("event: error")
+
+
+async def test_a_turn_waiting_for_the_owner_to_confirm_shows_no_table():
+    call = types.FunctionCall(id="c1", name="adk_request_confirmation", args={})
+    assert _tables(await _stream(READS, _event(types.Part(function_call=call), role="model"))) == 0

@@ -22,10 +22,25 @@ export function reviewExpired(review: Review, now: number): boolean {
   return now - Number(review.card.split(".")[0]) * 1000 > FRESH_FOR_MS;
 }
 
+const RULE_TEXT = /\b(RRULE|EXRULE|RDATE|EXDATE)\b|FREQ=/i;
+const RULE_WORDS: Record<string, string> = { DAILY: "Daily", WEEKLY: "Weekly", MONTHLY: "Monthly", YEARLY: "Yearly" };
+
+/**
+ * How often a series repeats, in plain words. An agent that has not been updated can still send the
+ * calendar's own rule ("RRULE:FREQ=DAILY;..."); that is code and is never shown.
+ */
+export function repeatLabel(summary: string | null | undefined): string {
+  const text = summary?.trim() ?? "";
+  if (!RULE_TEXT.test(text)) return text;
+  const every = /\bINTERVAL=(\d+)/i.exec(text)?.[1] ?? "1";
+  const words = RULE_WORDS[/\bFREQ=([A-Z]+)/i.exec(text)?.[1]?.toUpperCase() ?? ""];
+  return words && every === "1" && !/\bBYDAY=/i.test(text) ? words : "Recurring";
+}
+
 /** "Weekdays · 12 upcoming", from the series as the server read it. */
 export function seriesSummary(event: CalendarInvitation): string {
-  const count = event.instance_count ?? 0;
-  return [event.recurrence_summary && event.recurrence_summary !== "Once" ? event.recurrence_summary : "", count > 1 ? `${count} upcoming` : ""].filter(Boolean).join(" · ");
+  const count = event.instance_count ?? 0, repeats = repeatLabel(event.recurrence_summary);
+  return [repeats !== "Once" ? repeats : "", count > 1 ? `${count} upcoming` : ""].filter(Boolean).join(" · ");
 }
 
 /** The next date alone ("Mon, Oct 14"), from the server's own "Mon, Oct 14 · 9:00 AM - 9:30 AM CDT". */

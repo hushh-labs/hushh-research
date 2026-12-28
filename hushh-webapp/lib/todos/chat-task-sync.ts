@@ -239,22 +239,25 @@ export async function syncChatCompletedTaskToTodoList(
 }
 
 /**
- * Moves a saved task or reminder to the time chosen in Chat (`tasks.reschedule`).
- * Only its date and time change.
+ * Changes a saved task or reminder the way Chat did (`tasks.reschedule`): its time, title or
+ * notes. A field the owner did not mention stays as it is.
  */
 export async function syncChatRescheduledTaskToTodoList(
   input: ChatTaskSessionParams & {
     taskId?: string | null;
     title?: string | null;
     dueAt?: string | null;
+    newTitle?: string | null;
+    notes?: string | null;
   },
 ): Promise<SyncChatCompletedTaskResult> {
   const persistence = resolvePersistence(input);
   if (!persistence) {
     return { synced: false, reason: "vault_locked" };
   }
+  const newTitle = cleanText(input.newTitle), notes = cleanText(input.notes);
   const { date, time } = parseChatTaskDue(input.dueAt);
-  if (!date) {
+  if (!date && (cleanText(input.dueAt) || !(newTitle || notes))) {
     return { synced: false, reason: "invalid_due" };
   }
   try {
@@ -266,14 +269,19 @@ export async function syncChatRescheduledTaskToTodoList(
     if (!matched) {
       return { synced: false, reason: "not_found" };
     }
-    const moved = { ...matched, date, time };
-    if ((matched.date ?? null) === date && (matched.time ?? null) === time) {
+    const update = {
+      ...(date ? { date, time } : {}),
+      ...(newTitle ? { title: newTitle } : {}),
+      ...(notes ? { notes } : {}),
+    };
+    const moved = { ...matched, ...update };
+    if (Object.entries(update).every(([field, value]) => (matched[field as keyof TodoItem] ?? null) === value)) {
       return { synced: true, todo: moved };
     }
     const result = await TodoListPkmService.update({
       ...persistence,
       taskId: matched.id,
-      update: { date, time },
+      update,
     });
     return result.success
       ? { synced: true, todo: moved }

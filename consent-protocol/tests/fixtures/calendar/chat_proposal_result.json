@@ -32,7 +32,8 @@
     "local_start_at": "2030-01-17T14:00:00+05:30",
     "local_end_at": "2030-01-17T14:30:00+05:30",
     "time_zone_label": "IST",
-    "add_meet": true
+    "add_meet": true,
+    "offer_undo": true
   },
   "conflicts": [],
   "directive": {
@@ -70,7 +71,8 @@
       "recurringEventId": null,
       "originalStartTime": null,
       "locationCleared": false,
-      "descriptionCleared": false
+      "descriptionCleared": false,
+      "also": []
     }
   },
   "confirm_label": "Add to Calendar",

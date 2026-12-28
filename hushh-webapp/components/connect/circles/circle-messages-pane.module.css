@@ -39,7 +39,16 @@
 .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 40px 20px; color: var(--chat-muted); font-size: 12px; text-align: center; }
 .listEmptyCard, .threadEmptyCard { padding: 18px; }
 .listEmptyCard { margin-inline: var(--messages-pane-inset); }
-.threadEmptyCard { width: min(100% - 2 * var(--messages-pane-inset), 24rem); margin: auto; }
+.threadEmptyCard { width: min(100% - 2 * var(--messages-pane-inset), 24rem); margin: auto; border: 0; background: transparent; box-shadow: none; padding: 24px 18px; gap: 14px; }
+@keyframes circleEmptyBubbleDrift {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+.threadEmptyIllustration { display: block; width: 136px; height: auto; overflow: visible; margin-bottom: 4px; }
+.threadEmptyBubblesFloat { animation: circleEmptyBubbleDrift 4s ease-in-out infinite; will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  .threadEmptyBubblesFloat { animation: none; }
+}
 .emptyActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
 .empty a { color: var(--chat-accent); }
 .notice { padding: 20px; font-size: 12px; color: var(--chat-muted); }

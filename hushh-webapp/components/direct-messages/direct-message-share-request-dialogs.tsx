@@ -306,7 +306,7 @@ export function DirectMessageAnswerRequestDialog({
               {trimmed.length === 0 && isVaultUnlocked ? (
                 <p id={questionHintId} className="text-xs text-muted-foreground">Enter at least 8 characters to send.</p>
               ) : trimmed.length > 0 && trimmed.length < 8 ? (
-                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
+                <p id={questionHintId} className="text-xs text-destructive" role="alert">Use at least 8 characters.</p>
               ) : null}
             </div>
 
@@ -336,7 +336,7 @@ export function DirectMessageAnswerRequestDialog({
               </div>
             )}
             {presentation === "question" ? <HelperText as="p">
-              Nothing is charged when you ask. {peerDisplayName} sets any fee and chooses whether to reply; their agent stays asleep until they tap Check with One.
+              Nothing is charged when you ask. {peerDisplayName} sets any fee and chooses whether to reply.
             </HelperText> : null}
 
             {error ? (

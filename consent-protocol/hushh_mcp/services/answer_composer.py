@@ -35,6 +35,8 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from hushh_mcp.services.answer_projection_contract import model_projection
+
 logger = logging.getLogger(__name__)
 
 GENE_ID = "one_paid_answer_writer"
@@ -130,34 +132,14 @@ def _prompt(
     period: Mapping[str, str] | None,
     omitted_scopes: Sequence[str] = (),
 ) -> str:
-    """Build the prompt from the person's own memory document.
-
-    The device sends `{memory, values}`: the approved slice of their living
-    memory, and the same values structured so exact figures can be cited.
-    Older callers may still send a bare projection; that is handled rather
-    than refused.
-    """
-    memory = str(projection.get("memory") or "").strip() if isinstance(projection, Mapping) else ""
-    values = projection.get("values") if isinstance(projection, Mapping) else None
-    if not memory:
-        # No memory document: the whole payload is the values.
-        values = projection
-
+    """Use only the checked structured facts and their source metadata."""
     lines = ["Question:", str(question or "").strip(), ""]
     if period:
         lines += [f"Requested period: {period.get('start')} to {period.get('end')}", ""]
-    if memory:
-        lines += [
-            "This person's memory, limited to what they approved for this question.",
-            "It opens with who they are, then holds each approved area in full:",
-            memory,
-            "",
-        ]
-    if values:
-        lines += [
-            "The same information structured, so you can cite exact figures:",
-            json.dumps(values, ensure_ascii=False, sort_keys=True),
-        ]
+    lines += [
+        "This person's memory, limited to what they approved for this question.",
+        json.dumps(projection["values"], ensure_ascii=False, sort_keys=True),
+    ]
     if projection.get("sourceFreshness"):
         lines += [
             "Source revisions, confirmed absence and derivation dates for these approved scopes:",
@@ -195,17 +177,22 @@ class AnswerComposer:
     ) -> dict[str, Any]:
         if not isinstance(projection, Mapping) or not projection:
             raise AnswerComposerError("no approved information to answer from")
-        # A payload whose memory and values are both empty has nothing to
-        # answer from, whatever shape it arrived in.
-        if not str(projection.get("memory") or "").strip() and not projection.get("values"):
-            if set(projection) <= {"memory", "values"}:
-                raise AnswerComposerError("no approved information to answer from")
+        # Older internal callers supply a bare scope map. Never let an empty
+        # memory string turn a mixed envelope into a second source of facts.
+        envelope = dict(projection) if "values" in projection else {"values": dict(projection)}
+        envelope.setdefault("memory", "")
+        memory = envelope["memory"]
+        if isinstance(memory, str) and len(memory) > MAX_PROJECTION_CHARS:
+            raise AnswerComposerError("approved projection exceeds the model bound")
+        scoped = model_projection(envelope)
+        if scoped is None:
+            raise AnswerComposerError("invalid approved information")
 
         disclosure = omitted_coverage_sentence(omitted_scopes)
         payload = await self._run(
             _prompt(
                 question=question,
-                projection=projection,
+                projection=scoped,
                 period=period,
                 omitted_scopes=omitted_scopes,
             ),

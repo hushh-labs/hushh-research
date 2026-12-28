@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   REPEAT_YES_WINDOW_MS,
   calendarProposalNeedsTap,
+  calendarChangesToRun,
   calendarRunsWhenAsked,
   forgetsConfirmation,
   repeatedConfirmation,
@@ -83,14 +84,26 @@ describe("typed yes policy", () => {
     expect(calendarProposalNeedsTap({ type: "calendar.connect" })).toBe(true);
   });
 
-  it("requires owner approval even for legacy personal events and reminders", () => {
+  it("changes an event by itself only when nobody else is told or affected", () => {
     const event = { type: "calendar.execute_proposal", action: "create", autoExecute: true, sendUpdates: false, attendees: [], conflicts: [] };
-    expect(calendarRunsWhenAsked(event, "owner")).toBe(false);
+    expect(calendarRunsWhenAsked(event, "owner")).toBe(true);
     for (const change of [
-      { reminderMinutes: [10] }, { autoExecute: undefined }, { action: "cancel" }, { sendUpdates: true }, { sendUpdates: undefined },
+      { autoExecute: undefined }, { action: "respond" }, { sendUpdates: true }, { sendUpdates: undefined },
       { attendees: ["a@example.com"] }, { gmailReply: { to: ["a@example.com"] } }, { conflicts: [{}] },
     ]) expect(calendarRunsWhenAsked({ ...event, ...change }, "owner"), JSON.stringify(change)).toBe(false);
     expect(calendarRunsWhenAsked(event, null)).toBe(false);
+    for (const action of ["reschedule", "cancel"]) expect(calendarRunsWhenAsked({ ...event, action }, "owner")).toBe(true);
+  });
+
+  it("runs every change one message asked for, each once, and never one that needs its card", () => {
+    const gym = { type: "calendar.execute_proposal", proposalId: "gym", action: "cancel", autoExecute: true, sendUpdates: false,
+      attendees: [], conflicts: [], title: "Gym", eventId: "e1", accountId: "default", calendarId: "primary", timeZone: "UTC",
+      startAt: "2099-10-01T16:00:00Z", endAt: "2099-10-01T17:00:00Z", expiresAt: "2099-10-01T00:00:00Z" };
+    const lunch = { ...gym, proposalId: "lunch", eventId: "e2", title: "Lunch" };
+    const ids = (payload: Record<string, unknown>) => calendarChangesToRun(payload, "owner").map(row => row.proposalId);
+    expect(ids({ ...lunch, also: [gym, lunch] })).toEqual(["gym", "lunch"]);
+    expect(ids({ ...lunch, autoExecute: undefined, also: [gym] })).toEqual(["gym"]);
+    expect(ids({ ...lunch, also: [null, "x", { ...gym, attendees: ["a@example.com"] }, { ...gym, expiresAt: "2001-01-01T00:00:00Z" }] })).toEqual(["lunch"]);
   });
 
   it("confirms only a single, current card in this chat for this owner", () => {

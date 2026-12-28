@@ -324,7 +324,7 @@ export function CalendarMeetingInspector({
   const [time, setTime] = useState(local?.time ?? "");
   const [reason, setReason] = useState("");
   const [other, setOther] = useState<{ date: string; board: CalendarBoardDay | null } | null>(null);
-  const [reminder, setReminder] = useState<string>(() => reminderChoice(key));
+  const [reminder, setReminder] = useState<string>(() => reminderChoice(key, userId));
   const [guestsOpen, setGuestsOpen] = useState(false);
   const briefPanel = useRef<HTMLElement>(null);
   useEffect(() => {

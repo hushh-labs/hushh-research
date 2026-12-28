@@ -1,7 +1,8 @@
-"""Moving an existing reminder changes its time and nothing else."""
+"""Saving, changing and removing a reminder does what was asked, once."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -115,7 +116,8 @@ async def test_only_the_owners_own_open_reminder_moves(store):
         task["task_id"], LATEST, _context(**{STATE_EXECUTION_SURFACE: "voice"})
     )
     assert voice["code"] == "TASKS_FEED_TYPED_ONLY"
-    await _reminder()  # The same title twice says which one to nobody.
+    # The same title twice says which one to nobody.
+    await tasks.create_task("Call the bank", _context(), due_at=LATEST)
     assert (await tasks.reschedule_task("call the bank", LATEST, _context()))[
         "code"
     ] == "TASK_NOT_FOUND"
@@ -139,6 +141,70 @@ async def test_a_move_survives_a_restart_of_the_private_agent(tmp_path):
     [after] = await opened().list_tasks("owner-1")
     assert after["due_at"] == LATEST
     assert (after["title"], after["notes"], after["completed"]) == ("Call the bank", "Fee", False)
+
+
+def _opened(path):
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(path)), b"Z" * 32, owner_id="pod-1")
+    return tasks.PodCommitLogTasksStore(log, AsyncMock())
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_a_repeated_request_saves_one_reminder(tmp_path, private):
+    port = _opened(tmp_path) if private else tasks.InMemoryPodTasksStore()
+    with tasks.pod_tasks_feed_scope(tasks_port=port):
+        first, second = await asyncio.gather(
+            tasks.create_task("Call the bank", _context(), due_at=LATER),
+            tasks.create_task("call  the BANK", _context(), due_at=LATER),
+        )
+        assert first["task"]["task_id"] == second["task"]["task_id"]
+        assert [first["already_saved"], second["already_saved"]] == [False, True]
+        # Another time, another note or a finished one is a new reminder.
+        await tasks.create_task("Call the bank", _context(), due_at=LATEST)
+        noted = await tasks.create_task(
+            "Call the bank", _context(), due_at=LATER, notes="Ask the fee"
+        )
+        assert noted["already_saved"] is False
+        for done in (first, noted):
+            await tasks.complete_task(done["task"]["task_id"], _context())
+        fresh = await tasks.create_task("Call the bank", _context(), due_at=LATER)
+        assert fresh["already_saved"] is False
+        assert len(await port.list_tasks("owner-1")) == 4
+
+
+async def test_a_reminder_can_be_renamed_without_touching_its_time(tmp_path):
+    with tasks.pod_tasks_feed_scope(tasks_port=_opened(tmp_path)):
+        task = await _reminder("Launch", notes="Old note")
+        context = _context()
+        changed = await tasks.reschedule_task(
+            task["task_id"], "", context, title="Launch review", notes="Bring the deck"
+        )
+        assert changed["status"] == "ok" and changed["changed"] is True
+        payload = context.state[MOVED]["payload"]
+        assert (payload["title"], payload["previousTitle"]) == ("Launch review", "Launch")
+        assert (payload["notes"], payload["dueAt"]) == ("Bring the deck", None)
+    [after] = await _opened(tmp_path).list_tasks("owner-1")
+    assert (after["title"], after["notes"], after["due_at"]) == (
+        "Launch review",
+        "Bring the deck",
+        LATER,
+    )
+
+
+async def test_a_reminder_the_owner_removed_leaves_ones_own_list(store):
+    task = await _reminder()
+    read = _context()
+    read.invocation_id = None  # Not provably the owner's own words, so a card asks first.
+    asked = await tasks.propose_remove_task(task["task_id"], read)
+    assert asked["status"] == "confirmation_required"
+    assert await store.get_task("owner-1", task["task_id"])
+    own = _context()
+    own.invocation_id = "turn-1"
+    assert (await tasks.propose_remove_task(task["task_id"], own))["status"] == (
+        "running_after_reply"
+    )
+    assert await store.list_tasks("owner-1") == []
 
 
 async def test_the_app_receives_the_move_and_one_can_reach_the_tool(store):

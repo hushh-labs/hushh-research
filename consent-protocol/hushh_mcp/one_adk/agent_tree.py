@@ -1639,6 +1639,8 @@ async def _specialist_turn(
         payload["mail_brief"] = result.mail_brief
     if getattr(result, "mail_cards", None):
         payload["mail_cards"] = result.mail_cards
+    if getattr(result, "mail_rows", None):
+        payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
     if getattr(result, "drive_links", None):
@@ -3257,6 +3259,7 @@ def build_one_text_agent(
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
     from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
+    from hushh_mcp.agents.email.plain_results import plain_mail_results_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
@@ -3345,6 +3348,7 @@ def build_one_text_agent(
             # Live audio fixes its tools at connect time, so it keeps the full list.
             scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
             deduplicate_llm_request_tools,
+            plain_mail_results_before_model,
             compact_horizon_before_model,
             heal_unanswered_function_calls_before_model,
             close_unfinished_turns_before_model,

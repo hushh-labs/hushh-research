@@ -138,7 +138,7 @@ describe("Issue #10926 remaining gap fixes", () => {
     expect(screen.queryByText("All tiers")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Sector" })).toBeTruthy();
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search stocks" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: /Search (?:US )?stocks/i }), {
       target: { value: "SPY" },
     });
 
