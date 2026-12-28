@@ -2263,9 +2263,35 @@ article[data-message-role] .messageActions .messageActionButton {
   place-items: center;
   border-radius: 50%;
   border: 0;
-  background: transparent;
+  background: var(--chat-blue-tint);
   box-shadow: none;
-  color: var(--muted-foreground);
+  color: var(--chat-accent);
+}
+.messageMenuQuickGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 6px;
+  padding: 4px 4px 8px;
+}
+.messageMenuQuickTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  background: var(--chat-surface-2);
+  text-align: center;
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.messageMenuQuickTile:hover,
+.messageMenuQuickTile:focus-visible {
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent);
 }
 .attachButton:hover, .attachButton:focus-visible {
   background: color-mix(in srgb, var(--chat-accent) 10%, transparent);

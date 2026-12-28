@@ -4080,23 +4080,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       }} />
                                     ) : null}
                                     {!message.deletedForEveryoneAt ? (
-                                      <DropdownMenuItem disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
-                                        <ArrowBendUpLeft weight="fill" className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Reply
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && directMessagePlainText(message.content)?.trim() ? (
-                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
-                                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Copy text
-                                      </DropdownMenuItem>
-                                    ) : null}
-                                    {!message.deletedForEveryoneAt && directMessagePlainText(message.content) !== null &&
-                                      (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
-                                      <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
-                                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                        Forward
-                                      </DropdownMenuItem>
+                                      <div className={styles.messageMenuQuickGrid}>
+                                        <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={sending || hasUnconfirmedSend} onSelect={() => startReply(message)}>
+                                          <ArrowBendUpLeft weight="fill" className="h-4 w-4" aria-hidden="true" />
+                                          <span>Reply</span>
+                                        </DropdownMenuItem>
+                                        {openMessageMenu === message.id && directMessagePlainText(message.content)?.trim() ? (
+                                          <DropdownMenuItem className={styles.messageMenuQuickTile} data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
+                                            <Copy className="h-4 w-4" aria-hidden="true" />
+                                            <span>Copy text</span>
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                        {directMessagePlainText(message.content) !== null &&
+                                          (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
+                                          <DropdownMenuItem className={styles.messageMenuQuickTile} disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
+                                            <Share2 className="h-4 w-4" aria-hidden="true" />
+                                            <span>Forward</span>
+                                          </DropdownMenuItem>
+                                        ) : null}
+                                      </div>
                                     ) : null}
                                     {!message.deletedForEveryoneAt ? (
                                       <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
