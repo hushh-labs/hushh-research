@@ -11,11 +11,7 @@ import type {
   ReceiptResolvableSignal,
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
-import {
-  currencyExponent,
-  DECIMAL_AMOUNT_PATTERN,
-  parseDecimalToMinorBigInt,
-} from "@/lib/mail/receipt-money";
+import { DECIMAL_AMOUNT_PATTERN, parseDecimalToMinorBigInt } from "@/lib/mail/receipt-money";
 import {
   isValidDynamicCategory,
   resolveReceiptIconHint,
@@ -24,7 +20,6 @@ import {
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import {
   extractReceiptSenderDomain,
-  isVerifiedReceiptLogoDomain,
   normalizeReceiptSenderDomain,
   resolveVerifiedReceiptMerchantBrand,
   type VerifiedReceiptMerchantKey,
@@ -35,7 +30,6 @@ import { groupSettlement, sourceSettlement } from "@/lib/mail/receipt-settlement
 export { extractReceiptSenderDomain } from "@/lib/mail/receipt-merchant-registry";
 
 export const UNKNOWN_RECEIPT_MERCHANT = "Receipt";
-export const UNAVAILABLE_RECEIPT_AMOUNT = "—";
 
 export type ResolvedReceiptMerchant = {
   merchantId: string | null;
@@ -105,14 +99,6 @@ export type ReceiptTimelineEvent = {
   detail: string | null;
 };
 
-export type ReceiptSummary = {
-  paid: number;
-  attention: number;
-  upcoming: number;
-  missingAmount: number;
-  hasData: boolean;
-};
-
 type ReceiptEventKind =
   "purchase" | "fulfillment" | "refund" | "cancellation" | "unknown";
 
@@ -176,37 +162,6 @@ export function receiptDocumentLabel(
   }[kind] || null;
 }
 
-export function receiptIdentifierLabel(
-  kind: ReceiptListItem["identifier_kind"],
-): string {
-  if (!kind) return "Identifier";
-  return {
-    order: "Order", invoice: "Invoice", receipt: "Receipt", pnr: "PNR",
-  }[kind] || "Identifier";
-}
-
-export function receiptAmountProvenanceLabel(
-  provenance: ReceiptAmountProvenance | null | undefined,
-  extractionTier?: ReceiptExtractionTier | null,
-): string | null {
-  if (extractionTier === "tier0_structured" || provenance === "structured_jsonld") {
-    return "Structured receipt";
-  }
-  if (!provenance) return null;
-  return (
-    {
-      pdf_attachment: "PDF attachment",
-      docx_attachment: "Word attachment",
-      txt_attachment: "Text attachment",
-      thread: "Order thread",
-      attachment_ocr: "Scanned attachment",
-      structured_jsonld: "Structured receipt",
-      email_body: null,
-      subject: null,
-    }[provenance] ?? null
-  );
-}
-
 /** Presentation of backend facts only; no inference from email text. */
 function receiptSecondaryParts(
   receipt: ReceiptListItem,
@@ -233,14 +188,6 @@ function receiptSecondaryParts(
       date,
     ].filter(Boolean).join(" · "),
   };
-}
-
-export function receiptSecondaryText(
-  receipt: ReceiptListItem,
-  merchant: ResolvedReceiptMerchant,
-): string {
-  const { detail, meta } = receiptSecondaryParts(receipt, merchant);
-  return [detail, meta].filter(Boolean).join(" · ");
 }
 
 type ReceiptCandidate = {
@@ -302,79 +249,6 @@ export function resolveReceiptMerchant(
         ? "category"
         : "generic",
   };
-}
-
-/**
- * Builds one cache-stable provider URL from an allowlisted canonical domain.
- * The template must be public HTTPS configuration with exactly one `{domain}`
- * placeholder. No receipt or account object can enter this function.
- */
-export function buildReceiptLogoUrl(
-  template: string | null | undefined,
-  logoDomain: string | null | undefined,
-): string | null {
-  const normalizedDomain = normalizeReceiptSenderDomain(
-    String(logoDomain || ""),
-  );
-  const normalizedTemplate = String(template || "").trim();
-  if (
-    !normalizedDomain ||
-    !isVerifiedReceiptLogoDomain(normalizedDomain) ||
-    !normalizedTemplate ||
-    (normalizedTemplate.match(/\{domain\}/g) || []).length !== 1
-  ) {
-    return null;
-  }
-
-  try {
-    const url = new URL(
-      normalizedTemplate.replace(
-        "{domain}",
-        encodeURIComponent(normalizedDomain),
-      ),
-    );
-    if (url.protocol !== "https:" || url.username || url.password) return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-export function formatReceiptAmount(
-  currency: string | null | undefined,
-  amount: number | null | undefined,
-  amountDecimal?: string | null,
-): string {
-  const normalizedCurrency = String(currency || "")
-    .trim()
-    .toUpperCase();
-  const numericAmount =
-    typeof amountDecimal === "string" && DECIMAL_AMOUNT_PATTERN.test(amountDecimal)
-      ? Number(amountDecimal)
-      : amount;
-  if (
-    typeof numericAmount !== "number" ||
-    !Number.isFinite(numericAmount) ||
-    !normalizedCurrency
-  ) {
-    return UNAVAILABLE_RECEIPT_AMOUNT;
-  }
-
-  if (normalizedCurrency === "$") return `$${numericAmount.toFixed(2)}`;
-
-  const exponent = currencyExponent(normalizedCurrency) ?? 2;
-  const locale = normalizedCurrency === "INR" ? "en-IN" : undefined;
-
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: normalizedCurrency,
-      minimumFractionDigits: exponent,
-      maximumFractionDigits: exponent,
-    }).format(numericAmount);
-  } catch {
-    return `${numericAmount.toFixed(exponent)} ${normalizedCurrency}`;
-  }
 }
 
 function classifyReceiptEvent(receipt: ReceiptListItem): ReceiptEventKind {
@@ -1065,20 +939,4 @@ export function buildRecentReceiptRows(
       receiptUrgency(right) - receiptUrgency(left) ||
       receiptSortTimestamp(right.receiptDate) - receiptSortTimestamp(left.receiptDate),
     );
-}
-
-export function summarizeRecentReceiptRows(
-  rows: readonly RecentReceiptRow[],
-): ReceiptSummary {
-  return {
-    paid: rows.filter((row) => row.status === "paid").length,
-    attention: rows.filter((row) =>
-      row.attentionState === "needs_attention" || row.attentionState === "needs_review",
-    ).length,
-    upcoming: rows.filter((row) => row.attentionState === "coming_up").length,
-    missingAmount: rows.filter((row) => row.amount === null || !row.currency).length,
-    hasData: rows.some((row) =>
-      Boolean(row.status) || row.attentionState !== "none" || row.recurrence !== "unknown",
-    ),
-  };
 }

@@ -9,7 +9,6 @@ import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
-import { type NoticeCheck, type NoticeSource, parseNoticeResponse, parseNoticeSource } from "@/lib/mail/receipt-notice";
 import { OWNER_SETTLEMENTS, type OwnerSettlement } from "@/lib/mail/receipt-settlement";
 import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
@@ -343,13 +342,6 @@ export interface GmailLiveReceiptScanResponse {
   coverage: GmailLiveReceiptScanCoverage;
 }
 
-export interface GmailReceiptEmailExcerpt {
-  kind: "email_excerpt";
-  label: "Email preview";
-  text: string;
-  truncated: boolean;
-}
-
 export interface GmailReceiptSourceEvidence {
   kind:
     | "merchant"
@@ -360,13 +352,6 @@ export interface GmailReceiptSourceEvidence {
     | "recurrence"
     | "attention";
   text: string;
-}
-
-export interface GmailLiveReceiptDetailResponse {
-  invoice_pdf?: { index: number; base64: string };
-  item: GmailLiveReceiptItem;
-  email_excerpt: GmailReceiptEmailExcerpt | null;
-  source_evidence: GmailReceiptSourceEvidence[];
 }
 
 export interface ReceiptResolveResponse {
@@ -434,21 +419,6 @@ export class GmailReceiptRequestError extends Error {
   }
 }
 
-export function isReceiptScanInProgressError(
-  error: unknown,
-): error is GmailReceiptRequestError {
-  return (
-    error instanceof GmailReceiptRequestError &&
-    error.retryable &&
-    error.status === 409 &&
-    error.code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS"
-  );
-}
-
-export function isReceiptScanContinuationExpiredError(error: unknown): error is GmailReceiptRequestError {
-  return error instanceof GmailReceiptRequestError && error.code === "GMAIL_RECEIPT_CURSOR_EXPIRED";
-}
-
 // A page that failed for one of these reasons can be read again with the same
 // signed cursor; every value is still fully validated. Authority, vault,
 // connection-required and continuation errors are never retried here.
@@ -459,16 +429,6 @@ const RETRYABLE_RECEIPT_SCAN_CODES = new Set([
   "GMAIL_RECEIPT_EXTRACTION_TIMEOUT",
   "GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
 ]);
-
-export function isRetryableReceiptScanPageError(
-  error: unknown,
-): error is GmailReceiptRequestError {
-  return (
-    error instanceof GmailReceiptRequestError &&
-    error.retryable &&
-    RETRYABLE_RECEIPT_SCAN_CODES.has(String(error.code))
-  );
-}
 
 // The saved Mail login was rejected (revoked, expired or removed), or reading
 // was never granted. Reading again can never succeed, so these are never
@@ -828,57 +788,6 @@ async function extractLiveReceiptError(
   return new GmailReceiptRequestError(message, response.status, code, retryable);
 }
 
-function parseLiveReceiptDetailResponse(
-  payload: unknown,
-  expectedSourceId: string,
-  invoiceIndex?: number,
-): GmailLiveReceiptDetailResponse {
-  if (!isRecord(payload)) throw invalidLiveReceiptResponse();
-  const item = parseLiveReceiptItem(payload.item);
-  if (item.source_id !== expectedSourceId) throw invalidLiveReceiptResponse();
-  const invoice = payload.invoice_pdf;
-  let attachment: GmailLiveReceiptDetailResponse["invoice_pdf"];
-  if (invoice != null) {
-    if (
-      !isRecord(invoice) || invoiceIndex === undefined || invoice.index !== invoiceIndex ||
-      invoiceIndex >= (item.invoice_pdf_count ?? 0) ||
-      typeof invoice.base64 !== "string" || invoice.base64.length > 2_796_204 ||
-      invoice.base64.length % 4 !== 0 || (invoice.base64.length === 2_796_204 && !invoice.base64.endsWith("=")) ||
-      !invoice.base64.startsWith("JVBERi0") || !/^[A-Za-z0-9+/]+={0,2}$/.test(invoice.base64)
-    ) throw invalidLiveReceiptResponse();
-    attachment = { index: invoiceIndex, base64: invoice.base64 };
-  }
-  const sourceEvidence = payload.source_evidence ?? [];
-  if (!isSourceEvidenceList(sourceEvidence)) {
-    throw invalidLiveReceiptResponse();
-  }
-  const excerpt = payload.email_excerpt;
-  if (excerpt === null) {
-    return {
-      item,
-      ...(attachment ? { invoice_pdf: attachment } : {}),
-      email_excerpt: null,
-      source_evidence: sourceEvidence,
-    };
-  }
-  if (
-    !isRecord(excerpt) ||
-    excerpt.kind !== "email_excerpt" ||
-    excerpt.label !== "Email preview" ||
-    typeof excerpt.text !== "string" ||
-    excerpt.text.length === 0 ||
-    typeof excerpt.truncated !== "boolean"
-  ) {
-    throw invalidLiveReceiptResponse();
-  }
-  return {
-    item,
-    ...(attachment ? { invoice_pdf: attachment } : {}),
-    email_excerpt: excerpt as unknown as GmailReceiptEmailExcerpt,
-    source_evidence: sourceEvidence,
-  };
-}
-
 function parseReceiptResolveResponse(payload: unknown): ReceiptResolveResponse {
   if (!isRecord(payload)) throw invalidLiveReceiptResponse();
   if (
@@ -1028,78 +937,6 @@ async function privateReceiptRead(mailbox: PrivateReceiptMailbox, owner: string,
 }
 
 export class GmailReceiptsService {
-  /**
-   * Ask One what the saved receipts and the providers' other mail call for. Read-only: the answer is findings
-   * the server has already checked against the emails; nothing is cancelled, paid, sent or stored there.
-   */
-  static async checkReceiptNotice(params: {
-    idToken: string;
-    vaultOwnerToken: string;
-    userId: string;
-    accountId?: string;
-    privateMailbox?: PrivateReceiptMailbox;
-    accountKey: string;
-    receiptKeys: string[];
-    prior: Array<{ id: string; kind: string; provider: string; headline: string }>;
-    signal?: AbortSignal;
-  }): Promise<NoticeCheck> {
-    if (params.privateMailbox) return parseNoticeResponse(await privateReceiptRead(params.privateMailbox, params.userId, "notice", { receipt_keys: params.receiptKeys.slice(0,40), prior: params.prior.slice(0,12) }, params.signal), params.accountKey);
-    if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('Mail receipt insights');
-    const response = await ApiService.apiFetch(GMAIL_RECEIPTS_API_TEMPLATES.receiptNotice, {
-      method: "POST",
-      cache: "no-store",
-      signal: params.signal,
-      headers: { ...buildSealedHeaders(params.idToken, params.vaultOwnerToken), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user_id: params.userId,
-        ...(params.accountId ? { account_id: params.accountId } : {}),
-        account_key: params.accountKey,
-        receipt_keys: params.receiptKeys.slice(0, 40),
-        prior: params.prior.slice(0, 12),
-      }),
-    });
-    if (!response.ok) throw await extractLiveReceiptError(response, "One couldn't check your receipts.");
-    const payload: unknown = await response.json().catch(() => { throw invalidLiveReceiptResponse(); });
-    try {
-      return parseNoticeResponse(payload, params.accountKey);
-    } catch {
-      throw invalidLiveReceiptResponse();
-    }
-  }
-
-  /** The one email behind a finding, read fresh from the owner's own mailbox. */
-  static async openNoticeSource(params: {
-    idToken: string;
-    vaultOwnerToken: string;
-    userId: string;
-    accountId?: string;
-    privateMailbox?: PrivateReceiptMailbox;
-    accountKey: string;
-    openKey: string;
-    signal?: AbortSignal;
-  }): Promise<NoticeSource> {
-    if (params.privateMailbox) return parseNoticeSource(await privateReceiptRead(params.privateMailbox, params.userId, "notice-source", { source_id: params.openKey }, params.signal));
-    if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('Mail receipt insights');
-    const response = await ApiService.apiFetch(GMAIL_RECEIPTS_API_TEMPLATES.receiptNoticeSource, {
-      method: "POST",
-      cache: "no-store",
-      signal: params.signal,
-      headers: { ...buildSealedHeaders(params.idToken, params.vaultOwnerToken), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user_id: params.userId,
-        ...(params.accountId ? { account_id: params.accountId } : {}),
-        account_key: params.accountKey,
-        open_key: params.openKey,
-      }),
-    });
-    if (!response.ok) throw await extractLiveReceiptError(response, "That email isn't available.");
-    const payload: unknown = await response.json().catch(() => { throw invalidLiveReceiptResponse(); });
-    try {
-      return parseNoticeSource(payload);
-    } catch {
-      throw invalidLiveReceiptResponse();
-    }
-  }
 
   static async getStatus(params: {
     idToken: string;
@@ -1618,59 +1455,6 @@ export class GmailReceiptsService {
       });
       throw error;
     }
-  }
-
-  static async getReceiptDetail(params: {
-    idToken: string;
-    vaultOwnerToken: string;
-    userId: string;
-    accountId?: string;
-    privateMailbox?: PrivateReceiptMailbox;
-    sourceId: string;
-    invoiceIndex?: number;
-    signal?: AbortSignal;
-  }): Promise<GmailLiveReceiptDetailResponse> {
-    if (params.invoiceIndex !== undefined && !isIntegerInRange(params.invoiceIndex, 0, 1))
-      throw invalidLiveReceiptResponse();
-    const invoice = params.invoiceIndex === undefined ? {} : { invoice_index: params.invoiceIndex };
-    if (params.privateMailbox)
-      return parseLiveReceiptDetailResponse(
-        await privateReceiptRead(params.privateMailbox, params.userId, "detail", { source_id: params.sourceId, ...invoice }, params.signal),
-        params.sourceId, params.invoiceIndex,
-      );
-    if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('Mail receipt details');
-    const sourceId = params.sourceId.trim();
-    if (!sourceId || sourceId.length > 340) {
-      throw new Error("The selected Mail receipt is not available.");
-    }
-    const response = await ApiService.apiFetch(
-      GMAIL_RECEIPTS_API_TEMPLATES.receiptDetail,
-      {
-        method: "POST",
-        cache: "no-store",
-        signal: params.signal,
-        headers: {
-          ...buildSealedHeaders(params.idToken, params.vaultOwnerToken),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          user_id: params.userId,
-          ...(params.accountId ? { account_id: params.accountId } : {}),
-          source_id: sourceId,
-          ...invoice,
-        }),
-      },
-    );
-    if (!response.ok) {
-      throw new Error(
-        await extractError(
-          response,
-          "Failed to load the selected Mail receipt.",
-        ),
-      );
-    }
-    const payload: unknown = await response.json();
-    return parseLiveReceiptDetailResponse(payload, sourceId, params.invoiceIndex);
   }
 
   /**

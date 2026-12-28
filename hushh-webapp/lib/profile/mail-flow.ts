@@ -4,16 +4,7 @@ import type {
   GmailSyncRun,
 } from "@/lib/services/gmail-receipts-service";
 import { ROUTES } from "@/lib/navigation/routes";
-import {
-  getSessionItem,
-  removeSessionItem,
-  setSessionItem,
-} from "@/lib/utils/session-storage";
-
-export type GmailSyncFeedback =
-  | { kind: "success"; message: string }
-  | { kind: "error"; message: string }
-  | { kind: "message"; message: string };
+import { setSessionItem } from "@/lib/utils/session-storage";
 
 export type GmailConnectionPresentationState =
   "loading" | "not_configured" | "disconnected" | GmailConnectionState;
@@ -54,21 +45,6 @@ export const GMAIL_INBOX_SIGNAL_EXPLANATION =
 /** What the owner allows by connecting Gmail, in chat and in setup. */
 export const GMAIL_ACCESS_EXPLANATION =
   "Lets One read, organize and send mail from the account you pick.";
-
-export function describeGmailReceiptScanProgress(params: {
-  scanned: number;
-  matched: number;
-}): string {
-  const scanned = Math.max(0, Math.trunc(params.scanned));
-  const matched = Math.max(0, Math.trunc(params.matched));
-  const scannedLabel = `${scanned} mail message${scanned === 1 ? "" : "s"} checked`;
-  const matchedLabel =
-    matched > 0
-      ? `${matched} receipt${matched === 1 ? "" : "s"} matched.`
-      : "Scanning inbox for receipts.";
-
-  return `${scannedLabel}. ${matchedLabel}`;
-}
 
 const GMAIL_OAUTH_RETURN_STATUS_KEY = "profile_gmail_oauth_return_status";
 const GMAIL_GENERIC_SYNC_ERROR =
@@ -607,101 +583,6 @@ export function stashProfileGmailReturnStatus(
   } catch (error) {
     console.warn("[mail-flow] Failed to persist Gmail return status:", error);
   }
-}
-
-export function consumeProfileGmailReturnStatus(): GmailConnectionStatus | null {
-  const raw = getSessionItem(GMAIL_OAUTH_RETURN_STATUS_KEY);
-  if (!raw) return null;
-
-  removeSessionItem(GMAIL_OAUTH_RETURN_STATUS_KEY);
-
-  try {
-    return JSON.parse(raw) as GmailConnectionStatus;
-  } catch (error) {
-    console.warn("[mail-flow] Failed to parse Gmail return status:", error);
-    return null;
-  }
-}
-
-export function resolveGmailSyncFeedback(
-  status: GmailConnectionStatus | null,
-): GmailSyncFeedback {
-  const latestRunStatus = status?.latest_run?.status;
-  const terminalStatus = latestRunStatus || status?.last_sync_status;
-
-  if (
-    (terminalStatus === "failed" || status?.last_sync_status === "failed") &&
-    !hasRecoverableSyncInterruption(status)
-  ) {
-    return {
-      kind: "error",
-      message: sanitizeGmailUserMessage(
-        status?.last_sync_error || status?.latest_run?.error_message,
-        {
-          fallback:
-            "We couldn't update your mail. Please try again in a moment.",
-          authFallback: "Reconnect Gmail to keep using it.",
-        },
-      ),
-    };
-  }
-
-  if (hasRecoverableSyncInterruption(status)) {
-    return {
-      kind: "message",
-      message: "A previous Mail refresh was interrupted. Your saved mail is still available.",
-    };
-  }
-
-  if (
-    terminalStatus === "canceled" ||
-    status?.last_sync_status === "canceled"
-  ) {
-    return {
-      kind: "message",
-      message: "Mail sync was canceled.",
-    };
-  }
-
-  if (
-    terminalStatus === "completed" ||
-    status?.last_sync_status === "completed" ||
-    isBootstrapRunning(status) ||
-    isBackfillRunning(status) ||
-    status?.latest_run?.status === "running" ||
-    status?.latest_run?.status === "queued"
-  ) {
-    if (isBootstrapRunning(status)) {
-      return {
-        kind: "message",
-        message: "Mail is scanning recent mail in the background.",
-      };
-    }
-    if (isBackfillRunning(status)) {
-      return {
-        kind: "message",
-        message: "We're fetching older mail in the background.",
-      };
-    }
-    if (
-      status?.latest_run?.status === "running" ||
-      status?.latest_run?.status === "queued"
-    ) {
-      return {
-        kind: "message",
-        message: "We're still syncing your mail.",
-      };
-    }
-    return {
-      kind: "success",
-      message: "Mail updated.",
-    };
-  }
-
-  return {
-    kind: "message",
-    message: "We're still syncing your mail.",
-  };
 }
 
 export function isRecoverableGmailOAuthReplayError(error: unknown): boolean {

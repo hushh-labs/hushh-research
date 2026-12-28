@@ -160,10 +160,6 @@ export type VerifiedReceiptMerchant = {
 
 type VerifiedMerchantDomainRule = (typeof VERIFIED_MERCHANT_DOMAIN_RULES)[number];
 
-const VERIFIED_LOGO_DOMAINS = new Set<string>(
-  VERIFIED_MERCHANT_DOMAIN_RULES.map((rule) => rule.logoDomain),
-);
-
 export function normalizeReceiptSenderDomain(value: string): string | null {
   const domain = value.trim().toLowerCase().replace(/\.$/, "");
   if (
@@ -246,13 +242,6 @@ function merchantBrand(rule: VerifiedMerchantDomainRule): VerifiedReceiptMerchan
   };
 }
 
-export function resolveVerifiedReceiptMerchant(
-  senderDomain: string | null | undefined,
-): VerifiedReceiptMerchant | null {
-  const rule = findVerifiedMerchantDomainRule(senderDomain);
-  return rule ? merchantBrand(rule) : null;
-}
-
 export function isVerifiedReceiptMerchantKey(
   key: unknown,
 ): key is VerifiedReceiptMerchantKey {
@@ -309,11 +298,4 @@ export function resolveSavedReceiptMerchantBrand(
     merchantName,
     merchantDomain: storedBrand.logoDomain,
   }) : null;
-}
-
-export function isVerifiedReceiptLogoDomain(
-  domain: string | null | undefined,
-): boolean {
-  const normalized = normalizeReceiptSenderDomain(String(domain || ""));
-  return Boolean(normalized && VERIFIED_LOGO_DOMAINS.has(normalized));
 }

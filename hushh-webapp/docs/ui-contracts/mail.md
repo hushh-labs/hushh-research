@@ -392,7 +392,7 @@ flowchart TD
 - [Mailbox changes, follow-ups and voice](#mailbox-changes-follow-ups-and-voice-mail-surfaces)
 - [HTTP methods, bodies, authentication and response fields](#api-and-field-provenance-ledger)
 - [Phone/desktop dimensions, layers, keyboard and font schema](#phonedesktop-canvas-sizing-scroll-and-typography)
-- [Compatibility and unmounted source](#compatibility-screens-and-deliberately-unmounted-implementations)
+- [Compatibility screens](#compatibility-screens-and-deliberately-unmounted-implementations)
 - [Known gaps and verification](#known-gaps-verification-and-change-ownership)
 
 ## Coverage and how to read this contract
@@ -414,7 +414,6 @@ are not finite app-owned English copy.
 | One | The private agent owns conversation. Overview **Compose** and **Reply** hand an explicit Mail intent to One and open its existing reviewed draft card directly. Entering it starts no model turn and sends nothing. |
 | KYC screen | `/one/kyc` (`ROUTES.ONE_KYC`) is the KYC request-and-review screen: the setup tile, the Feed, To-dos, Memory and chat open it. It runs on the one Mail connection and shows the same connect, reconnect and vault states, but none of Mail's tabs, brief or receipts. It has no native presentation of its own; the web screen shows. |
 | Compatibility Email | `/one/email` is a connection/handoff page. `/one/setup/email` is the distinct legacy platform-mailbox preference page. Neither is a Mail tab. |
-| Unmounted components | `GmailChatPanel` and `GmailNudgesSection` have source/tests but no current production caller. Their controls are not current Mail workspace controls. |
 | Send | A chat reply, connection, receipt scan, profile paste or monitoring toggle does not send personal mail. Sending has its own reviewed snapshot and explicit final action. |
 
 Sources: [capability registry](../../lib/onboarding/one-capabilities.ts),
@@ -488,9 +487,7 @@ Sources: [prerequisite](../../components/vault/capability-vault-prerequisite.tsx
 
 Sources: [snapshot schema/projection](../../lib/mail/receipt-snapshot.ts),
 [receipt store](../../lib/mail/receipt-store.ts),
-[durable encrypted resource](../../lib/services/secure-durable-resource-service.ts),
-[automatic save](../../components/gmail/gmail-receipt-memory-save.tsx),
-[aggregate assessment and memory staging](../../lib/profile/gmail-receipt-memory-save.ts).
+[durable encrypted resource](../../lib/services/secure-durable-resource-service.ts).
 
 ## Overview and connection management
 
@@ -552,7 +549,6 @@ Sources: [Overview brief](../../components/gmail/mail-brief.tsx),
 [Mail header and mailbox menu](../../components/gmail/mail-header.tsx),
 [message list](../../components/gmail/mail-message-list.tsx),
 [opened message](../../components/gmail/mail-thread.tsx),
-[Overview state](../../lib/mail/use-mail-overview.ts),
 [Overview client](../../lib/mail/mail-overview-client.ts),
 [Compose/Reply handoff](../../lib/mail/mail-compose-handoff.ts),
 [Reply renewal](../../lib/mail/mail-reply-binding.ts),
@@ -648,91 +644,7 @@ partial coverage as a complete inbox or purchase history.
 
 Sources: [scan orchestration and collection states](../../components/gmail/gmail-receipts-page.tsx),
 [scan protocol validation](../../lib/services/gmail-receipts-service.ts),
-[toolbar](../../components/gmail/receipt-sync-toolbar.tsx),
 [saved resource](../../lib/services/mail-receipt-resource-service.ts).
-
-### Every table control and row projection
-
-| Control/row | Provenance, logic and click result |
-| --- | --- |
-| Search | Placeholder **Search receipts**, accessible **Search table**. Trim/lowercase match against projected `searchText`; local only, reset display page. It searches loaded/saved receipts, not the entire provider inbox. |
-| Filter **All** | All current rows. No request. |
-| **Paid** | `status === paid`; local. |
-| **Due** | Currently always returns no rows: backend has no general payment-due lifecycle. It does not infer Due from renewal, attention or absent amount. This visible limitation is intentional source truth. |
-| **Overdue** | `status === overdue`; local. |
-| **Upcoming** | `status === renewal_due` or `trial`; local. |
-| **Cancelled** | `status === cancelled` or `refunded`; local. |
-| Month group | Receipt date descending, localized month/year (or **DATE UNAVAILABLE** for invalid/missing date); source label is preserved, with 12/18/600 source-group typography rather than old uppercase/monospace decoration. Group only the current display page. |
-| Merchant title/logo | `buildRecentReceiptRows`/saved row projection: verified merchant identity, brand/category/generic fallback. Logo failure falls back locally. An arbitrary merchant label does not become a trusted external domain. |
-| Row status/secondary | Projected `status,category,recurrence,attentionState,attentionReason,attentionIsPrediction,receiptDate`. Exact status/document/identifier vocabulary comes from [presentation owner](../../lib/profile/gmail-receipt-presentation.ts). |
-| Amount | Projected `currency,amount`; missing **—**, and the row says **Amount not found** (not on a cancellation, which has none to find). A payment whose amount is known but not its currency, such as a bare **$**, says **Currency not stated**. Both stay out of the month's total, which says **N not counted**. Zero must remain an amount rather than disappear. |
-| Receipt row | Selects stable group and primary source key, stores actual opener; opens adaptive detail. A row already carrying validated `source_evidence` reuses it with **no detail API call**. |
-| **Previous** / **Next** | Local pagination, ten grouped rows/page, accessible **Receipt pagination**, live `{currentPage} / {pageCount}`. Hidden for one page; disabled at first/last. No provider scan, API or persistence. Page clamps after filtering. |
-| Detail **Try again** | Increments attempt to retry selected detail; not a send, rescan or new receipt. |
-| Detail close / X / Back / Escape | Shared adaptive surface dismissal closes selection, aborts its detail effect and restores recorded row focus. No receipt mutation. Bounded surfaces can also expose outside dismissal; available mechanisms depend on presentation, not every mechanism on every device. |
-| **Visit merchant** | Only for verified `homepageUrl`; `openExternalUrl` delegates to browser/OS. No Mail mutation. Failure **We couldn’t open the merchant website. Please try again.** |
-
-### Detail content: every field and optional block
-
-Title/eyebrow: **Receipt details**, merchant display name or **Receipt**;
-description amount or **Not available**. Status **Loading receipt details…**;
-failure displays safe returned/fallback error and **Try again**. Fields with
-blank values are omitted; they are not editable form rows.
-
-| Label/block | Response/projection |
-| --- | --- |
-| **Amount** | Detail `currency,amount`; unavailable **Not available**. |
-| **Status** | Group status first, then detail status → shared status label. |
-| **Attention** | Group/detail attention state, reason and prediction flag → attention label; prediction is visibly qualified. |
-| **Category** | Detail category; `Other` → **Uncategorized**. |
-| **Document** | Group/detail `document_kind` → document label. |
-| **Recurrence** | Group/detail recurring → **Recurring**, one_time → **One-time**, unknown omitted. |
-| Identifier row | Group identifiers first, detail identifiers next; payment → **Payment reference**, other kinds use shared identifier labels. Fallback `identifier_kind,identifier_value,order_id`. |
-| **Details** | `short_detail`, omitted if identical to displayed excerpt text. |
-| **Date** | Explicit `transaction_date`; if undefined, formatted receipt/Gmail/created date fallback. |
-| **Due / renewal** | Group attention date first, then detail attention date. |
-| **Received** | Formatted `gmail_internal_date \|\| created_at`. |
-| **Confidence** | `classification_confidence × 100`, rounded percent; missing omitted. |
-| **Sender** | Unique nonblank `from_name,from_email` joined ** · **. |
-| **Subject** | Detail `subject`. |
-| **Activity** | Only multiple timeline events: document label or **Purchase update**, **Fulfilment update**, **Refund**, **Cancellation**, **Receipt update**; formatted date and optional bounded passage. Timeline rows do not have individual action handlers. |
-| Email excerpt | Returned `email_excerpt.label,text`, formatted whitespace-preserving passage. It is provider-derived content, not app-owned static prose. |
-| **Source evidence** | `source_evidence[]`, each kind underscores converted to spaces and capitalized, ** · **, extracted text. No source-evidence click endpoint. |
-
-Saved receipt detail without locator, live connection or network returns local
-fields and **Saved receipt details are available. Reconnect Mail or sync again
-to load the original email and source evidence.** A failed live detail for an
-existing saved row falls back to that same message. Live response must match
-requested source; otherwise **Mail returned details for a different receipt.**
-Missing authority: **Open your private vault to view this receipt.** Old owner,
-account, token, epoch or aborted request cancels detail publication.
-
-Sources: [table, filters and detail](../../components/gmail/gmail-recent-receipts.tsx),
-[detail loader](../../components/gmail/gmail-receipts-page.tsx),
-[merchant identity registry](../../lib/mail/receipt-merchant-registry.ts),
-[presentation and grouping](../../lib/profile/gmail-receipt-presentation.ts).
-
-### Receipt vocabulary and remaining exact copy
-
-| Placement | Literal values |
-| --- | --- |
-| Retained unmounted sync hero | **Your receipts**, **Start sync**, **Scanning** and the decorative category examples remain in `GmailReceiptOnboardingHero` source, but the connected Receipts mount renders `ReceiptSyncToolbar`. They are not current first-visit controls or progress. |
-| Mounted toolbar/status | **Saved receipts** / **Your receipts** with the state-specific status, **Try again**, and conditional **View details** above. `profile.gmail.restore_saved_receipts` and `profile.gmail.sync_now` remain distinct voice actions. |
-| Successful acknowledgement | Inline **Receipts updated.**; toast **Receipts updated**. |
-| Device persistence failure | **Receipts are visible for this session, but couldn't be saved on this device. Sync again before reloading.** No automatic provider rescan. |
-| Table empty/filter accessibility | **No receipts match this view.**; tablist **Receipt status filters**, list **{selectedFilterLabel} receipts**. |
-| Status | **Paid**, **Overdue**, **Refunded**, **Cancelled**, **Trial**, **Delivered**, **Payment failed**, **Service suspended**, **Renewal due**. |
-| Attention | **Overdue**, **Payment failed**, **Service suspended**, **Renewal due**, **Needs review**, **Needs attention**, **Coming up**; append ** · Predicted** when applicable. |
-| Document | **Invoice**, **Receipt**, **Payment confirmation**, **Order confirmation**, **Booking**, **Fulfillment update**. |
-| Identifier | **Order**, **Invoice**, **Receipt**, **PNR**, fallback **Identifier**; payment array entry **Payment reference**. |
-| Detail fallback | **We couldn't load this receipt right now.**; excerpt label **Email preview**. |
-
-Ordinary connected Receipts restores memory/device state first. After successful
-restore, a connected and unlocked stale resource refreshes automatically. Fresh
-entries do not rescan; wake/return uses the five-minute resource gate. A running
-scan can continue across Mail tabs. `receiptSyncAvailable` is derived from
-connected + unlocked owner-token + account + `receipt_sync_available !== false`;
-do not equate displayed rows with a durable write or a completed provider pass.
 
 ## Mail onboarding, Google authorization and status copy
 
@@ -1687,28 +1599,6 @@ Sources: [attention stack](../../components/agent/mail-attention-stack.tsx),
 [receipt sync](../../lib/mail/receipt-device-sync.ts),
 [draft readiness notice](../../components/agent/email-draft-gmail-readiness.tsx).
 
-### Unmounted inline Mail assistant and nudges
-
-These source files have no production mount at the inspected revision.
-Inventory them separately so a redesign does not accidentally restore old UI.
-
-| Source-only implementation | Existing content/controls and real boundary |
-| --- | --- |
-| `GmailChatPanel` | **Mail assistant**; locked **Unlock your vault to chat with your inbox.**; ready **Ask what needs a reply, or to find anything in your inbox.**; suggestions **What needs a reply today?**, **Find unread mail messages from this week**, **Any invoices in my inbox?**. |
-| Source-only chat controls | Textarea **Ask your inbox…**, accessible **Ask your inbox**; **Send inbox question**, disabled busy/blank. Enter sends,Shift+Enter newline; suggestions submit immediately. Busy **Reading your inbox…**; failure **Sorry — that couldn't be processed. Try rephrasing.**; **Clear conversation** clears messages/conversation ref, not typed input or in-flight request. |
-| Compatibility chat wire | POST `/api/one/email/chat`, owner bearer plus derived chat-key header, `{message,conversationId}` → response/conversationId. Plain text only, no draft/action cards; React-only state. This is not current One handoff. |
-| `GmailNudgesSection` | **Needs a reply**, **Inbox threads waiting on your response.**, empty **You’re all caught up — nothing needs a reply right now. ✅**; source projection filters type needs_reply. |
-| Source-only nudges controls | **Refresh** / **Refreshing…**, disabled loading, nudges GET above. Busy **Loading needs a reply**, hidden **Loading needs a reply. Mail remains available.**; title/sender/relative time **From {sender} · {time}**, **just now**, **{n}m ago**, **{n}h ago**, **{n}d ago**. |
-| Source-only draft stub | **Draft coming soon**, **Draft** permanently disabled, no drafting operation. Failure **Inbox details couldn’t load. Refresh to try again.** |
-
-Sources: [compatibility setup route](../../app/one/setup/email/email-onboarding-setup-client.tsx),
-[identity preface](../../components/onboarding/setup/kyc-identity-preface.tsx),
-[retired preference shim](../../lib/onboarding/email-drafting-preference.ts),
-[source-only chat](../../components/gmail/gmail-chat-panel.tsx),
-[compatibility chat service](../../lib/services/email-chat-service.ts),
-[source-only nudges](../../components/gmail/gmail-nudges-section.tsx),
-[nudges hook](../../lib/gmail/use-gmail-nudges.ts).
-
 ### Shared prerequisite/preparation API detail
 
 | Caller/action | Shared endpoint and exact relevant projection |
@@ -1769,8 +1659,8 @@ identify those actually run for this presentation pass.
 | --- | --- |
 | Tabs/default/deep-link/local retention and inactive controls | [workspace navigation](../../components/gmail/__tests__/gmail-workspace-navigation.test.tsx), [Mail route](../../__tests__/app/one/gmail/gmail-page-client.test.tsx), [setup route](../../__tests__/app/one/setup/gmail/gmail-onboarding-setup-client.test.tsx) |
 | OAuth attempt/owner/return/connection cache | [popup](../../__tests__/lib/profile/gmail-oauth-popup.test.ts), [callback](../../__tests__/app/profile/gmail/oauth/return/page.test.tsx), [connector store](../../__tests__/lib/profile/gmail-connector-store.test.tsx), [status cache](../../__tests__/services/gmail-receipts-service-status-cache.test.ts) |
-| Receipt response validation, storage/owner/fences | [live service](../../__tests__/services/gmail-receipts-live-service.test.ts), [device boundary](../../__tests__/lib/profile/receipt-storage-boundary.test.ts), [snapshot fence](../../components/gmail/__tests__/gmail-receipt-memory-snapshot-fence.test.tsx), [backend live route](../../../consent-protocol/tests/test_gmail_receipt_live_routes.py) |
-| Receipt table, pagination and layouts | [table](../../__tests__/components/gmail-recent-receipts.test.tsx), [pagination layout](../../e2e/receipt-pagination.layout.spec.ts), [storage layout](../../e2e/receipt-storage.layout.spec.ts), [sync hero layout](../../e2e/receipt-sync-hero.layout.spec.ts) |
+| Receipt response validation, storage/owner/fences | [live service](../../__tests__/services/gmail-receipts-live-service.test.ts), [device boundary](../../__tests__/lib/profile/receipt-storage-boundary.test.ts), [backend live route](../../../consent-protocol/tests/test_gmail_receipt_live_routes.py) |
+| Receipt table, pagination and layouts | [pagination layout](../../e2e/receipt-pagination.layout.spec.ts) |
 | Overview rows, search, open/reply and isolation; handoff | [Overview behavior](../../__tests__/components/mail-overview-next.test.tsx), [client](../../__tests__/mail/mail-overview-client.test.ts), [handoff](../../__tests__/mail/mail-compose-handoff.test.ts), [routes](../../../consent-protocol/tests/test_mail_overview_routes.py), [service](../../../consent-protocol/tests/services/test_mail_overview.py) |
 | Overview geometry/menu and KYC retained panes | [Overview layout](../../e2e/mail-overview.layout.spec.ts), [connection layout](../../e2e/mail-kyc-connect.layout.spec.ts), [KYC hero layout](../../e2e/kyc-profile-hero.layout.spec.ts) |
 | KYC intake/request selection, SSE, opt-out and source attachment | [intake](../../__tests__/components/gmail-verification-onboarding.test.tsx), [request UI](../../__tests__/components/gmail-information-requests-section.test.ts), [wire/SSE](../../__tests__/services/gmail-information-requests-service.test.ts), [exact draft](../../__tests__/services/gmail-information-request-draft-service.test.ts), [source attachment](../../components/agent/__tests__/gmail-information-request-attachment.test.tsx) |
@@ -1811,8 +1701,8 @@ route/action/schema/font registry.
 Mail has three tabs: **Overview**, **Inbox** and **Follow-ups**. There is no
 Receipts tab, and opening Mail reads no receipts, because scanning them was most
 of what Mail spent on AI. An old `?workspace=receipts` link opens the Overview.
-The next two sections, and every Receipts line in this file, describe
-code that is kept but not mounted.
+The screens are gone. The scan, the saved snapshot and the continuity rules
+below stay, because private chat answers receipt questions from them.
 
 ## Receipt continuity during processing migration
 
@@ -1834,20 +1724,6 @@ focus to that persistent trigger. No acknowledgment changes consent or hosting.
 A failed local restore has a distinct retry action, which cannot enable an
 unavailable provider scan. The migration-empty state has no automatic-update
 promise and no fabricated processing indicator.
-
-## Receipts: insights and Recurring bills (tracking only)
-
-Owners: [header and list](../../components/gmail/receipts), [All receipts](../../components/gmail/gmail-recent-receipts.tsx), [insight, cadence, price-rise and filter logic](../../lib/mail), [tracking store](../../lib/mail/receipt-tracking.ts).
-
-- **One noticed.** One card at a time: a headline, one reason, one action (for example **Review plans**) and **See all**. Tapping the card opens **Why you're seeing this**: the emails behind the finding, each with its provider, date and exact quote, and **View email** to read the provider's own message with the quoted passage marked. The finding is made by One's backend Mail agent, not by a rule: for the connected mailbox only, it reads the receipts the device holds plus the other recent mail from the same providers, and a model decides whether anything deserves attention (it may decide nothing does). The server then checks every message reference, quote, amount, date and rule before anything is shown. Findings: three or more active plans that the emails show are the same kind of plan, such as streaming, in one currency (a monthly total only when every plan is monthly); a paid plan plus the provider's own explicit statement, to the same address and about the same plan, that the account was not used for N days (a message that says you did use it, a condition such as "if you haven't...", a general note, or another profile or plan can only ever be asked about as **Do you still use this plan?**, or not shown at all); a refund the provider promised, with no confirmation in the mail after the promised date ("I couldn't find the refund confirmation"; One reads mail, not the bank); a possible double charge (one order with two emails is not two charges; two order numbers are two purchases); and a bill or announced price strictly above 20%. A later confirmation, cancellation or new notice updates or removes a finding.
-- **Honest freshness.** Saved findings load with the receipts. A check runs only when the saved receipts changed, or the last good check is a day old; never on every page open. While it runs the card says **Checking for updates**; if it fails the saved findings stay with **Couldn't update. From 10 Dec.** and **Try again**. Until a check has worked once for this mailbox, findings read from the saved receipts alone stand in and are labelled **From your saved receipts**; they are never shown as One's mailbox check.
-- **Your choices.** **Keep it** (a plan), **Not an issue** and saved plan choices are remembered for this mailbox. The same evidence has the same finding id, so it is not asked again; new evidence is a new finding. **I want to cancel** and **Cancel** on a plan only record the choice: One cancels nothing, changes no mailbox and starts no payment. A cancellation stays pending until the provider's own cancellation email arrives after the choice; only then does it count toward savings.
-- **Price rise.** Variable bill: the newest paid bill against the middle of the three paid bills before it. Bills that came out the same each time are a usual amount, never an agreed price: an agreed price needs an agreement (a lease, a plan or subscription confirmation, a contract) that states it, and only a mailbox check can cite one. Strictly above 20%, using whole minor units, and only with three earlier paid bills and a newest bill from the last 60 days; otherwise nothing is shown and no baseline is invented.
-- **Recurring.** A pattern needs three receipts on a regular rhythm. The screen is **Choose your bills**: the real count (**9 recurring payments**), **Add bill**, and one row per bill with a checkbox, its name, frequency and next date (**est.** from the receipts, or the date you set; **Date unknown** when there is none), the agreed amount or **Last** paid amount (**Amount on the bill** when unknown), and a menu. Selecting bills shows **N bills selected** with **Track selected bills**, which saves every selected bill in one change or none. A tracked bill shows a **Tracking** mark instead of a checkbox. The menu offers Track bill, See why and receipts, Change date, Skip this one, Stop tracking and Not a recurring bill. There is one step, so no step number is shown. **History** and **Activity** list each recorded choice. Stopped bills sit under **Stopped** with **Track again**.
-- **No payments.** This screen tracks bills; it does not pay them and never calls a payment or bank service. Bank authorization, automatic debits and payment execution belong to a later phase.
-- **Storage.** Tracked bills, skipped dates, review choices, reviewed insights and the last mailbox check's findings (with sealed keys that reopen their emails) are encrypted with the vault key and stored on this device beside the saved receipts. They are bound to the owner and the connected mailbox, so switching mailbox or account never shows another's choices, and Reset removes them. They do not sync to other devices. A failed save keeps the screen as it was and says so; a failed read shows **Try again** and never blocks the receipts.
-- **Filters.** The unsupported Due filter is removed; an earlier saved selection (including `due`) resolves to **All**. Overdue stays, from each receipt's own evidence.
-- **Back.** On Recurring or History, Back returns to All receipts, then follows the existing Mail Back hierarchy. Sheets close first.
 
 ## Private mailbox
 

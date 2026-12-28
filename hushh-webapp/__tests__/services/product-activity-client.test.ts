@@ -592,15 +592,11 @@ describe("private product observation lifecycle", () => {
       ownerContentIsPrivate: async () => privateState.isPrivate,
       privateAgentSpecialistTurn: privSpy,
     }));
-    const { EmailChatService } = await import("@/lib/services/email-chat-service");
     const { OneLocationService } = await import("@/lib/one-location/service");
     const { OneMarketplaceService } = await import("@/lib/one-marketplace/service");
     const { ChatKeyUnavailableError } = await import("@/lib/vault/one-chat-key");
 
     // Missing vaultKey on shared custody must reject before emitting started/failed.
-    await expect(
-      EmailChatService.chat({ vaultOwnerToken: "tok", vaultKey: null, message: "hi" }),
-    ).rejects.toBeInstanceOf(ChatKeyUnavailableError);
     await expect(
       OneLocationService.chat({ vaultOwnerToken: "tok", vaultKey: "", message: "hi" }),
     ).rejects.toBeInstanceOf(ChatKeyUnavailableError);
@@ -612,7 +608,7 @@ describe("private product observation lifecycle", () => {
 
     // Valid vaultKey on shared custody emits paired started/returned around the HTTP call.
     mocks.fetch.mockImplementation(async (url, options) => {
-      if (url === "/api/one/email/chat") {
+      if (url === "/api/one/location/chat") {
         return new Response(
           JSON.stringify({ conversationId: "c-shared", response: "shared answer", isComplete: true, stateChanged: false }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -626,7 +622,7 @@ describe("private product observation lifecycle", () => {
         ),
       );
     });
-    const sharedRes = await EmailChatService.chat({
+    const sharedRes = await OneLocationService.chat({
       vaultOwnerToken: "tok",
       vaultKey: "a".repeat(64),
       message: "hi",
@@ -643,8 +639,8 @@ describe("private product observation lifecycle", () => {
       .filter((call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST")
       .map((call) => JSON.parse(call[1].body));
     expect(sharedPosts.map((b) => [b.actionId, b.phase])).toEqual([
-      ["chat:agent_email", "started"],
-      ["chat:agent_email", "returned"],
+      ["chat:agent_location", "started"],
+      ["chat:agent_location", "returned"],
     ]);
 
     // Private custody routes directly to privateAgentSpecialistTurn without double-wrapping.
@@ -652,13 +648,13 @@ describe("private product observation lifecycle", () => {
     const beforePrivate = mocks.fetch.mock.calls.filter(
       (call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST",
     ).length;
-    const privRes = await EmailChatService.chat({
+    const privRes = await OneLocationService.chat({
       vaultOwnerToken: "tok",
       vaultKey: "a".repeat(64),
       message: "hi",
     });
     expect(privRes.response).toBe("private answer");
-    expect(privSpy).toHaveBeenCalledWith(expect.objectContaining({ focus: "email" }));
+    expect(privSpy).toHaveBeenCalledWith(expect.objectContaining({ focus: "location" }));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(
       mocks.fetch.mock.calls.filter(

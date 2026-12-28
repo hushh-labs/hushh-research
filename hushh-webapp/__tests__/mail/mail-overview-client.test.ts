@@ -17,7 +17,6 @@ vi.mock("@/lib/services/api-service", () => ({
 }));
 
 import {
-  fetchRecentMail,
   mailOverviewReason,
   MailOverviewError,
   openMailMessage,
@@ -33,10 +32,10 @@ function json(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status }));
 }
 
-function page(kind: "recent" | "search", items: unknown[] = [], more = false) {
+function page(kind: "search", items: unknown[] = [], more = false) {
   return {
     account: "acct-1",
-    scope: { kind, mailbox: kind === "recent" ? "inbox" : "all_mail", label: "Inbox" },
+    scope: { kind, mailbox: "all_mail", label: "All mail" },
     items,
     coverage: { requested: 5, returned: items.length, more_available: more, cap: 25 },
   };
@@ -55,19 +54,6 @@ const row = (sourceId: string, extra: Record<string, unknown> = {}) => ({
 afterEach(() => apiFetch.mockReset());
 
 describe("Mail Overview client: what it sends", () => {
-  it("sends the vault token, the bounded limit and the expected account, nothing else", async () => {
-    apiFetch.mockReturnValue(json(page("recent", [row(ID_A)])));
-
-    await fetchRecentMail({ vaultOwnerToken: TOKEN, expectedAccount: "acct-1", limit: 99 });
-
-    const [path, options] = apiFetch.mock.calls[0];
-    expect(path).toBe("/api/one/mail/overview/recent");
-    expect(options.method).toBe("POST");
-    expect(options.headers.Authorization).toBe(`Bearer ${TOKEN}`);
-    // The limit is clamped to the reader's cap; nothing names a message or a position.
-    expect(JSON.parse(options.body)).toEqual({ limit: 25, expected_account: "acct-1" });
-  });
-
   it("refuses an empty, oversized or unauthenticated request before it reaches the network", async () => {
     await expect(searchMail({ vaultOwnerToken: TOKEN, query: "   " })).rejects.toMatchObject({
       code: "INVALID_QUERY",
@@ -75,7 +61,7 @@ describe("Mail Overview client: what it sends", () => {
     await expect(
       searchMail({ vaultOwnerToken: TOKEN, query: "é".repeat(300) }),
     ).rejects.toMatchObject({ code: "INVALID_QUERY" });
-    await expect(fetchRecentMail({ vaultOwnerToken: "  " })).rejects.toMatchObject({
+    await expect(searchMail({ vaultOwnerToken: "  ", query: "plan" })).rejects.toMatchObject({
       reason: "auth_missing",
     });
     expect(apiFetch).not.toHaveBeenCalled();
@@ -87,6 +73,8 @@ describe("Mail Overview client: what it sends", () => {
     const result = await searchMail({ vaultOwnerToken: TOKEN, query: "  from:alice  " });
 
     expect(apiFetch.mock.calls[0][0]).toBe("/api/one/mail/overview/search");
+    expect(apiFetch.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    // Nothing names a message or a position.
     expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({ query: "from:alice" });
     expect(result.items).toHaveLength(1);
   });
@@ -95,10 +83,10 @@ describe("Mail Overview client: what it sends", () => {
 describe("Mail Overview client: what it believes", () => {
   it("reports an absent subject, sender or preview as missing, never as invented text", async () => {
     apiFetch.mockReturnValue(
-      json(page("recent", [row(ID_A, { subject: null, sender: null, preview: "  " })])),
+      json(page("search", [row(ID_A, { subject: null, sender: null, preview: "  " })])),
     );
 
-    const result = await fetchRecentMail({ vaultOwnerToken: TOKEN });
+    const result = await searchMail({ vaultOwnerToken: TOKEN, query: "plan" });
 
     expect(result.items[0]).toMatchObject({ subject: null, sender: null, preview: null });
   });
@@ -106,31 +94,31 @@ describe("Mail Overview client: what it believes", () => {
   it("fails a 200 that does not describe mail instead of showing an empty inbox", async () => {
     const malformed = [
       {},
-      { ...page("recent"), account: "" },
-      { ...page("recent"), items: "none" },
-      page("search"), // the wrong kind of answer for a Recent request
-      page("recent", [row("message-1")]), // a Gmail-looking id is not a source id
-      page("recent", [row(ID_A, { unread: "yes" })]),
-      page("recent", [{ ...row(ID_A), source_id: undefined }]),
+      { ...page("search"), account: "" },
+      { ...page("search"), items: "none" },
+      { ...page("search"), scope: { ...page("search").scope, kind: "recent" } }, // the wrong kind of answer for a search
+      page("search", [row("message-1")]), // a Gmail-looking id is not a source id
+      page("search", [row(ID_A, { unread: "yes" })]),
+      page("search", [{ ...row(ID_A), source_id: undefined }]),
     ];
     for (const body of malformed) {
       apiFetch.mockReturnValueOnce(json(body));
-      await expect(fetchRecentMail({ vaultOwnerToken: TOKEN })).rejects.toMatchObject({
+      await expect(searchMail({ vaultOwnerToken: TOKEN, query: "plan" })).rejects.toMatchObject({
         reason: "unknown",
         code: "MALFORMED_RESPONSE",
       });
     }
     // Negative control: a real, genuinely empty page is accepted as empty.
-    apiFetch.mockReturnValueOnce(json(page("recent", [])));
-    await expect(fetchRecentMail({ vaultOwnerToken: TOKEN })).resolves.toMatchObject({
+    apiFetch.mockReturnValueOnce(json(page("search", [])));
+    await expect(searchMail({ vaultOwnerToken: TOKEN, query: "plan" })).resolves.toMatchObject({
       items: [],
     });
   });
 
   it("never shows one message twice, and reports the coverage the provider gave", async () => {
-    apiFetch.mockReturnValue(json(page("recent", [row(ID_A), row(ID_A), row(ID_B)], true)));
+    apiFetch.mockReturnValue(json(page("search", [row(ID_A), row(ID_A), row(ID_B)], true)));
 
-    const result = await fetchRecentMail({ vaultOwnerToken: TOKEN });
+    const result = await searchMail({ vaultOwnerToken: TOKEN, query: "plan" });
 
     expect(result.items.map((item) => item.sourceId)).toEqual([ID_A, ID_B]);
     expect(result.coverage).toEqual({ requested: 5, returned: 2, moreAvailable: true, cap: 25 });
@@ -200,7 +188,7 @@ describe("Mail Overview client: failures", () => {
   ])("%s becomes %s, so each state reads differently", async (code, status, reason) => {
     expect(mailOverviewReason(status, code)).toBe(reason);
     apiFetch.mockReturnValue(json({ detail: { code, message: "Authored." } }, status));
-    await expect(fetchRecentMail({ vaultOwnerToken: TOKEN })).rejects.toMatchObject({
+    await expect(searchMail({ vaultOwnerToken: TOKEN, query: "plan" })).rejects.toMatchObject({
       reason,
       serverMessage: "Authored.",
     });
@@ -211,14 +199,14 @@ describe("Mail Overview client: failures", () => {
     controller.abort();
     apiFetch.mockRejectedValueOnce(Object.assign(new Error("x"), { name: "AbortError" }));
     await expect(
-      fetchRecentMail({ vaultOwnerToken: TOKEN, signal: controller.signal }),
+      searchMail({ vaultOwnerToken: TOKEN, query: "plan", signal: controller.signal }),
     ).rejects.toMatchObject({ reason: "aborted" });
     apiFetch.mockRejectedValueOnce(new Error("offline"));
-    await expect(fetchRecentMail({ vaultOwnerToken: TOKEN })).rejects.toMatchObject({
+    await expect(searchMail({ vaultOwnerToken: TOKEN, query: "plan" })).rejects.toMatchObject({
       reason: "network",
     });
     apiFetch.mockReturnValueOnce(Promise.resolve(new Response("<html>", { status: 502 })));
-    await expect(fetchRecentMail({ vaultOwnerToken: TOKEN })).rejects.toMatchObject({
+    await expect(searchMail({ vaultOwnerToken: TOKEN, query: "plan" })).rejects.toMatchObject({
       reason: "retryable",
     });
   });

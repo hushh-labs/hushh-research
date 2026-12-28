@@ -37,7 +37,6 @@ const mocks = vi.hoisted(() => {
       listReceipts: receiptScan,
       getSavedHistory: vi.fn(),
       scanReceipts: receiptScan,
-      getReceiptDetail: vi.fn(),
       listNudges: vi.fn(),
       startConnect: vi.fn(),
       startNativeConnect: vi.fn(),
@@ -85,15 +84,8 @@ const mocks = vi.hoisted(() => {
     pkmWriteCoordinator: {
       savePreparedDomain: vi.fn(),
     },
-    receiptMemorySave: {
-      saveReceiptCanonicalIndexToMemory: vi.fn(),
-    },
     personalKnowledgeModelService: {
       validatePreparedDomainStore: vi.fn(),
-    },
-    receiptMemoryPkm: {
-      buildShoppingReceiptMemoryPreparedDomain: vi.fn(),
-      hasMatchingReceiptMemoryProvenance: vi.fn(),
     },
     useVault: vi.fn(),
     mailBrief: vi.fn(),
@@ -411,142 +403,13 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({
   PkmWriteCoordinator: mocks.pkmWriteCoordinator,
 }));
 
-// The save routine is async and finishes after a test ends; mocking it here
-// keeps one test's late write out of another's count. Its governed writer
-// (gmail_receipt_memory_save_button) is pinned in gmail-receipt-memory-save.test.ts.
-vi.mock("@/lib/profile/gmail-receipt-memory-save", () => ({
-  saveReceiptCanonicalIndexToMemory:
-    mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory,
-}));
-
-vi.mock("@/lib/services/gmail-receipt-memory-service", () => ({
-  GmailReceiptMemoryService: {
-    buildArtifact: vi.fn(),
-    preview: vi.fn().mockResolvedValue({
-      artifact_id: "artifact-1",
-      user_id: "user-123",
-      source_kind: "gmail_receipts",
-      artifact_version: 1,
-      status: "ready",
-      inference_window_days: 365,
-      highlights_window_days: 90,
-      source_watermark_hash: "watermark-1",
-      source_watermark: {
-        eligible_receipt_count: 1,
-        latest_receipt_updated_at: "2026-04-01T00:00:00Z",
-        latest_receipt_id: 1,
-        latest_receipt_date: "2026-04-01T00:00:00Z",
-        deterministic_config_version: "receipt_memory_v1",
-        inference_window_days: 365,
-        highlights_window_days: 90,
-      },
-      deterministic_schema_version: 1,
-      enrichment_schema_version: null,
-      enrichment_cache_key: "deterministic-only",
-      deterministic_projection_hash: "projection-1",
-      enrichment_hash: null,
-      candidate_pkm_payload_hash: "candidate-1",
-      deterministic_projection: {
-        schema_version: 1,
-        source: {
-          kind: "gmail_receipts",
-          inference_window_days: 365,
-          highlights_window_days: 90,
-          generated_at: "2026-04-01T00:00:00Z",
-          canonicalization_version: "receipt_memory_v1",
-          heuristic_version: "receipt_memory_v1",
-          source_watermark: {
-            eligible_receipt_count: 1,
-            latest_receipt_updated_at: "2026-04-01T00:00:00Z",
-            latest_receipt_id: 1,
-            latest_receipt_date: "2026-04-01T00:00:00Z",
-            deterministic_config_version: "receipt_memory_v1",
-            inference_window_days: 365,
-            highlights_window_days: 90,
-          },
-          source_watermark_hash: "watermark-1",
-          projection_hash: "projection-1",
-        },
-        observed_facts: {
-          merchant_affinity: [],
-          purchase_patterns: [],
-          recent_highlights: [],
-        },
-        inferred_preferences: [],
-        budget_stats: {
-          merchant_count: 0,
-          pattern_count: 0,
-          highlight_count: 0,
-          signal_count: 0,
-          eligible_receipt_count: 1,
-        },
-      },
-      enrichment: null,
-      candidate_pkm_payload: {
-        receipts_memory: {
-          schema_version: 1,
-          readable_summary: {
-            text: "Kai sees recent shopping activity.",
-            highlights: [],
-            updated_at: "2026-04-01T00:00:00Z",
-            source_label: "Gmail receipts",
-          },
-          observed_facts: {
-            merchant_affinity: [],
-            purchase_patterns: [],
-            recent_highlights: [],
-          },
-          inferred_preferences: {
-            preference_signals: [],
-          },
-          provenance: {
-            source_kind: "gmail_receipts",
-            artifact_id: "artifact-1",
-            deterministic_projection_hash: "projection-1",
-            enrichment_hash: null,
-            inference_window_days: 365,
-            highlights_window_days: 90,
-            receipt_count_used: 1,
-            latest_receipt_updated_at: "2026-04-01T00:00:00Z",
-            imported_at: "2026-04-01T00:00:00Z",
-          },
-        },
-      },
-      debug_stats: {
-        eligible_receipt_count: 1,
-        filtered_receipt_count: 1,
-        llm_input_token_budget_estimate: 10,
-        enrichment_mode: "deterministic_fallback",
-      },
-      created_at: "2026-04-01T00:00:00Z",
-      updated_at: "2026-04-01T00:00:00Z",
-      freshness: {
-        status: "fresh",
-        is_stale: false,
-        stale_after_days: 7,
-        reason: "watermark_current",
-      },
-      persisted_pkm_data_version: null,
-      persisted_at: null,
-    }),
-  },
-}));
-
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
   PersonalKnowledgeModelService: mocks.personalKnowledgeModelService,
-}));
-
-vi.mock("@/lib/profile/gmail-receipt-memory-pkm", () => ({
-  buildShoppingReceiptMemoryPreparedDomain:
-    mocks.receiptMemoryPkm.buildShoppingReceiptMemoryPreparedDomain,
-  hasMatchingReceiptMemoryProvenance:
-    mocks.receiptMemoryPkm.hasMatchingReceiptMemoryProvenance,
 }));
 
 import ProfileReceiptsPage from "@/components/gmail/gmail-receipts-page";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
-import { GmailReceiptMemoryService } from "@/lib/services/gmail-receipt-memory-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
 import { readGmailConnectReturn, rememberGmailConnectReturn } from "@/lib/profile/gmail-connect-return";
 
@@ -736,9 +599,6 @@ describe("ProfileReceiptsPage", () => {
     mocks.pkmDomainResourceService.prepareDomainWriteContext.mockResolvedValue({
       domainData: {},
     });
-    mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory.mockResolvedValue({
-      count: 1,
-    });
     mocks.pkmWriteCoordinator.savePreparedDomain.mockResolvedValue({
       success: true,
       conflict: false,
@@ -748,9 +608,6 @@ describe("ProfileReceiptsPage", () => {
       {
         success: true,
       },
-    );
-    mocks.receiptMemoryPkm.hasMatchingReceiptMemoryProvenance.mockReturnValue(
-      false,
     );
     gmailView = buildGmailView();
     mocks.useGmailConnectorStatus.mockReturnValue(gmailView);
@@ -910,7 +767,6 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByText(/mail is currently disconnected/i)).toBeNull();
     expect(screen.queryByText(/shopping summary/i)).toBeNull();
     expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
-    expect(vi.mocked(GmailReceiptMemoryService.preview)).not.toHaveBeenCalled();
   });
 
   it("shows one clear Gmail connect action when Gmail is not connected", async () => {

@@ -55,7 +55,6 @@ export class MailReceiptResourceService {
   static isStale = () => false;
   static hydrate = async () => resource.snapshot;
   static refresh = async () => { throw new Error('Provider updates are outside the presentation fixture.'); };
-  static retireObsolete = () => {};
   static clear = () => {};
 
   static async resolveReceipt(

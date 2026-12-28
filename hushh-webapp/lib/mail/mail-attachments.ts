@@ -3,7 +3,6 @@
  * stays the same send. Pure functions only. The bytes go to the owner's own pod and nowhere else.
  */
 import type { MailAttachment } from "./mail-followup-model";
-import { fingerprintOf } from "./mail-send-attempts";
 
 /** Mirrors the pod's bounds. The pod enforces them again; these only spare a pointless upload. */
 export const MAX_ATTACHMENT_FILE_BYTES = 3 * 1024 * 1024;
@@ -103,15 +102,6 @@ export function fileToBase64(file: Blob): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
-}
-
-/**
- * What a send is remembered by. The words alone are not the send: the same words with other files
- * is another email, so the files' digests are part of it (never the files or their names).
- */
-export function attemptWords(body: string, attachments: ReadonlyArray<Pick<MailAttachment, "sha256">> | undefined): string {
-  if (!attachments?.length) return body;
-  return `${body.trim()}\u0001${fingerprintOf(...attachments.map((item) => item.sha256).sort())}`;
 }
 
 /** What the sent email must carry for it to be this one: the name and size of each file. */

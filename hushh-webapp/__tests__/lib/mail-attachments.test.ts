@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { admit, attemptWords, canPreview, formatBytes, sentFiles, typeLabel } from "@/lib/mail/mail-attachments";
+import { admit, canPreview, formatBytes, sentFiles, typeLabel } from "@/lib/mail/mail-attachments";
 
 const file = (name: string, size: number, type = "") => new File([new Uint8Array(size)], name, { type });
 
@@ -32,13 +32,7 @@ describe("files on a reply", () => {
     expect([canPreview("application/pdf"), canPreview("image/jpeg"), canPreview("application/zip")]).toEqual([true, true, false]);
   });
 
-  it("makes the same words with other files another send, and the same files in any order the same send", () => {
-    const a = { sha256: "a".repeat(64) }, b = { sha256: "b".repeat(64) };
-    expect(attemptWords("Hi", undefined)).toBe("Hi");
-    expect(attemptWords("Hi", [])).toBe("Hi");
-    expect(attemptWords("Hi", [a])).not.toBe(attemptWords("Hi", [b]));
-    expect(attemptWords("Hi", [a])).not.toBe(attemptWords("Hi", undefined));
-    expect(attemptWords("Hi", [a, b])).toBe(attemptWords("Hi", [b, a]));
-    expect(sentFiles([{ name: "Plan.pdf", size: 18, ...a } as never])).toEqual([{ name: "Plan.pdf", size: 18 }]);
+  it("names each sent file by its name and size only", () => {
+    expect(sentFiles([{ name: "Plan.pdf", size: 18, sha256: "a".repeat(64) } as never])).toEqual([{ name: "Plan.pdf", size: 18 }]);
   });
 });

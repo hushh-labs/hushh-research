@@ -59,7 +59,7 @@ import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { prepareMessageAhead } from "@/lib/mail/prepared-message";
 import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
-import { useMailBrief } from "@/lib/mail/use-mail-brief";
+import { clearMailBriefMemory, useMailBrief } from "@/lib/mail/use-mail-brief";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
 import { SurfaceStack } from "@/components/app-ui/surfaces";
 import {
@@ -82,7 +82,6 @@ import { useMailboxPortrait } from "@/lib/mail/use-mailbox-portrait";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
 import type { MailReplySource } from "@/lib/mail/mail-overview-client";
-import { clearMailOverviewMemory } from "@/lib/mail/use-mail-overview";
 import { ROUTES, type GmailDeepLinkWorkspace } from "@/lib/navigation/routes";
 import {
   resolveGmailStatusSummary,
@@ -633,7 +632,6 @@ function MailPageContent({
         (error as { code?: unknown }).code === "google_private_agent_required",
       );
 
-
     if (Capacitor.isNativePlatform()) {
       setGmailActionBusy("connect");
       return (async () => {
@@ -1015,7 +1013,7 @@ function MailPageContent({
       if (affectsShown) {
         clearCachedGmailReceipts(userId);
         // The Overview unmounts on disconnect: forget its remembered mail here.
-        clearMailOverviewMemory(userId);
+        clearMailBriefMemory(userId);
       }
       setShowDisconnectConfirm(false);
       return true;

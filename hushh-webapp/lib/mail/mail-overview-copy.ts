@@ -132,12 +132,6 @@ export function formatMailMoment(
   );
 }
 
-/** When the list on screen was read, as a clock time on this device. Null before any read. */
-export function formatUpdatedTime(fetchedAtMs: number, locale?: string): string | null {
-  if (!fetchedAtMs || !Number.isFinite(fetchedAtMs)) return null;
-  return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(new Date(fetchedAtMs));
-}
-
 export const NO_AI_CREDIT =
   "Your AI key has no credit left. Add credit with your AI provider, then try again.";
 
@@ -184,7 +178,6 @@ export function formatSentStamp(iso: string, now: Date = new Date()): string {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   }).format(date);
 }
-
 
 /** What the owner reads while the brief is built: the step the hub is on, in plain words. */
 export function briefStageLine(stage: BriefStage | null): string {

@@ -12,7 +12,6 @@ import {
   reconcileMailItems,
   reminderRows,
   snoozeEnds,
-  snoozedCards,
   suggestedReminderTime,
   updateStamp,
   visibleAttention,
@@ -135,8 +134,6 @@ describe("what the Overview shows of the cards", () => {
     const tasks = [task({ subject: "attention", item: "a", state: "snoozed", stamp: sid("a") }, remindAt(later))];
     expect(visibleAttention([a, b], tasks, box, NOW).map((x) => x.id)).toEqual(["b"]);
     expect(visibleAttention([a, b], tasks, box, new Date(2026, 11, 6, 9, 1)).map((x) => x.id)).toEqual(["a", "b"]);
-    expect(snoozedCards([a, b], tasks, box, NOW).map((x) => [x.card.id, x.until])).toEqual([["a", later]]);
-    expect(snoozedCards([a, b], tasks, box, new Date(2026, 11, 6, 9, 1))).toEqual([]);
   });
 
   it("hides a dismissed card, and shows it again when the conversation has a new message to answer", () => {

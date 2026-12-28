@@ -14,7 +14,7 @@ import { SecureDurableResourceService, type DurableVersion } from "@/lib/service
 import { type Cadence, isoDate, nextCycle, rollForward } from "./receipt-cadence";
 import { receiptStoreGuard, type ReceiptStoreSession } from "./receipt-store";
 import { receiptAccountBinding } from "./receipt-snapshot";
-import { type NoticeCheck, type NoticeState, emptyNotice, parseNoticeState } from "./receipt-notice";
+import { type NoticeState, emptyNotice, parseNoticeState } from "./receipt-notice";
 
 export const TRACKING_PREFIX = "mail_receipt_tracking.v1:";
 const MAX = { bills: 60, events: 200, reviews: 60, dismissed: 200, hidden: 200, skipped: 24, evidence: 12, history: 24, bytes: 256 * 1024 };
@@ -147,13 +147,6 @@ export function validateTrackingDoc(value: unknown): ReceiptTrackingDoc {
 
 // ---- pure changes -------------------------------------------------------------
 
-export interface Ctx { now: Date; id: () => string }
-
-function withEvent(doc: ReceiptTrackingDoc, kind: TrackingEventKind, billId: string | null, detail: TrackingEvent["detail"], ctx: Ctx): ReceiptTrackingDoc {
-  const event: TrackingEvent = { id: ctx.id(), at: ctx.now.toISOString(), kind, billId, detail };
-  return { ...doc, events: [event, ...doc.events].slice(0, MAX.events) };
-}
-
 /** A consolidated receipt can gain a newer primary source during the next sync. */
 export function setReceiptFiled(
   doc: ReceiptTrackingDoc,
@@ -165,142 +158,6 @@ export function setReceiptFiled(
   if (filed) keys.add(row.primaryReceiptKey);
   else for (const key of row.sourceReceiptKeys) keys.delete(key);
   return { ...doc, filed: Array.from(keys) };
-}
-
-export interface NewBill {
-  patternKey: string;
-  source: TrackedBill["source"];
-  name: string;
-  icon: string;
-  kind: TrackedBill["kind"];
-  currency: string;
-  frequency: Cadence;
-  agreedMinor: number | null;
-  anchorDay: number;
-  nextOn: string | null;
-  reason: string;
-  evidence: TrackedBill["evidence"];
-  history: TrackedBill["history"];
-}
-
-/** Track a bill. A pattern already tracked changes nothing; a stopped one resumes. */
-export function trackBill(doc: ReceiptTrackingDoc, input: NewBill, ctx: Ctx): ReceiptTrackingDoc {
-  const existing = doc.bills.find((bill) => bill.patternKey === input.patternKey);
-  if (existing) return existing.status === "stopped" ? resumeTracking(doc, existing.id, ctx) : doc;
-  if (doc.bills.length >= MAX.bills) throw new DurableResourceError("capacity_exceeded", "schema", "You are tracking the most bills allowed.");
-  const bill: TrackedBill = {
-    ...input, id: `bill_${ctx.id()}`, skippedOn: [], nextOnSource: input.source === "manual" ? "yours" : "estimated",
-    evidence: input.evidence.slice(0, MAX.evidence), history: input.history.slice(-MAX.history), status: "tracking", createdAt: ctx.now.toISOString(),
-  };
-  return withEvent({ ...doc, bills: [...doc.bills, bill], hiddenPatterns: doc.hiddenPatterns.filter((key) => key !== input.patternKey) }, "bill_added", bill.id, { name: bill.name, source: bill.source }, ctx);
-}
-
-/** Track several bills as one saved change: every one of them is saved, or none is. */
-export function trackBills(doc: ReceiptTrackingDoc, inputs: readonly NewBill[], ctx: Ctx): ReceiptTrackingDoc {
-  return inputs.reduce((current, input) => trackBill(current, input, ctx), doc);
-}
-
-function updateBill(doc: ReceiptTrackingDoc, id: string, change: (bill: TrackedBill) => TrackedBill): ReceiptTrackingDoc {
-  return { ...doc, bills: doc.bills.map((bill) => (bill.id === id ? change(bill) : bill)) };
-}
-
-export function changeNextDate(doc: ReceiptTrackingDoc, id: string, from: string | null, to: string, ctx: Ctx): ReceiptTrackingDoc {
-  const bill = doc.bills.find((item) => item.id === id);
-  if (!bill || bill.status !== "tracking" || !ISO.test(to)) return doc;
-  const next = updateBill(doc, id, (item) => ({ ...item, nextOn: to, nextOnSource: "yours", anchorDay: Number(to.slice(8, 10)), skippedOn: item.skippedOn.filter((date) => date >= to) }));
-  return withEvent(next, "date_changed", id, { name: bill.name, from, to }, ctx);
-}
-
-/** Skip one occurrence: that date is passed over and the next cycle becomes next. */
-export function skipOccurrence(doc: ReceiptTrackingDoc, id: string, occurrenceOn: string, ctx: Ctx): ReceiptTrackingDoc {
-  const bill = doc.bills.find((item) => item.id === id);
-  if (!bill || bill.status !== "tracking" || bill.skippedOn.includes(occurrenceOn)) return doc;
-  const next = updateBill(doc, id, (item) => ({ ...item, skippedOn: [...item.skippedOn, occurrenceOn].slice(-MAX.skipped) }));
-  return withEvent(next, "occurrence_skipped", id, { name: bill.name, on: occurrenceOn }, ctx);
-}
-
-export function stopTracking(doc: ReceiptTrackingDoc, id: string, ctx: Ctx): ReceiptTrackingDoc {
-  const bill = doc.bills.find((item) => item.id === id);
-  if (!bill || bill.status === "stopped") return doc;
-  return withEvent(updateBill(doc, id, (item) => ({ ...item, status: "stopped" })), "tracking_stopped", id, { name: bill.name }, ctx);
-}
-
-export function resumeTracking(doc: ReceiptTrackingDoc, id: string, ctx: Ctx): ReceiptTrackingDoc {
-  const bill = doc.bills.find((item) => item.id === id);
-  if (!bill || bill.status === "tracking") return doc;
-  return withEvent(updateBill(doc, id, (item) => ({ ...item, status: "tracking" })), "tracking_resumed", id, { name: bill.name }, ctx);
-}
-
-export function hidePattern(doc: ReceiptTrackingDoc, patternKey: string, name: string, ctx: Ctx): ReceiptTrackingDoc {
-  if (doc.hiddenPatterns.includes(patternKey)) return doc;
-  return withEvent({ ...doc, hiddenPatterns: [...doc.hiddenPatterns, patternKey].slice(-MAX.hidden) }, "pattern_hidden", null, { name }, ctx);
-}
-
-export function recordInsightReviewed(doc: ReceiptTrackingDoc, id: string, title: string, ctx: Ctx, choice: "keep" | "not_an_issue" = "not_an_issue"): ReceiptTrackingDoc {
-  if (doc.dismissed.some((item) => item.id === id)) return doc;
-  const next = { ...doc, dismissed: [...doc.dismissed, { id, title: title.slice(0, 120), at: ctx.now.toISOString(), choice }].slice(-MAX.dismissed) };
-  return withEvent(next, "insight_reviewed", null, { title: title.slice(0, 120), choice }, ctx);
-}
-
-/**
- * Take one finished check. The new findings replace the old ones, so a finding the newer mail no longer
- * supports simply goes away, and one the provider's mail settled is kept in a short resolved list.
- */
-export function applyNoticeCheck(doc: ReceiptTrackingDoc, check: NoticeCheck, digest: string, ctx: Ctx): ReceiptTrackingDoc {
-  const settled = check.resolved
-    .map((item) => {
-      const prior = doc.notice.findings.find((finding) => finding.id === item.priorId);
-      return prior ? { priorId: prior.id, headline: prior.headline, evidence: item.evidence, at: ctx.now.toISOString() } : null;
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
-  const resolved = [...settled, ...doc.notice.resolved.filter((old) => !settled.some((item) => item.priorId === old.priorId))].slice(0, 20);
-  const notice: NoticeState = {
-    findings: check.findings.slice(0, 8),
-    resolved,
-    cancellations: check.cancellations.slice(0, 16),
-    checkedAt: ctx.now.toISOString(),
-    digest,
-    model: check.model,
-    coverage: check.coverage,
-  };
-  return { ...doc, notice };
-}
-
-export function savePlanReview(doc: ReceiptTrackingDoc, review: Pick<PlanReview, "insightId" | "reason" | "plans" | "choices">, ctx: Ctx): ReceiptTrackingDoc {
-  const previous = doc.reviews.find((item) => item.insightId === review.insightId);
-  // A cancellation the provider already confirmed stays confirmed; changing back to keep clears it.
-  const confirmed = Object.fromEntries(Object.entries(previous?.confirmed ?? {}).filter(([key]) => review.choices[key] === "cancel"));
-  const saved: PlanReview = { ...review, requestedAt: previous?.requestedAt ?? ctx.now.toISOString(), confirmed };
-  const reviews = [...doc.reviews.filter((item) => item.insightId !== review.insightId), saved].slice(-MAX.reviews);
-  const cancelled = Object.values(review.choices).filter((choice) => choice === "cancel").length;
-  return withEvent({ ...doc, reviews }, "review_saved", null, { cancel: cancelled, keep: Object.keys(review.choices).length - cancelled }, ctx);
-}
-
-/** Record the provider's own cancellation receipt. Savings count from here, never from the choice alone. */
-export function confirmCancellation(doc: ReceiptTrackingDoc, insightId: string, planKey: string, evidenceRef: string, ctx: Ctx): ReceiptTrackingDoc {
-  const review = doc.reviews.find((item) => item.insightId === insightId);
-  if (!review || review.choices[planKey] !== "cancel" || review.confirmed[planKey]) return doc;
-  const label = review.plans.find((plan) => plan.key === planKey)?.label ?? "A plan";
-  const next = { ...doc, reviews: doc.reviews.map((item) => item === review ? { ...item, confirmed: { ...item.confirmed, [planKey]: { evidenceRef, at: ctx.now.toISOString() } } } : item) };
-  return withEvent(next, "cancellation_confirmed", null, { name: label }, ctx);
-}
-
-export function pendingCancellations(doc: ReceiptTrackingDoc): Array<{ insightId: string; plan: PlanChoice; requestedAt: string }> {
-  return doc.reviews.flatMap((review) => review.plans
-    .filter((plan) => review.choices[plan.key] === "cancel" && !review.confirmed[plan.key])
-    .map((plan) => ({ insightId: review.insightId, plan, requestedAt: review.requestedAt })));
-}
-
-/** Monthly savings per currency, from provider-confirmed cancellations only. */
-export function confirmedSavings(doc: ReceiptTrackingDoc): Record<string, number> {
-  const savings: Record<string, number> = {};
-  for (const review of doc.reviews) {
-    for (const plan of review.plans) {
-      if (review.choices[plan.key] !== "cancel" || !review.confirmed[plan.key] || !plan.monthlyMinor) continue;
-      savings[plan.currency] = (savings[plan.currency] ?? 0) + plan.monthlyMinor;
-    }
-  }
-  return savings;
 }
 
 /** The date to show: the owner's own date while it still lies ahead, otherwise the estimate. Skipped dates are passed over. */
@@ -322,14 +179,6 @@ export interface LoadedTracking { doc: ReceiptTrackingDoc; version: DurableVersi
 async function resourceKey(account: string): Promise<{ key: string; binding: string }> {
   const binding = await receiptAccountBinding(`tracking\0${account}`);
   return { key: TRACKING_PREFIX + binding, binding };
-}
-
-export async function readCachedTracking(session: ReceiptStoreSession, account: string, mailbox: PrivateReceiptMailbox) {
-  const { binding } = await resourceKey(account);
-  const saved = await PrivateMailStateService.readCached(session, mailbox, "tracking");
-  if (!saved) return null;
-  const doc = validateTrackingDoc(saved.value);
-  return doc.account_binding === binding ? doc : null;
 }
 
 export async function loadTracking(session: ReceiptStoreSession, account: string, privateMailbox?: PrivateReceiptMailbox): Promise<LoadedTracking> {

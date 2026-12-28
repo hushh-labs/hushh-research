@@ -1,8 +1,3 @@
-import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
-import { receiptMoneyKind } from "./receipt-month-summary";
-import { parseReceiptDate } from "./receipt-date";
-import { toMinorPreferDecimal } from "./receipt-money";
-
 export type Cadence = "weekly" | "monthly" | "quarterly" | "yearly";
 
 const DAY = 86_400_000;
@@ -12,37 +7,6 @@ const RANGES: Array<[Cadence, number, number]> = [
   ["quarterly", 85, 97],
   ["yearly", 355, 375],
 ];
-
-export interface MerchantSeries {
-  key: string;
-  merchant: string;
-  currency: string;
-  category: RecentReceiptRow["category"];
-  /** Payments only, oldest first, with known amounts. */
-  points: Array<{ at: Date; minor: number; rowId: string; receiptKey: string; recurring: boolean }>;
-}
-
-export function merchantKey(row: RecentReceiptRow): string {
-  return (row.brandKey || row.merchantName).trim().toLowerCase();
-}
-
-/** Group paid receipts by merchant and currency. Amounts or dates that are unknown are left out. */
-export function merchantSeries(rows: readonly RecentReceiptRow[]): MerchantSeries[] {
-  const groups = new Map<string, MerchantSeries>();
-  for (const row of rows) {
-    if (row.archived || !row.amountConfirmed || receiptMoneyKind(row) !== "payment" || !row.receiptDate) continue;
-    const at = parseReceiptDate(row.receiptDate);
-    const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
-    if (Number.isNaN(at.getTime()) || minor === null || !row.currency) continue;
-    const currency = row.currency.trim().toUpperCase();
-    const key = `${merchantKey(row)}|${currency}`;
-    const group = groups.get(key) ?? { key, merchant: row.merchantName, currency, category: row.category, points: [] };
-    group.points.push({ at, minor, rowId: row.id, receiptKey: row.primaryReceiptKey, recurring: row.recurrence === "recurring" });
-    groups.set(key, group);
-  }
-  for (const group of groups.values()) group.points.sort((a, b) => a.at.getTime() - b.at.getTime());
-  return [...groups.values()];
-}
 
 /**
  * The cadence at least 70% of the gaps agree on, or null when the dates are irregular.

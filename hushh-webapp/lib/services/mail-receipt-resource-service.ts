@@ -328,7 +328,6 @@ function attachCallerSignalToResolveFlight(
   });
 }
 
-
 export class MailReceiptResourceService {
   static subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
   static peek(owner: string, account: string): Resource { return resources.get(identity(owner, account)) ?? empty; }
@@ -362,27 +361,6 @@ export class MailReceiptResourceService {
     }
     if (!resources.size && !flights.size && !restores.size && !resolveFlights.size) { resetSubscription?.(); resetSubscription = null; }
     listeners.forEach(listener => listener());
-  }
-  static retireObsolete(owner: string): void {
-    for (const [key, restore] of restores) {
-      if (JSON.parse(key)[0] === owner && (!isVaultSessionEpochCurrent(restore.epoch) || !restore.isCurrent())) {
-        restore.controller.abort();
-        restores.delete(key);
-      }
-    }
-    for (const [key, flight] of flights) {
-      if (JSON.parse(key)[0] === owner && (!isVaultSessionEpochCurrent(flight.epoch) || !flight.isCurrent())) {
-        flight.controller.abort(); flights.delete(key);
-        publish(key, { refreshing: false, attemptedAt: 0, progress: null });
-      }
-    }
-    for (const [resolveKey, flight] of resolveFlights) {
-      if (JSON.parse(resolveKey)[0] === owner && (!isVaultSessionEpochCurrent(flight.epoch) || !flight.isCurrent())) {
-        flight.controller.abort();
-        resolveFlights.delete(resolveKey);
-        publishResolving(flight.resourceKey, flight.sourceId, false);
-      }
-    }
   }
   static hydrate(session: ReceiptStoreSession, account: string): Promise<ReceiptSnapshot | null> {
     const key = identity(session.userId, account);
