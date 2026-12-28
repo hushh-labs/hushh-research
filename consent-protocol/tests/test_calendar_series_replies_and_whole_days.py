@@ -77,7 +77,8 @@ def _calendar(events, writes):
                 "id": target,
                 "etag": "v1",
                 "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
-                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {"recurringEventId": "s1"}),
+                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {}),
+                **({} if series or target == "once" else {"recurringEventId": "s1"}),
             }
         await kw["before_write"]()
         writes.append(target)
@@ -282,6 +283,26 @@ async def test_nothing_but_a_pending_series_the_owner_can_answer_is_signed(chang
     assert await series_review(schedule, "person", "default", _snapshot(_series(**change))) is None
     # A list with no series never asks for the login again.
     schedule._read_binding.assert_not_awaited()
+
+
+async def test_an_invitation_to_one_date_is_signed_for_the_inbox_and_answered_once():
+    once = _series(id="once", recurring_event_id=None, series_available=False)
+    once |= {"review_ref": review_ref(once), "review_revision": digest("once")}
+    unread = {**_series(series_available=False), "review_ref": digest("unread")}
+    writes = []
+    schedule = _calendar([_series(), once], writes)
+    snapshot = _snapshot(once, unread, _series())
+    review = await series_review(schedule, "person", "default", snapshot, single=True)
+    # The series the tab needs comes first. One whose series could not be read is not answered by date.
+    assert [row["ref"] for row in review["rows"]] == [_series()["review_ref"], once["review_ref"]]
+    reply = {**review["rows"][1], "response": "accepted", "scope": "instance"}
+    asked = doors.InvitationBatch(**WINDOW, card=review["card"], chat=review["chat"], items=[reply])
+    log = _Log()
+    first = await batch.execute(log, "person", asked, schedule, AsyncMock())
+    assert first["results"][0]["status"] == "accepted" and first["results"][0]["undo_until"]
+    # A second tap, or the same request sent again, writes nothing more.
+    assert await batch.execute(log, "person", asked, schedule, AsyncMock()) == first
+    assert writes == ["once"]
 
 
 async def test_a_login_that_changed_leaves_the_list_readable_without_series_replies():
