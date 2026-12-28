@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_migrations_are_replay_safe import replay_pg  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +70,7 @@ def test_selected_profile_bridge_has_release_foundation_and_preserving_rollback(
         assert "prepared_payload" in contract["required_tables"]["one_public_profile_entities"]
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_profile_release_foundation_preserves_feed_and_erasure_on_replay(replay_pg):  # noqa: F811
     from psycopg2.errors import CheckViolation, UndefinedTable
 
@@ -82,8 +82,8 @@ def test_profile_release_foundation_preserves_feed_and_erasure_on_replay(replay_
             source_row_id TEXT, CONSTRAINT feed_events_source_domain_check
             CHECK (source_domain IN ('consent','location','kai','kyc',
                 'connected_systems','connections','pwm')));
-        CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     """)
+    pg.ensure_runtime_roles()
     pg.apply_file(migrations / "201_account_deletion_tombstones.sql")
     pg.execute("INSERT INTO feed_events VALUES ('active-owner','pwm','kept-event')")
     before = pg.execute(

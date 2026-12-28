@@ -23,7 +23,7 @@ from scripts.ops import firebase_identity_migration as migration
 def postgres():
     from unittest.mock import patch
 
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         with patch.object(postgres_harness, "MIGRATIONS", []):
             server.start()
@@ -35,26 +35,26 @@ def postgres():
 @pytest.fixture
 def database(postgres):
     name = "auth_import_" + uuid4().hex
-    postgres.execute(f"CREATE DATABASE {name}")
     engine = create_engine(
-        f"postgresql+psycopg2://hushh@/{name}?host={postgres.dir}&port={postgres.port}",
+        postgres.database_url.set(drivername="postgresql+psycopg2", database=name),
         connect_args={"options": "-c statement_timeout=5000 -c lock_timeout=500"},
     )
-    with engine.begin() as conn:
-        conn.exec_driver_sql("""
-            CREATE TABLE actor_profiles(user_id text PRIMARY KEY);
-            CREATE TABLE vault_keys(user_id text PRIMARY KEY);
-            CREATE TABLE account_generations(owner_hash text PRIMARY KEY,
-                identity_uid text,owner_id text,generation integer,retired_at timestamptz);
-            CREATE TABLE account_firebase_mutations(operation_id text PRIMARY KEY,state text);
-            CREATE TABLE account_deletion_tombstones(user_id_hash text,cleanup_status text,
-                erasure_phase text,provider_cleanup_receipt jsonb,firebase_erasure_checkpoint jsonb,
-                cleanup_intent_kind text,firebase_uid text);
-            CREATE TABLE shared_files_storage(state text);
-            INSERT INTO actor_profiles VALUES('owner-a');
-            INSERT INTO vault_keys VALUES('owner-a');
-        """)
+    postgres.execute(f"CREATE DATABASE {name}")
     try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("""
+                CREATE TABLE actor_profiles(user_id text PRIMARY KEY);
+                CREATE TABLE vault_keys(user_id text PRIMARY KEY);
+                CREATE TABLE account_generations(owner_hash text PRIMARY KEY,
+                    identity_uid text,owner_id text,generation integer,retired_at timestamptz);
+                CREATE TABLE account_firebase_mutations(operation_id text PRIMARY KEY,state text);
+                CREATE TABLE account_deletion_tombstones(user_id_hash text,cleanup_status text,
+                    erasure_phase text,provider_cleanup_receipt jsonb,firebase_erasure_checkpoint jsonb,
+                    cleanup_intent_kind text,firebase_uid text);
+                CREATE TABLE shared_files_storage(state text);
+                INSERT INTO actor_profiles VALUES('owner-a');
+                INSERT INTO vault_keys VALUES('owner-a');
+            """)
         yield engine
     finally:
         engine.dispose()

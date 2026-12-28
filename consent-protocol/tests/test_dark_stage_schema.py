@@ -236,19 +236,17 @@ def test_legacy_writer_prevents_live_replay(posture, phase, promote, allowed):
 
 
 async def test_push_expansion_rejects_live_catalog_drift():
-    """Replay real DDL only on a fresh local cluster, never on a configured database."""
+    """Replay real DDL only in a fresh disposable database."""
     import asyncpg
 
     from tests.pkm_conformance import postgres_harness
 
-    if postgres_harness.find_pg_bin() is None:
+    if not postgres_harness.database_available():
         pytest.skip("requires disposable PostgreSQL")
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         server.start_with_recipe("dark-504-empty")
-        conn = await asyncpg.connect(
-            host=server.dir, port=server.port, user="hushh", database="postgres"
-        )
+        conn = await asyncpg.connect(**server.async_connection_kwargs)
         try:
             await conn.execute("""
                 CREATE TABLE actor_profiles(user_id text PRIMARY KEY);

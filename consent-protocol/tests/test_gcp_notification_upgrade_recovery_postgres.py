@@ -25,7 +25,8 @@ from hushh_mcp.services.personal_agent_registry_repo import (
     upgrade_lease_host_binding_matches,
 )
 from tests import standby_postgres_support as support
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance import postgres_harness
+from tests.pkm_conformance.postgres_harness import database_available
 
 _OWNER = support.OWNER
 _HUSHH_ID = support.HUSHH_ID
@@ -42,7 +43,7 @@ _IDLE = {"seq": 68, "sha": "c" * 64}
 _RELEASE = {"seq": 69, "sha": "d" * 64}
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def server():
     yield from support.start_server()
 
@@ -56,9 +57,7 @@ def pg(server):
 def engine(pg):
     from sqlalchemy import create_engine
 
-    engine = create_engine(
-        f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}", future=True
-    )
+    engine = create_engine(pg.database_url.set(drivername="postgresql+psycopg2"), future=True)
     try:
         yield engine
     finally:
@@ -244,7 +243,7 @@ async def _rearm(pg, engine, repo, *, observed: dict, execute=True, race_writer=
     return result
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 @pytest.mark.asyncio
 async def test_recovery_rearms_same_approval_with_real_guarded_registry_cas(
     pg, engine, monkeypatch

@@ -280,11 +280,11 @@ def install_custody_fixture(connection):
 
 
 def canonical_database(server, monkeypatch, *, database="synthetic_consent_adoption"):
-    if database != "postgres":
-        server.execute("CREATE DATABASE " + database)
-    server.execute(
-        "CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
-    )
+    if database == "postgres":
+        database = server.connection_kwargs["dbname"]
+    else:
+        database = server.create_database(database)
+    server.ensure_runtime_roles()
     monkeypatch.setattr(
         migrate,
         "release_migration_files",
@@ -293,29 +293,19 @@ def canonical_database(server, monkeypatch, *, database="synthetic_consent_adopt
         ),
     )
     for key, value in {
-        "DB_USER": "hushh",
-        "DB_PASSWORD": "synthetic",
-        "DB_HOST": "127.0.0.1",
-        "DB_PORT": str(server.port),
-        "DB_NAME": database,
-        "DB_UNIX_SOCKET": server.dir,
+        **server.migration_env(database),
         "GCP_PROJECT_ID": "local-schema-qualification",
         "ENVIRONMENT": "test",
         "HUSHH_RELEASE_ENVIRONMENT": "production",
         "HUSHH_MIGRATION_MODE": "replay",
     }.items():
         monkeypatch.setenv(key, value)
-    connection = psycopg2.connect(host=server.dir, port=server.port, user="hushh", dbname=database)
+    connection = psycopg2.connect(**(server.connection_kwargs | {"dbname": database}))
     connection.autocommit = True
-    with connection.cursor() as cursor:
-        cursor.execute((_ROOT / "db/legacy/init_legacy_schema.sql").read_text())
 
     async def initialize():
         pool = await asyncpg.create_pool(
-            host=server.dir,
-            port=server.port,
-            user="hushh",
-            database=database,
+            **(server.async_connection_kwargs | {"database": database}),
             min_size=1,
             max_size=2,
             command_timeout=60,
@@ -326,6 +316,8 @@ def canonical_database(server, monkeypatch, *, database="synthetic_consent_adopt
             await pool.close()
 
     try:
+        with connection.cursor() as cursor:
+            cursor.execute((_ROOT / "db/legacy/init_legacy_schema.sql").read_text())
         asyncio.run(initialize())
     except BaseException:
         connection.close()
@@ -343,9 +335,7 @@ def install_legacy_guards(connection, *, triggers=True):
 
 
 async def execute_mode(server, database, entry, mode, *, following=()):
-    connection = await asyncpg.connect(
-        host=server.dir, port=server.port, user="hushh", database=database
-    )
+    connection = await asyncpg.connect(**(server.async_connection_kwargs | {"database": database}))
     try:
         return await apply_manifest_entries(
             connection, (entry, *following), mode=mode, deploy_sha="synthetic-adoption-head"
@@ -378,7 +368,7 @@ def assert_notification_successor_survives_420_replay(connection, server, databa
     assert before[5:11] == (False, False, False, False, "i", "u")
     assert before[11] == ["search_path=public"]
     acl_entries = before[12].strip("{}").split(",")
-    assert any(entry.startswith("hushh=X/") for entry in acl_entries)
+    assert any(entry.startswith(f"{connection.info.user}=X/") for entry in acl_entries)
     assert any(entry.startswith("service_role=X/") for entry in acl_entries)
     assert not any(entry.startswith("=X/") for entry in acl_entries)
 

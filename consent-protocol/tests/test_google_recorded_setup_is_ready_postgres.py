@@ -21,11 +21,11 @@ from hushh_mcp.services.owner_cloud_attach import BLOCKED_NOT_READY, attach_bloc
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_files.selection import publish_selection
 from tests import standby_postgres_support as support
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.standby_postgres_support import HUSHH_ID, OWNER
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 PROJECT = "owner-project"
 BOOTSTRAP = f"one-bootstrap@{PROJECT}.iam.gserviceaccount.com"

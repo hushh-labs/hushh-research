@@ -44,9 +44,7 @@ async def _prepared_worker(pg):
 
     @asynccontextmanager
     async def connection():
-        conn = await asyncpg.connect(
-            host=str(pg.dir), port=pg.port, user="hushh", database="postgres"
-        )
+        conn = await asyncpg.connect(**pg.async_connection_kwargs)
         try:
             yield conn
         finally:

@@ -422,9 +422,9 @@ async def test_missing_record_bootstraps_only_admitted_cohort_owner(monkeypatch,
 @pytest.mark.parametrize("drift", ["none", "byoc", "phase"])
 def test_hosted_choice_preserves_concurrent_assignment_and_provision(monkeypatch, drift):
     from tests.helpers.hosted_pilot_selection import prove_selection_cas
-    from tests.pkm_conformance.postgres_harness import find_pg_bin
+    from tests.pkm_conformance.postgres_harness import database_available
 
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     prove_selection_cas(monkeypatch, drift)
 

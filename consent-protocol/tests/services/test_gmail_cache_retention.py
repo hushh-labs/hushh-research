@@ -360,19 +360,30 @@ def test_second_family_lock_timeout_rolls_back_first_family(engine):
     assert _ids(engine, "runs") == ["must-survive-timeout"]
 
 
-def test_rls_filtered_rows_cannot_earn_empty_evidence(engine, isolated_postgres):
+@pytest.fixture
+def retention_limited(isolated_postgres):
+    from contextlib import closing
+
+    from tests.helpers.isolated_postgres import temporary_role
+
+    with closing(psycopg2.connect(isolated_postgres)) as admin:
+        admin.autocommit = True
+        with temporary_role(admin, "retention_limited") as role:
+            yield role
+
+
+def test_rls_filtered_rows_cannot_earn_empty_evidence(engine, isolated_postgres, retention_limited):
     with engine.begin() as conn:
         _run(conn, "hidden-expired")
-        conn.execute(text("CREATE ROLE retention_limited NOLOGIN"))
         conn.execute(
             text(
-                "GRANT SELECT, DELETE ON public.kai_gmail_sync_runs, public.kai_receipt_memory_artifacts TO retention_limited"
+                f"GRANT SELECT, DELETE ON public.kai_gmail_sync_runs, public.kai_receipt_memory_artifacts TO {retention_limited}"
             )
         )
         conn.execute(text("ALTER TABLE public.kai_gmail_sync_runs ENABLE ROW LEVEL SECURITY"))
     limited = create_engine(
         "postgresql+psycopg2://",
-        creator=lambda: psycopg2.connect(isolated_postgres, options="-c role=retention_limited"),
+        creator=lambda: psycopg2.connect(isolated_postgres, options=f"-c role={retention_limited}"),
     )
     try:
         for apply in (False, True):

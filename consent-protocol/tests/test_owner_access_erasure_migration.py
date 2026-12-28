@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 psycopg2 = pytest.importorskip("psycopg2")
 
@@ -30,7 +30,7 @@ OWNER = "synthetic-owner"
 HUSHH_ID = "ha1_abcdefghijklmnopqrstuvwxyz234567"
 TENANT = "11111111-1111-1111-1111-111111111111"
 SUB = "22222222-2222-2222-2222-222222222222"
-_needs_pg = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+_needs_pg = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
 def test_949_is_manifested_after_948_with_a_rollback():
@@ -101,7 +101,7 @@ def _receipt(**pod: object) -> dict:
 @pytest.fixture
 def pg(monkeypatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         schema = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()

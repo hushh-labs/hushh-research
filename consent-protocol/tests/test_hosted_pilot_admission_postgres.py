@@ -11,7 +11,7 @@ import pytest
 
 from tests import hosted_pilot_readiness_cases as _readiness_cases
 from tests.helpers.private_agent_adoption import install_legacy_guards
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import (
     ROOT,
     _canonical_pre420_recipe_key,
@@ -23,7 +23,7 @@ from tests.test_byoc_setup_job_azure_admission_postgres import (
 )
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 POLICY = "11111111-1111-4111-8111-111111111111"
 
 
@@ -40,8 +40,12 @@ def pg(monkeypatch):
 
 @pytest.fixture
 def isolated_pg():
+    from tests.pkm_conformance.postgres_harness import find_pg_bin
+
+    if find_pg_bin() is None:
+        pytest.fail("Cluster-role isolation requires PostgreSQL server binaries")
     release_template_pool()
-    server = TempPostgres()
+    server = TempPostgres(shared=False)
     server.start_with_recipe(
         _readiness_cases._hosted_pilot_recipe_key(), _readiness_cases._populate_hosted_pilot
     )
@@ -671,13 +675,9 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
     import db.hosted_custody_qualification as custody_qualification
     from db.hosted_custody_adoption import _successor_qualification
     from hushh_mcp.services.pod_files.capability_contract import hosted_schema_ready
-    from tests.hosted_pilot_readiness_cases import (
-        _apply_hosted_predecessor_migrations,
-        _create_runtime_roles,
-    )
 
-    _create_runtime_roles(pg)
-    _apply_hosted_predecessor_migrations(pg, lambda: False)
+    pg.ensure_runtime_roles()
+    _readiness_cases._apply_hosted_predecessor_migrations(pg, lambda: False)
     for migration in (
         "979_hosted_files_executor.sql",
         "980_personal_agent_upgrade_host_binding.sql",
@@ -819,7 +819,7 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
     rollback = _readiness_cases._read_rollback_marker_and_trigger(pg)
     owner_connection.close()
     pg.stop()
-    target_server = TempPostgres()
+    target_server = TempPostgres(shared=False)
     target_server.start_with_recipe(_canonical_pre420_recipe_key(), _populate_canonical_pre420)
     request.addfinalizer(target_server.stop)
     database = "postgres"

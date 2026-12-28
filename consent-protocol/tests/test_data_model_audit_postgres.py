@@ -1,13 +1,15 @@
-"""Execute the audit SQL against synthetic records in a new, socket-only cluster."""
+"""Run audit SQL in a fresh shard clone or a private socket-only cluster."""
 
 from __future__ import annotations
 
 import atexit
 import importlib.util
 import os
+import secrets
 import shutil
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 import psycopg2
@@ -15,6 +17,7 @@ import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
 
+from tests.helpers.isolated_postgres import shard_database, temporary_role
 from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 from tests.pkm_conformance.postgres_harness import (
     clone_cluster_data_dir,
@@ -73,6 +76,10 @@ def _audit_template_data(bindir: Path, env: dict[str, str]) -> Path:
 
 @pytest.fixture
 def isolated_postgres():
+    if os.environ.get("ONE_COMMAND_TEST_DATABASE_URL"):
+        with shard_database() as url:
+            yield make_dsn(**url.translate_connect_args(database="dbname", username="user"))
+        return
     if os.geteuid() == 0 or not shutil.which("pg_config"):
         pytest.skip("Disposable PostgreSQL requires server binaries and a non-root test user")
     bindir = Path(subprocess.check_output(["pg_config", "--bindir"], text=True, timeout=5).strip())
@@ -148,7 +155,25 @@ def isolated_postgres():
             assert not data_directory.exists()
 
 
-def test_real_pkm_aggregates_find_synthetic_defects_and_refuse_rls_filtering(isolated_postgres):
+@pytest.fixture
+def audit_reader(isolated_postgres):
+    with closing(psycopg2.connect(isolated_postgres)) as admin:
+        admin.autocommit = True
+        with temporary_role(admin, "audit_fixture_reader") as role:
+            # The audit supplies its own libpq options, so prove RLS with a
+            # real unprivileged login rather than a connection-level SET ROLE.
+            password = secrets.token_urlsafe(24)
+            with admin.cursor() as cur:
+                cur.execute(
+                    sql.SQL("ALTER ROLE {} LOGIN PASSWORD %s").format(sql.Identifier(role)),
+                    (password,),
+                )
+            yield role, make_dsn(isolated_postgres, user=role, password=password)
+
+
+def test_real_pkm_aggregates_find_synthetic_defects_and_refuse_rls_filtering(
+    isolated_postgres, audit_reader
+):
     connection = psycopg2.connect(isolated_postgres)
     try:
         with connection.cursor() as cursor:
@@ -197,16 +222,20 @@ INSERT INTO public.pkm_domain_commits VALUES
         assert "owner-a" not in str(observation)
         # Deliberately unconstrained fixture tables characterize corruption that
         # a healthy FK would prevent. Never disable a live database constraint.
+        role, filtered_dsn = audit_reader
         with connection.cursor() as cursor:
-            cursor.execute("""
-CREATE ROLE audit_fixture_reader LOGIN NOSUPERUSER NOBYPASSRLS;
-GRANT USAGE ON SCHEMA public TO audit_fixture_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO audit_fixture_reader;
+            cursor.execute(
+                sql.SQL("""
+GRANT USAGE ON SCHEMA public TO {reader};
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader};
 ALTER TABLE public.pkm_blobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY partial_fixture ON public.pkm_blobs USING (user_id = 'owner-b');
-""")
+""").format(reader=sql.Identifier(role))
+            )
         connection.commit()
-        filtered_dsn = make_dsn(isolated_postgres, user="audit_fixture_reader")
+        with closing(psycopg2.connect(filtered_dsn)) as reader, reader.cursor() as cur:
+            cur.execute("SELECT current_user")
+            assert cur.fetchone() == (role,)
         filtered = audit._live_stats(filtered_dsn, pkm_aggregates=True)
         assert filtered["status"] == "unavailable"
         assert filtered["reason"] == "pkm_query_unavailable"

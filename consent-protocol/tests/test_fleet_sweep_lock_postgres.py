@@ -22,27 +22,25 @@ import pytest
 from hushh_mcp.services import fleet_sweep_lock, pod_liveness_worker
 from hushh_mcp.services.fleet_sweep_lock import FLEET_SWEEP_LOCK_NAMESPACE, FleetSweepLock
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 psycopg2 = pytest.importorskip("psycopg2")
 asyncpg = pytest.importorskip("asyncpg")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 APP = "fleet-sweep-lock-test"
 SWEEP_ID = 1
 
 
-@pytest.fixture(scope="module")
-def server():
-    """A bare disposable cluster: advisory locks need no schema, so no migrations."""
-    old = postgres_harness.MIGRATIONS
-    postgres_harness.MIGRATIONS = []
-    pg = TempPostgres()
+@pytest.fixture
+def server(monkeypatch):
+    """A bare disposable database. Advisory locks need no migrations."""
+    monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
+    pg = TempPostgres(shared=True)
     try:
         pg.start()
         yield pg
     finally:
-        postgres_harness.MIGRATIONS = old
         pg.stop()
 
 
@@ -58,10 +56,7 @@ def _hub_process(pg: TempPostgres, connects: list[str], name: str) -> FleetSweep
     @asynccontextmanager
     async def connect():
         conn = await asyncpg.connect(
-            host=pg.dir,
-            port=pg.port,
-            user="hushh",
-            database="postgres",
+            **pg.async_connection_kwargs,
             server_settings={"application_name": APP},
         )
         connects.append(name)
@@ -74,14 +69,17 @@ def _hub_process(pg: TempPostgres, connects: list[str], name: str) -> FleetSweep
 
 
 def _sessions(pg: TempPostgres) -> int:
-    return pg.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s", (APP,))[
-        0
-    ][0]
+    return pg.execute(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND application_name = %s",
+        (APP,),
+    )[0][0]
 
 
 def _locks_held(pg: TempPostgres) -> int:
     return pg.execute(
         "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted "
+        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
         "AND objsubid = 2 AND classid::bigint = %s AND objid::bigint = %s",
         (FLEET_SWEEP_LOCK_NAMESPACE, SWEEP_ID),
     )[0][0]
@@ -170,7 +168,8 @@ async def test_a_holder_that_loses_its_connection_hands_the_turn_on(server):
         assert mine is False, "held elsewhere"
 
     server.execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = %s",
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND application_name = %s",
         (APP,),
     )
     await _until(lambda: _locks_held(server) == 0, "Postgres to release the dead session's lock")

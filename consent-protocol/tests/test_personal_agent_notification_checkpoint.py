@@ -13,7 +13,7 @@ import pytest
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_notification_checkpoint import bind_notification_checkpoint
 from tests.fixtures.operator_mail import operator_grants
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import _Client, _server
 
 OWNER = "notification-owner"
@@ -81,7 +81,7 @@ def _result():
 
 @pytest.fixture
 def pg(monkeypatch):
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     server = _notification_server(monkeypatch)
     try:
@@ -383,7 +383,7 @@ def test_late_qualified_ack_is_cleanup_inventory_not_continuation(pg):
 
 
 def test_without956_is_a_real_negative_control(monkeypatch):
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     server = _notification_server(monkeypatch, notification=False)
     try:

@@ -49,7 +49,7 @@ from hushh_mcp.services.pod_request_verifier import (
 from tests.pkm_conformance import postgres_harness
 
 pytestmark = pytest.mark.skipif(
-    postgres_harness.find_pg_bin() is None, reason="PostgreSQL unavailable"
+    not postgres_harness.database_available(), reason="PostgreSQL unavailable"
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,11 +81,11 @@ def _signing(key: Ed25519PrivateKey) -> tuple[str, str]:
     return public, prs.signing_key_id(public)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg():
     old = postgres_harness.MIGRATIONS
     postgres_harness.MIGRATIONS = []
-    server = postgres_harness.TempPostgres()
+    server = postgres_harness.TempPostgres(shared=True)
     try:
         server.start()
         legacy = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()
@@ -117,7 +117,7 @@ def pg():
 @pytest.fixture
 def db(pg):
     """A provisioned, LATCHED row: pod key K1 with the signing key derived from it."""
-    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    engine = create_engine(pg.database_url.set(drivername="postgresql+psycopg2"))
     old_key = generate_pod_keypair()
     public, kid = _signing(OLD_SIGNING)
     with engine.begin() as conn:

@@ -18,15 +18,17 @@ from typing import Optional
 import pytest
 
 from hushh_mcp.services.pkm_write_engine import PostgresPkmWriteEngine
-from tests.pkm_conformance import oracle
-from tests.pkm_conformance.postgres_harness import REHEARSAL, TempPostgres, find_pg_bin
+from tests.pkm_conformance import oracle, postgres_harness
+from tests.pkm_conformance.postgres_harness import REHEARSAL, TempPostgres, database_available
 
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="no PostgreSQL binaries on this host")
+pytestmark = pytest.mark.skipif(
+    not database_available(), reason="no PostgreSQL binaries on this host"
+)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def cluster():
-    pg = TempPostgres()
+    pg = TempPostgres(shared=True)
     pg.start()
     yield pg
     pg.stop()

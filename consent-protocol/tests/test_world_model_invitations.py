@@ -164,6 +164,7 @@ async def test_phone_claim_retains_current_binding_until_commit(request, monkeyp
         port=int(settings["port"]),
         database=settings["dbname"],
         user=settings["user"],
+        password=settings.get("password"),
         ssl=False,
         min_size=2,
         max_size=2,
@@ -250,6 +251,7 @@ async def _assert_claim_expiry_after_lock_wait(pool, settings):
         port=int(settings["port"]),
         database=settings["dbname"],
         user=settings["user"],
+        password=settings.get("password"),
         ssl=False,
     )
     committed = False
@@ -300,6 +302,7 @@ async def test_claim_contract_on_single_connection_postgres(request, monkeypatch
         port=int(settings["port"]),
         database=settings["dbname"],
         user=settings["user"],
+        password=settings.get("password"),
         ssl=False,
         min_size=1,
         max_size=1,

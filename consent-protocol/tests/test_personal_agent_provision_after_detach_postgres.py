@@ -22,7 +22,7 @@ from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
 from hushh_mcp.services.personal_agent_placement_detach import detach_placement
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.user_cloud_service import user_cloud_from_row
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import (
     GROUP,
     HUSHH_ID,
@@ -34,7 +34,7 @@ from tests.test_byoc_setup_job_azure_admission_postgres import (
 )
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 ROUTE = f"https://a2a.hushh.ai/u/{HUSHH_ID}"
 REFUSED = "personal agent provision requires reconciliation"

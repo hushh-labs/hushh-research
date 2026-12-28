@@ -61,12 +61,6 @@ def pg(monkeypatch):
         db.stop()
 
 
-def _create_runtime_roles(pg):
-    for role_name in ("anon", "authenticated", "service_role"):
-        if not pg.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (role_name,)):
-            pg.execute(f"CREATE ROLE {role_name} NOLOGIN")
-
-
 def _custody_family():
     return {
         **QUALIFIED,
@@ -441,7 +435,7 @@ def run_readiness_case(pg, monkeypatch):
     from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
     from hushh_mcp.services.pod_files.capability_contract import hosted_schema_ready
 
-    _create_runtime_roles(pg)
+    pg.ensure_runtime_roles()
     repo = PersonalAgentRegistryRepo(_Client(pg))
 
     def ready():

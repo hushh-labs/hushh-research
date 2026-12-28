@@ -677,7 +677,7 @@ async def test_expiry_while_acceptance_waits_for_profile_rolls_back_membership_a
         for _ in range(100):
             blocked = await asyncio.to_thread(
                 db.execute_raw,
-                "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%actor_profiles%' AND pid<>pg_backend_pid()",
+                "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type='Lock' AND query LIKE '%actor_profiles%' AND pid<>pg_backend_pid()",
             )
             if blocked.data:
                 break

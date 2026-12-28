@@ -19,11 +19,11 @@ from hushh_mcp.services.account_service import (
 )
 from hushh_mcp.services.byoc_setup_intent import is_untouched_intent, record_intent
 from tests import standby_postgres_support as support
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.standby_postgres_support import OWNER, Db, run
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 
 @pytest.fixture(scope="module")

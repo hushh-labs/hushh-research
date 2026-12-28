@@ -93,15 +93,9 @@ esac
 # Measured 2026-09-26 on the full manifest (see docs/operations/releases/ci.md):
 # serial vs parallel, same pass count, three clean parallel runs.
 #
-# The *_postgres.py files and the legacy-named Drive sharing, trusted-auto, owner
-# scenario and Feed suites are the exception and run serially afterwards. They
-# share ONE real database (ONE_COMMAND_TEST_DATABASE_URL), and although each
-# test gets its own schema, Postgres catalog work is database-wide: two workers
-# raced on `CREATE EXTENSION pgcrypto` (UniqueViolation on
-# pg_extension_name_index, first parallel CI run), and a migration reading
-# pg_constraint hit "could not open relation" while another worker dropped its
-# test schema. Neither is a product defect; both are shared-database artefacts,
-# so those files keep the serial run they had before.
+# Database suites run separately. With an isolated PostgreSQL service the
+# runner provisions one database per worker to prevent catalog races across
+# files. Without worker databases the database partition runs serially.
 # Bound local xdist even when the caller exports CI=true.
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
   case "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" in
@@ -115,16 +109,41 @@ PARALLEL_TESTS=()
 POSTGRES_TESTS=()
 for test_file in ${TESTS[@]+"${TESTS[@]}"}; do
   case "$test_file" in
-    *_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py|tests/services/test_document_delivery*.py|tests/test_hashcoin_wallet.py|tests/services/test_drive_sharing_store.py|tests/services/test_drive_trusted_auto.py|tests/services/test_drive_owner_meeting_notes_scenario.py|tests/services/test_drive_feed_projection.py|tests/services/test_drive_request_payment_v1_lane.py) POSTGRES_TESTS+=("$test_file") ;;
+    *_postgres.py|\
+    tests/test_floci_umbrella_cell_and_hosted_azure.py|\
+    tests/services/test_document_delivery*.py|\
+    tests/test_hashcoin_wallet.py|\
+    tests/services/test_drive_sharing_store.py|\
+    tests/services/test_drive_trusted_auto.py|\
+    tests/services/test_drive_owner_meeting_notes_scenario.py|\
+    tests/services/test_drive_feed_projection.py|\
+    tests/services/test_drive_request_payment_v1_lane.py|\
+    tests/services/test_gmail_cache_retention.py|\
+    tests/test_migrations_are_replay_safe.py|\
+    tests/test_personal_agent_renewal_authority.py|\
+    tests/test_hosted_cloud_choice.py|\
+    tests/test_pod_migration_job.py|\
+    tests/test_azure_vm_lifecycle.py|\
+    tests/test_pod_binding_transactions.py|\
+    tests/test_firebase_auth_migration_operator.py|\
+    tests/test_azure_registry_migration.py|\
+    tests/test_owner_access_erasure_migration.py|\
+    tests/test_dark_stage_schema.py|\
+    tests/test_production_restoration_compatibility.py|\
+    tests/test_azure_vm_power.py|\
+    tests/test_endpoint_version_across_homes.py|\
+    tests/test_personal_agent_notification_checkpoint.py|\
+    tests/test_personal_agent_notification_account_limit.py|\
+    tests/test_magic_intelligence_completion.py|\
+    tests/test_world_model_invitations.py) POSTGRES_TESTS+=("$test_file") ;;
     *) PARALLEL_TESTS+=("$test_file") ;;
   esac
 done
 
 # GitHub may split the shared-database files across independent runners, each
 # with its own PostgreSQL service, and split the parallel suite across shards.
-# Files remain serial within each database runner. Validate the complete
-# manifest before filtering so a missing file cannot be hidden by assigning it
-# to another shard. Local runs remain unsharded.
+# Validate the complete manifest before filtering so a missing file cannot
+# be hidden by assigning it to another shard. Local runs remain unsharded.
 if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHARD_INDEX:-}" ]; then
   if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] || [ "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" != "3" ]; then
     echo "Parallel sharding requires the parallel partition and reviewed 3-shard count" >&2
@@ -139,22 +158,6 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
-    # Renewal, notification and accepted-dev-972 dominated the same lane.
-    # Count each file in the rotation so unrelated assignments stay stable.
-    case "$test_file" in
-      tests/test_migrations_are_replay_safe.py)
-        # Move just one parameter. Shard 1 retains canonical-417 and future cases.
-        moved_case="${test_file}::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
-        target_shard=1
-        if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
-          PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
-        elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
-          SHARDED_PARALLEL_TESTS+=("$moved_case")
-        fi
-        ;;
-      tests/test_personal_agent_notification_checkpoint.py) target_shard=1 ;;
-      tests/test_personal_agent_renewal_authority.py|tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
-    esac
     if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
       SHARDED_PARALLEL_TESTS+=("$test_file")
     fi

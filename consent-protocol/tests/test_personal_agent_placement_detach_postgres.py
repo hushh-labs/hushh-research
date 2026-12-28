@@ -17,10 +17,10 @@ import pytest
 from hushh_mcp.services.personal_agent_hosting import resolve_hosting_mode
 from hushh_mcp.services.personal_agent_placement_detach import detach_placement, plan_detach
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 ROOT = Path(__file__).resolve().parents[1]
 PARKED = ROOT / "db/migrations/parked"
@@ -34,9 +34,7 @@ class _Db:
     def __init__(self, server: TempPostgres) -> None:
         from sqlalchemy import create_engine
 
-        self._engine = create_engine(
-            f"postgresql+psycopg2://hushh@/postgres?host={server.dir}&port={server.port}"
-        )
+        self._engine = create_engine(server.database_url.set(drivername="postgresql+psycopg2"))
 
     def execute_raw(self, sql: str, params: dict) -> SimpleNamespace:
         from sqlalchemy import text
@@ -50,7 +48,7 @@ class _Db:
 @pytest.fixture
 def pg(monkeypatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         schema = (ROOT / "db/legacy/init_legacy_schema.sql").read_text()

@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import asyncpg
 import psycopg2
@@ -174,6 +175,61 @@ def preflight() -> None:
             sync_identity = cursor.fetchone()
     if sync_identity != asyncio.run(_async_server_identity(url)):
         raise ValueError("PostgreSQL drivers selected different test servers")
+    bootstrap_runtime_roles(url.translate_connect_args(database="dbname", username="user"))
+
+
+def bootstrap_runtime_roles(params) -> None:
+    # Also used by direct pytest. Keep the admin connection here so the
+    # xdist router preserves the common lock database across all workers.
+    with closing(psycopg2.connect(**params, connect_timeout=3)) as admin, admin:
+        _ensure_runtime_roles(admin)
+
+
+def _ensure_runtime_roles(connection) -> None:
+    """Serialize cluster-wide bootstrap on the shard's command database."""
+    with connection.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (_template_lock_id("runtime_roles"),))
+        for role in ("anon", "authenticated", "service_role"):
+            cur.execute(
+                "SELECT rolcanlogin, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = %s",
+                (role,),
+            )
+            flags_found = cur.fetchone()
+            if flags_found is not None:
+                if flags_found != (False, False, role == "service_role"):
+                    raise RuntimeError(f"Incompatible disposable cluster role: {role}")
+            else:
+                flags = "BYPASSRLS" if role == "service_role" else "NOBYPASSRLS"
+                cur.execute(
+                    sql.SQL("CREATE ROLE {} NOLOGIN {}").format(
+                        sql.Identifier(role), sql.SQL(flags)
+                    )
+                )
+
+
+@contextmanager
+def temporary_role(connection, prefix):
+    """Grant access only within the caller's clone, with a unique cluster name."""
+    name = _require_safe_identifier(f"{prefix}_{uuid4().hex}")
+    ident = sql.Identifier(name)
+    with connection.cursor() as cur:
+        cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOBYPASSRLS").format(ident))
+        try:
+            yield name
+        finally:
+            cur.execute(sql.SQL("DROP OWNED BY {}").format(ident))
+            cur.execute(sql.SQL("DROP ROLE {}").format(ident))
+
+
+@contextmanager
+def shard_database():
+    """Fresh, empty database per fixture. Never fall back on refused admission."""
+    with cloned_test_database(
+        os.environ["ONE_COMMAND_TEST_DATABASE_URL"],
+        template_name="template0",
+        clone_name="fixture_" + uuid4().hex,
+    ) as url:
+        yield url
 
 
 _SAFE_IDENTIFIER = re.compile(r"^[a-z0-9_]{1,63}$")
@@ -225,7 +281,9 @@ def ensure_template_database(
                     return safe_template
                 if row is not None:
                     cur.execute(
-                        sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(safe_template))
+                        sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                            sql.Identifier(safe_template)
+                        )
                     )
                 cur.execute(
                     sql.SQL("CREATE DATABASE {} ENCODING 'UTF8'").format(
@@ -235,10 +293,16 @@ def ensure_template_database(
                 if populate is not None:
                     populate(url.set(database=safe_template))
                 cur.execute(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
                     "WHERE datname = %s AND pid <> pg_backend_pid()",
                     (safe_template,),
                 )
+                cur.execute(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = %s LIMIT 1",
+                    (safe_template,),
+                )
+                if cur.fetchone() is not None:
+                    raise RuntimeError("Disposable template still has active sessions")
                 cur.execute(
                     sql.SQL("ALTER DATABASE {} WITH IS_TEMPLATE TRUE").format(
                         sql.Identifier(safe_template)
@@ -261,8 +325,13 @@ def cloned_test_database(
     url = make_url(command_url) if isinstance(command_url, str) else command_url
     if not is_isolated_command_url(url):
         raise ValueError("PostgreSQL test target is not an admitted disposable service")
-    safe_template = ensure_template_database(url, template_name, populate_template)
     safe_clone = _require_safe_identifier(clone_name)
+    # PostgreSQL ships template0 immutable. No need to create/populate a template
+    # for callers that replay their own SQL in each empty test database.
+    if template_name == "template0" and populate_template is None:
+        safe_template = template_name
+    else:
+        safe_template = ensure_template_database(url, template_name, populate_template)
 
     with closing(
         psycopg2.connect(
@@ -276,12 +345,7 @@ def cloned_test_database(
     ) as admin_conn:
         admin_conn.autocommit = True
         with admin_conn.cursor() as cur:
-            cur.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE datname = %s AND pid <> pg_backend_pid()",
-                (safe_clone,),
-            )
-            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(safe_clone)))
+            # A name collision must never evict another worker's live clone.
             cur.execute(
                 sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
                     sql.Identifier(safe_clone),
@@ -304,12 +368,9 @@ def cloned_test_database(
             cleanup_conn.autocommit = True
             with cleanup_conn.cursor() as cur:
                 cur.execute(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = %s AND pid <> pg_backend_pid()",
-                    (safe_clone,),
-                )
-                cur.execute(
-                    sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(safe_clone))
+                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                        sql.Identifier(safe_clone)
+                    )
                 )
 
 

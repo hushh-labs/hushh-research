@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cloudbuild_spend  # noqa: E402
 import cloudbuild_telemetry as telemetry  # noqa: E402
 import gha_workflow as gha  # noqa: E402
+import stale_queue_group  # noqa: E402
 from cloudbuild_lane_runner import decode_facts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1139,6 +1140,8 @@ def submit_attempt(
     target_machine: str | None = None,
     use_global: bool | None = None,
 ) -> None:
+    if run.payload.get("origin") == "github" and run.lane.job.startswith("protocol-"):
+        stale_queue_group.check(coordinator=True)
     region = target_region if target_region is not None else (run.region or policy.region)
     is_global = bool(region and region != policy.region) if use_global is None else use_global
     if is_global:
@@ -1729,6 +1732,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         import cloudbuild_reaper
 
         cloudbuild_reaper.reap(api, policy, config, facts, env)
+    stale_queue_group.check(coordinator=True)
     machine = start_lanes(runs, api, policy, config)
     longest = max((r.timeout_minutes for r in runs), default=0)
     wait_all(

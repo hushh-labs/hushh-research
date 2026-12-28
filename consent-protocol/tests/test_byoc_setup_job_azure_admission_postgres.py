@@ -25,10 +25,13 @@ from hushh_mcp.services.azure_cloud_publication import record_proven_azure_cloud
 from hushh_mcp.services.azure_setup_plan import group_id
 from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo, JobSuperseded
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, _Database, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, _Database, database_available
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(
+    not database_available(),
+    reason="local PostgreSQL unavailable",
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PARKED = ROOT / "db/migrations/parked"
@@ -53,10 +56,7 @@ class _Client:
     def __init__(self, server: TempPostgres) -> None:
         from sqlalchemy import create_engine
 
-        dbname = getattr(server, "dbname", "postgres")
-        self._engine = create_engine(
-            f"postgresql+psycopg2://hushh@/{dbname}?host={server.dir}&port={server.port}"
-        )
+        self._engine = create_engine(server.database_url)
 
     def execute_raw(self, sql: str, params: dict | None = None) -> SimpleNamespace:
         from sqlalchemy import text
@@ -81,6 +81,7 @@ class _ClonedDatabase(_Database):
         super().__init__(conn)
         self._pool = pool
         self._server = server
+        self._params = server._params
         self.dir = server.dir
         self.port = server.port
         self.dbname = dbname
@@ -115,12 +116,11 @@ class _TemplateServerPool:
         admin = None
         try:
             server.start_with_recipe(recipe_key, populate)
+            admin_kwargs = {**server.connection_kwargs, "dbname": "template1"}
             if server._conn is not None and not server._conn.closed:
                 server._conn.close()
             server._conn = None
-            admin = psycopg2.connect(
-                host=server.dir, port=server.port, user="hushh", dbname="template1"
-            )
+            admin = psycopg2.connect(**admin_kwargs)
             admin.autocommit = True
         except BaseException:
             try:
@@ -143,9 +143,7 @@ class _TemplateServerPool:
             cur.execute(f"CREATE DATABASE {dbname} TEMPLATE postgres")
         conn = None
         try:
-            conn = psycopg2.connect(
-                host=self.server.dir, port=self.server.port, user="hushh", dbname=dbname
-            )
+            conn = psycopg2.connect(**{**self.server.connection_kwargs, "dbname": dbname})
             conn.autocommit = True
         except BaseException:
             try:
@@ -201,9 +199,9 @@ def release_template_pool() -> None:
 
 
 def lease_template_database(recipe_key: str, populate):
-    if _TEMPLATE_POOL.scoped_depth > 0:
+    if _TEMPLATE_POOL.scoped_depth > 0 and not os.environ.get("ONE_COMMAND_TEST_DATABASE_URL"):
         return _TEMPLATE_POOL.lease(recipe_key, populate)
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     server.start_with_recipe(recipe_key, populate)
     return server
 
@@ -279,19 +277,11 @@ def _populate_canonical_pre420(server: TempPostgres) -> None:
 
     from db import migrate
 
-    server.execute(
-        "CREATE ROLE service_role NOLOGIN BYPASSRLS; "
-        "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN"
-    )
+    server.ensure_runtime_roles()
     server.apply_file(ROOT / "db/legacy/init_legacy_schema.sql")
     original_release = migrate.release_migration_files
     env_updates = {
-        "DB_USER": "hushh",
-        "DB_PASSWORD": "synthetic",
-        "DB_HOST": "127.0.0.1",
-        "DB_PORT": str(server.port),
-        "DB_NAME": "postgres",
-        "DB_UNIX_SOCKET": server.dir,
+        **server.migration_env(server.dbname),
         "GCP_PROJECT_ID": "local-schema-qualification",
         "ENVIRONMENT": "test",
         "HUSHH_RELEASE_ENVIRONMENT": "production",
@@ -305,10 +295,7 @@ def _populate_canonical_pre420(server: TempPostgres) -> None:
 
     async def initialize():
         pool = await asyncpg.create_pool(
-            host=server.dir,
-            port=server.port,
-            user="hushh",
-            database="postgres",
+            **server.async_connection_kwargs,
             min_size=1,
             max_size=2,
             command_timeout=60,
@@ -340,12 +327,7 @@ def apply_canonical_env(monkeypatch, server, database: str) -> None:
         ),
     )
     for key, value in {
-        "DB_USER": "hushh",
-        "DB_PASSWORD": "synthetic",
-        "DB_HOST": "127.0.0.1",
-        "DB_PORT": str(server.port),
-        "DB_NAME": database,
-        "DB_UNIX_SOCKET": server.dir,
+        **server.migration_env(database),
         "GCP_PROJECT_ID": "local-schema-qualification",
         "ENVIRONMENT": "test",
         "HUSHH_RELEASE_ENVIRONMENT": "production",
@@ -356,7 +338,7 @@ def apply_canonical_env(monkeypatch, server, database: str) -> None:
 
 def _server(monkeypatch, *, last: int) -> TempPostgres:
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     if not hasattr(server, "start_with_recipe"):
         try:
             server.start()
@@ -382,7 +364,7 @@ def test_failed_schema_setup_closes_its_temporary_database(monkeypatch):
 
     failed = RuntimeError("synthetic schema setup failure")
     server = SimpleNamespace(start=Mock(), execute=Mock(side_effect=failed), stop=Mock())
-    monkeypatch.setattr(f"{__name__}.TempPostgres", lambda: server)
+    monkeypatch.setattr(f"{__name__}.TempPostgres", lambda *, shared: server)
     with pytest.raises(RuntimeError, match="synthetic schema setup failure"):
         _server(monkeypatch, last=951)
     server.stop.assert_called_once_with()
@@ -392,8 +374,7 @@ def test_template_pool_stops_server_if_admin_connect_fails(tmp_path, monkeypatch
     from unittest.mock import Mock
 
     server = SimpleNamespace(
-        dir=str(tmp_path),
-        port=5432,
+        connection_kwargs={"host": str(tmp_path), "port": 5432},
         _conn=None,
         start_with_recipe=Mock(),
         stop=Mock(),
@@ -552,9 +533,7 @@ def test_raw_job_replacement_cannot_race_an_erasure_owner_lock(pg):
     pg.apply_file(PARKED / "961_azure_setup_erasure_binding.sql")
     _reserved_owner(pg)
     assert _start(pg, group_id(SUB, GROUP))
-    blocker = psycopg2.connect(
-        host=str(pg.dir), port=pg.port, user="hushh", dbname=pg._conn.info.dbname
-    )
+    blocker = psycopg2.connect(**pg.connection_kwargs)
     try:
         with blocker.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,171))", (OWNER,))
@@ -578,9 +557,7 @@ async def test_progress_waits_for_owner_lock_and_preserves_concurrent_worker_rec
     from tests.fixtures.azure_hosted_worker import _prepared_worker
 
     repo, _ = await _prepared_worker(pg)
-    blocker = psycopg2.connect(
-        host=str(pg.dir), port=pg.port, user="hushh", dbname=pg._conn.info.dbname
-    )
+    blocker = psycopg2.connect(**pg.connection_kwargs)
     task = None
     try:
         with blocker.cursor() as cursor:
@@ -595,7 +572,7 @@ async def test_progress_waits_for_owner_lock_and_preserves_concurrent_worker_rec
                 await task  # the original row-first implementation is refused here
                 pytest.fail("progress did not wait for its owner lock")
             waiting = pg.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event='advisory' "
+                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' "
                 "AND query LIKE '%%byoc_setup_jobs%%'"
             )[0][0]
             if waiting:

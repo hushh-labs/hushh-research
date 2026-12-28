@@ -29,6 +29,7 @@ from hushh_mcp.services.signup_welcome_email_service import (
     unsubscribe_welcome_followups,
 )
 from tests.helpers import legacy_generation_rehearsal as legacy
+from tests.helpers.isolated_postgres import bootstrap_runtime_roles
 
 pytestmark = pytest.mark.db
 
@@ -63,6 +64,7 @@ def test_welcome_unsubscribe_and_single_delivery_on_disposable_postgres(
 
     _configure_uat_welcome_authority(monkeypatch)
     url = make_url(configured).set(drivername="postgresql+psycopg2")
+    bootstrap_runtime_roles(url.translate_connect_args(database="dbname", username="user"))
     database = "welcome_plg_test_" + uuid4().hex
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:

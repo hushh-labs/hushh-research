@@ -12,9 +12,11 @@ import pytest
 import tests.helpers.pod_upgrade_lease_cases as _upgrade_lease_cases
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="no PostgreSQL binaries on this host")
+pytestmark = pytest.mark.skipif(
+    not database_available(), reason="no PostgreSQL binaries on this host"
+)
 
 _REGISTRY_SCHEMA = (
     Path(__file__).resolve().parents[1]
@@ -55,12 +57,12 @@ def _shipped_claim(target_image: str, observed: dict) -> tuple[Optional[str], di
     return tap.sql, dict(tap.params or {})
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg():
     """Disposable PostgreSQL with only the registry migrations."""
     original = postgres_harness.MIGRATIONS
     postgres_harness.MIGRATIONS = []
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         server.apply_file(_REGISTRY_SCHEMA)
@@ -79,7 +81,7 @@ def pg():
             _REGISTRY_SCHEMA.parent / "950_personal_agent_standby_placements.sql"
         ).read_text()
         server.execute(placement.split("CREATE TABLE IF NOT EXISTS", 1)[0] + "COMMIT;")
-        server.execute("CREATE DATABASE before_host_guard TEMPLATE postgres")
+        server.before_host_guard = server.create_database("before_host_guard", snapshot=True)
         server.apply_file(_REGISTRY_SCHEMA.parent / "980_personal_agent_upgrade_host_binding.sql")
         yield server
     finally:
@@ -87,10 +89,10 @@ def pg():
         server.stop()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope=postgres_harness.FIXTURE_SCOPE)
 def pg_before_host_guard(pg):
     """Registry copied immediately before migration 980 on the same server."""
-    with pg.database("before_host_guard") as database:
+    with pg.database(pg.before_host_guard) as database:
         yield database
 
 
@@ -100,7 +102,7 @@ def engine(pg):
     from sqlalchemy import create_engine
 
     engine = create_engine(
-        f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}",
+        pg.database_url,
         future=True,
     )
     try:
@@ -114,7 +116,7 @@ def engine_before_host_guard(pg):
     from sqlalchemy import create_engine
 
     engine = create_engine(
-        f"postgresql+psycopg2://hushh@/before_host_guard?host={pg.dir}&port={pg.port}",
+        pg.database_url.set(database=pg.before_host_guard),
         future=True,
     )
     try:

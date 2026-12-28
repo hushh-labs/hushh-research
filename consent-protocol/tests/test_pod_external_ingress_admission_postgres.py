@@ -16,7 +16,7 @@ from hushh_mcp.services.personal_agent_direct_admission import (
     direct_owner_matches,
     promote_external_ingress,
 )
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
 from tests.test_personal_agent_provision_after_detach_postgres import (
     _fresh_azure_home,
@@ -25,7 +25,7 @@ from tests.test_personal_agent_provision_after_detach_postgres import (
 )
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 URL = "https://ca-hussh-one-pod.example.eastus2.azurecontainerapps.io"
 POD = {"pod_key_id": "pod_key_1", "pod_public_key": "cHVibGlj", "service_uid": "svc-1"}

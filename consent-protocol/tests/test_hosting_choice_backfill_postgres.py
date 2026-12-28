@@ -12,17 +12,16 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.engine import URL
 
 from db.db_client import DatabaseClient, DatabaseExecutionError
 from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.placement_observation import read_optional_placement
 from tests.pkm_conformance import postgres_harness
-from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
+from tests.pkm_conformance.postgres_harness import TempPostgres, database_available
 
 psycopg2 = pytest.importorskip("psycopg2")
-pytestmark = pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+pytestmark = pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 
 MIGRATION = Path(__file__).resolve().parents[1] / "db/migrations/parked/955_one_hosting_choice.sql"
 CONTINUITY = MIGRATION.with_name("958_one_shared_legacy_continuity.sql")
@@ -60,7 +59,7 @@ _CLOUD = json.dumps(["cloud"])
 @pytest.fixture
 def pg(monkeypatch):
     monkeypatch.setattr(postgres_harness, "MIGRATIONS", [])
-    server = TempPostgres()
+    server = TempPostgres(shared=True)
     try:
         server.start()
         server.execute(_SCHEMA)
@@ -218,14 +217,7 @@ async def test_release_only_first_run_observes_absent_pods_and_records_shared(pg
     pg.execute("DROP TABLE personal_agent_registry, byoc_setup_jobs")
     pg.apply_file(RELEASE_CHOICE)
     _person(pg, "owner", None)
-    engine = create_engine(
-        URL.create(
-            "postgresql+psycopg2",
-            username="hushh",
-            database="postgres",
-            query={"host": pg.dir, "port": str(pg.port)},
-        )
-    )
+    engine = create_engine(pg.database_url.set(drivername="postgresql+psycopg2"))
     client = DatabaseClient(engine=engine)
 
     registry = PersonalAgentRegistryRepo(client=client)

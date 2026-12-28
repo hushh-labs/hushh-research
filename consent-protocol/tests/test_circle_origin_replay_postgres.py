@@ -6,7 +6,7 @@ import pytest
 from psycopg2.errors import CheckViolation
 
 from db.migration_authority import MigrationAuthorityError, _replay_sql, build_manifest_entries
-from tests.pkm_conformance.postgres_harness import find_pg_bin
+from tests.pkm_conformance.postgres_harness import database_available
 from tests.test_migrations_are_replay_safe import MIGRATIONS_DIR
 from tests.test_migrations_are_replay_safe import replay_pg as replay_pg
 
@@ -142,7 +142,7 @@ def _assert_retained_graph(pg):
     assert pg.execute("SELECT count(*) FROM one_location_share_grants") == [(0,)]
 
 
-@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+@pytest.mark.skipif(not database_available(), reason="local PostgreSQL unavailable")
 def test_circle_origin_replay_preserves_deleted_identities_and_live_provenance(replay_pg):
     """The original body fails, while two adapted replays preserve valid edges."""
     pg = replay_pg

@@ -1828,7 +1828,7 @@ def test_concurrent_old_and_new_registration_cannot_share_a_token(chat_db, monke
                 with chat_db.engine.connect() as conn:
                     waiting = conn.execute(
                         text("""SELECT EXISTS(SELECT 1 FROM pg_stat_activity
-                      WHERE wait_event_type='Lock' AND query LIKE '%reverse-device%')""")
+                      WHERE datname = current_database() AND wait_event_type='Lock' AND query LIKE '%reverse-device%')""")
                     ).scalar()
                 if waiting:
                     break

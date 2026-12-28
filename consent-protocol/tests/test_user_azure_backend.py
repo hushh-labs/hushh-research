@@ -318,11 +318,11 @@ def test_files_late_receipts_keep_exact_owner_inventory_during_erasure(arm, monk
     from pathlib import Path
 
     from hushh_mcp.services.pod_files.azure_checkpoint import AzureFilesUpgradeCheckpoint
-    from tests.pkm_conformance.postgres_harness import find_pg_bin
+    from tests.pkm_conformance.postgres_harness import database_available
     from tests.test_azure_agent_upgrade_handoff import _files_plan
     from tests.test_personal_agent_notification_checkpoint import _notification_server
 
-    if find_pg_bin() is None:
+    if not database_available():
         pytest.skip("local PostgreSQL unavailable")
     plan, row = _files_plan(arm, _backend(arm), f"{_SOURCE}@{_NEW}")
     lease = "bounded-upgrade-lease"
