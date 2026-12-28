@@ -524,6 +524,7 @@ async def test_lost_notice_ack_replays_the_notice_without_replaying_the_work(
                 occurrence_id=delivery[2],
                 transition_id=delivery[2],
                 transition="finished",
+                outcome="completed",
                 settled_at=1101,
             )
         ]
@@ -1799,7 +1800,9 @@ async def test_the_owner_is_told_once_that_an_update_ended_an_approval(
     world.clock[0] = 1200
     await updated.run(*wake)
     first, retry = sent
-    assert ScheduledRunNotice.model_validate(first).transition == "review"
+    validated = ScheduledRunNotice.model_validate(first)
+    assert validated.transition == "review"
+    assert validated.outcome is None
     assert (first["schedule_id"], first["occurrence_id"]) == (created["id"], wake[2])
     # The hub keeps one alert per run and reason, so a retried wake is not a second alert.
     assert first["transition_id"] == retry["transition_id"]
@@ -1810,6 +1813,20 @@ async def test_the_owner_is_told_once_that_an_update_ended_an_approval(
         "transition",
         "settled_at",
     }
+    # End-to-end check on the exact user-facing words rendered for a routine waiting for approval.
+    from hushh_mcp.services import system_push_delivery as sys_push
+
+    approval_push = sys_push._notification(
+        None,
+        {"source_kind": "scheduled_run", "recipient_user_id": "owner-1"},
+        {
+            "schedule_id": validated.schedule_id,
+            "occurrence_id": validated.occurrence_id,
+            "transition": validated.transition,
+        },
+    )
+    assert approval_push["title"] == "Routine needs approval"
+    assert approval_push["body"] == "Your routine is waiting for your OK. Tap to review."
     await updated.control(
         created["id"],
         created["revision"],
@@ -1819,6 +1836,58 @@ async def test_the_owner_is_told_once_that_an_update_ended_an_approval(
     )
     await updated.run(*wake)
     assert len(sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_routine_emits_failed_outcome_and_honest_push_copy(
+    scheduled_tasks, monkeypatch
+):
+    """A failed scheduled run emits outcome='failed' and never tells the user it finished."""
+    from hushh_mcp.services import system_push_delivery as sys_push
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+    from hushh_mcp.services.scheduled_run_notice import NOTICE_PATH, ScheduledRunNotice
+
+    world = scheduled_tasks
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "true")
+    payloads: list[dict] = []
+
+    def publish(self, path, **kwargs):
+        assert path == NOTICE_PATH
+        payloads.append(kwargs["json"])
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(PodHubClient, "post", publish)
+
+    failed_task = await world.runtime.create(
+        schedule_request(repeat="daily", authorization_expires_at=100000),
+        grant={"subject_id": "browser", "version": 1},
+    )
+    failed_delivery = world.delivery.offer.await_args.args
+    world.runtime.notices = ScheduledRunNotices(world.runtime.journal, world.delivery)
+    world.clock[0] = 1101
+    world.capability.run.return_value = "failed"
+    await world.runtime.run(*failed_delivery[:3])
+
+    assert len(payloads) == 1
+    failed_notice = ScheduledRunNotice.model_validate(payloads[0])
+    assert failed_notice.schedule_id == failed_task["id"]
+    assert failed_notice.transition == "finished"
+    assert failed_notice.outcome == "failed"
+
+    failed_push = sys_push._notification(
+        None,
+        {"source_kind": "scheduled_run", "recipient_user_id": "owner-1"},
+        {
+            "schedule_id": failed_notice.schedule_id,
+            "occurrence_id": failed_notice.occurrence_id,
+            "transition": failed_notice.transition,
+            "outcome": failed_notice.outcome,
+        },
+    )
+    assert failed_push["title"] == "Routine didn't finish"
+    assert failed_push["body"] == "A routine hit an issue. Tap to check what happened."
 
 
 def test_a_waiting_email_is_announced_but_never_approved_in_one_tap():

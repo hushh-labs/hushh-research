@@ -34,8 +34,8 @@ DOCUMENT_SHARE_NOTIFICATION_COPY = {
         "Tap to review the request and choose what to share.",
     ),
     "document_share_review_ready": (
-        "Pick files to share",
-        "Matching files are ready. Choose which ones to send.",
+        "Review a file request",
+        "Tap to check the request and choose what to share.",
     ),
     # Prices vary by request and the payload carries none, so the copy names none.
     "document_share_payment_ready": (
@@ -52,19 +52,19 @@ DOCUMENT_SHARE_NOTIFICATION_COPY = {
     ),
     "document_share_decided": (
         "File request updated",
-        "There's a decision on your file request. Tap to view.",
+        "Your file request has a new update. Tap to view.",
     ),
     "document_share_outcome": (
-        "File request updated",
-        "There's a decision on your file request. Tap to view.",
+        "File share update",
+        "Your file share has a new result. Tap to see details.",
     ),
     "document_share_revoked": (
-        "File access ended",
-        "Access to a previously shared file has been turned off.",
+        "File access updated",
+        "Direct access to a shared file was removed. Tap to view.",
     ),
     "document_share_revocation_outcome": (
-        "File access ended",
-        "Access to a previously shared file has been turned off.",
+        "File access needs review",
+        "Some file access needs your attention. Tap to review.",
     ),
     # To the owner: the requester asked about files a partial delivery missed.
     "document_share_review_requested": (

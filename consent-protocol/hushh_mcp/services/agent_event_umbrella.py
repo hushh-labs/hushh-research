@@ -77,8 +77,8 @@ EVENT_WAKE_POLICIES: Mapping[str, EventPolicySpec] = {
         event_type="answer_request_payment_ready",
         wake_policy="notify_only",
         push_category="CONSENT_REQUEST",
-        default_title="Your answer is ready",
-        default_body="Complete payment in One to unlock and read your reply.",
+        default_title="Payment needed to unlock",
+        default_body="Complete payment in One to unlock your private reply.",
         deep_link_template="/one/feed?answerPaymentRequestId={resource_id}",
     ),
     "answer_delivered": EventPolicySpec(

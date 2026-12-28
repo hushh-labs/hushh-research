@@ -1697,14 +1697,16 @@ async def test_morning_brief_hydrates_live_zero_pii_signals_and_tolerates_missin
     class _FakeConn:
         def __init__(self, *, tables_present: bool) -> None:
             self.tables_present = tables_present
+            self.queries: list[tuple[str, tuple]] = []
 
         async def fetchval(self, sql: str, *args):
             return self.tables_present
 
         async def fetch(self, sql: str, *args):
+            self.queries.append((sql, args))
             if "calendar_event_index" in sql:
                 return [
-                    # Two meetings on 2026-12-26 IST
+                    # Two timed meetings on 2026-12-26 IST
                     {
                         "user_id": "u1",
                         "start_at": datetime(2026, 12, 26, 5, 0, tzinfo=timezone.utc),
@@ -1723,12 +1725,21 @@ async def test_morning_brief_hydrates_live_zero_pii_signals_and_tolerates_missin
                 return [{"user_id": "u1", "cnt": 3}]
             return []
 
+    conn = _FakeConn(tables_present=True)
     signals = await _load_pending_signals_for_users(
-        _FakeConn(tables_present=True),
+        conn,
         morning_targets={"u1": (tz_ist, local_day)},
         now=now_utc,
     )
     assert signals == {"u1": {"meetings_today": 2, "pending_actions": 3}}
+    cal_sql = next(q for q, _ in conn.queries if "calendar_event_index" in q)
+    assert "COALESCE(all_day, FALSE) = FALSE" in cal_sql
+    assert "COALESCE(is_recurring_master, FALSE) = FALSE" in cal_sql
+    feed_sql, feed_args = next((q, a) for q, a in conn.queries if "feed_events" in q)
+    assert "dismissed_at IS NULL" in feed_sql
+    assert "event_type = ANY($3::text[])" in feed_sql
+    assert "consent_requested" in feed_args[2]
+    assert "calendar_connected" not in feed_args[2]
 
     cand = select_daypart_candidate(
         slot_name="morning_brief",
@@ -1739,7 +1750,7 @@ async def test_morning_brief_hydrates_live_zero_pii_signals_and_tolerates_missin
         pending_signals=signals["u1"],
     )
     assert cand is not None
-    assert cand.title == "2 meetings, 3 items today"
+    assert cand.title == "2 meetings, 3 open items"
     assert cand.body == "Tap for a 30-second rundown before your day gets busy."
 
     # Partial test schema without calendar_event_index / feed_events safely degrades to empty dict
@@ -1749,6 +1760,94 @@ async def test_morning_brief_hydrates_live_zero_pii_signals_and_tolerates_missin
         now=now_utc,
     )
     assert empty == {}
+
+
+def test_scheduled_routine_and_non_ready_copy_never_overclaims_completion(monkeypatch):
+    """Proof test: failed/review routines, legacy routines, and non-ready profile checks stay honest."""
+    import json
+
+    from hushh_mcp.services import push_notifications as push_mod
+    from hushh_mcp.services import scheduled_run_notice as notice_mod
+    from hushh_mcp.services import system_push_delivery as sys_push
+
+    monkeypatch.setattr(notice_mod, "_current_dev_placement", lambda *_a, **_k: True)
+
+    sched_id = "schedule_" + "a" * 32
+    occ_uuid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    trans_id = "c" * 32
+
+    cases = [
+        (
+            "failed",
+            json.dumps([sched_id, "finished", trans_id, "pod-1", "failed"]),
+            "Routine didn't finish",
+            "A routine hit an issue. Tap to check what happened.",
+            "finished",
+            "failed",
+        ),
+        (
+            "review",
+            json.dumps([sched_id, "review", trans_id, "pod-1"]),
+            "Routine needs approval",
+            "Your routine is waiting for your OK. Tap to review.",
+            "review",
+            None,
+        ),
+        (
+            "completed",
+            json.dumps([sched_id, "finished", trans_id, "pod-1", "completed"]),
+            "Your routine finished",
+            "Tap to see what One wrapped up for you.",
+            "finished",
+            "completed",
+        ),
+        (
+            "legacy_without_outcome",
+            json.dumps([sched_id, "finished", trans_id, "pod-1"]),
+            "Routine update",
+            "Tap to check your routine's latest status in Tasks.",
+            "finished",
+            None,
+        ),
+    ]
+    for label, revision, expected_title, expected_body, expected_trans, expected_outcome in cases:
+        event = {
+            "source_kind": notice_mod.NOTICE_KIND,
+            "source_id": occ_uuid,
+            "source_revision": revision,
+            "recipient_user_id": "owner-1",
+        }
+        source = notice_mod.scheduled_run_notice_source(None, event)
+        assert source is not None, label
+        payload = sys_push._notification(None, event, source)
+        assert payload["title"] == expected_title, label
+        assert payload["body"] == expected_body, label
+        assert len(payload["title"]) <= 28 and len(payload["body"]) <= 68, label
+        assert payload["data"]["transition"] == expected_trans, label
+        assert payload["data"].get("outcome") == expected_outcome, label
+
+    # World Model non-ready outcomes ('partial' / 'attention') must not claim everything is ready.
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        push_mod,
+        "send_user_data_push",
+        lambda uid, **kwargs: captured.append(kwargs) or 1,
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.background_push_disabled",
+        lambda: False,
+    )
+    push_mod.send_world_model_ready_push("owner-1", draft_id="d1", outcome="partial")
+    assert captured[-1]["title"] == "Profile check needs review"
+    assert "need your review" in captured[-1]["body"]
+
+    # Advisor review updates stay accurate across proposals, reschedules, and cancellations.
+    push_mod.send_advisor_review_push("owner-1", review_id="r1", role="owner")
+    assert captured[-1]["title"] == "Update from your advisor"
+    assert "updated your review or meeting" in captured[-1]["body"]
+    push_mod.send_advisor_review_push("advisor-1", review_id="r1", role="advisor")
+    assert captured[-1]["title"] == "Update on a client review"
+    assert "has a new update" in captured[-1]["body"]
 
 
 def test_currency_redaction_and_deep_link_prefix_boundary():

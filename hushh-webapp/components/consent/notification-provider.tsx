@@ -1944,7 +1944,17 @@ export function ConsentNotificationProvider({
         detail.accepted = true;
         if (ingestedMessageIdsRef.current.has(deliveryId)) return;
         ingestedMessageIdsRef.current.add(deliveryId);
-        toast.info("Your routine finished", {
+        const transition = String(data.transition || "").trim().toLowerCase();
+        const outcome = String(data.outcome || "").trim().toLowerCase();
+        const routineToastTitle =
+          transition === "review"
+            ? "Routine needs approval"
+            : outcome === "failed"
+              ? "Routine didn't finish"
+              : transition === "finished" && outcome === "completed"
+                ? "Your routine finished"
+                : "Routine update";
+        toast.info(routineToastTitle, {
           id: `scheduled-run:${data.occurrence_id}`,
           action: { label: "Open Tasks", onClick: () => router.push(target) },
         });

@@ -51,8 +51,8 @@ const DOCUMENT_SHARE_NOTIFICATION_COPY = {
 const DOCUMENT_SHARE_NOTIFICATION_COPY_BY_TYPE = {
   document_share_request: DOCUMENT_SHARE_NOTIFICATION_COPY,
   document_share_review_ready: {
-    title: "Pick files to share",
-    body: "Matching files are ready. Choose which ones to send.",
+    title: "Review a file request",
+    body: "Tap to check the request and choose what to share.",
   },
   document_share_payment_ready: {
     title: "Pay to unlock your files",
@@ -68,19 +68,19 @@ const DOCUMENT_SHARE_NOTIFICATION_COPY_BY_TYPE = {
   },
   document_share_decided: {
     title: "File request updated",
-    body: "There's a decision on your file request. Tap to view.",
+    body: "Your file request has a new update. Tap to view.",
   },
   document_share_outcome: {
-    title: "File request updated",
-    body: "There's a decision on your file request. Tap to view.",
+    title: "File share update",
+    body: "Your file share has a new result. Tap to see details.",
   },
   document_share_revoked: {
-    title: "File access ended",
-    body: "Access to a previously shared file has been turned off.",
+    title: "File access updated",
+    body: "Direct access to a shared file was removed. Tap to view.",
   },
   document_share_revocation_outcome: {
-    title: "File access ended",
-    body: "Access to a previously shared file has been turned off.",
+    title: "File access needs review",
+    body: "Some file access needs your attention. Tap to review.",
   },
   document_share_review_requested: {
     title: "Missing files requested",

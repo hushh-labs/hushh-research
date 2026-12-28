@@ -503,3 +503,38 @@ async def test_a_dispatch_logs_counts_only(caplog, monkeypatch):
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "drive_notify.run settled=1" in logged
     assert "opaque-user" not in logged and event_id not in logged and request_id not in logged
+
+
+@pytest.mark.asyncio
+async def test_partly_failed_revocation_uses_neutral_attention_copy(monkeypatch):
+    """When some Drive access could not be removed, copy must not claim access ended."""
+    event_id = "44444444-4444-4444-8444-444444444444"
+    request_id = "55555555-5555-4555-8555-555555555555"
+    job = {
+        "event_id": event_id,
+        "request_id": request_id,
+        "event_type": "document_share_revocation_outcome",
+        "user_id": "owner-user",
+        "notification_lease_id": "66666666-6666-4666-8666-666666666666",
+    }
+    store = SimpleNamespace(
+        due=AsyncMock(side_effect=[[{"event_id": event_id, "user_id": "owner-user"}], []]),
+        claim=AsyncMock(return_value=job),
+        settle=AsyncMock(return_value=True),
+    )
+    send = MagicMock(return_value=1)
+    monkeypatch.setattr(
+        "hushh_mcp.services.drive_share_notification_worker.connector_feature_enabled",
+        lambda *_: True,
+    )
+    outcome = await DriveShareNotificationWorker(store, send_push=send).run()
+    assert outcome["outcomes"] == {"settled": 1}
+    send.assert_called_once()
+    _args, kwargs = send.call_args
+    assert kwargs["notification_type"] == "document_share_revocation_outcome"
+    assert kwargs["title"] == "File access needs review"
+    assert kwargs["body"] == "Some file access needs your attention. Tap to review."
+    combined = f"{kwargs['title']} {kwargs['body']}".lower()
+    assert "turned off" not in combined
+    assert "was removed" not in combined
+    assert "ended" not in combined
