@@ -48,7 +48,6 @@
   cursor: pointer;
 }
 :global(.dark) :is(.link, .waiting, .back) { color: var(--app-accent-bright); }
-.toolbar .link { padding-inline: 10px; }
 .link:active, .waiting:active, .back:active { opacity: 0.6; }
 .link:disabled { opacity: 0.5; cursor: default; }
 :is(.browse, .reader) button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }

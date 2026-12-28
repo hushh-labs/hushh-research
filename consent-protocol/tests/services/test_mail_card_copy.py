@@ -90,12 +90,6 @@ def test_a_sum_of_money_is_only_what_is_written_as_money(text, expected):
     assert mail_card_copy.stated_amounts(text) == expected
 
 
-def test_a_whole_message_names_one_amount_only_when_it_states_exactly_one():
-    assert mail_card_copy.sole_amount("Pay Rs. 8,400 by 15 Dec") == "Rs. 8,400"
-    assert mail_card_copy.sole_amount("Subtotal Rs. 700, total Rs. 826") is None
-    assert mail_card_copy.sole_amount("Please pay the invoice") is None
-
-
 @pytest.mark.parametrize(
     "text",
     [

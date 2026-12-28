@@ -196,11 +196,8 @@ def test_exact_boundary_and_runtime_reads_agree(engine):
     with engine.begin() as conn:
         _run(conn, "cutoff", completed_days=30)
         _preview(conn, "cutoff-preview", days=7)
-        gmail = GmailReceiptsService()
-        gmail._db = TransactionDb(conn)
         artifacts = ReceiptMemoryArtifactService()
         artifacts._db = TransactionDb(conn)
-        assert gmail._latest_sync_run(user_id="owner-a") is None
         assert artifacts.get_artifact(artifact_id="cutoff-preview", user_id="owner-a") is None
         assert (
             artifacts.get_cached_artifact(

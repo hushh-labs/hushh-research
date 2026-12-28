@@ -95,22 +95,12 @@
   padding-block: 12px;
   border-bottom: 1px solid var(--app-separator);
 }
-.accountIcon {
-  display: flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  color: var(--app-accent);
-}
 .overview {
   display: flex;
   flex-direction: column;
   gap: 24px;
   padding-block: 24px;
 }
-.overviewCopy { display: grid; gap: 12px; }
-.benefits { display: grid; gap: 8px; }
 .action {
   height: 44px !important;
   min-height: 44px !important;
@@ -242,7 +232,6 @@
   line-height: 18px;
   font-weight: 600;
 }
-
 
 @media (width < 768px) {
   /* Keep what is in a place inset while letting the attention rail reach the screen edge. */

@@ -1436,15 +1436,6 @@ class GmailReceiptsService:
     async def _execute_raw_async(self, sql: str, params: dict[str, Any] | None = None):
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
 
-    def _count_receipts(self, *, user_id: str) -> int:
-        result = self.db.execute_raw(
-            "SELECT COUNT(*) AS total FROM kai_gmail_receipts WHERE user_id = :user_id",
-            {"user_id": user_id},
-        ).data
-        if not result:
-            return 0
-        return int(result[0].get("total") or 0)
-
     @staticmethod
     def _refresh_observation(row: dict[str, Any]) -> dict[str, Any]:
         # This is a conservative observation fence, not a dedicated generation.
@@ -3036,25 +3027,6 @@ class GmailReceiptsService:
             self, access_token=access_token, query=query, limit=limit
         )
 
-    async def list_personal_inbox_messages_for_monitoring(
-        self, *, user_id: str, mailbox_grant_revision: str, limit: int = 30
-    ) -> list[dict[str, Any]]:
-        """Return full messages only to an explicitly opted-in in-process monitor.
-
-        This is intentionally not a general inbox-read API.  The personal
-        information-request monitor consumes the returned values transiently,
-        persists only its metadata-only workflow record, and is responsible for
-        checking the owner's monitor preference before calling this method.
-        Receipt sync must never call this path.
-        """
-
-        messages, _next_page_token = await self.list_personal_inbox_monitor_page(
-            user_id=user_id,
-            mailbox_grant_revision=mailbox_grant_revision,
-            limit=limit,
-        )
-        return messages
-
     async def list_personal_inbox_monitor_page(
         self,
         *,
@@ -3794,22 +3766,6 @@ class GmailReceiptsService:
         if isinstance(inserted_raw, (int, float)):
             return bool(inserted_raw)
         return False
-
-    def _latest_sync_run(self, *, user_id: str) -> dict[str, Any] | None:
-        result = self.db.execute_raw(
-            """
-            SELECT *
-            FROM kai_gmail_sync_runs
-            WHERE user_id = :user_id
-              AND (status NOT IN ('completed', 'failed', 'canceled')
-                   OR COALESCE(completed_at, updated_at) >
-                      CURRENT_TIMESTAMP - make_interval(days => :retention_days))
-            ORDER BY requested_at DESC
-            LIMIT 1
-            """,
-            {"user_id": user_id, "retention_days": GMAIL_TERMINAL_RUN_RETENTION_DAYS},
-        )
-        return result.data[0] if result.data else None
 
     async def _read_status_snapshot(
         self, *, user_id: str
