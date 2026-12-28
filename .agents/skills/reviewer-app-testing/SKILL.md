@@ -69,6 +69,7 @@ Non-owned surfaces:
     `verify-reviewer-memory-import.mjs` (mutation-authorized; the preflight reference states what each proves).
 12. Follow the [two-account setup](references/two-account-local-rehearsal.md) with separate browser contexts and memory-only credentials.
 13. Physical native reviewers hand off to `mobile-parity-audit` and its `references/physical-reviewer-preflight.md`; browser authorization does not enable XCTest or unlock a device.
+14. Once per release, follow the [local release rehearsal](references/local-release-rehearsal.md); it starts the backend without mail, push or agent upkeep jobs.
 
 ## Handoff Rules
 1. Vault and encrypted-storage implementation work routes to `security-audit`.

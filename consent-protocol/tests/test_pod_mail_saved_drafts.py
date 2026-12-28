@@ -356,6 +356,38 @@ def test_a_draft_from_the_owners_default_address_stays_writable(gmail, drafts, c
     assert _opened(client, _source("dm2"))["read_only"] == "sender"
 
 
+def _refusal(reason: str) -> dict[str, Any]:
+    return {"error": {"errors": [{"reason": reason}]}}
+
+
+@pytest.mark.parametrize(
+    ("refused", "times", "opens"),
+    [
+        (({"error": {}}, 429), 2, True),
+        (({"error": {}}, 503), 1, True),
+        ((_refusal("userRateLimitExceeded"), 403), 1, True),
+        (({"error": {}}, 429), 3, False),
+        ((_refusal("insufficientPermissions"), 403), 1, False),
+        (({"error": {}}, 400), 1, False),
+    ],
+)
+def test_a_draft_opens_when_gmail_was_only_busy(
+    gmail, drafts, client, monkeypatch, refused, times, opens
+):
+    monkeypatch.setattr("hushh_mcp.services.pod_mail_saved_drafts._WAITS", (0, 0))
+    left, others = [refused] * times, gmail._answer
+    monkeypatch.setattr(
+        gmail,
+        "_answer",
+        lambda request, path: (
+            left.pop() if left and path.startswith("/drafts") else others(request, path)
+        ),
+    )
+    drafts.put(_written())
+    assert (_open(client, _source("dm1")).status_code == 200) is opens
+    assert not left
+
+
 def test_an_unfinished_reply_is_saved_in_its_thread_and_opens_again(gmail, drafts, client):
     gmail.add(
         "t", _message("Ada <ada@example.test>", "Which hall?", Message_ID="<one@example.test>")

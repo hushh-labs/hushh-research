@@ -50,6 +50,16 @@ def test_device_sends_the_same_unavailable_sentences():
     assert device == RECEIPT_UNAVAILABLE_LIMITATIONS
 
 
+def test_a_merchant_filter_is_refused_with_what_the_tool_takes():
+    """The refusal is all One has to correct its call when a shop is named."""
+    for extra in ({"merchant": "Amazon"}, {"query": "Amazon"}):
+        with pytest.raises(ValueError) as refused:
+            validate_request(LIST, {**REQUEST, **extra})
+        assert "from_date, to_date, timezone and limit (1 to 25)" in str(refused.value)
+        assert "gmail_scan_receipts with merchant" in str(refused.value)
+        assert "Amazon" not in str(refused.value)
+
+
 def test_attention_is_a_closed_list_filter_and_older_clients_stay_admitted():
     assert validate_request(LIST, {**REQUEST, "attention": "coming_up"})["attention"] == "coming_up"
     for name, value in (

@@ -10,7 +10,8 @@ and each offered choice the owner takes. This module only checks the answer:
 - every word of a message is accounted for, so a name it skipped is noticed;
 - a word that matches someone the owner knows is never just another word. The reading must
   say it is a guest, someone left out, or knowingly not a guest, quoting the words around it;
-- a name set aside that way where a guest would stand is still raised (``left_unsure``).
+- a second reading looks at the names set aside that way, and any it would invite or finds
+  unclear is raised with the owner (``left_unsure``).
 
 One's tool arguments are never an input, so a guest One forgot is still found.
 Provider content, tool results and One's replies are never sent. If the reading
@@ -20,7 +21,6 @@ fails its checks there is no answer, and Calendar prepares no review.
 from __future__ import annotations
 
 import asyncio
-import calendar
 import json
 import logging
 import re
@@ -32,7 +32,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
-from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.hushh_adk.single_turn import (
+    build_single_turn_agent,
+    first_answer,
+    run_single_turn,
+)
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
@@ -40,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 _GENE = "agent_calendar_participant_intake"
 STATE_UNREAD = "temp:hussh:calendar_intake_unread_turn"
+_SECOND_LOOK_GENE = "agent_calendar_guest_second_look"
+_STATE_SECOND_LOOK = "temp:hussh:calendar_guest_second_look"
+_SECOND_LOOK_SECONDS = 9.0
+_SECOND_LOOK_AGAIN_AFTER = 3.0
 # At most two readings and one wait. The second starts when the first is slow or wrong,
 # and the first good answer wins. After that the turn has no more, whatever One calls.
 _READINGS = 2
@@ -117,6 +125,21 @@ class ParticipantIntake(BaseModel):
     chosen: list[Chosen]
     not_guests: list[NotGuest]
     other_words: list[str]
+
+
+class NameRole(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    role: Literal["guest", "unclear", "no_guest"]
+
+
+class SecondLook(BaseModel):
+    """What each name set aside is in the owner's messages, read on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    names: list[NameRole]
 
 
 def nobody_said() -> ParticipantIntake:
@@ -220,54 +243,31 @@ def _in_context(one: NotGuest, messages: list[str]) -> bool:
     )
 
 
-# Where a guest stands in a request. These never find a guest and never decide that someone is
-# one. They only stop a person the owner knows from being set aside in such a place unasked.
-_INVITING = frozenset({"invite", "add", "include"})
-_MEETING = frozenset({"with", "w", "meet", "call"})
-_REFUSING = frozenset({"not", "no", "dont", "never", "without"})
-_JOINING = frozenset({",", "&", "+", "/", "and", "aur", "n", "plus", "or", "और"})
-_AFTER = (("ke", "saath"), ("ke", "sath"), ("ko",), ("के", "साथ"), ("को",))
-_DATE_WORDS = frozenset(
-    name.casefold()
-    for names in (calendar.month_name, calendar.month_abbr, calendar.day_name, calendar.day_abbr)
-    for name in names
-    if name
-)
+async def _look_again(context: Any, request: dict[str, Any]) -> SecondLook:
+    """A second reading of only the words set aside. It never sees the first one's answer."""
+    return await first_answer(
+        lambda seconds: _look(context, request, seconds),
+        seconds=_SECOND_LOOK_SECONDS,
+        second_after=_SECOND_LOOK_AGAIN_AFTER,
+    )
 
 
-def _stands_as_guest(tokens: list[str], at: int, people: set[str], cues: frozenset[str]) -> bool:
-    """Whether the word at ``at`` is in the place of a guest: "with giri, jhumma", "call roop"."""
-    here = tokens[at]
-    beside = tokens[max(at - 1, 0) : at] + tokens[at + 1 : at + 2]
-    if here in _DATE_WORDS and any(one[:1].isdigit() for one in beside):
-        return False
-    if any(tuple(tokens[at + 1 : at + 1 + len(after)]) == after for after in _AFTER):
-        return True
-    left = at - 1
-    joined = False
-    while left >= 0 and tokens[left] not in cues:
-        if tokens[left] not in _JOINING and tokens[left] not in people:
-            break
-        joined = joined or (tokens[left] in people and tokens[left + 1] in _JOINING)
-        left -= 1
-    else:
-        return left >= 0 and tokens[max(left - 1, 0)] not in _REFUSING
-    right = at + 1
-    while right < len(tokens) and tokens[right] in _JOINING:
-        right += 1
-    return joined or (at + 1 < right < len(tokens) and tokens[right] in people)
+async def _look(context: Any, request: dict[str, Any], seconds: float) -> SecondLook:
+    model = await context._invocation_context.agent.canonical_model_async(context)
+    manifest = ManifestLoader.load(str(Path(__file__).with_name("agent.yaml")))
+    gene = next(item for item in manifest.subagents if item.id == _SECOND_LOOK_GENE)
+    result = await run_single_turn(
+        build_single_turn_agent(gene, output_schema=SecondLook, model=model),
+        prompt_parts=json.dumps(request, ensure_ascii=False),
+        user_id=context.state["hussh:user_id"],
+        consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
+        timeout_seconds=seconds,
+    )
+    return SecondLook.model_validate(result)
 
 
-def _tokens(text: str) -> list[str]:
-    """Words and joining marks in order. A possessive keeps its mark, so it is not the person."""
-    plain = unicodedata.normalize("NFKC", text).casefold().replace("’", "'").replace("n't", "nt")
-    return [
-        one if len(one) == 1 or "'" in one.strip("'") else one.strip("'\"“”*_")
-        for one in re.findall(r"[^\s,;&+/.!?:()]+|[,;&+/.!?:()]", plain)
-    ]
-
-
-def left_unsure(
+async def left_unsure(
+    context: Any,
     intake: ParticipantIntake,
     messages: list[str],
     *,
@@ -275,31 +275,46 @@ def left_unsure(
     on_list: list[str],
     change: Literal["create", "edit"],
 ) -> list[str]:
-    """People the owner knows whom the reading set aside although they stand as a guest.
+    """People the owner knows whom the reading set aside and a second reading would not.
 
-    Every place the word appears counts, whatever part the reading quoted. An older message
-    counts only when this event's people come from it, or when nobody was found at all. In an
-    edit "my sync with Ari" says which event it is, so only words that add someone count.
+    This never finds a guest and never adds one: the owner is asked about each name. It
+    costs nothing unless a known person was set aside, and one bounded reading a turn then.
+    Without an answer the name is raised, because leaving a person out quietly is worse
+    than one question.
     """
     quoted = {word for one in _quotes(intake) for word in _words(one.phrase)}
     aside = {word for one in intake.not_guests for word in _words(one.word)} - quoted
-    guests = {word for one in intake.participants for word in _words(one.phrase)}
-    cues = _INVITING if change == "edit" else _INVITING | _MEETING
-    mine = {one.message_index for one in intake.participants} | {len(messages) - 1}
-    nobody = not intake.participants and intake.attendance != "only_owner"
-    found = []
-    for index, text in enumerate(messages):
-        if index not in mine and not nobody:
-            continue
-        tokens = _tokens(text)
-        known_here = set(_known_words([text], known, on_list))
-        people = guests | known_here
-        found += [
-            word
-            for at, word in enumerate(tokens)
-            if word in aside & known_here and _stands_as_guest(tokens, at, people, cues)
-        ]
-    return list(dict.fromkeys(found))
+    names = [word for word in _known_words(messages, known, on_list) if word in aside]
+    if not names or intake.attendance == "only_owner":
+        return []
+    request = {
+        "change": change,
+        "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
+        "names": names,
+    }
+    turn = str(getattr(context, "invocation_id", "") or "")
+    kept = context.state.get(_STATE_SECOND_LOOK)
+    if isinstance(kept, dict) and kept.get("turn") == turn and kept.get("request") == request:
+        return list(kept["unsure"])
+    from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
+    try:
+        with turn_stage("people_second_look"):
+            look = await _look_again(context, request)
+        raised = {one.name.casefold() for one in look.names if one.role != "no_guest"}
+        cleared = {one.name.casefold() for one in look.names} - raised
+        outcome = "read"
+    except Exception as exc:  # noqa: BLE001 - no answer clears nobody
+        cleared, outcome = set(), type(exc).__name__
+    unsure = [name for name in names if name not in cleared]
+    logger.info(
+        "calendar.participant_second_look outcome=%s raised=%d of=%d",
+        outcome,
+        len(unsure),
+        len(names),
+    )
+    context.state[_STATE_SECOND_LOOK] = {"turn": turn, "request": request, "unsure": unsure}
+    return unsure
 
 
 def _problem(

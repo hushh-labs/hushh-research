@@ -97,6 +97,30 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+for (const scenario of [
+  { name: "phone-light", width: 390, height: 844, dark: false },
+  { name: "phone-dark", width: 390, height: 844, dark: true },
+  { name: "desktop-light", width: 1280, height: 800, dark: false },
+  { name: "desktop-dark", width: 1280, height: 800, dark: true },
+]) {
+  test(`renders pre-permission showcase cleanly (${scenario.name})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: scenario.width, height: scenario.height });
+    await openFixture(page, { dark: scenario.dark });
+    const hero = page.getByTestId("onboarding-place-prepermission-hero");
+    await expect(hero.getByText("Ready to find your spot", { exact: true })).toBeVisible();
+    await expect(hero.getByText("Allow location access to find your place.", { exact: true })).toBeVisible();
+    await expect(hero.getByText("Used to find and save this place", { exact: true })).toBeVisible();
+    const controls = page.getByTestId("onboarding-place-controls");
+    await expect(controls.getByText("Not set yet", { exact: true })).toBeVisible();
+    await expect(controls.getByRole("button", { name: "Use my location", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(controls.getByRole("button", { name: "Set up later", exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await page.getByTestId("one-location-onboarding-place-screen").evaluate(node => ({
+      x: node.scrollWidth > node.clientWidth + 1, y: node.scrollHeight > node.clientHeight + 1,
+    }))).toEqual({ x: false, y: false });
+    await page.screenshot({ path: testInfo.outputPath(`prepermission-${scenario.name}.png`), animations: "disabled" });
+  });
+}
+
 for (const width of [390, 1440]) {
   test(`stacks capture recovery below the map at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });

@@ -296,7 +296,8 @@ test.describe("connect sticky header", () => {
     });
   }
 
-  for (const width of [390, 1280] as const) {
+  // From 1024px the top row sits on the screen gutters instead; workspace-column covers it.
+  for (const width of [390, 768] as const) {
     test(`Connect top header title aligns left/right edges with attached tabs and search at ${width}px`, async ({
       page,
     }) => {

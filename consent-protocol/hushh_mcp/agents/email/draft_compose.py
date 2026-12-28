@@ -11,11 +11,24 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 from hushh_mcp.agents.email.runtime import EMAIL_DRAFT_SCHEMA, run_email_gene
 
 logger = logging.getLogger(__name__)
+
+# "recipient_email" or "recipientEmail", but not a word of its own such as "Budget".
+_FIELD_NAME = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)+|[a-z]{2,}(?:[A-Z][a-z]+)+")
+
+
+def _plain_detail(text: str) -> str:
+    """A missing detail in words, also when the model answers with a field's name."""
+    if text.casefold() == "to":
+        return "recipient"
+    if not _FIELD_NAME.fullmatch(text):
+        return text
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text).replace("_", " ").lower()
 
 
 class EmailDraftComposeError(RuntimeError):
@@ -64,10 +77,11 @@ async def compose_email_draft_from_instruction(
     )
     prompt = (
         "Draft an email from only the explicit user instruction below. Return JSON only. "
-        "Never claim an email was sent, never invent recipient addresses, and list missing details. "
+        "Never claim an email was sent, never invent recipient addresses, and list missing details in everyday words, never as field names. "
         "Name each person whose address is not known in missing_recipients instead: the field they belong in, "
         "their name as the instruction gives it or an empty name, and one short question for the owner. "
-        "Write body as polished compact email text: use real paragraph breaks, a greeting and sign-off when appropriate, "
+        "Write body as polished compact email text: use real paragraph breaks and a sign-off when appropriate, "
+        "greet the reader by first name when it is known and otherwise start with the message, never with a bare Hello, "
         'with a plain "Thanks," as the sign-off unless the instruction shows another one, '
         "and use Markdown only when helpful: **bold**, *italic*, ++underline++, # through ### headings, "
         "- bullets, 1. numbered items, [label](https://example.com) links, > quotes, and :::center/:::right blocks. "
@@ -110,7 +124,9 @@ async def compose_email_draft_from_instruction(
         "subject": str(value.get("subject") or "").strip(),
         "body": body_text,
         "missing_details": [
-            str(item).strip() for item in value.get("missing_details", []) if str(item).strip()
+            _plain_detail(str(item).strip())
+            for item in value.get("missing_details", [])
+            if str(item).strip()
         ],
     }
     missing = [
