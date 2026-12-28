@@ -132,8 +132,10 @@ tests/agents/test_calendar_slot_matrix.py
 tests/services/test_calendar_email_followup_extraction.py
 tests/services/test_calendar_email_followup_scan.py
 tests/services/test_calendar_email_followup_incremental_postgres.py
+tests/services/test_calendar_email_followup_jhumma_postgres.py
 tests/services/test_calendar_email_followup_oauth_postgres.py
 tests/services/test_calendar_email_followup_reassess_postgres.py
+tests/services/test_calendar_email_followup_reminder_timing_postgres.py
 tests/services/test_calendar_email_followup_store_postgres.py
 tests/services/test_drive_live_search_parity.py
 tests/services/test_drive_live_rule_contract.py
@@ -221,6 +223,7 @@ tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_mail_card_copy.py
 tests/services/test_mail_found_answer.py
+tests/services/test_mail_hard_intelligence.py
 tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
 tests/services/test_email_delegated_read.py
@@ -242,6 +245,7 @@ tests/test_pod_workspace_providers_settled.py
 tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
+tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
 tests/test_native_receipt_context.py
@@ -402,6 +406,7 @@ tests/test_advisors_runtime_config_wiring.py
 tests/test_advisors_coordinate_privacy.py
 tests/test_ria_claim_email_evidence.py
 tests/test_ria_claim_email_routes.py
+tests/test_ria_onboarding_status_claim_event.py
 tests/test_account_delete_scope_proposals.py
 tests/test_console_triage_regressions.py
 tests/test_ria_claim_dossiers_migration.py
@@ -409,6 +414,7 @@ tests/test_ria_dossier_service.py
 tests/test_ria_dossier_email_service.py
 tests/test_ria_dossier_routes.py
 tests/test_ria_claim_email_test_path.py
+tests/test_ria_dossier_mail_contract.py
 tests/test_ria_claim_location.py
 tests/test_ria_brochure_profile.py
 
@@ -459,12 +465,15 @@ tests/services/test_connection_graph_service.py
 # and circles/milestones (team contest selection, event-time contribution
 # snapshots, lifetime entitlements, fulfillment foundation, migration 272).
 # Absent from this manifest means collect-only, not run.
+tests/test_one_referral_attribution.py
 tests/services/test_one_referral_service_bind_attribution.py
 tests/services/test_one_referral_service_qualification.py
 tests/services/test_one_referral_program_settings_service.py
+tests/test_one_referral_scoring_points.py
 tests/services/test_one_referral_scoring_service.py
 tests/test_referral_scoring_drain_routes.py
 tests/test_referral_scoring_drain_postgres.py
+tests/test_one_referral_scoring_milestones.py
 tests/services/test_one_referral_circle_service.py
 tests/services/test_one_referral_rewards_service.py
 tests/services/test_one_referral_display_handle_service.py
@@ -493,7 +502,10 @@ tests/services/test_one_referral_weekly_award_service.py
 # lane, which is how "Hotels" came to list a lounge and a construction firm while
 # temples, mosques and police stations matched no category at all: ruff, mypy and
 # bandit were the only things reading this code.
+tests/services/test_google_maps_service.py
+tests/services/test_nearby_place_discovery.py
 tests/test_one_location_maps_routes.py
+tests/test_places_directory.py
 tests/services/test_one_location_extra_time_requests.py
 tests/services/test_one_location_circle_service.py
 tests/services/test_people_search_sql.py
@@ -676,6 +688,7 @@ tests/test_location_workflow_compatibility.py
 tests/services/test_location_command_postgres.py
 tests/services/test_location_command_finalize_postgres.py
 tests/services/test_location_command_continuation_postgres.py
+tests/test_finance_local_runtime.py
 
 tests/test_location_command_reads.py
 tests/test_location_audience_authority.py
@@ -711,12 +724,14 @@ tests/test_pod_memory_document.py
 tests/test_pod_memory_document_languages.py
 tests/test_superintelligence_memory_core_compatibility.py
 tests/test_conversation_titles.py
+tests/scripts/test_eval_one_first_tool_context.py
 tests/test_pod_first_tool_replay.py
 tests/one_adk/test_uat_replay_isolation.py
 tests/one_adk/test_uat_replay_model.py
 tests/one_adk/test_uat_replay_request.py
 tests/test_one_drive_tools.py
 tests/scripts/test_eval_pkm_structure_agent.py
+tests/scripts/test_reviewer_chat_acceptance.py
 tests/test_nav_conformance.py
 
 # Gemini generation contract: the two-release catalog policy, the measured
@@ -785,7 +800,9 @@ tests/test_one_finance_market_tools.py
 tests/test_pod_market_screening_route.py
 
 # Market price sessions, cache reopening and owner validation before runtime ports.
+tests/test_market_refresh_policy.py
 tests/test_market_runtime_port.py
+tests/test_finance_market_session_cache.py
 tests/test_a2a_delegation_scopes.py
 tests/test_connections_a2a.py
 tests/test_specialist_availability.py
@@ -809,7 +826,10 @@ tests/one_voice/test_phonetic_person_matcher.py
 tests/one_voice/test_tools_location_state.py
 tests/one_voice/test_instruction.py
 tests/one_voice/test_alias_independence.py
+tests/one_voice/test_live_circle_tool_selection_eval.py
 tests/one_voice/test_actor_proof.py
+tests/one_voice/test_live_connections_tool_selection_eval.py
+tests/one_voice/test_live_sos_tool_selection_eval.py
 tests/one_voice/test_relay_sos_lifecycle.py
 tests/one_voice/test_confirm_route_actor_proof.py
 tests/one_voice/test_tools_sharing.py
@@ -822,6 +842,7 @@ tests/one_voice/test_mail_send.py
 tests/one_voice/test_mail_compose.py
 tests/one_voice/test_relay_mail_send.py
 tests/one_voice/test_relay_mail_input_pump.py
+tests/one_voice/test_live_mail_tool_selection_eval.py
 tests/one_voice/test_mail_reply.py
 tests/one_voice/test_relay_mail_reply.py
 # Mail delivery and read contracts the voice path relies on: one Send per
@@ -1121,6 +1142,7 @@ tests/test_one_adk_live_protocol.py
 tests/test_one_memory_service.py
 tests/test_one_relay_identity.py
 tests/test_one_session_service.py
+tests/test_owner_direct_acceptance.py
 tests/test_parked_cloud_reaches_the_person.py
 tests/test_personal_agent_adopt.py
 tests/test_personal_agent_autoprovision.py
@@ -1175,6 +1197,7 @@ tests/test_pod_journey_trace.py
 tests/test_pod_key_collection.py
 tests/test_pod_key_custody.py
 tests/test_pod_key_custody_derivation.py
+tests/test_pod_lifecycle_drill.py
 tests/test_pod_lifecycle_log.py
 tests/test_pod_live_courier.py
 tests/test_pod_live_relay.py
@@ -1202,6 +1225,7 @@ tests/test_pod_mode.py
 tests/test_pod_model_diagnostic.py
 tests/test_pod_observability_contract.py
 tests/test_pod_owner_receipts.py
+tests/test_pod_parity_probe.py
 tests/test_pod_pkm_file.py
 tests/test_pod_pkm_resolver.py
 tests/test_pod_reconcile.py
@@ -1216,6 +1240,7 @@ tests/test_pod_status_vocabulary_is_one_vocabulary.py
 tests/test_pod_storage.py
 tests/test_pod_tombstone_courier.py
 tests/test_pod_turn_grounding.py
+tests/test_pod_turn_reports_specialists.py
 tests/test_pod_upgrade_lease_against_postgres.py
 tests/test_pod_wake_reachability.py
 tests/test_product_agent_registry_v2.py
@@ -1396,9 +1421,12 @@ tests/test_puppy_tool_result_dates.py
 
 # Azure update answers on the revision verdict; typed outcomes, plain setup copy (2026-10-05)
 tests/test_azure_upgrade_waits_for_ready.py
+tests/test_byoc_setup_copy_hides_exception_class.py
 
 # Azure free trial named on the setup record; registry keeps current + previous image (2026-10-06)
+tests/test_azure_subscription_offer.py
 tests/test_azure_registry_prune.py
+
 
 # Owner-cloud admission, connector custody and direct notification boundaries.
 tests/test_account_deletion_with_setup_intent_postgres.py
@@ -1482,6 +1510,7 @@ tests/test_feed_location_postgres.py
 tests/test_feed_attention_policy.py
 tests/test_feed_attention_lifecycle.py
 tests/test_feed_attention_preferences.py
+tests/test_feed_attention_intelligence.py
 tests/test_configure_feed_attention_uat.py
 tests/test_feed_search_relevance.py
 tests/test_one_location_recipient_feed_clear_migration.py
@@ -1579,6 +1608,7 @@ tests/test_drive_request_terms_migrations_postgres.py
 
 tests/test_pkm_answer_catalog.py
 tests/test_pkm_memory_proposal_outcome.py
+tests/test_answer_center_surface_integration.py
 
 tests/test_world_model.py
 tests/test_world_model_azure.py
@@ -1601,6 +1631,7 @@ tests/services/test_drive_document_pages_postgres.py
 # Drive packet batch eval: synthetic fixtures only, fixture model and judge, no network.
 tests/eval_drive_packets/test_guard_regression_suite.py
 tests/eval_drive_packets/test_package_boundary.py
+tests/eval_drive_packets/test_privacy_boundary.py
 tests/eval_drive_packets/test_replay_no_label_leakage.py
 
 tests/services/test_drive_reusable_packets_postgres.py
@@ -1648,6 +1679,7 @@ tests/test_world_model_lifecycle.py
 tests/test_workos_enterprise_sso_flow.py
 
 tests/services/test_calendar_schedule_service.py
+tests/services/test_calendar_past_openings.py
 tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
 tests/services/test_calendar_holds.py
@@ -1892,6 +1924,8 @@ tests/test_consent_revoke_targets_one_person.py
 # One reports a Feed dismissal truthfully and never asks to dismiss twice.
 tests/test_feed_dismiss_tool_outcomes.py
 
+tests/test_chat_limit_reached.py
+
 # An empty first model step is asked once more; nothing that ran repeats.
 tests/test_empty_reply_retry.py
 
@@ -1956,6 +1990,7 @@ tests/services/test_calendar_spaced_openings.py
 tests/services/test_gmail_request_monitor_grant_postgres.py
 tests/test_calendar_people_portraits.py
 tests/test_calendar_read_budgets.py
+tests/test_first_principles_architecture_ratchets.py
 tests/test_message_save_beside_model.py
 tests/test_one_account_status.py
 tests/test_one_prompt_budget.py
