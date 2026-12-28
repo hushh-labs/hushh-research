@@ -301,6 +301,8 @@ describe("what became of a send whose answer was lost", () => {
     await expect(send()).rejects.toBeInstanceOf(SendUnconfirmed);
     pod.mockReset().mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_SEND_EXPIRED" } }, { status: 409 }));
     await expect(send()).rejects.toThrow("it was not sent");
+    pod.mockReset().mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_BUSY" } }, { status: 409 }));
+    await expect(send()).rejects.toThrow("Gmail is busy. Nothing was sent.");
   });
 });
 

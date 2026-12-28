@@ -301,6 +301,9 @@ function safeErrorMessage(code: string | null, status: number): string {
       code === "IDEMPOTENCY_PAYLOAD_MISMATCH") {
     return "The selected Drive file or connection changed. Review the attachment again.";
   }
+  if (code === "GMAIL_BUSY") {
+    return "Gmail is busy, so nothing was changed or sent. Try again in a minute.";
+  }
   if (code === "GMAIL_MODIFY_PERMISSION_REQUIRED") {
     return "Allow Gmail changes, then ask One to prepare this change again.";
   }

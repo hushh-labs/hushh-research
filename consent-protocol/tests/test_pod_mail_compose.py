@@ -88,6 +88,32 @@ async def test_compose_says_which_field_a_missing_address_belongs_in():
 
 
 @pytest.mark.asyncio
+async def test_compose_never_shows_a_field_name_and_asks_for_a_named_greeting():
+    prompts: list[str] = []
+
+    async def fake_runner(**kwargs: Any) -> dict[str, Any]:
+        prompts.append(kwargs["prompt"])
+        details = ["recipient_email", "meetingLink", "to", "Budget", "Which day_plan?", "iPhone"]
+        return {"to": [], "subject": "Plan", "body": "See below.", "missing_details": details}
+
+    draft = await compose_email_draft_from_instruction(
+        instruction="Email the plan",
+        user_id="owner-1",
+        consent_token="local-consent-ref",  # noqa: S106
+        runner=fake_runner,
+    )
+    assert draft["missing_details"] == [
+        "recipient email",
+        "meeting link",
+        "recipient",
+        "Budget",
+        "Which day_plan?",
+        "iPhone",
+    ]
+    assert "never with a bare Hello" in prompts[0]
+
+
+@pytest.mark.asyncio
 async def test_compose_email_draft_from_instruction_validates_inputs_and_maps_errors():
     sample_token = "local-consent-ref"
     with pytest.raises(EmailDraftComposeError) as missing:

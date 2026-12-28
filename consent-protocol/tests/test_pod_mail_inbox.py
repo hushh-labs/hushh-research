@@ -861,6 +861,14 @@ def test_missing_permission_to_change_mail_is_named(gmail, client, when):
     assert gmail.labels("t") == [{"INBOX"}]
 
 
+def test_a_busy_gmail_is_not_taken_for_missing_permission(gmail, client):
+    gmail.add("t")
+    busy = {"error": {"errors": [{"reason": "rateLimitExceeded"}]}}
+    gmail.broken[("POST", "/threads/t/modify")] = lambda request: httpx.Response(403, json=busy)
+    result = _change(client, "archive", _source("tm1"))
+    assert (result["status"], result["failed"]) == ("executed", [_source("tm1")])
+
+
 def test_a_source_from_another_mailbox_is_refused(gmail, client):
     gmail.add("t")
     refused = _prepare(client, "archive", _source("tm1"), _source("tm1", "another-mailbox"))
