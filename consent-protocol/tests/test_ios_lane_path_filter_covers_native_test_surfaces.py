@@ -549,9 +549,9 @@ fi
         assert "-disableAutomaticPackageResolution" in command
         assert stage in (tmp_path / "xcodebuild-ios-tests.log").read_text().splitlines()
         if stage == "build":
-            assert "COMPILATION_CACHE_ENABLE_CACHING=YES" in command
-            assert f"COMPILATION_CACHE_CAS_PATH={tmp_path}/compilation-cache" in command
-            assert "-only-testing:" not in command
+            # Nothing restores a compilation cache, so writing one only costs time.
+            assert "COMPILATION_CACHE" not in command
+            assert "-only-testing:" not in command and "-skip-testing:" not in command
         else:
             assert command.count("-only-testing:") == 1
             assert "-only-testing:AppTests" in command

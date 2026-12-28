@@ -1943,25 +1943,19 @@ jobs:
             -skipPackagePluginValidation
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
           )
-          ios_build_args=(
-            COMPILATION_CACHE_ENABLE_CACHING=YES
-            "COMPILATION_CACHE_CAS_PATH=${RUNNER_TEMP}/compilation-cache"
-            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
-            CLANG_ENABLE_PREFIX_MAPPING=YES
-            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES
-            SWIFT_ENABLE_PREFIX_MAPPING=YES
-            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES
-          )
           ios_test_args=(
             -parallel-testing-enabled NO
             -maximum-parallel-testing-workers 1
+            # Drawer animation timing, not a core contract. It took 25 to 259
+            # seconds of a 118 to 406 second suite in 12 runs; run it locally.
+            -skip-testing:AppTests/NativeSupportTests/testUnacknowledgedDrawerCloseRequestsFreshPresentationWithoutReplayingClose
           )
           # Compile once for the iOS test scheme, then run core AppTests via
           # test-without-building so Xcode never repeats project loading or
           # dependency-graph evaluation. AppTests runs inside App.app; verify
           # the host exits cleanly after the suite finishes.
           log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
-          xcodebuild build-for-testing "${ios_args[@]}" "${ios_build_args[@]}" 2>&1 | tee "$log"
+          xcodebuild build-for-testing "${ios_args[@]}" 2>&1 | tee "$log"
           # Each suite owns one cleanup, even on failure or cancellation.
           run_ios_suite() (
             cleanup_native_test_app() {
