@@ -108,8 +108,8 @@ export function GoalDetailExtensions({
   return (
     <div data-one-type-scale="16-14-12" className="space-y-4">
       {truth.isOverdue ? (
-        <SurfaceCard className="border-amber-500/40 bg-amber-500/5 p-4">
-          <p role="note" data-one-type-role="label" className="text-one-label font-medium text-amber-800 dark:text-amber-300">
+        <SurfaceCard className="border-[color:var(--app-warning-border)] bg-[color:var(--app-warning-tint)] p-4">
+          <p role="note" data-one-type-role="label" className="text-one-label font-medium text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]">
             {truth.overdueSteps.length > 0
               ? `${truth.overdueSteps.length} ${truth.overdueSteps.length === 1 ? "step is" : "steps are"} overdue.`
               : "This goal’s target date has passed."}
@@ -167,6 +167,7 @@ export function GoalDetailExtensions({
                 type="button"
                 size="compact"
                 variant="plain"
+                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
                 disabled={saving}
                 onClick={() => setAddingEntry(true)}
               >

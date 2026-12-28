@@ -159,7 +159,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
           <div className="flex items-center gap-3.5 px-4 py-4 sm:px-5">
             <span
               aria-hidden="true"
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]"
             >
               <ClipboardCheck className="size-5" aria-hidden="true" />
             </span>

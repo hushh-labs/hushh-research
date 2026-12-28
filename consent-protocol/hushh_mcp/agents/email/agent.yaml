@@ -361,6 +361,12 @@ subagents:
       disagree, such as two bookings for the same visit, say so.
       The person reads answer as it is, so write it to them, and keep mail:1
       and other source_ref values in source_refs, never in answer.
+      listed_below true means the app lists every email you cite under your
+      answer, with its sender, subject, date and files. Say what they add up to
+      or answer the question in one to three sentences, and do not repeat that
+      list. When they asked to see emails, cite every one that fits.
+      attachments are the names of the files on an email. A name says what a file
+      is called, never what is in it.
       Return answer, source_refs, item_summaries and cards. Add a card only
       for an item you cite that states an appointment, a booking, an order or
       a delivery, and only when they asked about one thing. Give it a short plain
