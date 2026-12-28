@@ -4308,12 +4308,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               <DropdownMenuItem
                                 className={styles.attachmentRequestRow}
                                 data-testid="dm-composer-ask-or-request-doc"
+                                aria-label="Request a document"
+                                aria-describedby="dm-composer-hint-doc"
                                 onSelect={() => setShareDialogMode("answer")}
                               >
                                 <span className={styles.attachmentIconCircle}><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Request a document</span>
-                                  <span className={styles.attachmentRowHint} aria-hidden="true">Collect a PDF or signed file</span>
+                                  <span id="dm-composer-hint-doc" className={styles.attachmentRowHint}>Ask for a file or document</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4321,12 +4323,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 className={styles.attachmentRequestRow}
                                 data-testid="dm-composer-ask-question"
                                 data-voice-control-id="messages-ask-question"
+                                aria-label="Ask a question"
+                                aria-describedby="dm-composer-hint-question"
                                 onSelect={() => setShareDialogMode("question")}
                               >
                                 <span className={styles.attachmentIconCircle}><MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Ask a question</span>
-                                  <span className={styles.attachmentRowHint} aria-hidden="true">Create a quick poll or decision</span>
+                                  <span id="dm-composer-hint-question" className={styles.attachmentRowHint}>Send a private question</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4334,12 +4338,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 className={styles.attachmentRequestRow}
                                 data-testid="dm-composer-request-card"
                                 data-voice-control-id="messages-request-card"
+                                aria-label="Request a card"
+                                aria-describedby="dm-composer-hint-card"
                                 onSelect={() => setShareDialogMode("card-request")}
                               >
                                 <span className={styles.attachmentIconCircle}><CreditCard className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Request a card</span>
-                                  <span className={styles.attachmentRowHint} aria-hidden="true">Ask for a verified Wallet pass</span>
+                                  <span id="dm-composer-hint-card" className={styles.attachmentRowHint}>Ask for a Wallet card</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4350,23 +4356,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               <DropdownMenuItem
                                 className={styles.attachmentShareCard}
                                 data-testid="dm-composer-share-location"
+                                aria-label="Share location"
+                                aria-describedby="dm-composer-hint-location"
                                 onSelect={() => setShareDialogMode("location")}
                               >
                                 <span className={styles.attachmentShareIcon}><MapPin className="h-[17px] w-[17px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentShareTitle}>Share location</span>
-                                  <span className={styles.attachmentShareHint} aria-hidden="true">Drop a pin</span>
+                                  <span id="dm-composer-hint-location" className={styles.attachmentShareHint}>Live, for a time you choose</span>
                                 </span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 className={styles.attachmentShareCard}
                                 data-testid="dm-composer-share-wallet"
+                                aria-label="Share Wallet card"
+                                aria-describedby="dm-composer-hint-wallet"
                                 onSelect={() => setShareDialogMode("wallet")}
                               >
                                 <span className={styles.attachmentShareIcon}><Wallet className="h-[17px] w-[17px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentShareTitle}>Share Wallet card</span>
-                                  <span className={styles.attachmentShareHint} aria-hidden="true">Verified pass</span>
+                                  <span id="dm-composer-hint-wallet" className={styles.attachmentShareHint}>From your Wallet</span>
                                 </span>
                               </DropdownMenuItem>
                             </div>

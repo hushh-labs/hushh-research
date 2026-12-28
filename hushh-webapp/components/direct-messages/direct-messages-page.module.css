@@ -2094,7 +2094,7 @@ article[data-message-role] .messageActions .messageActionButton {
   border-radius: 999px;
   background: var(--chat-blue-tint);
   color: var(--chat-accent-ink, var(--chat-accent));
-  font-size: 11.5px;
+  font-size: var(--one-type-caption-size);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -2249,7 +2249,7 @@ article[data-message-role] .messageActions .messageActionButton {
 }
 .attachmentShareHint {
   color: var(--chat-muted);
-  font-size: 11.5px;
+  font-size: var(--one-type-caption-size);
   line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
