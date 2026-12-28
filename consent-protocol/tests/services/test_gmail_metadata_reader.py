@@ -560,10 +560,11 @@ async def test_documented_gmail_403_rate_limit_retries_one_get(reason, monkeypat
             )
         return _response({"messages": []})
 
-    result = await _reader(gmail, respond).read("list_recent", {})
+    reader = _reader(gmail, respond)
+    result = await reader.read("list_recent", {})
 
     assert result["untrusted_external_content"] == []
-    assert len(calls) == 2
+    assert len(calls) == 2 and reader.rate_limited
     assert all(request.method == "GET" for request in calls)
     assert gmail.marked == []
 

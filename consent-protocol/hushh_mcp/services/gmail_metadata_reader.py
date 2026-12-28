@@ -729,6 +729,8 @@ class GmailMetadataReader:
         self._account: str | None = None
         self._account_email: str | None = None
         self._used = False
+        #: Gmail refused one of this reader's reads for coming too fast.
+        self.rate_limited = False
         self._remaining = _BUDGET
         self._message_ids: list[str] = []
         self._offered_message_ids: tuple[str, ...] = ()
@@ -2501,7 +2503,7 @@ class GmailMetadataReader:
                         raise GmailMetadataError("reconnect_required")
                     if response.status_code == 403:
                         code = await _forbidden_code(response)
-                        retry_allowed = code == "retryable"
+                        retry_allowed = self.rate_limited = code == "retryable"
                     elif response.status_code == 404:
                         raise GmailMetadataError("source_changed")
                     elif response.status_code == 400 and params.get("pageToken"):
@@ -2536,6 +2538,7 @@ class GmailMetadataReader:
                         return {}
                     elif response.status_code != 200:
                         code = "retryable"
+                        self.rate_limited = response.status_code == 429
                         retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
                     else:
                         if (

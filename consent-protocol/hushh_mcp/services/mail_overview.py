@@ -539,7 +539,7 @@ class OverviewMailReader(GmailMetadataReader):
             return payload
 
         await self.require_current()
-        # Four at a time: a thread read costs ten Gmail quota units, so more would meet the per-user rate limit.
+        # Four at a time, so a burst does not meet Gmail's limit. The run paces the reads of a minute.
         payloads = await in_listing_order(thread_ids, fetch, concurrency=_THREAD_CONCURRENCY)
         await self.require_current()
         states: dict[str, Any] = {}
