@@ -184,6 +184,36 @@ KNOWN: list[tuple[list[str], list[str], str, list[str], list[str]]] = [
 ]
 
 
+# A second look at names one reading set aside. (messages, change, names, who is raised)
+ASIDE: list[tuple[list[str], str, list[str], list[str]]] = [
+    (["schedule a meet with giri, jhumma at 5"], "create", ["jhumma"], ["jhumma"]),
+    (["call roop about Hussh Launch tomorrow"], "create", ["roop"], ["roop"]),
+    (["get ari and bo on a call at 4"], "create", ["ari", "bo"], ["ari", "bo"]),
+    (["30 min tmrw 6pm, ankit too"], "create", ["ankit"], ["ankit"]),
+    (["Ari ke saath meeting rakho aur Ros ko bhi bulao"], "create", ["ros"], ["ros"]),
+    (["कल 5 बजे राहुल और प्रिया के साथ मीटिंग रखो"], "create", ["प्रिया"], ["प्रिया"]),
+    (["agenda una llamada con Lucía y Mateo mañana"], "create", ["mateo"], ["mateo"]),
+    (["loop in Kit on the 5pm"], "edit", ["kit"], ["kit"]),
+    (["add Bo to my sync with Ari"], "edit", ["ari", "bo"], ["bo"]),
+    (["set up 30 min with ari", "make it 45, and bo joins"], "create", ["bo"], ["bo"]),
+    (["will you book it"], "create", ["will"], []),
+    (["will you book giri at 5"], "create", ["will"], []),
+    (["meet giri in may 5"], "create", ["may"], []),
+    (["meet giri about jhumma's onboarding"], "create", ["jhumma"], []),
+    (["prep for the call with Dana, 1 hour, only me"], "create", ["dana"], []),
+    (["meet with Ari on Friday"], "create", ["meet"], []),
+    (["block an hour to write Kit's review"], "create", ["kit"], []),
+    (["Meet Ari and Ros but not Drew at 5"], "create", ["drew"], []),
+    (["move my sync with Ari to 6"], "edit", ["ari"], []),
+    (["cancel lunch with Bo"], "edit", ["bo"], []),
+    (["not Mary"], "create", ["mary"], []),
+    (["who is Mary's manager? no"], "create", ["mary"], []),
+    (["email jhumma the deck", "meet giri at 5"], "create", ["jhumma"], []),
+    (["giri ke onboarding ke baare mein ankit se milna hai"], "create", ["giri"], []),
+    (["the grace period review at 3"], "create", ["grace"], []),
+]
+
+
 async def main(name: str, runs: int) -> int:
     model = build_managed_regional_gemini_adk_model(name)
 
@@ -259,13 +289,39 @@ async def main(name: str, runs: int) -> int:
         )
         return text, got, got == (removed, chosen, attendance)
 
+    looks: list[float] = []
+
+    async def second_look(case):
+        messages, change, names, expected = case
+        request = {
+            "change": change,
+            "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
+            "names": names,
+        }
+        async with slots:
+            started = time.monotonic()
+            try:
+                look = await participant_intake._look_again(new_context(), request)
+                got = sorted(one.name for one in look.names if one.role != "no_guest")
+            except Exception as error:  # noqa: BLE001 - counted as a miss
+                got = type(error).__name__
+            looks.append(time.monotonic() - started)
+        return messages[-1], got, got == sorted(expected)
+
+    second = await asyncio.gather(*(second_look(case) for _ in range(runs) for case in ASIDE))
+    looks.sort()
+    print(
+        f"{name}: second look {sum(right for *_, right in second)}/{len(second)} right, "
+        f"p50 {looks[len(looks) // 2]:.1f}s, p95 {looks[int(len(looks) * 0.95)]:.1f}s"
+    )
+
     results = await asyncio.gather(
         *(read(case) for _ in range(runs) for case in [*CASES, *KNOWN]),
         *(answer(case) for _ in range(runs) for case in ANSWERS),
         *(operation(case) for _ in range(runs) for case in OPERATIONS),
         *(restore(case) for _ in range(runs) for case in RESTORES),
     )
-    missed = [(text, got) for text, got, right in results if not right]
+    missed = [(text, got) for text, got, right in [*second, *results] if not right]
     seconds.sort()
     print(
         f"{name}: {len(results) - len(missed)}/{len(results)} right, "
