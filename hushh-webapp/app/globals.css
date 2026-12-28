@@ -4458,7 +4458,7 @@ html.native-keyboard-inset iframe[id^="plaid-link-iframe"] {
  * middle of the composer's descent, which the keyboard trace showed as a
  * 4 px step followed by a 74 px step (bug log B48). */
 html.kb-open:not(.native-keyboard-inset) [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])),
-html.kb-open:not(.native-keyboard-inset) .ambient-chrome-mask--bottom {
+html.kb-open:not(.native-keyboard-inset) [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])) .ambient-chrome-mask--bottom {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -4470,7 +4470,7 @@ html.kb-open:not(.native-keyboard-inset) .ambient-chrome-mask--bottom {
 /* Voice Agent Bar typing mode mirrors Chat's keyboard lift: hide the bottom
  * navigation bar so only the agent bar and conversation panel remain visible,
  * then glide smoothly above the keyboard on the native keyboard motion curve. */
-[data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack] {
+[data-app-bottom-shell]:has([data-voice-mode="typing"]) :is([data-bottom-shell-motion-stack], [data-testid="bottom-app-shell-mask-frame"]) {
   translate: 0 0;
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
@@ -4483,8 +4483,8 @@ html.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-botto
   display: none !important;
 }
 
-html.kb-open:not(.kb-resizes) [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack],
-html.native-keyboard-inset.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack] {
+html.kb-open:not(.kb-resizes) [data-app-bottom-shell]:has([data-voice-mode="typing"]) :is([data-bottom-shell-motion-stack], [data-testid="bottom-app-shell-mask-frame"]),
+html.native-keyboard-inset.kb-open [data-app-bottom-shell]:has([data-voice-mode="typing"]) :is([data-bottom-shell-motion-stack], [data-testid="bottom-app-shell-mask-frame"]) {
   transform: none !important;
   translate: 0 calc(var(--kb-height, 0px) * -1);
 }
@@ -4505,7 +4505,7 @@ html.kb-open [data-agent-bar-shell]:has([data-voice-mode="typing"]) [data-testid
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-app-bottom-shell]:has([data-voice-mode="typing"]) [data-bottom-shell-motion-stack],
+  [data-app-bottom-shell]:has([data-voice-mode="typing"]) :is([data-bottom-shell-motion-stack], [data-testid="bottom-app-shell-mask-frame"]),
   html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:has([data-voice-mode="typing"]) {
     transition: none;
   }
@@ -4546,7 +4546,7 @@ html.kb-open [data-circle-invite-picker] .circle-invite-group > div:first-child 
  * bar; here the tab bar steps aside for the same result, and the root
  * composer gives back the room it reserved for the bar. */
 html.kb-open.kb-resizes [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])),
-html.kb-open.kb-resizes .ambient-chrome-mask--bottom {
+html.kb-open.kb-resizes [data-app-bottom-shell]:not([data-agent-dock-chat]):not([data-messages-dock]):not(:has([data-voice-mode="typing"])) .ambient-chrome-mask--bottom {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -7428,11 +7428,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
     calc(100% - var(--ambient-chrome-top-fade-span))
   );
   --ambient-chrome-tail-wash: 0%;
-  background-color: var(--background);
-  /* The solid part ends with the bar and its tabs. The fade skirt below stays clear, so it
-     never cuts the top off a page that starts there. */
-  padding-block-end: var(--top-fade-active);
-  background-clip: content-box;
+  background-color: transparent;
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -7643,7 +7639,10 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     0
   );
   transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-  --bottom-veil-chrome-height: var(--app-bottom-shell-height, 96px);
+  --bottom-veil-chrome-height: var(
+    --app-bottom-shell-visual-height,
+    var(--app-bottom-shell-height, 96px)
+  );
   --bottom-veil-feather: clamp(
     var(--top-veil-feather-min, 52px),
     calc(var(--bottom-veil-chrome-height) * 0.85),
@@ -7697,9 +7696,23 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
-/* Nothing in Chat or Mail shows behind, beside or below the message bar: its canvas is
- * solid from the bar's top edge down and dissolves just above it. The floor sits
- * in the bar's own box, so it follows every bar height, keyboard and scroll move. */
+/* Smoothly settle the bottom dissolve mask on the shared spring token during scroll snap. */
+[data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  transition:
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-bottom-chrome-settling="true"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+    transition: none;
+  }
+}
+
+/* Keep the shared mirrored exponential dissolve above the bottom bar and Agent Bar
+ * across Chat, Mail, and every shell layout. Below the bar's top edge (behind the
+ * rounded pill corners and home-indicator strip), a solid canvas backing stops
+ * scrolled text from peeking through while keeping zero opaque slab above the bar. */
 [data-message-bar-floor] {
   display: none;
 }
@@ -7709,36 +7722,25 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
 }
 [data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor],
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
-  --message-bar-floor-feather: 1.75rem;
   --message-bar-floor-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
   display: block;
   position: absolute;
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    transparent 0,
-    color-mix(in srgb, var(--message-bar-floor-surface) 34%, transparent) calc(var(--message-bar-floor-feather) * 0.35),
-    color-mix(in srgb, var(--message-bar-floor-surface) 82%, transparent) calc(var(--message-bar-floor-feather) * 0.7),
-    var(--message-bar-floor-surface) var(--message-bar-floor-feather)
-  );
+  background: var(--message-bar-floor-surface);
 }
 [data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor] {
-  /* Reaches past the navigation and the home indicator below the bar. */
-  inset: calc(-1 * var(--message-bar-floor-feather)) auto -12rem 50%;
+  /* Starts cleanly at the bar's top edge (zero slab above) and reaches past the nav/safe area. */
+  inset: 0 auto -12rem 50%;
   width: 100vw;
   transform: translateX(-50%);
-}
-[data-app-bottom-shell][data-solid-floor] [data-message-bar-floor] {
-  /* Compose floats 12px above the bar, so the floor starts closer to it. */
-  --message-bar-floor-feather: 0.625rem;
 }
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
   content: "";
   inset: auto 0 0;
   height: calc(
     var(--agent-chat-composer-bottom, 1rem) +
-      var(--agent-chat-composer-stack-height, 3.25rem) + var(--message-bar-floor-feather)
+      var(--agent-chat-composer-stack-height, 3.25rem)
   );
 }
 
@@ -7924,6 +7926,14 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
   --top-fade-active: 0px;
 }
+/* Mail keeps an opaque top bar above its scrolling list (no rows showing through
+ * the bar or tabs) while stopping above the 22px fade skirt so the hero stays clear. */
+[data-app-shell-root="true"]:has(:is([data-mail-hero], [data-mail-line], [data-solid-floor])) .ambient-chrome-mask--top {
+  background-color: var(--background);
+  padding-block-end: var(--top-fade-active);
+  background-clip: content-box;
+}
+
 /* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
 [data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
@@ -8811,7 +8821,7 @@ html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shel
 }
 /* Inbox search hides its inactive message bar like other search pages.
  * Active private-agent voice and command controls stay usable. */
-html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([data-command-active="true"])):is(:not(:has([data-agent-dock-composer]:not([hidden]))), :has([data-direct-message-inbox-composer="true"])) [data-bottom-shell-agent-slot] {
+html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([data-command-active="true"])):is(:not(:has([data-agent-dock-composer]:not([hidden]))), :has([data-direct-message-inbox-composer="true"])) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   visibility: hidden;
   pointer-events: none;
 }
@@ -8826,15 +8836,18 @@ body:has([data-direct-message-page]) {
 html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-motion-stack] {
   transform: none !important;
 }
+html.kb-open :is([data-agent-dock-chat], [data-messages-dock], [data-app-bottom-shell]:has([data-voice-mode="typing"])) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  transform: none;
+}
 /* NativeDockPlacement follows UIKit's keyboard guide. Its DOM reservation
  * stays at the authored resting position; translating it would feed a second
  * keyboard offset back into the next native projection. */
-html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   /* A zero navigation reservation is not a keyboard event. */
   translate: 0 0;
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
-html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   translate: 0 calc(max(0px, var(--kb-height, 0px) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
 }
 /* Mobile web collapses bottom navigation out of flow while typing (matching
@@ -8858,14 +8871,14 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 html.kb-open.kb-resizes :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
   display: none;
 }
-html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   translate: 0 calc(var(--kb-height, 0px) * -1);
   will-change: translate;
 }
 @media (prefers-reduced-motion: reduce) {
   [data-agent-dock-composer]:not([hidden]),
   [data-agent-dock-voice]:not([hidden]) { animation: none; }
-  html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-agent-slot],
+  html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]),
   html:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] { transition: none; }
 }
 
@@ -13357,7 +13370,7 @@ html.native-android [data-agent-settled-row="true"] {
   );
   /* The pill floats over the reading column, so a line passing behind it would show on
    * both sides with its middle covered. The canvas holds to the pill's bottom, then
-   * dissolves over a shorter feather. The neutral dim is the shared one. */
+   * dissolves smoothly over a shorter 44px feather. The neutral dim is the shared one. */
   --top-veil-feather: 44px;
   --top-veil-matte-color: var(--top-veil-surface);
   background:

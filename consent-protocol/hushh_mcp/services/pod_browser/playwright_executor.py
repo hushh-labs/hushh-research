@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import logging
 import time
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlsplit
@@ -41,6 +42,8 @@ from .playwright_interception import BrowserRedirects, request_from_event
 from .playwright_interception import fulfill_headers as fulfill_headers
 from .public_profile import CHROMIUM_LANGUAGES, LANGUAGE, USER_AGENT
 from .session_state import RememberedState
+
+logger = logging.getLogger(__name__)
 
 
 class BrowserFetchPort(Protocol):
@@ -1027,8 +1030,11 @@ class PlaywrightExecutor:
             self._password_focused_live = password_focused
             if password_focused:
                 self._pending_screencast = None
-            vp_width = _argument(page.viewport_size)["width"]
-            vp_height = _argument(page.viewport_size)["height"]
+            viewport = page.viewport_size
+            if not isinstance(viewport, dict):
+                raise BrowserRefused("BROWSER_ACTION_FAILED")
+            vp_width = viewport["width"]
+            vp_height = viewport["height"]
             if password_focused:
                 from .login_capture import SAFE_PAUSED_PNG
 
@@ -1130,9 +1136,18 @@ class PlaywrightExecutor:
             raise
         except BrowserRefused:
             raise
-        except Exception:
+        except Exception as exc:
+            # Content-free diagnostic only: never log URLs, page content, or user input.
+            logger.warning(
+                "pod_browser.executor.action_error op=%s exc_type=%s uncertain=%s",
+                action.operation,
+                type(exc).__name__,
+                self._uncertain,
+            )
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN") from None
+            if isinstance(exc, TimeoutError) or type(exc).__name__ == "TimeoutError":
+                raise BrowserRefused("BROWSER_NAVIGATION_TIMEOUT") from None
             raise BrowserRefused("BROWSER_ACTION_FAILED") from None
         finally:
             self._scope = None
