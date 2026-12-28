@@ -1,6 +1,10 @@
+import { getLocalItem, removeLocalItem, setLocalItem } from "@/lib/utils/session-storage";
+
 /**
- * Meeting reminders that pop up while One is open. Held in memory only, for one signed-in owner: a meeting's
- * name is never written to storage, and another account never sees it.
+ * Meeting reminders that pop up while One is open. The meetings are held in memory only, for one signed-in
+ * owner: a meeting's name is never written to storage, and another account never sees it. The time the
+ * owner picked is kept on this device, so a refresh or a locked vault does not put it back to the default.
+ * What is kept is a scrambled mark for the meeting, the choice and when it starts: no name, guest or address.
  */
 export type ReminderMeeting = { key: string; title: string; startAt: number; joinUrl: string | null; accountEmail: string };
 
@@ -18,11 +22,50 @@ const choices = new Map<string, string>();
 const shown = new Set<string>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(listener => listener());
+
+type Kept = Record<string, { choice: string; startAt: number }>;
+const KEPT_PREFIX = "one:calendar-reminders:";
+const KEPT_LIMIT = 200, KEPT_AFTER_MS = 24 * 60 * 60_000;
+let kept: Kept = {};
+
+/** A short one-way mark for a meeting key, which can hold a calendar's address. */
+function mark(key: string): string {
+  let high = 0xdeadbeef, low = 0x41c6ce57;
+  for (let index = 0; index < key.length; index += 1) {
+    const code = key.charCodeAt(index);
+    high = Math.imul(high ^ code, 2654435761);
+    low = Math.imul(low ^ code, 1597334677);
+  }
+  high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
+  low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
+  return (low >>> 0).toString(36) + (high >>> 0).toString(36);
+}
+
+function readKept(userId: string): Kept {
+  if (!userId) return {};
+  try {
+    const value: unknown = JSON.parse(getLocalItem(KEPT_PREFIX + userId) ?? "{}");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value as Kept).filter(([, item]) =>
+      REMINDER_CHOICES.some(option => option.value === item?.choice) && Number.isFinite(item.startAt)));
+  } catch { return {}; }
+}
+
+/** Meetings long over are dropped here, so the store never grows past what is still ahead. */
+function writeKept(userId: string, now = Date.now()): void {
+  const live = Object.entries(kept).filter(([, item]) => item.startAt > now - KEPT_AFTER_MS)
+    .sort(([, a], [, b]) => a.startAt - b.startAt).slice(0, KEPT_LIMIT);
+  kept = Object.fromEntries(live);
+  if (live.length) setLocalItem(KEPT_PREFIX + userId, JSON.stringify(kept));
+  else removeLocalItem(KEPT_PREFIX + userId);
+}
+
 const stamp = (meeting: ReminderMeeting) => `${meeting.key}:${meeting.startAt}`;
 
 function own(userId: string): void {
   if (owner === userId) return;
   owner = userId;
+  kept = readKept(userId);
   meetings.clear();
   choices.clear();
   shown.clear();
@@ -31,6 +74,12 @@ function own(userId: string): void {
 export function forgetReminders(): void {
   own("");
   emit();
+}
+
+/** A deleted or reset account leaves none of its choices on this device. */
+export function forgetKeptReminderChoices(userId: string): void {
+  if (owner === userId) { kept = {}; choices.clear(); }
+  removeLocalItem(KEPT_PREFIX + userId);
 }
 
 export function subscribeReminders(listener: () => void): () => void {
@@ -50,7 +99,14 @@ export function rememberMeetings(userId: string, list: readonly ReminderMeeting[
     }
   }
   gone.forEach(key => meetings.delete(key));
-  list.forEach(meeting => meetings.set(meeting.key, meeting));
+  let moved = false;
+  for (const meeting of list) {
+    meetings.set(meeting.key, meeting);
+    // A moved meeting keeps its choice for as long as its new time is ahead.
+    const held = kept[mark(meeting.key)];
+    if (held && held.startAt !== meeting.startAt) { held.startAt = meeting.startAt; moved = true; }
+  }
+  if (moved) writeKept(userId);
   emit();
 }
 
@@ -64,14 +120,18 @@ export function forgetMeeting(userId: string, accountId: string, eventId: string
   emit();
 }
 
-export function reminderChoice(key: string): string {
-  return choices.get(key) ?? "default-10";
+export function reminderChoice(key: string, userId = owner): string {
+  own(userId);
+  return choices.get(key) ?? kept[mark(key)]?.choice ?? "default-10";
 }
 
 export function setReminderChoice(userId: string, meeting: ReminderMeeting, value: string): void {
   own(userId);
   meetings.set(meeting.key, meeting);
   choices.set(meeting.key, value);
+  if (value === "default-10") delete kept[mark(meeting.key)];
+  else kept[mark(meeting.key)] = { choice: value, startAt: meeting.startAt };
+  writeKept(userId);
   // Choosing again arms it again.
   shown.delete(stamp(meeting));
   emit();

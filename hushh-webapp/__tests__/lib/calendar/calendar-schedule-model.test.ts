@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  dayBounds, dedupeOccurrences, longestOpening, meetingPhase, monthGrid, nextOverlap, openingSlots, overlappingEvents,
+  dayBounds, dayMeetingCount, dedupeOccurrences, longestOpening, meetingPhase, monthGrid, nextMeetingLine, nextOverlap, openingSlots, overlappingEvents,
   shiftMonth, summarizeDay, timeSensitiveMeetings, weekDays, bookedLabel,
 } from "@/lib/calendar/calendar-schedule-model";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -111,6 +111,28 @@ describe("Periods and free windows", () => {
   });
 });
 
+describe("the day's banner", () => {
+  const bounds = dayBounds("2026-11-25", "UTC");
+  it("counts one way everywhere: busy meetings, or the free ones when there are no others, never all-day items", () => {
+    const busy = meeting("a", "2026-11-25T09:00:00Z", "2026-11-25T10:00:00Z");
+    const open = meeting("b", "2026-11-25T11:00:00Z", "2026-11-25T12:00:00Z", { transparency: "transparent" });
+    const leave = { ...meeting("c", "", ""), start: { date: "2026-11-25" }, end: { date: "2026-11-26" } };
+    expect(dayMeetingCount([busy, open, leave], bounds)).toBe(1);
+    expect(dayMeetingCount([open, leave], bounds)).toBe(1);
+    expect(dayMeetingCount([leave], bounds)).toBe(0);
+  });
+
+  it("names the next meeting still ahead today, and the first one on any other day", () => {
+    const starts = ["2026-11-25T14:00:00Z", "2026-11-25T09:00:00Z"].map(value => Date.parse(value));
+    const line = (now: string, today = true) => nextMeetingLine(starts, { now: Date.parse(now), today, zone: "UTC" });
+    expect(line("2026-11-25T08:00:00Z")).toBe("First at 9:00 AM");
+    expect(line("2026-11-25T12:00:00Z")).toBe("Next at 2:00 PM");
+    expect(line("2026-11-25T18:00:00Z")).toBe("No more today");
+    expect(line("2026-11-25T18:00:00Z", false)).toBe("First at 9:00 AM");
+    expect(nextMeetingLine([], { now: 0, today: true, zone: "UTC" })).toBeNull();
+  });
+});
+
 describe("free time slots", () => {
   const starts = (from: string, to: string, options: { minutes?: number; now?: string; zone?: string; all?: boolean } = {}) =>
     openingSlots([{ start_at: from, end_at: to }], options.minutes ?? 30, Date.parse(options.now ?? "2026-11-20T00:00:00Z"), options.zone ?? "UTC", options.all)
@@ -119,7 +141,16 @@ describe("free time slots", () => {
   it("never starts at an odd minute, and keeps a quarter hour", () => {
     expect(starts("2026-11-25T15:29:00Z", "2026-11-25T16:35:00Z")).toEqual(["2026-11-25T15:30", "2026-11-25T16:00"]);
     expect(starts("2026-11-25T12:15:00Z", "2026-11-25T13:00:00Z")).toEqual(["2026-11-25T12:15", "2026-11-25T12:30"]);
-    expect(starts("2026-11-25T14:00:00Z", "2026-11-25T15:30:00Z", { now: "2026-11-25T14:20:31Z" })).toEqual(["2026-11-25T14:30", "2026-11-25T15:00"]);
+    expect(starts("2026-11-25T14:00:00Z", "2026-11-25T15:30:00Z", { now: "2026-11-25T14:10:31Z" })).toEqual(["2026-11-25T14:30", "2026-11-25T15:00"]);
+  });
+
+  it("gives at least fifteen minutes' notice before a slot starts", () => {
+    const at = (now: string) => starts("2026-11-25T10:00:00Z", "2026-11-25T12:00:00Z", { now })[0];
+    expect(at("2026-11-25T10:29:00Z")).toBe("2026-11-25T10:45");
+    expect(at("2026-11-25T10:30:00Z")).toBe("2026-11-25T10:45");
+    expect(at("2026-11-25T10:31:00Z")).toBe("2026-11-25T11:00");
+    // A later day is untouched.
+    expect(at("2026-11-24T10:29:00Z")).toBe("2026-11-25T10:00");
   });
 
   it("offers weekdays, 9 am to 6 pm, in the owner's zone", () => {

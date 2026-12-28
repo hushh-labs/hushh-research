@@ -7,8 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCountedBoardEvent, boardOccasionKind } from "@/lib/calendar/calendar-board-event";
 import {
-  clockLabel, dayBounds, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting,
-  meetingPhase, openingSlots, rangeLabel, sortByStart, summarizeDay, weekStart,
+  clockLabel, dayBounds, dayMeetingCount, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting,
+  meetingPhase, nextMeetingLine, openingSlots, rangeLabel, sortByStart, weekStart,
   timeSensitiveMeetings, occurrenceKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import { layoutTimeline } from "@/lib/calendar/calendar-timeline-model";
@@ -192,7 +192,6 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const holiday = dayEvents.find(event => boardOccasionKind(event) === "holiday");
   const otherItems = dayEvents.filter(event => isAllDayEvent(event) && isCountedBoardEvent(event));
   const bounds = dayBounds(date, zone);
-  const summary = summarizeDay(dayEvents, bounds);
   const rangeEvents = useMemo(() => sortByStart(dedupeOccurrences(
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
   const stripEvents = rangeEvents.length || !props.range ? rangeEvents : dayEvents;
@@ -203,12 +202,10 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const accountIds = useMemo(() => (props.accounts.length ? props.accounts : board?.accounts ?? []).map(account => account.account_id), [props.accounts, board]);
   const layout = useMemo(() => layoutTimeline(meetings, date, zone, now, today), [meetings, date, zone, now, today]);
   const nextMeeting = date < today ? null : meetings.find(event => isBusyMeeting(event) && eventInterval(event)!.start > now && meetingPhase(event, now) === "scheduled");
-  const visibleCount = summary.count || meetings.length;
-  const earliestMeeting = summary.count ? meetings.find(item => isBusyMeeting(item)) : meetings[0];
-  const earliestInterval = earliestMeeting ? eventInterval(earliestMeeting) : null;
-  const firstAtText = earliestInterval
-    ? `First at ${clockLabel(earliestInterval.start, zone).replace(/\b(am|pm)\b/i, m => m.toUpperCase())}`
-    : complete ? "All day open" : "Availability incomplete";
+  const visibleCount = dayMeetingCount(dayEvents, bounds);
+  const busyMeetings = meetings.filter(event => isBusyMeeting(event));
+  const upNextText = nextMeetingLine((busyMeetings.length ? busyMeetings : meetings).map(event => eventInterval(event)!.start), { now, today: date === today, zone })
+    ?? (complete ? "All day open" : "Availability incomplete");
   const [picking, setPicking] = useState(false);
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
@@ -216,7 +213,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const pointed = useRef(0);
   /** Each tap on the count brings the next counted meeting into view and lights it. */
   const showMeetings = () => {
-    const list = summary.count ? meetings.filter(event => isBusyMeeting(event)) : meetings;
+    const list = busyMeetings.length ? busyMeetings : meetings;
     const blocks = Array.from(sheet.current?.querySelectorAll<HTMLElement>("[data-calendar-timeline-scroll] [data-event]") ?? []);
     if (!list.length || !blocks.length) return;
     const wanted = occurrenceKey(list[pointed.current % list.length]!);
@@ -241,17 +238,13 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     const week = props.range;
     if (board || !week?.complete || date < week.start_date || date > week.end_date) return null;
     const day = dayBounds(date, zone);
-    const listed = rangeEvents.filter(event => {
-      const interval = isCountedBoardEvent(event) && !isAllDayEvent(event) ? eventInterval(event) : null;
-      return Boolean(interval && interval.start < day.end && interval.end > day.start);
-    });
-    return summarizeDay(listed, day).count || listed.length;
+    return dayMeetingCount(rangeEvents, day);
   }, [board, props.range, rangeEvents, date, zone]);
   const scheduleBannerHeadline = board ? (
     visibleCount === 0 ? "No meetings" : <CalendarBannerCount onClick={showMeetings}>{visibleCount} {visibleCount === 1 ? "meeting" : "meetings"}</CalendarBannerCount>
   ) : weekCount === null ? "Meetings" : weekCount === 0 ? "No meetings" : `${weekCount} ${weekCount === 1 ? "meeting" : "meetings"}`;
   const live = meetings.filter(event => meetingPhase(event, now) === "live").length;
-  const scheduleBannerDetail = !board ? "Checking schedule…" : live ? `${live} in progress` : firstAtText;
+  const scheduleBannerDetail = !board ? "Checking schedule…" : live ? `${live} in progress` : upNextText;
 
   const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
   return <div className={styles.schedule} data-calendar-schedule data-period={period}>
@@ -265,7 +258,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           note={holiday?.title ? <CalendarBannerHoliday name={holiday.title} onClick={() => props.onOpenOccasion(holiday.account_id || "default")} /> : null} />
       </CalendarHeroBanner>
       {period === "month" || period === "week" ? null
-        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} home={home} onShownWeek={setShownWeek} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
+        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} count={board ? visibleCount : null} onPick={props.onDate} home={home} onShownWeek={setShownWeek} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
       {period === "month" ? <MonthGrid date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} />
         : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} /> : null}
       {period !== "free" ? <header className="sr-only">

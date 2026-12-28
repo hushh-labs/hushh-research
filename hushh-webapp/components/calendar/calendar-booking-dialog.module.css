@@ -5,6 +5,11 @@
 .fields { display: grid; min-width: 0; gap: .7rem; }
 .fields label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; font-size: var(--type-form-label-size); font-weight: var(--type-form-label-weight); color: var(--app-label); line-height: var(--type-form-label-line); }
 .fields input { font-weight: 400; }
+/* A field being typed in looks as it does at rest: the cursor marks it, with no blue border or halo. A missing title keeps its red border. */
+.fields :is(input, textarea, button):focus-visible { box-shadow: none; outline: none; }
+.fields :is(input, textarea):focus-visible:not([aria-invalid="true"]) { border-color: var(--app-separator); }
+/* A list has no cursor, so reaching it by keyboard shows a quiet grey border. */
+.fields button[role="combobox"]:focus-visible { border-color: var(--app-secondary-label); }
 .timeGrid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .85fr); gap: .5rem; }
 /* iOS/WebKit date and time controls keep an intrinsic width; clamp them to their cell and left-align the value like a text field. */
 .timeGrid input[type="date"], .timeGrid input[type="time"] { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: left; }
