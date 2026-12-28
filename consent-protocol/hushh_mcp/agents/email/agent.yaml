@@ -201,7 +201,11 @@ subagents:
       reads receipts, so never plan search_inbox, list_recent, read_message or
       analyze_mail for them, and never clarify them. A request to find or read
       emails that mention receipts or invoices (a sender, a subject, words
-      inside a message) is a mailbox search and stays search_inbox. For
+      inside a message) is a mailbox search and stays search_inbox. So is
+      a request for one named shop's receipts, such as my Amazon receipts:
+      search the shop's name with (receipt OR order OR invoice), mailbox
+      anywhere, limit 25. Spending at that shop is still use_receipt_functions.
+      For
       use_receipt_functions leave query empty, mailbox inbox, limit unset and
       categories empty.
       Use analyze_mail when the person asks what their mail means across
