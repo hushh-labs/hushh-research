@@ -204,7 +204,43 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
     log_file="$BACKEND_CHECK_TMP/${slug}.log"
     status_file="$BACKEND_CHECK_TMP/${slug}.status"
     if [ -f "$log_file" ]; then
-      cat "$log_file"
+      if [ "$slug" = "collect" ]; then
+        collect_passed=0
+        if [ "$wrc" -eq 0 ] && [ -f "$status_file" ]; then
+          collect_rows=0
+          collect_ok=1
+          while IFS=$'\t' read -r _label _rc _extra; do
+            [ -n "$_label" ] || continue
+            collect_rows=$((collect_rows + 1))
+            if [ -n "${_extra:-}" ] || [ "$_rc" != "0" ]; then
+              collect_ok=0
+            fi
+          done < "$status_file"
+          if [ "$collect_rows" -eq 1 ] && [ "$collect_ok" -eq 1 ]; then
+            collect_passed=1
+          fi
+        fi
+        if [ "$collect_passed" -eq 1 ]; then
+          printf '\n== Backend import collection ==\n'
+          tail -n 5 "$log_file" | grep -v '^== Backend import collection ==$' || true
+        else
+          collect_lines="$(wc -l < "$log_file" | tr -d '[:space:]')"
+          if [ "${collect_lines:-0}" -le 500 ]; then
+            cat "$log_file"
+          else
+            printf '\n== Backend import collection ==\n'
+            printf '(omitted earlier collection lines from %s-line log; showing failure output)\n' "$collect_lines"
+            errors_line="$(grep -n -m 1 '^=* ERRORS =*$' "$log_file" | cut -d: -f1 || true)"
+            if [ -n "${errors_line:-}" ]; then
+              tail -n "+$errors_line" "$log_file" | tail -n 400
+            else
+              tail -n 200 "$log_file"
+            fi
+          fi
+        fi
+      else
+        cat "$log_file"
+      fi
     fi
     if [ "$slug" = "generators" ]; then
       seen_labels=()

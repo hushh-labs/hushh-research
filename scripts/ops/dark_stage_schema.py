@@ -42,6 +42,8 @@ TAIL.extend(EXPANSION)
 PRIOR_DARK_SHA = "b137804cbe0e682d97392237aa84706e16042e1c"
 # 26.12.10 prepared 504 the same way. 26.12.12 has the identical SQL and does not re-apply it.
 PRIOR_PUSH_SHA = "41dc3d8a223ae3f1caf65098923f5c39922f91ff"
+# 26.12.13 prepared 505-508 together while dark. A later release with identical SQL does not re-apply them.
+PRIOR_EXPANSION_SHA = "e653a9cca60be7d814222fd38fcfea2d74ca1b17"
 PUSH_TABLES = (
     "one_push_notification_preferences",
     "one_user_engagement_state",
@@ -234,7 +236,7 @@ async def verify_push_expansion(conn: asyncpg.Connection) -> None:
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require twelve rows. Only the historical 495–503 and 504 groups may carry forward."""
+    """Require twelve rows. Only the historical 495–503, 504 and 505–508 groups may carry forward."""
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {
@@ -262,7 +264,7 @@ async def verify_preparation(
     if (
         len(rows) != len(expected)
         or {tuple(row)[:5] for row in rows} != expected
-        or expansion_sources != {target_sha}
+        or expansion_sources not in ({target_sha}, {PRIOR_EXPANSION_SHA})
         or push_source not in (target_sha, PRIOR_PUSH_SHA)
         or set(sources.values()) not in ({target_sha}, {PRIOR_DARK_SHA})
     ):

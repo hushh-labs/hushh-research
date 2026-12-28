@@ -233,7 +233,10 @@ class UiGateTests(unittest.TestCase):
     def test_web_core_joins_both_checks_before_build_and_preserves_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+            env = {
+                k: v for k, v in os.environ.items()
+                if not k.startswith(("GIT_", "GITHUB_", "WEB_CORE_"))
+            }
             env.update(PATH=f"{root}{os.pathsep}{env['PATH']}", WEB_CI_DEPS_INSTALLED="0",
                        WEB_CI_CLEAN_INSTALL="0", UI_CONTRACT_BASE_SHA="fixture",
                        HUSHH_HOST_MEM_GIB="32")
@@ -287,7 +290,12 @@ esac
     def test_web_core_shares_tsbuildinfo_and_configures_eslint_concurrency(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+            env = {
+                k: v for k, v in os.environ.items()
+                if not k.startswith(("GIT_", "GITHUB_", "WEB_CORE_"))
+            }
+            for key in ("NODE_OPTIONS", "HUSHH_HOST_CPUS", "HUSHH_HOST_MEM_GIB"):
+                env.pop(key, None)
             env.update(
                 PATH=f"{root}{os.pathsep}{env['PATH']}",
                 WEB_CI_DEPS_INSTALLED="0",
@@ -361,8 +369,12 @@ esac
     def test_web_core_auto_sizes_eslint_serializes_low_ram_and_supports_fast_dev_pr(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
-            env.pop("NODE_OPTIONS", None)
+            env = {
+                k: v for k, v in os.environ.items()
+                if not k.startswith(("GIT_", "GITHUB_", "WEB_CORE_"))
+            }
+            for key in ("NODE_OPTIONS", "HUSHH_HOST_CPUS", "HUSHH_HOST_MEM_GIB"):
+                env.pop(key, None)
             env.update(
                 PATH=f"{root}{os.pathsep}{env['PATH']}",
                 WEB_CI_DEPS_INSTALLED="0",
