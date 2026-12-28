@@ -4,19 +4,27 @@ from __future__ import annotations
 
 from typing import Any
 
+from hushh_mcp.one_adk.choice_answer import ASK_WITH_BUTTONS, without_numbers
 from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PLAIN_REPLY, PersonLookup
 
+_LISTED = (
+    "for several people with one name, every choice on its own line under its own number, with the "
+    "email address; an address in past_addresses, as its mailbox_hint and where it came from, to "
+    "use or not (numbered when there are several); several people on Hussh under their numbers; "
+)
+_ON_BUTTONS = (
+    "for one address in past_addresses, its mailbox_hint and where it came from; for more than one "
+    "choice, only who you need to know about; "
+)
 _NEXT_STEP = (
     "Prepare nothing yet. Keep the time, length and every guest. Never ask again for someone "
-    "already found. Cover everyone in people in this one reply: who is ready; for several people "
-    "with one name, every choice on its own line under its own number, with the email address; an "
-    "address in past_addresses, as its mailbox_hint and where it came from, to use or not (numbered "
-    "when there are several); who is on Hussh but not connected, with a connection request (on their card when "
+    "already found. Cover everyone in people in this one reply: who is ready; {choices}"
+    "who is on Hussh but not connected, with a connection request (on their card when "
     "profile_card is present) or an email address as the two ways forward, or that a request is "
-    "already waiting; several such people under their numbers; a similar name as 'did "
+    "already waiting; a similar name as 'did "
     "you mean'; and the date, time or length if the owner has not given it. Ask for an address only "
     "for the rest. A suggestion or someone found on Hussh is never a guest until the owner says so, "
-    f"and never pick a choice yourself. The owner can also leave anyone out. {PLAIN_REPLY}"
+    "and never pick a choice yourself. The owner can also leave anyone out. "
 )
 _SOURCE_NAMES = {
     CONNECTIONS: "The owner's connections",
@@ -45,10 +53,13 @@ def _reason(open_people: list[PersonLookup]) -> str:
     }.get(first.status, "recipient_not_found")
 
 
-def guest_question(people: list[PersonLookup]) -> dict[str, Any] | None:
+def guest_question(
+    people: list[PersonLookup], buttons: list[dict[str, str]] | None = None
+) -> dict[str, Any] | None:
     """Every named guest's state together, or None when all of them can be invited.
 
-    The result carries facts. One writes the sentence.
+    The result carries facts. One writes the sentence. ``buttons`` are the choices the app shows
+    under it, which then need no numbers.
     """
     open_people = [person for person in people if not is_ready(person)]
     if not open_people:
@@ -68,7 +79,14 @@ def guest_question(people: list[PersonLookup]) -> dict[str, Any] | None:
     parts = [f"Ready to invite: {', '.join(ready)}."] if ready else []
     parts.append(f"Not ready yet: {', '.join(person.name for person in open_people)}.")
     result["message"] = " ".join(parts)
-    result["next_step"] = _NEXT_STEP
+    if buttons:
+        result["people"] = [without_numbers(person) for person in result["people"]]
+        result["next_steps"] = buttons
+        result["next_step"] = (
+            f"{_NEXT_STEP.format(choices=_ON_BUTTONS)}{ASK_WITH_BUTTONS}{PLAIN_REPLY}"
+        )
+    else:
+        result["next_step"] = f"{_NEXT_STEP.format(choices=_LISTED)}{PLAIN_REPLY}"
     return result
 
 

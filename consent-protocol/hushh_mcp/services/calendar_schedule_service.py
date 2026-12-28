@@ -1489,6 +1489,12 @@ class CalendarScheduleService:
             "calendar_error": None,
             "email_error": None,
         }
+        if own.get("responseStatus") == response_status and (
+            not comment or own.get("comment") == comment
+        ):
+            # Already the owner's answer. Sending it again would email the organizer a second time.
+            result["calendar"] = response_status
+            return result
         try:
             response = await self.calendar._request(
                 user_id=user_id,

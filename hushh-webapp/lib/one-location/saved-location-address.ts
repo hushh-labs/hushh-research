@@ -55,14 +55,19 @@ const PLUS_CODE_PATTERN = new RegExp(
   `^[${PLUS_CODE_ALPHABET}]{2,8}\\+[${PLUS_CODE_ALPHABET}]{2,3}$`,
   "i",
 );
+const LEADING_PLUS_CODE_PREFIX_PATTERN = new RegExp(
+  `^[${PLUS_CODE_ALPHABET}]{2,8}\\+[${PLUS_CODE_ALPHABET}]{2,3}\\s+`,
+  "i",
+);
 
 export function isPlusCode(value: string | null | undefined): boolean {
   return PLUS_CODE_PATTERN.test(String(value || "").trim());
 }
 
 /**
- * Drop a leading plus code so the person reads "Teliarganj, Prayagraj, Uttar
- * Pradesh 211004, India" instead of "FVJ7+JR2, Teliarganj, ...". The code is
+ * Drop a leading plus code (either comma-separated like "FVJ7+JR2, Teliarganj"
+ * or space-separated like "5VPC+27H Gopal Vihar-2, Kota") so the person reads
+ * a human street/neighbourhood line instead of a coordinate code. The code is
  * kept when it is the ONLY thing Google returned -- a coordinate in disguise
  * still beats a blank line.
  */
@@ -72,9 +77,24 @@ export function stripPlusCodeSegment(
   const value = String(address || "").trim();
   if (!value) return null;
   const segments = value.split(",").map((segment) => segment.trim());
-  const kept = segments.filter((segment) => segment && !isPlusCode(segment));
+  let changed = false;
+  const kept: string[] = [];
+  for (const segment of segments) {
+    if (!segment) continue;
+    if (isPlusCode(segment)) {
+      changed = true;
+      continue;
+    }
+    const withoutPrefix = segment.replace(LEADING_PLUS_CODE_PREFIX_PATTERN, "").trim();
+    if (withoutPrefix !== segment) {
+      changed = true;
+    }
+    if (withoutPrefix) {
+      kept.push(withoutPrefix);
+    }
+  }
   if (kept.length === 0) return value;
-  if (kept.length === segments.filter(Boolean).length) return value;
+  if (!changed) return value;
   return kept.join(", ");
 }
 
