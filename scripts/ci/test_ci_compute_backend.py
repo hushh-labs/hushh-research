@@ -2015,201 +2015,169 @@ class LaneRunnerParity(unittest.TestCase):
         g_api.create.assert_not_called()
         r_api.create.assert_not_called()
 
-    def test_cmd_cancel_preserves_builds_shared_by_other_active_github_runs(self):
-        sha_owned = "a" * 40
-        sha_shared = "b" * 40
-        owned_build = {
-            "id": "b-owned",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{sha_owned}"],
-            "substitutions": {"_SHA": sha_owned},
+    def test_decide_adoption_adopts_foreign_success_but_never_attaches_foreign_active(self):
+        foreign_success = cb.BuildRecord(
+            "b-ok", "SUCCESS", "2026-12-28T00:01:00Z", "1", "github", "999"
+        )
+        dev_success = cb.BuildRecord(
+            "b-dev-ok", "SUCCESS", "2026-12-28T00:01:00Z", "", "dev", ""
+        )
+        foreign_active = cb.BuildRecord(
+            "b-foreign-run", "WORKING", "2026-12-28T00:02:00Z", "1", "github", "999"
+        )
+        dev_active = cb.BuildRecord(
+            "b-dev-run", "QUEUED", "2026-12-28T00:02:00Z", "", "dev", ""
+        )
+        own_active = cb.BuildRecord(
+            "b-own-run", "WORKING", "2026-12-28T00:02:00Z", "1", "github", "101"
+        )
+        own_timeout = cb.BuildRecord(
+            "b-own-to", "TIMEOUT", "2026-12-28T00:01:00Z", "1", "github", "101"
+        )
+
+        # Universal SUCCESS reuse across foreign GitHub runs and dev origins.
+        self.assertEqual(
+            cb.decide_adoption(
+                [foreign_active, foreign_success],
+                run_attempt="1",
+                max_infra_retries=1,
+                current_run_id="101",
+            ).kind,
+            "adopt",
+        )
+        self.assertEqual(
+            cb.decide_adoption(
+                [dev_success],
+                run_attempt="1",
+                max_infra_retries=1,
+                current_run_id="101",
+            ).kind,
+            "adopt",
+        )
+
+        # Foreign ACTIVE (different GitHub run or unowned dev build) must NEVER attach and NEVER fall through to fail.
+        for builds in ([foreign_active], [dev_active], [foreign_active, dev_active]):
+            action = cb.decide_adoption(
+                builds,
+                run_attempt="1",
+                max_infra_retries=1,
+                current_run_id="101",
+            )
+            self.assertEqual(action.kind, "submit", builds)
+
+        # Foreign ACTIVE alongside own TIMEOUT still retries cleanly rather than attaching or failing.
+        self.assertEqual(
+            cb.decide_adoption(
+                [foreign_active, own_timeout],
+                run_attempt="1",
+                max_infra_retries=1,
+                current_run_id="101",
+            ).kind,
+            "submit",
+        )
+
+        # Same-run ACTIVE attaches cleanly.
+        own_action = cb.decide_adoption(
+            [foreign_active, own_active],
+            run_attempt="1",
+            max_infra_retries=1,
+            current_run_id="101",
+        )
+        self.assertEqual(own_action.kind, "attach")
+        self.assertEqual(own_action.build_id, "b-own-run")
+
+    def test_cmd_cancel_cancels_only_own_run_even_when_new_commit_pushed_to_same_pr(self):
+        sha_old = "a" * 40
+        sha_new = "b" * 40
+        own_regional = {
+            "id": "b-own-regional",
+            "status": "WORKING",
+            "tags": ["hussh-ci", "origin-github", "run-10-a1", "att-1", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "42"},
         }
-        shared_build = {
-            "id": "b-shared",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{sha_shared}"],
-            "substitutions": {"_SHA": sha_shared},
+        own_global = {
+            "id": "b-own-global",
+            "status": "QUEUED",
+            "tags": ["hussh-ci", "origin-github", "run-10-a1", "att-1", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "42"},
         }
+        # New commit pushed to the same PR #42 starts run 11; also include dev build, wrong attempt,
+        # mismatched substitution, and already completed build — none may ever be cancelled by run 10.
+        other_run_same_pr = {
+            "id": "b-run11-same-pr",
+            "status": "WORKING",
+            "tags": ["hussh-ci", "origin-github", "run-11-a1", "att-1", f"sha-{sha_new}", "pr-42"],
+            "substitutions": {"_SHA": sha_new, "_PR": "42"},
+        }
+        dev_build = {
+            "id": "b-dev-build",
+            "status": "WORKING",
+            "tags": ["hussh-ci", "origin-dev", "run-10-a1", "att-1", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "42"},
+        }
+        wrong_attempt = {
+            "id": "b-wrong-attempt",
+            "status": "WORKING",
+            "tags": ["hussh-ci", "origin-github", "run-10-a1", "att-2", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "42"},
+        }
+        mismatched_sub = {
+            "id": "b-bad-sub",
+            "status": "WORKING",
+            "tags": ["hussh-ci", "origin-github", "run-10-a1", "att-1", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "99"},
+        }
+        finished_build = {
+            "id": "b-already-done",
+            "status": "SUCCESS",
+            "tags": ["hussh-ci", "origin-github", "run-10-a1", "att-1", f"sha-{sha_old}", "pr-42"],
+            "substitutions": {"_SHA": sha_old, "_PR": "42"},
+        }
+
         g_api = Mock()
         g_api.region = "global"
-        g_api.list_builds.return_value = [shared_build]
+        g_api.list_builds.return_value = [own_global, other_run_same_pr, dev_build]
         r_api = Mock()
         r_api.region = "us-central1"
-        r_api.list_builds.return_value = [owned_build]
+        r_api.list_builds.return_value = [own_regional, wrong_attempt, mismatched_sub, finished_build]
         r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
 
-        def fake_gh(path, token):
-            if "status=in_progress" in path:
-                return {"workflow_runs": [{"id": 10, "head_sha": sha_owned}, {"id": 11, "head_sha": sha_shared}]}
-            return {"workflow_runs": []}
-
+        # Works cleanly with ZERO GH_TOKEN (no brittle GitHub active-runs heuristic needed).
         env = {
             "GITHUB_RUN_ID": "10",
             "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_REPOSITORY": POLICY.repository,
-            "GH_TOKEN": "gh-test-token",
         }
         with (
             patch.dict(os.environ, env, clear=True),
             patch.object(cb, "load_policy", return_value=POLICY),
             patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
             patch.object(cb, "CloudBuildApi", return_value=r_api),
-            patch.object(cb, "github_get", side_effect=fake_gh),
+            patch.object(cb, "github_get") as gh_mock,
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cb.cmd_cancel(None), 0)
-        r_api.cancel.assert_called_once_with("b-owned")
-        g_api.cancel.assert_not_called()
+        gh_mock.assert_not_called()
+        r_api.cancel.assert_called_once_with("b-own-regional")
+        g_api.cancel.assert_called_once_with("b-own-global")
+        query = r_api.list_builds.call_args.args[0]
+        self.assertIn('tags="run-10-a1"', query)
+        self.assertIn('tags="att-1"', query)
+        self.assertIn('tags="origin-github"', query)
 
-        # If active-run lookup fails when GH_TOKEN is set, fail safe and cancel nothing.
+        # If global inventory fails, no partial regional cancellation may occur.
         r_api.cancel.reset_mock()
+        g_api.cancel.reset_mock()
+        g_api.list_builds.side_effect = RuntimeError("global list truncated")
         with (
             patch.dict(os.environ, env, clear=True),
             patch.object(cb, "load_policy", return_value=POLICY),
             patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
             patch.object(cb, "CloudBuildApi", return_value=r_api),
-            patch.object(cb, "github_get", side_effect=TimeoutError("gh api down")),
-            redirect_stderr(io.StringIO()),
+            self.assertRaises(RuntimeError),
         ):
-            self.assertEqual(cb.cmd_cancel(None), 0)
+            cb.cmd_cancel(None)
         r_api.cancel.assert_not_called()
         g_api.cancel.assert_not_called()
-
-    def test_cmd_cancel_preserves_divergent_merge_vs_source_sha_on_same_pr(self):
-        merge_sha = "34cc0dd8ff" + "0" * 30
-        source_sha = "6a72922836" + "f" * 30
-        pr_build = {
-            "id": "b-pr-merge",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{merge_sha}", "pr-42"],
-            "substitutions": {"_SHA": merge_sha, "_PR": "42"},
-        }
-        other_pr_build = {
-            "id": "b-pr-solo",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{'c' * 40}", "pr-99"],
-            "substitutions": {"_SHA": "c" * 40, "_PR": "99"},
-        }
-        g_api = Mock()
-        g_api.region = "global"
-        g_api.list_builds.return_value = [pr_build]
-        r_api = Mock()
-        r_api.region = "us-central1"
-        r_api.list_builds.return_value = [other_pr_build]
-        r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
-
-        def fake_gh(path, token):
-            if "status=in_progress" in path and "page=1" in path:
-                return {
-                    "workflow_runs": [
-                        # Current run being cancelled (ignored as self).
-                        {"id": 10, "head_sha": "c" * 40, "pull_requests": [{"number": 99}]},
-                        # Another active run for PR #42 reporting PR source SHA while build tags merge SHA.
-                        {"id": 11, "head_sha": source_sha, "pull_requests": [{"number": 42}]},
-                    ]
-                }
-            return {"workflow_runs": []}
-
-        env = {
-            "GITHUB_RUN_ID": "10",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_REPOSITORY": POLICY.repository,
-            "GH_TOKEN": "gh-test-token",
-        }
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(cb, "load_policy", return_value=POLICY),
-            patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
-            patch.object(cb, "CloudBuildApi", return_value=r_api),
-            patch.object(cb, "github_get", side_effect=fake_gh),
-            redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(cb.cmd_cancel(None), 0)
-        g_api.cancel.assert_not_called()
-        r_api.cancel.assert_called_once_with("b-pr-solo")
-
-    def test_cmd_cancel_fails_safe_without_github_token(self):
-        owned_build = {
-            "id": "b-owned",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{'a' * 40}"],
-            "substitutions": {"_SHA": "a" * 40},
-        }
-        r_api = Mock()
-        r_api.region = "us-central1"
-        r_api.list_builds.return_value = [owned_build]
-        r_api.for_region.return_value = None
-
-        for extra_env in ({}, {"GH_TOKEN": ""}, {"GH_TOKEN": "   ", "GITHUB_TOKEN": ""}):
-            env = {
-                "GITHUB_RUN_ID": "10",
-                "GITHUB_RUN_ATTEMPT": "1",
-                "GITHUB_REPOSITORY": POLICY.repository,
-                **extra_env,
-            }
-            with (
-                patch.dict(os.environ, env, clear=True),
-                patch.object(cb, "load_policy", return_value=POLICY),
-                patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
-                patch.object(cb, "CloudBuildApi", return_value=r_api),
-                patch.object(cb, "github_get") as gh_mock,
-                redirect_stderr(io.StringIO()),
-            ):
-                self.assertEqual(cb.cmd_cancel(None), 0)
-            gh_mock.assert_not_called()
-            r_api.cancel.assert_not_called()
-
-    def test_cmd_cancel_paginates_active_runs_and_fails_safe_on_truncation(self):
-        target_sha = "d" * 40
-        target_build = {
-            "id": "b-page2-shared",
-            "tags": ["hussh-ci", "run-10-a1", f"sha-{target_sha}"],
-            "substitutions": {"_SHA": target_sha},
-        }
-        r_api = Mock()
-        r_api.region = "us-central1"
-        r_api.list_builds.return_value = [target_build]
-        r_api.for_region.return_value = None
-
-        page1_runs = [{"id": 1000 + i, "head_sha": f"{i:040x}"} for i in range(100)]
-        page2_runs = [{"id": 2001, "head_sha": target_sha}]
-
-        def fake_gh_paginated(path, token):
-            if "status=in_progress" in path:
-                if "page=1" in path:
-                    return {"workflow_runs": page1_runs}
-                if "page=2" in path:
-                    return {"workflow_runs": page2_runs}
-            return {"workflow_runs": []}
-
-        env = {
-            "GITHUB_RUN_ID": "10",
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_REPOSITORY": POLICY.repository,
-            "GH_TOKEN": "gh-test-token",
-        }
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(cb, "load_policy", return_value=POLICY),
-            patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
-            patch.object(cb, "CloudBuildApi", return_value=r_api),
-            patch.object(cb, "github_get", side_effect=fake_gh_paginated),
-            redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(cb.cmd_cancel(None), 0)
-        r_api.cancel.assert_not_called()
-
-        # Truncation across all max_pages (every page returns 100 unrelated runs) must fail safe.
-        def fake_gh_truncated(path, token):
-            if "status=in_progress" in path:
-                return {"workflow_runs": page1_runs}
-            return {"workflow_runs": []}
-
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(cb, "load_policy", return_value=POLICY),
-            patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
-            patch.object(cb, "CloudBuildApi", return_value=r_api),
-            patch.object(cb, "github_get", side_effect=fake_gh_truncated),
-            redirect_stderr(io.StringIO()),
-        ):
-            self.assertEqual(cb.cmd_cancel(None), 0)
-        r_api.cancel.assert_not_called()
 
     def test_list_builds_paginates_next_page_token_and_fails_safe_on_truncation(self):
         page1 = {
@@ -2265,116 +2233,294 @@ class LaneRunnerParity(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             api_loop.list_builds('tags="ck-test"', page_size=50, max_pages=5)
 
-    def test_two_consumers_on_timed_out_build_do_not_submit_duplicate_replacement(self):
+    def test_two_coordinators_on_same_key_never_attach_or_duplicate_retry_with_barrier(self):
+        import threading
         import time
 
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+
+        # Part A: Two distinct GitHub runs on the same cache key NEVER attach to each other's
+        # ACTIVE build, while a third run adopts a completed SUCCESS build across runs/regions.
         c1_runs = cb.prepare(
             [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="101", run_attempt="1"
         )
         c2_runs = cb.prepare(
             [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="102", run_attempt="1"
         )
-        shared_body = cb.build_body(
+        c3_runs = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="103", run_attempt="1"
+        )
+        lock = threading.Lock()
+        global_builds: dict[str, dict] = {}
+        regional_builds: dict[str, dict] = {}
+
+        def make_apis():
+            g_api = Mock()
+            g_api.region = "global"
+            g_api.ongoing.return_value = 0
+
+            def g_list(_expr):
+                with lock:
+                    return [dict(b) for b in global_builds.values()]
+
+            def g_create(body):
+                with lock:
+                    bid = f"g-own-{len(global_builds) + 1}"
+                    rec = as_google_returns(body, bid, "WORKING")
+                    rec["createTime"] = f"2026-12-28T00:0{len(global_builds) + 1}:00Z"
+                    global_builds[bid] = rec
+                    return bid
+
+            g_api.list_builds.side_effect = g_list
+            g_api.create.side_effect = g_create
+            g_api.get.side_effect = lambda bid: dict(global_builds[bid])
+            g_api.for_region.side_effect = lambda r: g_api if r == "global" else None
+
+            r_api = Mock()
+            r_api.region = "us-central1"
+            r_api.pool_machine.return_value = "e2-standard-16"
+            r_api.list_builds.side_effect = lambda _expr: [dict(b) for b in regional_builds.values()]
+            r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
+            return r_api, g_api
+
+        r_api_a, _ = make_apis()
+        cb.start_lanes(c1_runs, r_api_a, POLICY, config)
+        cb.start_lanes(c2_runs, r_api_a, POLICY, config)
+        self.assertEqual(c1_runs[0].action, "submit")
+        self.assertEqual(c2_runs[0].action, "submit")
+        self.assertNotEqual(c1_runs[0].build_id, c2_runs[0].build_id)
+        self.assertEqual(c1_runs[0].owner_run_id, "101")
+        self.assertEqual(c2_runs[0].owner_run_id, "102")
+
+        global_builds[c1_runs[0].build_id]["status"] = "SUCCESS"
+        cb.start_lanes(c3_runs, r_api_a, POLICY, config)
+        self.assertEqual(c3_runs[0].action, "adopt")
+        self.assertEqual(c3_runs[0].build_id, c1_runs[0].build_id)
+
+        # Part B: Synchronized threading.Barrier owner + follower race on a TIMEOUT build.
+        # Verify BOTH terminal outcomes (SUCCESS and FAILURE): only the owner submits 1 retry;
+        # the follower never calls create() and honors the owner's replacement across regions.
+        for final_status in ("SUCCESS", "FAILURE"):
+            with self.subTest(final_status=final_status):
+                owner_run = cb.prepare(
+                    [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="201", run_attempt="1"
+                )[0]
+                follower_run = cb.prepare(
+                    [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="202", run_attempt="1"
+                )[0]
+                shared_body = cb.build_body(
+                    POLICY,
+                    config,
+                    owner_run.payload,
+                    cb.lane_tags(owner_run.lane, owner_run.payload, owner_run.key) + ["machine-E2_HIGHCPU_8"],
+                    owner_run.timeout_minutes,
+                    use_global_pool=True,
+                )
+                shared_timeout = as_google_returns(shared_body, "g-shared-to", "TIMEOUT")
+                shared_timeout["createTime"] = "2026-12-28T00:00:00Z"
+
+                for run_obj, action_name in ((owner_run, "submit"), (follower_run, "attach")):
+                    run_obj.build_id = "g-shared-to"
+                    run_obj.region = "global"
+                    run_obj.poll_region = "global"
+                    run_obj.regional_machine = "e2-standard-16"
+                    run_obj.status = "WORKING"
+                    run_obj.owner_run_id = "201"
+                    run_obj.attempts = [(action_name, dict(shared_timeout, status="WORKING"))]
+                    run_obj.attempt_targets = [("global", "E2_HIGHCPU_8" if action_name == "submit" else None)]
+
+                state_lock = threading.Lock()
+                g_store = {"g-shared-to": dict(shared_timeout)}
+                r_store: dict[str, dict] = {}
+                created: list[str] = []
+                barrier = threading.Barrier(2, timeout=5)
+                owner_created = threading.Event()
+
+                def build_pair():
+                    g_client = Mock()
+                    g_client.region = "global"
+                    g_client.ongoing.return_value = 10  # Forces owner retry onto us-central1.
+                    g_client.list_builds.side_effect = lambda _expr: [dict(v) for v in g_store.values()]
+
+                    def g_get(bid):
+                        barrier.wait()
+                        with state_lock:
+                            return dict(g_store[bid])
+
+                    g_client.get.side_effect = g_get
+                    g_client.for_region.side_effect = lambda r: g_client if r == "global" else None
+
+                    r_client = Mock()
+                    r_client.region = "us-central1"
+                    r_client.pool_machine.return_value = "e2-standard-16"
+
+                    def r_list(_expr):
+                        with state_lock:
+                            return [dict(v) for v in r_store.values()]
+
+                    def r_create(body):
+                        with state_lock:
+                            bid = f"r-owner-retry-{len(created) + 1}"
+                            created.append(bid)
+                            rec = as_google_returns(body, bid, "WORKING")
+                            rec["createTime"] = "2026-12-28T00:05:00Z"
+                            r_store[bid] = rec
+                        owner_created.set()
+                        return bid
+
+                    def r_get(bid):
+                        with state_lock:
+                            r_store[bid]["status"] = final_status
+                            return dict(r_store[bid])
+
+                    r_client.list_builds.side_effect = r_list
+                    r_client.create.side_effect = r_create
+                    r_client.get.side_effect = r_get
+                    r_client.for_region.side_effect = lambda r: g_client if r == "global" else r_client
+                    return r_client, g_client
+
+                r1, g1 = build_pair()
+                r2, g2 = build_pair()
+                errors: list[BaseException] = []
+
+                def run_wait(lane_run, r_client, is_follower):
+                    try:
+                        def step_sleep(_sec):
+                            if is_follower and lane_run.infra_attempts > 0:
+                                owner_created.wait(timeout=2)
+
+                        cb.wait_all(
+                            [lane_run],
+                            r_client,
+                            replace(POLICY, poll_seconds=0, max_infra_retries=1),
+                            config,
+                            deadline=time.time() + 10,
+                            sleep=step_sleep,
+                        )
+                    except BaseException as exc:  # noqa: BLE001
+                        errors.append(exc)
+
+                t1 = threading.Thread(target=run_wait, args=(owner_run, r1, False))
+                t2 = threading.Thread(target=run_wait, args=(follower_run, r2, True))
+                t1.start()
+                t2.start()
+                t1.join(timeout=10)
+                t2.join(timeout=10)
+                self.assertEqual(errors, [])
+                self.assertEqual(created, ["r-owner-retry-1"])
+                self.assertEqual(r1.create.call_count, 1)
+                r2.create.assert_not_called()
+                g1.create.assert_not_called()
+                g2.create.assert_not_called()
+                self.assertEqual(owner_run.build_id, "r-owner-retry-1")
+                self.assertEqual(follower_run.build_id, "r-owner-retry-1")
+                self.assertEqual(owner_run.status, final_status)
+                self.assertEqual(follower_run.status, final_status)
+                self.assertEqual(follower_run.poll_region, "us-central1")
+
+    def test_wait_all_honors_already_failed_replacement_without_resubmitting(self):
+        import time
+
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+        run_obj = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="301", run_attempt="1"
+        )[0]
+        base_body = cb.build_body(
             POLICY,
             config,
-            c1_runs[0].payload,
-            cb.lane_tags(c1_runs[0].lane, c1_runs[0].payload, c1_runs[0].key) + ["machine-E2_HIGHCPU_8"],
-            c1_runs[0].timeout_minutes,
+            run_obj.payload,
+            cb.lane_tags(run_obj.lane, run_obj.payload, run_obj.key) + ["machine-E2_HIGHCPU_8"],
+            run_obj.timeout_minutes,
             use_global_pool=True,
         )
-        shared_global = as_google_returns(shared_body, "g-shared-1", "WORKING")
-        shared_global["createTime"] = "2026-12-28T00:00:00Z"
+        timed_out = as_google_returns(base_body, "g-to-1", "TIMEOUT")
+        timed_out["createTime"] = "2026-12-28T00:05:00Z"
+        failed_replacement = as_google_returns(base_body, "r-failed-2", "FAILURE")
+        failed_replacement["createTime"] = "2026-12-28T00:06:00Z"
 
-        # Mutable fake Cloud Build backend across both regions.
-        global_builds = {"g-shared-1": dict(shared_global)}
-        regional_builds: dict[str, dict] = {}
-        created_builds: list[tuple[str, str]] = []
+        run_obj.build_id = "g-to-1"
+        run_obj.region = "global"
+        run_obj.poll_region = "global"
+        run_obj.regional_machine = "e2-standard-16"
+        run_obj.status = "WORKING"
+        run_obj.owner_run_id = "301"
+        run_obj.attempts = [("submit", dict(timed_out, status="WORKING"))]
+        run_obj.attempt_targets = [("global", "E2_HIGHCPU_8")]
 
         g_api = Mock()
         g_api.region = "global"
-        g_api.ongoing.return_value = 10  # Forces Consumer 1 retry onto regional pool.
-        g_api.list_builds.side_effect = lambda _expr: list(global_builds.values())
-        g_api.get.side_effect = lambda bid: dict(global_builds[bid])
+        g_api.ongoing.return_value = 10
+        g_api.list_builds.return_value = [timed_out]
+        g_api.get.return_value = timed_out
         g_api.for_region.side_effect = lambda r: g_api if r == "global" else None
-
-        def r_create(body):
-            bid = f"r-retry-{len(created_builds) + 1}"
-            created_builds.append(("us-central1", bid))
-            record = as_google_returns(body, bid, "WORKING")
-            record["createTime"] = "2026-12-28T00:05:00Z"
-            regional_builds[bid] = record
-            return bid
 
         r_api = Mock()
         r_api.region = "us-central1"
         r_api.pool_machine.return_value = "e2-standard-16"
-        r_api.list_builds.side_effect = lambda _expr: list(regional_builds.values())
-        r_api.create.side_effect = r_create
-        r_api.get.side_effect = lambda bid: dict(regional_builds[bid])
+        r_api.list_builds.return_value = [failed_replacement]
         r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
 
-        # Both consumers attach to the same live global build.
-        cb.start_lanes(c1_runs, r_api, POLICY, config)
-        cb.start_lanes(c2_runs, r_api, POLICY, config)
-        self.assertEqual(c1_runs[0].build_id, "g-shared-1")
-        self.assertEqual(c2_runs[0].build_id, "g-shared-1")
-
-        # Shared global build times out.
-        global_builds["g-shared-1"]["status"] = "TIMEOUT"
-
-        # Run one wait_all containing Consumer 1 followed by Consumer 2:
-        # Consumer 1 sees TIMEOUT, finds no replacement, submits r-retry-1 in us-central1.
-        # Consumer 2 sees TIMEOUT on the very same tick, re-queries BOTH regions, finds r-retry-1,
-        # and attaches to r-retry-1 instead of submitting a duplicate!
-        poll_ticks = {"count": 0}
-
-        def advance_backend(_seconds):
-            poll_ticks["count"] += 1
-            if poll_ticks["count"] >= 2 and "r-retry-1" in regional_builds:
-                regional_builds["r-retry-1"]["status"] = "SUCCESS"
-
         cb.wait_all(
-            [c1_runs[0], c2_runs[0]],
-            r_api,
-            replace(POLICY, poll_seconds=0, max_infra_retries=1),
-            config,
-            deadline=time.time() + 60,
-            sleep=advance_backend,
-        )
-        self.assertEqual(len(created_builds), 1)
-        self.assertEqual(r_api.create.call_count, 1)
-        g_api.create.assert_not_called()
-        self.assertEqual(c1_runs[0].build_id, "r-retry-1")
-        self.assertEqual(c2_runs[0].build_id, "r-retry-1")
-        self.assertEqual(c1_runs[0].status, "SUCCESS")
-        self.assertEqual(c2_runs[0].status, "SUCCESS")
-        self.assertEqual(c2_runs[0].poll_region, "us-central1")
-        self.assertEqual(c2_runs[0].attempts[-1][0], "attach")
-
-        # Third late consumer polling TIMEOUT after r-retry-1 already succeeded adopts it immediately.
-        c3_runs = cb.prepare(
-            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="103", run_attempt="1"
-        )
-        c3_runs[0].build_id = "g-shared-1"
-        c3_runs[0].region = "global"
-        c3_runs[0].poll_region = "global"
-        c3_runs[0].status = "WORKING"
-        c3_runs[0].attempts = [("attach", dict(shared_global))]
-        c3_runs[0].attempt_targets = [("global", None)]
-        cb.wait_all(
-            c3_runs,
+            [run_obj],
             r_api,
             replace(POLICY, poll_seconds=0, max_infra_retries=1),
             config,
             deadline=time.time() + 60,
             sleep=lambda _: None,
         )
-        self.assertEqual(len(created_builds), 1)
-        self.assertEqual(c3_runs[0].build_id, "r-retry-1")
-        self.assertEqual(c3_runs[0].status, "SUCCESS")
-        self.assertEqual(c3_runs[0].attempts[-1][0], "adopt")
+        r_api.create.assert_not_called()
+        g_api.create.assert_not_called()
+        self.assertEqual(run_obj.build_id, "r-failed-2")
+        self.assertEqual(run_obj.status, "FAILURE")
+        self.assertEqual(run_obj.action, "fail")
+        self.assertEqual(run_obj.attempts[-1][0], "fail")
+
+        # Negative control: a strictly older pre-rerun FAILURE must NOT block retrying an explicit re-run.
+        rerun_obj = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="302", run_attempt="2"
+        )[0]
+        older_failure = as_google_returns(base_body, "r-old-fail-1", "FAILURE")
+        older_failure["createTime"] = "2026-12-28T00:01:00Z"
+        rerun_timed_out = as_google_returns(base_body, "g-rerun-to", "TIMEOUT")
+        rerun_timed_out["createTime"] = "2026-12-28T00:10:00Z"
+
+        rerun_obj.build_id = "g-rerun-to"
+        rerun_obj.region = "global"
+        rerun_obj.poll_region = "global"
+        rerun_obj.regional_machine = "e2-standard-16"
+        rerun_obj.status = "WORKING"
+        rerun_obj.owner_run_id = "302"
+        rerun_obj.attempts = [("submit", dict(rerun_timed_out, status="WORKING"))]
+        rerun_obj.attempt_targets = [("global", "E2_HIGHCPU_8")]
+
+        g_api2 = Mock()
+        g_api2.region = "global"
+        g_api2.ongoing.return_value = 10
+        g_api2.list_builds.return_value = [rerun_timed_out]
+        g_api2.get.return_value = rerun_timed_out
+        g_api2.for_region.side_effect = lambda r: g_api2 if r == "global" else None
+
+        r_api2 = Mock()
+        r_api2.region = "us-central1"
+        r_api2.pool_machine.return_value = "e2-standard-16"
+        r_api2.list_builds.return_value = [older_failure]
+        r_api2.create.return_value = "r-fresh-retry"
+        r_api2.get.return_value = {"id": "r-fresh-retry", "status": "SUCCESS"}
+        r_api2.for_region.side_effect = lambda r: g_api2 if r == "global" else r_api2
+
+        cb.wait_all(
+            [rerun_obj],
+            r_api2,
+            replace(POLICY, poll_seconds=0, max_infra_retries=1),
+            config,
+            deadline=time.time() + 60,
+            sleep=lambda _: None,
+        )
+        r_api2.create.assert_called_once()
+        self.assertEqual(rerun_obj.build_id, "r-fresh-retry")
+        self.assertEqual(rerun_obj.status, "SUCCESS")
 
 
 if __name__ == "__main__":

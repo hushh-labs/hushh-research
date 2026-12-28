@@ -440,6 +440,7 @@ class BuildRecord:
     create_time: str
     attempt: str = ""
     origin: str = ""
+    run_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -454,33 +455,46 @@ def infra_failures(builds: Iterable[BuildRecord]) -> int:
 
 
 def decide_adoption(
-    builds: Sequence[BuildRecord], *, run_attempt: str, max_infra_retries: int
+    builds: Sequence[BuildRecord],
+    *,
+    run_attempt: str,
+    max_infra_retries: int,
+    current_run_id: str = "",
 ) -> Action:
-    """Same key builds: reuse success, join running, retry infra failures once.
+    """Same key builds: reuse any success, attach only same-run active, retry infra failures once.
 
     A cancelled build says nothing about the code: CI cancels its own builds
     whenever a pull request is reopened or changes draft state. It is run again
     and never counted as an infrastructure failure. An explicit GitHub re-run
-    always gets one fresh build unless a success can be reused.
+    always gets one fresh build unless a success can be reused. Active builds
+    owned by a different run are never attached so every active build has a
+    single cancellation and retry owner.
     """
     ordered = sorted(builds, key=lambda b: b.create_time, reverse=True)
     for build in ordered:
         if build.status == "SUCCESS":
             return Action("adopt", build.id, "a matching build already succeeded")
     for build in ordered:
-        if build.status in ACTIVE:
+        if build.status in ACTIVE and (not current_run_id or build.run_id == current_run_id):
             return Action("attach", build.id, "a matching build is running")
-    if not ordered:
-        return Action("submit", reason="no matching build")
-    newest = ordered[0]
-    already = any(b.origin == "github" and b.attempt == run_attempt for b in ordered)
+    # Exclude foreign ACTIVE builds before evaluating terminal history so another
+    # run's in-flight build never falls through to fail.
+    relevant = [
+        build
+        for build in ordered
+        if not (build.status in ACTIVE and current_run_id and build.run_id != current_run_id)
+    ]
+    if not relevant:
+        return Action("submit", reason="no matching completed or same-run build")
+    newest = relevant[0]
+    already = any(b.origin == "github" and b.attempt == run_attempt for b in relevant)
     if run_attempt not in ("", "1") and not already:
         return Action("submit", reason=f"explicit GitHub re-run attempt {run_attempt}")
     if newest.status == "CANCELLED":
         return Action("submit", reason="the matching build was cancelled")
     if newest.status == "FAILURE":
         return Action("fail", newest.id, "a matching build failed its checks")
-    infra = infra_failures(ordered)
+    infra = infra_failures(relevant)
     if newest.status in INFRA_FAILURE and infra <= max_infra_retries:
         return Action("submit", reason=f"infrastructure {newest.status}; retry {infra}")
     return Action("fail", newest.id, f"{newest.status} after {infra} infrastructure attempts")
@@ -704,12 +718,23 @@ class CloudBuildApi:
             return None
 
 
+def _run_id_from_tags(tags: Sequence[str]) -> str:
+    for tag in tags:
+        if not isinstance(tag, str) or not tag.startswith("run-"):
+            continue
+        rest = tag[4:]
+        run_id, sep, _attempt = rest.partition("-a")
+        return run_id if sep else rest
+    return ""
+
+
 def record_of(build: Mapping[str, Any]) -> BuildRecord:
     tags = build.get("tags", [])
     attempt = next((t[4:] for t in tags if t.startswith("att-")), "")
     origin = next((t[7:] for t in tags if t.startswith("origin-")), "")
+    run_id = _run_id_from_tags(tags)
     return BuildRecord(
-        build["id"], build.get("status", ""), build.get("createTime", ""), attempt, origin
+        build["id"], build.get("status", ""), build.get("createTime", ""), attempt, origin, run_id
     )
 
 
@@ -998,6 +1023,28 @@ class LaneRun:
     region: str = ""
     poll_region: str = ""
     regional_machine: Any = _UNSET
+    owner_run_id: str = ""
+
+
+def _current_run_owner(run: LaneRun) -> str:
+    origin = str(run.payload.get("origin") or "")
+    run_id = str(run.payload.get("run_id") or "")
+    if origin == "github":
+        return run_id
+    if origin == "dev":
+        return run_id or f"dev-{os.getpid()}"
+    return run_id
+
+
+def _is_not_older(candidate_time: str, reference_time: str) -> bool:
+    if not reference_time:
+        return True
+    if not candidate_time:
+        return False
+    try:
+        return _parse_time(candidate_time) >= _parse_time(reference_time)
+    except ValueError:
+        return candidate_time >= reference_time
 
 
 def _global_api(
@@ -1135,6 +1182,7 @@ def submit_attempt(
     body["tags"].append(f"machine-{sku if machine else 'unresolved'}")
     run.build_id = target_api.create(body)
     run.status = "QUEUED"
+    run.owner_run_id = _current_run_owner(run)
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
     run.attempt_targets.append((region, machine))
 
@@ -1250,8 +1298,12 @@ def start(
     existing, candidates_by_id = _search_trusted_builds(
         run, lookup_pairs, policy, config, primary_api=target_api
     )
+    current_run_id = _current_run_owner(run)
     action = decide_adoption(
-        existing, run_attempt=run.payload["run_attempt"], max_infra_retries=policy.max_infra_retries
+        existing,
+        run_attempt=run.payload["run_attempt"],
+        max_infra_retries=policy.max_infra_retries,
+        current_run_id=current_run_id,
     )
     run.action = action.kind
     run.notes.append(action.reason)
@@ -1273,6 +1325,7 @@ def start(
         run.region = source_region
         run.machine = None
         run.status = selected.get("status", "")
+        run.owner_run_id = record_of(selected).run_id
         run.attempts.append((action.kind, selected))
         run.attempt_targets.append((source_region, None))
 
@@ -1283,8 +1336,11 @@ def _find_replacement_build(
     global_client: CloudBuildApi | None,
     policy: Policy,
     config: Mapping[str, Any],
+    *,
+    attach_owner_id: str = "",
+    failed_create_time: str = "",
 ) -> tuple[str, str, Mapping[str, Any]] | None:
-    """Re-query both regions for a live or succeeded replacement before submitting a retry."""
+    """Re-query both regions for a succeeded, owner-active, or newer failed replacement."""
     lookup_pairs: list[tuple[str, CloudBuildApi]] = [(policy.region, api)]
     if global_client is not None:
         lookup_pairs.append((policy.global_pool_region, global_client))
@@ -1308,10 +1364,39 @@ def _find_replacement_build(
             source_region, selected = candidates_by_id[rec.id]
             return "adopt", source_region, selected
     for rec in ordered:
-        if rec.status in ACTIVE:
+        if rec.status in ACTIVE and (not attach_owner_id or rec.run_id == attach_owner_id):
             source_region, selected = candidates_by_id[rec.id]
             return "attach", source_region, selected
+    for rec in ordered:
+        if rec.status == "FAILURE" and _is_not_older(rec.create_time, failed_create_time):
+            source_region, selected = candidates_by_id[rec.id]
+            return "fail", source_region, selected
     return None
+
+
+def _apply_replacement_build(
+    run: LaneRun,
+    replacement: tuple[str, str, Mapping[str, Any]],
+    failed_status: str,
+) -> None:
+    action_kind, source_region, selected = replacement
+    run.build_id = str(selected["id"])
+    run.poll_region = source_region
+    run.region = source_region
+    run.machine = None
+    run.status = str(selected.get("status", ""))
+    run.action = action_kind
+    run.owner_run_id = record_of(selected).run_id
+    verb = {
+        "adopt": "adopted",
+        "attach": "attached to",
+        "fail": "honored failed",
+    }.get(action_kind, action_kind)
+    run.notes.append(
+        f"{verb} replacement build {run.build_id[:8]} after infrastructure {failed_status}"
+    )
+    run.attempts.append((action_kind, selected))
+    run.attempt_targets.append((source_region, None))
 
 
 def wait_all(
@@ -1323,39 +1408,71 @@ def wait_all(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     global_client = _global_api(api, policy, require_enabled=False)
+    awaiting_owner_retry: dict[int, tuple[str, str]] = {}
     while True:
-        pending = [r for r in runs if r.status in ACTIVE or not r.status]
+        pending = [
+            r
+            for r in runs
+            if r.status in ACTIVE or not r.status or id(r) in awaiting_owner_retry
+        ]
         if not pending:
             return
         if time.time() > deadline:
             for run in pending:
+                awaiting_owner_retry.pop(id(run), None)
                 run.status = "TIMEOUT"
                 run.notes.append("coordinator deadline reached")
             return
         sleep(policy.poll_seconds)
         for run in pending:
+            current_run_id = _current_run_owner(run)
+            if id(run) in awaiting_owner_retry:
+                failed_status, failed_create_time = awaiting_owner_retry[id(run)]
+                replacement = _find_replacement_build(
+                    run,
+                    api,
+                    global_client,
+                    policy,
+                    config,
+                    attach_owner_id=run.owner_run_id,
+                    failed_create_time=failed_create_time,
+                )
+                if replacement is not None:
+                    awaiting_owner_retry.pop(id(run), None)
+                    _apply_replacement_build(run, replacement, failed_status)
+                continue
             poll_api = _api_for_run(run, api, policy)
             build = poll_api.get(run.build_id)
             run.status = build.get("status", "")
             run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
                 failed_status = run.status
+                failed_create_time = str(build.get("createTime") or "")
+                is_owner = (
+                    not current_run_id
+                    or not run.owner_run_id
+                    or run.owner_run_id == current_run_id
+                )
+                attach_owner_id = current_run_id if is_owner else run.owner_run_id
+                replacement = _find_replacement_build(
+                    run,
+                    api,
+                    global_client,
+                    policy,
+                    config,
+                    attach_owner_id=attach_owner_id,
+                    failed_create_time=failed_create_time,
+                )
                 run.infra_attempts += 1
-                replacement = _find_replacement_build(run, api, global_client, policy, config)
                 if replacement is not None:
-                    action_kind, source_region, selected = replacement
-                    run.build_id = str(selected["id"])
-                    run.poll_region = source_region
-                    run.region = source_region
-                    run.machine = None
-                    run.status = str(selected.get("status", ""))
-                    run.action = action_kind
+                    _apply_replacement_build(run, replacement, failed_status)
+                    continue
+                if not is_owner:
                     run.notes.append(
-                        f"{action_kind}ed replacement build {run.build_id[:8]} "
-                        f"after infrastructure {failed_status}"
+                        f"waiting for owner {run.owner_run_id} replacement after "
+                        f"infrastructure {failed_status}"
                     )
-                    run.attempts.append((action_kind, selected))
-                    run.attempt_targets.append((source_region, None))
+                    awaiting_owner_retry[id(run)] = (failed_status, failed_create_time)
                     continue
                 run.notes.append(f"retrying after infrastructure {failed_status}")
                 retry_api, retry_region, retry_machine, use_global = _resolve_submit_target(
@@ -1672,83 +1789,40 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if (mode == "cloudbuild" and failed) else 0
 
 
-def _other_active_github_consumers(
-    repository: str, token: str, current_run_id: str, *, max_pages: int = 10
-) -> tuple[set[str], set[str]] | None:
-    """Return active (head_shas, pr_numbers) of other runs, or None on missing auth/error/truncation."""
-    if not repository or not token.strip():
-        return None
-    active_shas: set[str] = set()
-    active_prs: set[str] = set()
-    try:
-        for status in ("in_progress", "queued"):
-            for page in range(1, max_pages + 1):
-                payload = github_get(
-                    f"repos/{repository}/actions/runs?status={status}&per_page=100&page={page}",
-                    token,
-                )
-                if not isinstance(payload, Mapping):
-                    return None
-                runs = payload.get("workflow_runs")
-                if not isinstance(runs, list):
-                    return None
-                for row in runs:
-                    if not isinstance(row, Mapping):
-                        return None
-                    row_id = row.get("id")
-                    if row_id is not None and str(row_id) == str(current_run_id):
-                        continue
-                    sha = row.get("head_sha")
-                    if isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{40}", sha):
-                        active_shas.add(sha.lower())
-                    prs = row.get("pull_requests")
-                    if prs is not None:
-                        if not isinstance(prs, list):
-                            return None
-                        for pr in prs:
-                            if not isinstance(pr, Mapping):
-                                continue
-                            num = pr.get("number")
-                            if type(num) is int and num > 0:
-                                active_prs.add(str(num))
-                            elif isinstance(num, str) and num.isdigit() and int(num) > 0:
-                                active_prs.add(num)
-                if len(runs) < 100:
-                    break
-                if page == max_pages:
-                    return None
-    except Exception:
-        return None
-    return active_shas, active_prs
-
-
 def _build_exclusively_owned_for_cancel(
     build: Mapping[str, Any],
     *,
     expected_tag: str,
-    other_active_shas: set[str],
-    other_active_prs: set[str] | None = None,
+    expected_attempt: str = "",
 ) -> bool:
+    """Verify exact single-run GitHub ownership before cancelling an active build."""
+    status = build.get("status")
+    if status is not None and status not in ACTIVE:
+        return False
     tags = build.get("tags")
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         return False
     if "hussh-ci" not in tags or expected_tag not in tags:
         return False
+    origin_tags = [t for t in tags if t.startswith("origin-")]
+    if origin_tags != ["origin-github"]:
+        return False
     run_tags = [t for t in tags if t.startswith("run-")]
     if run_tags != [expected_tag]:
         return False
+    if expected_attempt:
+        expected_att_tag = f"att-{expected_attempt}"
+        att_tags = [t for t in tags if t.startswith("att-")]
+        if att_tags != [expected_att_tag]:
+            return False
     sha_tags = [t.removeprefix("sha-") for t in tags if t.startswith("sha-")]
     if len(sha_tags) != 1 or not re.fullmatch(r"[0-9a-fA-F]{40}", sha_tags[0]):
         return False
     build_sha = sha_tags[0].lower()
-    if build_sha in other_active_shas:
-        return False
     pr_tags = [t.removeprefix("pr-") for t in tags if t.startswith("pr-")]
     if len(pr_tags) > 1 or any(not pr.isdigit() or int(pr) <= 0 for pr in pr_tags):
         return False
     build_pr = pr_tags[0] if pr_tags else ""
-    if build_pr and other_active_prs and build_pr in other_active_prs:
-        return False
     subs = build.get("substitutions")
     if isinstance(subs, Mapping):
         if "_SHA" in subs:
@@ -1763,39 +1837,34 @@ def _build_exclusively_owned_for_cancel(
 
 
 def cmd_cancel(_: argparse.Namespace) -> int:
-    """Cancellation parity: cancel only builds exclusively owned by this cancelled run."""
+    """Cancellation parity: cancel only active builds owned by this cancelled run."""
     env = os.environ
     policy = load_policy()
-    run_id = env["GITHUB_RUN_ID"]
-    attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
-    tag = f"run-{run_id}-a{attempt}"
-    token = (env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
-    repository = (env.get("GITHUB_REPOSITORY") or policy.repository or "").strip()
-    consumers = _other_active_github_consumers(repository, token, run_id)
-    if consumers is None:
-        print(
-            "Skipping Cloud Build cancel: could not verify active consumer runs.",
-            file=sys.stderr,
-        )
+    run_id = (env.get("GITHUB_RUN_ID") or "").strip()
+    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "1").strip()
+    if not run_id or not re.fullmatch(r"[0-9A-Za-z_-]+", run_id) or not re.fullmatch(r"[0-9]+", attempt):
+        print("Skipping Cloud Build cancel: invalid GitHub run identity.", file=sys.stderr)
         return 0
-    other_active_shas, other_active_prs = consumers
+    tag = f"run-{run_id}-a{attempt}"
+    att_tag = f"att-{attempt}"
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
     apis = [api]
     global_client = _global_api(api, policy, require_enabled=False)
     if global_client is not None:
         apis.append(global_client)
+    active_filter = " OR ".join(f'status="{status}"' for status in sorted(ACTIVE))
+    query = f'tags="{tag}" AND tags="{att_tag}" AND tags="origin-github" AND ({active_filter})'
     candidates: list[tuple[CloudBuildApi, dict[str, Any]]] = []
     for client in apis:
-        for build in client.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
+        for build in client.list_builds(query):
             candidates.append((client, build))
     for client, build in candidates:
         if not _build_exclusively_owned_for_cancel(
             build,
             expected_tag=tag,
-            other_active_shas=other_active_shas,
-            other_active_prs=other_active_prs,
+            expected_attempt=attempt,
         ):
-            print(f"Preserved build {build.get('id', '?')} (shared or unverified ownership)")
+            print(f"Preserved build {build.get('id', '?')} (unverified ownership)")
             continue
         client.cancel(build["id"])
         print(f"Cancelled {build['id']}")
