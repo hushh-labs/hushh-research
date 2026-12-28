@@ -13,6 +13,22 @@ import {
 import { parseAgentActivityExperience } from "@/lib/agent/agui-structured-experiences";
 
 describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & TabsView", () => {
+  it("joins the next meeting from its own account, and only over a safe link", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const notifyError = vi.fn();
+    const join = (joinUrl?: string) => dispatchA2uiSurfaceIntent({
+      surfaceId: "next", intent: "calendar.join_meeting", notifyError,
+      surface: { dataModel: { surfaceKind: "calendar_next_meeting", joinUrl, accountEmail: "owner@example.com" } } as never,
+    });
+    expect(await join("https://meet.google.com/abc-defg-hij")).toMatchObject({ handled: true, domain: "calendar" });
+    expect(open).toHaveBeenCalledWith(
+      "https://meet.google.com/abc-defg-hij?authuser=owner%40example.com", "_blank", "noopener,noreferrer");
+    for (const bad of ["javascript:alert(1)", "http://meet.google.com/abc", undefined]) await join(bad);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(notifyError).toHaveBeenCalledTimes(3);
+    open.mockRestore();
+  });
+
   it("routes goals.confirm_plan and schedules confirm/dismiss into clear conversational confirmations without dead-ending", async () => {
     const goalPrompts: string[] = [];
     const notifyError = vi.fn();

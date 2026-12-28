@@ -215,13 +215,12 @@
 .card[data-flash] { animation: flashInvitation 1.5s var(--morphy-spring-default-ease); }
 @keyframes flashInvitation { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20%, 70% { box-shadow: 0 0 0 4px #f5b301; } }
 
-/* The offer column has one width and sits between equal sides when the card is wide, so it is at the
-   same place on every card. The actions side never goes narrower than its two buttons. */
+/* Keep the info column flexible while the offer and three-button response group stay on one row. */
 .rowGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 13.25rem minmax(12.5rem, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 12px 16px;
+  gap: 12px 14px;
   min-width: 0;
 }
 .zoneInfo { grid-area: 1 / 1; }
@@ -336,11 +335,10 @@
   gap: 8px;
   min-width: 0;
 }
-/* One width whatever the note under the time says, so the icon and the time start at the same place on every card. */
 .offerCopy {
   display: grid;
   gap: 1px;
-  width: 11.5rem;
+  max-width: 11.5rem;
   min-width: 0;
 }
 .offerBtn {
@@ -383,17 +381,19 @@
 }
 .card .rsvp {
   display: inline-flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 @container invitation (max-width: 41.99rem) {
   .zoneActions { width: 100%; }
   .card .rsvp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .card .rsvp button { min-width: 0; padding: 8px 10px; }
 }
 .card .rsvp button {
   min-height: 40px;
-  min-width: 84px;
-  padding: 8px 16px;
+  min-width: 72px;
+  padding: 8px 12px;
   white-space: nowrap;
   border: 0;
   border-radius: 9px;

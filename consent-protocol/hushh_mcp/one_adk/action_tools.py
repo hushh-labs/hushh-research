@@ -3121,7 +3121,9 @@ async def list_my_connections(
             from hushh_mcp.one_adk.people_offers import offer_cards
             from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
 
-            result = offer_cards(tool_context, user_id, result, asked=request_connection is True)
+            result = await offer_cards(
+                tool_context, user_id, result, asked=request_connection is True
+            )
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
             from hushh_mcp.one_adk.address_review import DIRECTIVE
@@ -6012,7 +6014,7 @@ async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any
             "message": "Could not check your connections right now. Try again in a moment.",
         }
     people = await _connection_query_people(tool_context, user_id, rows, spoken)
-    return offer_cards(
+    return await offer_cards(
         tool_context,
         user_id,
         {

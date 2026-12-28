@@ -438,7 +438,10 @@ class LiveGatewayTrafficRoutingTests(unittest.TestCase):
                 '  printf "gcloud %s\\n" "$*" >> "$OUT/events"\n'
                 '  case "$*" in\n'
                 '    *"--format=value(status.url)") echo "$EXISTING_EDGE_URL" ;;\n'
-                '    *"--format=value(status.latestReadyRevisionName)") echo "${MOCK_LATEST_READY}" ;;\n'
+                # Traffic was pinned, so Cloud Run still reports the old revision as ready.
+                '    *"--format=value(status.latestReadyRevisionName)") echo sandbox-edge-gateway-00044-old ;;\n'
+                '    *"--format=value(status.latestCreatedRevisionName)") echo "${MOCK_LATEST_CREATED}" ;;\n'
+                '    "run revisions describe "*) echo "${MOCK_IMAGE:-$EDGE_IMAGE_REF}" ;;\n'
                 '    "run services update-traffic "*) ;;\n'
                 "    *) return 92 ;;\n"
                 "  esac\n"
@@ -455,7 +458,7 @@ class LiveGatewayTrafficRoutingTests(unittest.TestCase):
                 cwd=ROOT,
                 env={
                     "OUT": str(out),
-                    "MOCK_LATEST_READY": "sandbox-edge-gateway-00045-new",
+                    "MOCK_LATEST_CREATED": "sandbox-edge-gateway-00045-new",
                     "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
                 },
                 text=True,
@@ -482,14 +485,14 @@ class LiveGatewayTrafficRoutingTests(unittest.TestCase):
             self.assertLess(traffic_idx, live_check_idx)
             self.assertLess(live_check_idx, health_idx)
 
-            # Empty latestReadyRevisionName must fail closed before live check or curl.
+            # An empty latestCreatedRevisionName must fail closed before live check or curl.
             (out / "events").unlink()
             missing = subprocess.run(
                 ["/bin/bash", "-euc", runner],
                 cwd=ROOT,
                 env={
                     "OUT": str(out),
-                    "MOCK_LATEST_READY": "",
+                    "MOCK_LATEST_CREATED": "",
                     "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
                 },
                 text=True,
@@ -506,6 +509,27 @@ class LiveGatewayTrafficRoutingTests(unittest.TestCase):
             self.assertFalse(any("update-traffic" in line for line in failed_events))
             self.assertFalse(
                 any("dark_sandbox_route.py" in line for line in failed_events)
+            )
+
+            # Another deploy's revision must never receive this deploy's traffic.
+            (out / "events").unlink()
+            foreign = subprocess.run(
+                ["/bin/bash", "-euc", runner],
+                cwd=ROOT,
+                env={
+                    "OUT": str(out),
+                    "MOCK_LATEST_CREATED": "sandbox-edge-gateway-00046-other",
+                    "MOCK_IMAGE": "other-image",
+                    "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+                },
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            self.assertNotEqual(foreign.returncode, 0)
+            self.assertNotIn(
+                "update-traffic", (out / "events").read_text(encoding="utf-8")
             )
 
 

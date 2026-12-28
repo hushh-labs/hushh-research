@@ -153,7 +153,6 @@ import type {
 } from "@/lib/one-location/types";
 import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
-import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
@@ -2039,24 +2038,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     >
       <div className="contents" data-testid="one-location-status-row">
         <h1 className="sr-only">Location</h1>
-        {vm.latestActivePublicInvite ? (
-          <TopBarRouteAccessory>
-            <button
-              type="button"
-              data-testid="one-location-header-status"
-              disabled={vm.busy === "publicRevoke"}
-              onClick={() => {
-                if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite);
-              }}
-              className="flex min-h-11 flex-col items-center justify-center rounded-xl px-2 text-xs font-semibold"
-            >
-              <span>{vm.locationPaused || vm.locationPausedUntil ? "Link paused" : "Sharing"}</span>
-              <span className="text-[color:var(--app-destructive)]">
-                {vm.busy === "publicRevoke" ? "Stopping…" : "Stop public link"}
-              </span>
-            </button>
-          </TopBarRouteAccessory>
-        ) : <LocationHeaderActions vm={vm} />}
+        <LocationHeaderActions vm={vm} />
       </div>
 
       {tab === "now" && vm.savedPlacesBanner?.visible ? (
@@ -2408,6 +2390,8 @@ function NowHub({
     grantId: string;
     name: string;
     isSms: boolean;
+    expiresAt: string | null;
+    durationMode: string | null;
   } | null>(null);
   const stoppingAllRef = useRef(false);
   useEffect(() => {
@@ -2563,8 +2547,17 @@ function NowHub({
                     if (!grantId) return;
                     const singleName = vm.liveShare?.names?.[0]?.trim() || "this person";
                     const isSms = Boolean(vm.liveShare?.singleGrantIsSms);
+                    const matchedGrant = managedOwnerGrants.find(
+                      (grant) => grant.id === grantId,
+                    );
                     if (!native) {
-                      setPendingStopSingle({ grantId, name: singleName, isSms });
+                      setPendingStopSingle({
+                        grantId,
+                        name: singleName,
+                        isSms,
+                        expiresAt: matchedGrant?.expiresAt ?? null,
+                        durationMode: matchedGrant?.durationMode ?? null,
+                      });
                       return;
                     }
                     vm.onStopGrant(grantId);
@@ -2612,9 +2605,18 @@ function NowHub({
                       : "Stop sharing?"}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  {pendingStopSingle
-                    ? `${pendingStopSingle.name} will immediately stop seeing your live location.`
-                    : "Stop your active live location share."}
+                  {pendingStopSingle ? (
+                    <>
+                      {pendingStopSingle.name} will immediately stop seeing your live location.{" "}
+                      {pendingStopSingle.durationMode === "until_stopped"
+                        ? "Currently shared until you stop."
+                        : pendingStopSingle.expiresAt
+                          ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopSingle.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
+                          : null}
+                    </>
+                  ) : (
+                    "Stop your active live location share."
+                  )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -5532,6 +5534,8 @@ export function PeopleHub({
     grantId: string;
     name: string;
     isSms: boolean;
+    expiresAt: string | null;
+    durationMode: string | null;
   } | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -5925,6 +5929,8 @@ export function PeopleHub({
                                   isSms:
                                     singleOutgoingGrant.shareKind === "sos" ||
                                     singleOutgoingGrant.shareKind === "emergency_override",
+                                  expiresAt: singleOutgoingGrant.expiresAt ?? null,
+                                  durationMode: singleOutgoingGrant.durationMode ?? null,
                                 })
                               : onOpenActiveShares()
                         : undefined
@@ -6045,9 +6051,18 @@ export function PeopleHub({
                   : "Stop sharing?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingStopPerson
-                ? `${pendingStopPerson.name} will immediately stop seeing your live location.`
-                : "They will immediately stop seeing your live location."}
+              {pendingStopPerson ? (
+                <>
+                  {pendingStopPerson.name} will immediately stop seeing your live location.{" "}
+                  {pendingStopPerson.durationMode === "until_stopped"
+                    ? "Currently shared until you stop."
+                    : pendingStopPerson.expiresAt
+                      ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopPerson.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
+                      : null}
+                </>
+              ) : (
+                "They will immediately stop seeing your live location."
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -6112,7 +6127,8 @@ function publicLinkPreCreateEndSummary(
     option?.label ??
     (hours < 1 ? `${Math.round(hours * 60)} min` : hours === 1 ? "1 hour" : `${hours} hours`);
   const endsAtMs = nowMs + Math.round(hours * 60) * 60_000;
-  return `${durationLabel}, ends ${formatShareEndsAt(endsAtMs)}`;
+  const formattedEndsAt = formatShareEndsAt(endsAtMs).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+  return `${durationLabel}, ends ${formattedEndsAt}`;
 }
 
 function publicLinkExpirySummary(
@@ -6659,19 +6675,6 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
-              <div
-                data-testid="one-location-links-precreate-details"
-                className="space-y-1 rounded-[12px] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
-              >
-                <p>
-                  <strong className="font-medium text-foreground">Who can see:</strong>{" "}
-                  Anyone with this link sees your live location.
-                </p>
-                <p>
-                  <strong className="font-medium text-foreground">Control:</strong>{" "}
-                  Stops automatically when time ends, or revoke it anytime.
-                </p>
-              </div>
               <DurationSelector
                 value={vm.publicLinkDurationHours}
                 onChange={vm.setPublicLinkDurationHours}

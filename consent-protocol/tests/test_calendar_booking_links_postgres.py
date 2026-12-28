@@ -694,6 +694,53 @@ async def test_a_complete_insert_response_is_the_proof_and_adds_no_second_read(m
 
 
 @pytest.mark.asyncio
+async def test_a_booking_moves_once_and_a_move_to_its_own_time_emails_nobody(monkeypatch):
+    provider = google.GoogleLinkProvider()
+    monkeypatch.setattr(provider, "verify", AsyncMock())
+    stored = {
+        "id": "k",
+        "etag": "e1",
+        "status": "confirmed",
+        "start": {"dateTime": "2026-12-15T14:30:00+05:30", "timeZone": "Asia/Kolkata"},
+        "end": {"dateTime": "2026-12-15T15:00:00+05:30", "timeZone": "Asia/Kolkata"},
+    }
+    writes = []
+
+    async def send(**kwargs):
+        if kwargs["method"] == "GET":
+            return dict(stored)
+        writes.append((kwargs["method"], kwargs["params"], kwargs["headers"]))
+        stored.update(kwargs["payload"], etag="e2")
+        return dict(stored)
+
+    calendar = SimpleNamespace(_request=send, _check_read_binding=AsyncMock())
+    monkeypatch.setattr(
+        google,
+        "account_schedule",
+        lambda key: SimpleNamespace(
+            calendar=calendar, _read_binding=AsyncMock(return_value=("bound",))
+        ),
+    )
+    link = {
+        "id": "one",
+        "event": EventType(destination_account_id="default").model_dump(mode="json"),
+    }
+    row = {
+        "id": "reservation",
+        "time_zone": "UTC",
+        "start_at": "2026-12-15T09:00:00+00:00",
+        "end_at": "2026-12-15T09:30:00+00:00",
+        "guest": guest,
+        "provider": {"id": "k", "etag": "e1"},
+    }
+    same = await provider.write(owner, link, row, "move")
+    assert writes == [] and same["id"] == "k"
+    later = {**row, "end_at": "2026-12-15T10:00:00+00:00"}
+    assert (await provider.write(owner, link, later, "move"))["etag"] == "e2"
+    assert writes == [("PATCH", {"sendUpdates": "all"}, {"If-Match": "e1"})]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count, complete", [(4, True), (3, False)])
 async def test_provider_rejects_incomplete_or_over_limit(monkeypatch, count, complete):
     from hushh_mcp.services import owner_placement_guard

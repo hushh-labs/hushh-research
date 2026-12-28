@@ -1127,18 +1127,20 @@ describe("OneLocationAgentPage", () => {
     expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(reads);
     expect(mockCreatePublicInvite).not.toHaveBeenCalled();
   });
-  it("link header revokes a restored public invite, unsupported share never copies", async () => {
+  it("links tab revokes a restored public invite without a duplicate top-bar stop button, unsupported share never copies", async () => {
     const invite = activePublicInvite();
     mockGetState.mockResolvedValue({...locationState(), publicInvites:[invite]});
     mockRevokePublicInvite.mockResolvedValue({status:"revoked"});
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    await screen.findByRole("button",{name:/Stop public link/});
+    expect(screen.queryByRole("button",{name:/Stop public link/})).toBeNull();
     fireEvent.click(screen.getByRole("button",{name:"Links"}));
     fireEvent.click(await screen.findByRole("button",{name:"Share"}));
     await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Copy link")));
     expect(mockCopyToClipboard).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button",{name:/Stop public link/}));
+    fireEvent.click(screen.getByRole("button",{name:"Revoke link"}));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button",{name:"Revoke link"}));
     await waitFor(()=>expect(mockRevokePublicInvite).toHaveBeenCalledWith(expect.objectContaining({inviteId:invite.id})));
   });
 

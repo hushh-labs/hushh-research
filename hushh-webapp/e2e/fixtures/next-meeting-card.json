@@ -1,0 +1,68 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "next_meeting",
+    "catalogId": "hussh.ai:morphy-one/v1",
+    "components": [
+      {
+        "id": "root",
+        "component": "SurfaceCard",
+        "title": "Quarterly partnership review and launch readiness for every region",
+        "capabilityAccent": "calendar",
+        "children": [
+          "meeting_facts",
+          "actions"
+        ],
+        "subtitle": "Tomorrow, Tue 29 Dec, 9:00 to 10:30 AM IST"
+      },
+      {
+        "id": "meeting_facts",
+        "component": "KeyValueList",
+        "rows": [
+          {
+            "label": "With",
+            "value": "Ankit Rao, Priyadarshini Venkataraman, Giri Nath, Meera Host, Christopher Montgomery, Lee and 2 more"
+          },
+          {
+            "label": "No reply yet",
+            "value": "Priyadarshini Venkataraman, Christopher Montgomery"
+          },
+          {
+            "label": "Declined",
+            "value": "Giri Nath"
+          },
+          {
+            "label": "Where",
+            "value": "Building 4, Level 12, Conference room Himalaya, Outer Ring Road, Bengaluru"
+          },
+          {
+            "label": "Your reply",
+            "value": "Accepted"
+          },
+          {
+            "label": "Same time as",
+            "value": "Design crit, Vendor sync"
+          }
+        ]
+      },
+      {
+        "id": "actions",
+        "component": "ActionRow",
+        "align": "end",
+        "actions": [
+          {
+            "label": "Join",
+            "intent": "calendar.join_meeting",
+            "variant": "primary",
+            "density": "default"
+          }
+        ]
+      }
+    ],
+    "dataModel": {
+      "surfaceKind": "calendar_next_meeting",
+      "joinUrl": "https://meet.google.com/abc-defg-hij",
+      "accountEmail": "owner@example.com"
+    }
+  }
+}
