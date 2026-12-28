@@ -1283,6 +1283,14 @@ def resolve_store(
 
 async def forget_mailbox(owner: str, credential: str) -> None:
     """Drop one mailbox's state. Never raises: a disconnect must not fail on a cache."""
+    # Detach readers synchronously before any durable cleanup can yield.
+    try:
+        from hushh_mcp.services.pod_mail_followups import forget_inbox_rows
+
+        forget_inbox_rows(owner, credential)
+    except Exception:
+        _logger.warning("pod.mail_sync_forget_failed")
+
     from hushh_mcp.services import mail_receipt_readings
 
     for forget in (
