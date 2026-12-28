@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -65,7 +65,7 @@ class SearchPeople:
         return list(self.names.values())
 
 
-def _plain_name(name: str) -> str:
+def plain_name(name: str) -> str:
     """The name when it can only be read as a name. A button sends it as the owner's words."""
     name = " ".join(name.split())
     readable = all(unicodedata.category(c)[0] in "LM" or c in " .'’-" for c in name)
@@ -112,7 +112,7 @@ async def search_people(
         found.names[email.casefold()] = name or mailbox_hint(email)
         if name:
             found.connected.add(email.casefold())
-        buttons.append(_plain_name(name))
+        buttons.append(plain_name(name))
     if wanted:
         people = await lookup_people(owner, wanted, rows=rows, **reach(context, owner, wanted))
         note_people(context, owner, people)
@@ -122,7 +122,7 @@ async def search_people(
                 key = person.address.casefold()
                 if key not in found.names:
                     found.emails.append(person.address)
-                    buttons.append(_plain_name(_as_said(person.name, person.matched_name)))
+                    buttons.append(plain_name(_as_said(person.name, person.matched_name)))
                 found.names[key] = person.matched_name
                 if key in known:
                     found.connected.add(key)
@@ -133,7 +133,7 @@ async def search_people(
                 if key not in found.names:
                     found.emails.append(likely["email"])
                     found.names[key] = likely["name"]
-                    buttons.append(_plain_name(_as_said(person.name, likely["name"])))
+                    buttons.append(plain_name(_as_said(person.name, likely["name"])))
                 found.looked_at.append({**shown_rows([likely])[0], "why": "used most recently"})
                 looked_up.add(person.name)
                 settled = settled and bool(buttons[-1])
@@ -143,11 +143,11 @@ async def search_people(
                 nobody = True
                 continue
             only = person.suggestions[0]["name"] if len(person.suggestions) == 1 else ""
-            settled = settled and bool(only and _plain_name(only))
-            buttons.append(_plain_name(only))
+            settled = settled and bool(only and plain_name(only))
+            buttons.append(plain_name(only))
         question = guest_question([one for one in people if one.name not in looked_up])
         if question is not None:
-            question = offer_cards(context, owner, question, resume=True)
+            question = await offer_cards(context, owner, question, resume=True)
             found.question = {"people": question["people"], "next_step": _ASK_NEXT}
         if found.looked_at:
             found.question = {
@@ -309,14 +309,25 @@ def _day_and_time(moment: datetime, zone: ZoneInfo) -> str:
     return f"{local:%a} {local.day} {local:%b}, {_clock(local)}"
 
 
-def spoken_time(start: datetime, end: datetime, zone: ZoneInfo, *, today: Any = None) -> str:
-    """One time in words: "Today, Thu 24 Dec, 4:00 to 4:30 PM IST"."""
+def spoken_day(day: date, today: date | None = None) -> str:
+    """One day in words: "Today, Thu 24 Dec"."""
+    said = f"{day:%a} {day.day} {day:%b}"
+    if today is not None and day in (today, today + timedelta(days=1)):
+        return f"{'Today' if day == today else 'Tomorrow'}, {said}"
+    return said
+
+
+def spoken_clock(start: datetime, end: datetime, zone: tzinfo) -> str:
+    """The clock part of one time: "4:00 to 4:30 PM"."""
     first, last = start.astimezone(zone), end.astimezone(zone)
-    day = f"{first:%a} {first.day} {first:%b}"
-    if today is not None and first.date() in (today, today + timedelta(days=1)):
-        day = f"{'Today' if first.date() == today else 'Tomorrow'}, {day}"
     same_half = (first.hour < 12) == (last.hour < 12)
-    return f"{day}, {_clock(first, half=not same_half)} to {_clock(last)} {first.tzname()}"
+    return f"{_clock(first, half=not same_half)} to {_clock(last)}"
+
+
+def spoken_time(start: datetime, end: datetime, zone: tzinfo, *, today: Any = None) -> str:
+    """One time in words: "Today, Thu 24 Dec, 4:00 to 4:30 PM IST"."""
+    first = start.astimezone(zone)
+    return f"{spoken_day(first.date(), today)}, {spoken_clock(start, end, zone)} {first.tzname()}"
 
 
 def next_steps(
@@ -378,7 +389,10 @@ __all__ = [
     "is_typed_chat",
     "kept_free",
     "next_steps",
+    "plain_name",
     "search_people",
     "shown_attendees",
+    "spoken_clock",
+    "spoken_day",
     "spoken_time",
 ]

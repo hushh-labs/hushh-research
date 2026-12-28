@@ -308,6 +308,7 @@ from hushh_mcp.services.agent_task_context import (
     record_pending_specialist_directive,
     specialist_directive_fingerprint,
 )
+from hushh_mcp.services.mail_search_pages import MORE_MAIL_NOTE
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
 logger = logging.getLogger(__name__)
@@ -1643,6 +1644,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "more_mail", False):
+        payload |= {"more_mail": True, "list_note": MORE_MAIL_NOTE}
     if getattr(result, "drive_links", None):
         payload["drive_links"] = result.drive_links
     if not result.is_complete:
@@ -3262,6 +3265,7 @@ def build_one_text_agent(
     from hushh_mcp.agents.email.plain_results import plain_mail_results_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
+    from hushh_mcp.one_adk.choice_answer import end_reading, start_reading
     from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.live_tool_behavior import LiveToolBehaviorToolset
@@ -3322,6 +3326,8 @@ def build_one_text_agent(
             timed_one_before_agent,
             # The owner's own words may answer the card on screen. Returns at once with no card.
             answer_waiting_card,
+            # Reads an answer to what One just offered, beside One's own first step.
+            start_reading,
             # Before the instruction is built: the prompt and the toolsets must
             # agree on which apps are connected (workspace_toolsets.py).
             settle_pod_workspace_providers,
@@ -3333,7 +3339,7 @@ def build_one_text_agent(
         ],
         before_tool_callback=_before_one_tool,
         after_tool_callback=_after_one_tool,
-        after_agent_callback=log_turn_trace,
+        after_agent_callback=[log_turn_trace, end_reading],
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[

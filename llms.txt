@@ -71,6 +71,7 @@
 - [docs/operations/releases/ci.md](docs/operations/releases/ci.md): CI gates, Merge Queue, and deployment contracts
 - [docs/operations/ci/gke-spot-arc-nvme-runners.md](docs/operations/ci/gke-spot-arc-nvme-runners.md): Disabled Linux CI burst pool, isolation, cache contract and rollback
 - [docs/operations/ci/cloud-build-compute-mirror.md](docs/operations/ci/cloud-build-compute-mirror.md): Backup Linux CI compute on Cloud Build, parallel queues, developer access, and full outage mode
+- [docs/operations/ci/delivery-lessons.md](docs/operations/ci/delivery-lessons.md): Measured lessons on checks, queues, releases, shared screens and local release rehearsals.
 - [docs/operations/releases/branch-governance.md](docs/operations/releases/branch-governance.md): Protected branch and release authority model
 - [docs/operations/releases/release-control-and-versioning.md](docs/operations/releases/release-control-and-versioning.md): Worktree and release map, dark staging isolation, source and traffic verification, uniform YY.M.N versioning and UTC release clock
 - [docs/operations/acceptance/private-agents.md](docs/operations/acceptance/private-agents.md): Installed runtime acceptance verification

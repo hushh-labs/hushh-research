@@ -26,6 +26,7 @@ import httpx
 
 from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
+from hushh_mcp.services import calendar_guest_notice as guest_notice
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import calendar_undo
 from hushh_mcp.services import google_calendar_booking as booking
@@ -2164,7 +2165,7 @@ class GoogleCalendarService:
                     "conferenceSolutionKey": {"type": "hangoutsMeet"},
                 }
             }
-        return body
+        return guest_notice.only_changes(body, event)
 
     @staticmethod
     def _covers_busy_period(event, busy):
@@ -2498,24 +2499,32 @@ class GoogleCalendarService:
                                 CHANGE_PROPERTY: proposal_id,
                             },
                         }
-                    patch_params = {"sendUpdates": "all" if plan["send_updates"] else "none"}
-                    if "conferenceData" in patch_body:
-                        patch_params["conferenceDataVersion"] = "1"
-                    response = await self._request(
-                        user_id=user_id,
-                        method="PATCH",
-                        path=booking.event_path(plan),
-                        access="manage",
-                        expected_binding=binding,
-                        params=patch_params,
-                        headers=headers,
-                        payload=patch_body,
-                        **(
-                            {"before_write": check_guest_grant}
-                            if plan.get("attendee_grant_binding")
-                            else {}
-                        ),
-                    )
+                    # The event read a moment ago may already be what the owner asked for.
+                    # Sending it again would email every guest about nothing.
+                    response = current
+                    if patch_body:
+                        patch_params = {
+                            "sendUpdates": guest_notice.send_updates(
+                                plan["send_updates"], current, patch_body
+                            )
+                        }
+                        if "conferenceData" in patch_body:
+                            patch_params["conferenceDataVersion"] = "1"
+                        response = await self._request(
+                            user_id=user_id,
+                            method="PATCH",
+                            path=booking.event_path(plan),
+                            access="manage",
+                            expected_binding=binding,
+                            params=patch_params,
+                            headers=headers,
+                            payload=patch_body,
+                            **(
+                                {"before_write": check_guest_grant}
+                                if plan.get("attendee_grant_binding")
+                                else {}
+                            ),
+                        )
                 else:
                     if plan.get("cancellation_receipt") and isinstance(
                         self.proposals, SqlCalendarProposalStore
@@ -2532,7 +2541,9 @@ class GoogleCalendarService:
                         path=booking.event_path(plan),
                         access="manage",
                         expected_binding=binding,
-                        params={"sendUpdates": "all" if plan["send_updates"] else "none"},
+                        params={
+                            "sendUpdates": guest_notice.send_updates(plan["send_updates"], current)
+                        },
                         headers=headers,
                     )
                     response = {"id": plan["event_id"], "status": "cancelled"}

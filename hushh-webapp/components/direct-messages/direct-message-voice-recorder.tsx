@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Mic, Play, StopSquare } from "@/components/icons";
+import { ArrowDown, Mic, Play, StopSquare, Trash2 } from "@/components/icons";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
 import { appendVoiceMessage, formatVoiceDuration, MAX_VOICE_MESSAGE_MS } from "@/lib/direct-messages/voice-message";
@@ -289,7 +289,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       </span>
     ) : null}
     <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
-    <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>
+    <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" title={phase === "starting" ? "Cancel recording" : "Discard recording"} onClick={cancel}><Trash2 className={styles.recordingDiscardIcon} aria-hidden="true" /></button>
     <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
       disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
       onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>

@@ -13,7 +13,12 @@ from api.routes.one import calendar_workspace as hub
 from api.routes.one import pod_calendar_invitations as doors
 from hushh_mcp.services import calendar_rsvp_batch as batch
 from hushh_mcp.services.calendar_holds import CalendarHoldService, at_held_time, organizer_digest
-from hushh_mcp.services.calendar_invitation_review import digest, series_review
+from hushh_mcp.services.calendar_invitation_review import (
+    digest,
+    event_mail_ref,
+    review_ref,
+    series_review,
+)
 from hushh_mcp.services.calendar_schedule_service import (
     CalendarScheduleService,
     local_day_window,
@@ -21,6 +26,7 @@ from hushh_mcp.services.calendar_schedule_service import (
     whole_local_day,
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
+from tests.pod_connector_harness import OWNER_UID
 from tests.test_pod_calendar_invitation_offers import OFFER_DAY, served  # noqa: F401
 from tests.test_pod_calendar_invitations import WINDOW, _digest
 
@@ -77,7 +83,8 @@ def _calendar(events, writes):
                 "id": target,
                 "etag": "v1",
                 "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
-                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {"recurringEventId": "s1"}),
+                **({"recurrence": ["RRULE:FREQ=DAILY"]} if series else {}),
+                **({} if series or target == "once" else {"recurringEventId": "s1"}),
             }
         await kw["before_write"]()
         writes.append(target)
@@ -124,6 +131,150 @@ async def test_a_signed_series_row_answers_the_whole_series_with_one_write_and_n
     assert writes == ["s1"]
 
 
+class _Google:
+    """One series and one of its dates, as Google keeps them between requests."""
+
+    def __init__(self):
+        self.mine, self.etag, self.patches, self.told = {"responseStatus": "needsAction"}, 1, [], []
+        self.fails, self.listed, self.series_etag = None, None, None
+
+    async def __call__(self, **kw):
+        target = kw["path"].split("/")[-1]
+        if kw["method"] == "PATCH":
+            assert kw["headers"] == {"If-Match": f"v{self.etag}"}
+            await kw["before_write"]()
+            self.patches.append(target)
+            self.told.append(kw["params"]["sendUpdates"])
+            if self.fails:
+                raise self.fails
+            (sent,) = kw["payload"]["attendees"]
+            self.mine = {k: v for k, v in sent.items() if k != "email"}
+            self.etag += 1
+        return {
+            "id": target,
+            "etag": self.series_etag
+            if self.series_etag and target.startswith("s")
+            else f"v{self.etag}",
+            "attendees": [{"email": EMAIL, **self.mine}],
+            **(
+                {"recurrence": ["RRULE:FREQ=DAILY"]}
+                if target.startswith("s")
+                else {"recurringEventId": "s1"}
+            ),
+        }
+
+
+def _replies(google):
+    """One card and its door, on a calendar that remembers what was written to it."""
+    event = _series()
+    event["review_ref"] = review_ref(event)
+    schedule = _calendar([event], [])
+    schedule.calendar._request = google
+    log = _Log()
+
+    async def ask(row, card, **over):
+        fresh = {
+            **event,
+            "etag": google.listed or f"v{google.etag}",
+            "response_status": google.mine["responseStatus"],
+        }
+        if fresh["response_status"] != "needsAction":
+            # An answered invitation is listed without its review.
+            for key in ("review_ref", "review_revision", "series_available", "master_revision"):
+                fresh.pop(key)
+        schedule.invitations.return_value = _snapshot(fresh)
+        reply = {**row, "response": "declined", "scope": "series", **over}
+        request = doors.InvitationBatch(
+            **WINDOW, card=card, chat="calendar-invitations", items=[reply]
+        )
+        done = await batch.execute(log, "person", request, schedule, AsyncMock())
+        return done["results"][0]
+
+    async def card():
+        review = await series_review(schedule, "person", "default", _snapshot(event))
+        return review["rows"][0], review["card"]
+
+    return ask, card, log
+
+
+@pytest.mark.parametrize("scope", ["series", "instance"])
+async def test_undo_takes_a_reply_back_once_and_the_organizer_hears_of_it(scope):
+    google = _Google()
+    ask, card, log = _replies(google)
+    row, name = await card()
+    sent = await ask(row, name, scope=scope, note="Clashes with school run")
+    assert sent["status"] == "declined" and sent["undo_until"] == int(name.split(".")[0]) + 1800
+    assert google.mine == {"responseStatus": "declined", "comment": "Clashes with school run"}
+
+    undone = await ask(row, name, scope=scope, response="needsAction", attempt=1)
+    assert undone["status"] == "needsAction" and undone["undoes"] == "declined"
+    assert "undo_until" not in undone
+    # The note went with the answer, and whoever heard of the answer hears of this too.
+    assert google.mine == {"responseStatus": "needsAction", "comment": ""}
+    assert google.patches == ["s1" if scope == "series" else "i1"] * 2
+    assert google.told == ["all", "all"]
+    # A second tap, late or repeated, is the same Undo.
+    assert await ask(row, name, scope=scope, response="needsAction", attempt=1) == undone
+    assert len(google.patches) == 2
+    view = doors.InvitationList(**WINDOW, review_card=name, review_chat="calendar-invitations")
+    (kept,) = await batch.restore_receipts(log, "person", view, [])
+    assert kept == undone
+
+
+async def test_undo_only_takes_back_the_reply_this_card_gave():
+    google = _Google()
+    ask, card, _ = _replies(google)
+    row, name = await card()
+    # Nothing was answered yet, so there is nothing to take back.
+    with pytest.raises(batch.ReviewRefused):
+        await ask(row, name, response="needsAction")
+    await ask(row, name)
+    # The other scope is not what was answered.
+    other = await ask(row, name, scope="instance", response="needsAction", attempt=1)
+    assert other["status"] == "declined"
+    # The owner has answered differently in Google since. That answer stays.
+    google.mine, google.etag = {"responseStatus": "accepted"}, 9
+    late = await ask(row, name, response="needsAction", attempt=1)
+    assert late["status"] == "changed" and google.mine == {"responseStatus": "accepted"}
+    assert google.patches == ["s1"]
+
+
+@pytest.mark.parametrize("changed", ["the event", "its series"])
+async def test_a_reply_never_lands_on_an_event_changed_since_the_list_was_read(changed):
+    google = _Google()
+    ask, card, _ = _replies(google)
+    row, name = await card()
+    if changed == "the event":
+        google.etag, google.listed = 2, "v1"
+    else:
+        google.series_etag = "v2"
+    scope = "instance" if changed == "the event" else "series"
+    assert (await ask(row, name, scope=scope))["status"] == "changed"
+    assert google.patches == []
+
+
+async def test_an_undo_google_refused_keeps_the_reply_and_can_be_tried_again(monkeypatch):
+    google = _Google()
+    ask, card, _ = _replies(google)
+    row, name = await card()
+    await ask(row, name)
+    google.fails = GoogleConnectionError("Busy", status_code=429)
+    failed = await ask(row, name, response="needsAction", attempt=1)
+    assert (failed["status"], failed["undoes"]) == ("failed", "declined") and failed["undo_until"]
+    google.fails = None
+    # A refused Undo opens the way for another Undo, never for a different answer.
+    assert (await ask(row, name, response="accepted", attempt=2))["status"] == "failed"
+    assert google.mine["responseStatus"] == "declined"
+    # Half an hour after the card was made it is over.
+    now = batch.time.time
+    monkeypatch.setattr(batch.time, "time", lambda: now() + 1801)
+    with pytest.raises(batch.ReviewRefused):
+        await ask(row, name, response="needsAction", attempt=2)
+    monkeypatch.setattr(batch.time, "time", now)
+    assert (await ask(row, name, response="needsAction", attempt=2))["status"] == "needsAction"
+    assert google.mine["responseStatus"] == "needsAction"
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -140,6 +291,26 @@ async def test_nothing_but_a_pending_series_the_owner_can_answer_is_signed(chang
     schedule._read_binding.assert_not_awaited()
 
 
+async def test_an_invitation_to_one_date_is_signed_for_the_inbox_and_answered_once():
+    once = _series(id="once", recurring_event_id=None, series_available=False)
+    once |= {"review_ref": review_ref(once), "review_revision": digest("once")}
+    unread = {**_series(series_available=False), "review_ref": digest("unread")}
+    writes = []
+    schedule = _calendar([_series(), once], writes)
+    snapshot = _snapshot(once, unread, _series())
+    review = await series_review(schedule, "person", "default", snapshot, single=True)
+    # The series the tab needs comes first. One whose series could not be read is not answered by date.
+    assert [row["ref"] for row in review["rows"]] == [_series()["review_ref"], once["review_ref"]]
+    reply = {**review["rows"][1], "response": "accepted", "scope": "instance"}
+    asked = doors.InvitationBatch(**WINDOW, card=review["card"], chat=review["chat"], items=[reply])
+    log = _Log()
+    first = await batch.execute(log, "person", asked, schedule, AsyncMock())
+    assert first["results"][0]["status"] == "accepted" and first["results"][0]["undo_until"]
+    # A second tap, or the same request sent again, writes nothing more.
+    assert await batch.execute(log, "person", asked, schedule, AsyncMock()) == first
+    assert writes == ["once"]
+
+
 async def test_a_login_that_changed_leaves_the_list_readable_without_series_replies():
     schedule = _calendar([], [])
     schedule._read_binding.side_effect = GoogleConnectionError("changed", status_code=409)
@@ -148,12 +319,17 @@ async def test_a_login_that_changed_leaves_the_list_readable_without_series_repl
 
 async def test_the_private_list_carries_the_series_row_and_no_provider_id(served, monkeypatch):  # noqa: F811
     times = {"start": {"dateTime": WINDOW["start_at"]}, "end": {"dateTime": WINDOW["end_at"]}}
-    snapshot = _snapshot({**_series(), "title": "Standup", **times})
+    event = {**_series(), "title": "Standup", "ical_uid": "real@google.com", **times}
+    event["start"]["timeZone"] = "UTC"
+    snapshot = _snapshot(event)
     monkeypatch.setattr(served.schedule, "invitations", AsyncMock(return_value=snapshot))
     listed = await doors.run_invitations(doors.InvitationList(**WINDOW))
     (row,) = listed["review"]["rows"]
     assert row["ref"] == listed["events"][0]["review_ref"]
     assert set(row) == {"ref", "revision", "proof"} and "s1" not in str(listed["review"])
+    # Its email in the Inbox finds it by this name, never by the id in the file.
+    assert listed["events"][0]["mail_ref"] == event_mail_ref(OWNER_UID, event)
+    assert "real@google.com" not in str(listed)
 
 
 @pytest.mark.parametrize("from_chat", [False, True])

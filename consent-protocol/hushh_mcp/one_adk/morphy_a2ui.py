@@ -1677,7 +1677,7 @@ def build_finance_portfolio_surface(
                     },
                     {
                         "label": "Cost basis",
-                        "value": {"@path": "/portfolio/investedValue"},
+                        "value": {"@path": "/portfolio/costBasisValue"},
                     },
                     {
                         "label": "Cash",
@@ -3250,6 +3250,7 @@ def build_calendar_schedule_surface(
     free_window_summary: str | None = None,
     surface_id: str | None = None,
     time_zone: str | None = None,
+    event_count: int | None = None,
 ) -> dict[str, Any]:
     """Compose a read-only Visual Schedule Summary A2UI v1.0 surface."""
     rows: list[list[str]] = []
@@ -3274,7 +3275,7 @@ def build_calendar_schedule_surface(
         raise ValueError("Calendar schedule surface requires at least one event row")
     sid = surface_id or f"cal_schedule_{uuid4().hex[:12]}"
     metrics: list[dict[str, Any]] = [
-        {"label": "Events", "value": str(len(rows))},
+        {"label": "Events", "value": str(event_count or len(rows))},
         {
             "label": "Conflicts",
             "value": str(max(0, int(conflict_count))),
@@ -3309,6 +3310,69 @@ def build_calendar_schedule_surface(
             }
         ],
         data_model={"surfaceKind": "calendar_schedule"},
+    )
+
+
+_REPLY_WORDS = {
+    "accepted": "Accepted",
+    "tentative": "Maybe",
+    "needsAction": "Waiting for your reply",
+}
+
+
+def build_next_meeting_surface(meeting: dict[str, Any]) -> dict[str, Any]:
+    """The owner's next meeting: when, who, where, and Join once they have accepted."""
+
+    def names(*replies: str) -> str:
+        found = [
+            str(one.get("name") or "Guest")
+            for one in guests
+            if not replies or one.get("reply") in replies
+        ]
+        more = f" and {len(found) - 6} more" if len(found) > 6 else ""
+        return ", ".join(found[:6]) + more
+
+    guests = meeting["guests"] if isinstance(meeting.get("guests"), list) else []
+    raw_join = meeting.get("join")
+    join = raw_join if isinstance(raw_join, dict) else {}
+    url = _safe_open_mail_url(join.get("url"))
+    facts = [
+        ("With", names() if guests else "Just you"),
+        ("No reply yet", names("needsAction", "unknown")),
+        ("Declined", names("declined")),
+        ("Where", str(meeting.get("place") or (join.get("name") if url else "") or "")),
+        ("Your reply", _REPLY_WORDS.get(str(meeting.get("your_reply") or ""), "")),
+        ("Same time as", ", ".join(meeting.get("same_time_as") or ())),
+    ]
+    action = (
+        {"label": "Join", "intent": "calendar.join_meeting", "variant": "primary"}
+        if url
+        else {"label": "Open Calendar", "intent": "calendar.open_workspace", "variant": "outline"}
+    )
+    when = str(meeting.get("time") or "")
+    return _compose_card_surface(
+        surface_id=f"cal_next_{uuid4().hex[:12]}",
+        title=str(meeting.get("title") or "Next meeting"),
+        subtitle=f"Now. {when}" if meeting.get("happening_now") else when,
+        capability_accent="calendar",
+        body_ids=["meeting_facts"],
+        components=[
+            {
+                "id": "meeting_facts",
+                "component": "KeyValueList",
+                "rows": [
+                    {"label": label, "value": _clamp_table_cell(value)}
+                    for label, value in facts
+                    if value and (guests or label not in {"No reply yet", "Declined"})
+                ],
+            }
+        ],
+        footer_actions=[{**action, "density": "default"}],
+        data_model={
+            "surfaceKind": "calendar_next_meeting",
+            **({"joinUrl": url} if url else {}),
+            **({"accountEmail": join["account"]} if url and join.get("account") else {}),
+        },
     )
 
 

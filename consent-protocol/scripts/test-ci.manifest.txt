@@ -2,11 +2,13 @@
 # Keep this list small and stable. Full historical suites remain manual.
 
 # Runtime startup must refuse incompatible identity and account-generation authority.
+tests/test_choice_answer.py
 tests/test_runtime_readiness.py
 tests/test_server_startup_guards.py
 
 # PLG exports are signed, production-only and limited to enrolled task metadata.
 tests/services/test_calendar_undo.py
+tests/services/test_calendar_guest_notice.py
 tests/services/test_plg_evidence.py
 tests/services/test_plg_audience_index.py
 tests/services/test_product_activity_postgres.py
@@ -112,6 +114,7 @@ tests/services/test_calendar_directory_portraits.py
 tests/services/test_google_calendar_completion.py
 tests/services/test_gmail_oauth_callbacks.py
 tests/services/test_oauth_redirect_policy.py
+tests/agents/test_calendar_next_meeting.py
 tests/agents/test_calendar_changes_tool.py
 tests/agents/test_calendar_evidence_tools.py
 tests/agents/test_calendar_agent_tools.py
@@ -228,6 +231,7 @@ tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_mail_card_copy.py
 tests/services/test_mail_found_answer.py
+tests/services/test_mail_show_more.py
 tests/services/test_mail_hard_intelligence.py
 tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py

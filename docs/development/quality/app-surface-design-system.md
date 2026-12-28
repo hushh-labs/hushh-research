@@ -246,12 +246,12 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
     settings pages, `agent` for bounded agent roots, and `expanded` for
     dashboard and table-heavy routes. Web workspaces with
     `inlineMeasure: "bottom-chrome"` in the route layout contract align their
-    header, tabs, and content to the persistent dock's width and inline inset.
-    In unsplit desktop Chat, the header controls use the viewport gutters and
-    the account Profile drawer sits flush right. The transcript and composer
-    use the dock's measure.
+    tabs and content to the persistent dock's width and inline inset. The account
+    Profile drawer sits flush right.
 18. Route files must not add their own outer `max-w-* mx-auto px-*` shells when `AppPageShell` or `FullscreenFlowShell` already owns the page container.
-19. The top bar and fixed route-tab chrome align to the owning page's shell measure and gutters.
+19. The top row is the same on every signed-in screen, Chat included. From 1024px, Back or the menu
+    and the account photo sit on the screen-edge gutters with the title centred between them. Below
+    1024px they use the page gutters. Attached tabs and search align to the owning page's shell measure.
 20. Mobile uses page gutters, not a second outer card container. Surface padding belongs inside cards, lists, sheets, and insets.
 21. `SurfaceStack` overscan is allowed only as shared shell breathing on tablet/desktop; mobile defaults stay edge-aware and minimal.
 22. Signed-in nested routes must expose a back affordance through the shared top bar when they drill below a parent workspace route.

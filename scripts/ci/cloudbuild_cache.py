@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -83,13 +84,62 @@ def runtime(kind, env):
     ]
 
 
-def object_name(kind, repo, versions):
-    inputs = []
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate package key")
+    return obj
+
+
+def dependency_inputs(kind, files):
+    lock_name, manifest_name = INPUTS[kind]
+    try:
+        if kind == "web":
+            docs = {
+                name: json.loads(data, object_pairs_hook=unique_object)
+                for name, data in files.items()
+            }
+            lock = docs[lock_name]
+            project = docs[manifest_name]
+            roots = [project, lock, lock["packages"][""]]
+        else:
+            docs = {name: tomllib.loads(data.decode()) for name, data in files.items()}
+            project = docs[manifest_name]["project"]
+            # A registry dependency can share the project's name.
+            (root,) = (
+                package
+                for package in docs[lock_name]["package"]
+                if package["source"] in ({"virtual": "."}, {"editable": "."})
+            )
+            roots = [project, root]
+        project_name, version = project["name"], project["version"]
+        if not all(isinstance(field, str) and field.strip() for field in (project_name, version)):
+            raise ValueError("invalid project identity")
+        for root in roots:
+            if root["name"] != project_name or root.pop("version") != version:
+                raise ValueError("manifest and lockfile disagree")
+        return {
+            name: json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+            for name, doc in docs.items()
+        }
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("invalid dependency cache input") from error
+
+
+def cache_inputs(kind, repo):
     for name in INPUTS[kind]:
         path = repo / name
         if path.resolve() != path or not path.is_file() or path.stat().st_size > 32 * 1024**2:
             raise ValueError("invalid cache input")
-        inputs.append((name, hashlib.sha256(path.read_bytes()).hexdigest()))
+        yield name, path.read_bytes()
+
+
+def object_name(kind, repo, versions):
+    # Build caches can embed the release. Only normalize downloaded dependencies.
+    files = cache_inputs(kind, repo)
+    if kind in {"web", "uv"}:
+        files = dependency_inputs(kind, dict(files)).items()
+    inputs = [(name, hashlib.sha256(data).hexdigest()) for name, data in files]
     payload = json.dumps([kind, versions, inputs], separators=(",", ":")).encode()
     return f"v1/{kind}/{hashlib.sha256(payload).hexdigest()}.zip"
 

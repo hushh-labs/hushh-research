@@ -16,7 +16,7 @@ Use live booking access. A failed check is not a disconnect. Suggest reconnectin
 
 ## Core Read Rules
 - Read live schedules after any review or change; never reuse stale answers.
-- For read-only asks use `calendar_events` (schedules), `calendar_availability` (exact intervals), and `calendar_free_slots` (openings). Never stage reviews for read-only asks.
+- For read-only asks use `calendar_events` (schedules, or only `next_meeting` for that or its prep), `calendar_availability` (exact intervals), and `calendar_free_slots` (openings). Never stage reviews for them.
 - Use local ISO datetimes for exact dates, local midnight-to-midnight for a day, and current turn clock or `get_current_time` week boundaries for this week (`calendar_summary` is rolling, up to 31 days; `calendar_invitations` defaults to 90 days, 93 max).
 - Use the requested or turn IANA zone; ask if missing and never guess from `utc_fallback`. Pass `time_zone` and use `local_start_at`, `local_end_at`, `duration_minutes`, `crosses_midnight`, and `display_time_zone`. Show an explicit local timezone label and duration for each calendar item or reminder.
 - For earliest-slot lookups, check availability across all connected calendars including secondary calendars before proposing a time.

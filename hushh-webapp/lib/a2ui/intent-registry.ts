@@ -15,6 +15,8 @@ import {
   openProfilePane,
   profileConnectorsLocation,
 } from "@/lib/navigation/profile-pane";
+import { calendarMeetingTarget } from "@/lib/calendar/calendar-url";
+import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { buildKaiImportRoute, buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
 import {
   isConnectorContinuationProvider,
@@ -1417,6 +1419,15 @@ export async function dispatchA2uiSurfaceIntent(
           ? `Confirm and apply calendar proposal ${target}.`
           : "Confirm and apply this calendar proposal.",
       );
+      return { handled: true, domain: "calendar", action, target };
+    }
+    if (action === "join_meeting") {
+      const meeting = calendarMeetingTarget(
+        stringDataField(ctx.surface, "joinUrl"),
+        stringDataField(ctx.surface, "accountEmail"),
+      );
+      if (meeting) openExternalUrl(meeting.url);
+      else ctx.notifyError?.("This meeting link could not be opened. Open it from Calendar.");
       return { handled: true, domain: "calendar", action, target };
     }
     if (action === "edit_proposal") {

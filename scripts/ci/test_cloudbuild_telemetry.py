@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_compute_backend as cb  # noqa: E402
+import cloudbuild_lane_runner as lane_runner  # noqa: E402
 import cloudbuild_telemetry as telemetry  # noqa: E402
 
 BUILD = {
@@ -322,6 +323,167 @@ class TelemetryTest(unittest.TestCase):
         self.assertAlmostEqual(e2e_report["attempts"][1]["estimated_usd"], 0.072, places=6)
         self.assertEqual(e2e_report["submitted_totals"]["vcpu_minutes"], 36)
         self.assertAlmostEqual(e2e_report["submitted_totals"]["estimated_usd"], 0.0954, places=6)
+
+    def test_cgroup_v1_and_v2_peak_and_rss_memory_telemetry_all_lanes(self):
+        # Reason: guards cgroup v1/v2 peak and end-of-lane RSS telemetry across all lanes without mutating cgroup v1 limits.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Cgroup v2: memory.peak + memory.stat (anon) -> MiB rounded to 1 decimal.
+            cg_v2 = root / "v2"
+            cg_v2.mkdir()
+            (cg_v2 / "memory.peak").write_text(str(int(1536.5 * 1024 * 1024)) + "\n")
+            (cg_v2 / "memory.stat").write_text(
+                f"file {700 * 1024 * 1024}\nanon {512 * 1024 * 1024}\nkernel 4096\n"
+            )
+            self.assertEqual(
+                lane_runner.read_cgroup_memory_metrics(cg_v2),
+                {
+                    "peak_memory_mib": 1536.5,
+                    "rss_memory_mib": 512.0,
+                    "cgroup_version": "v2",
+                },
+            )
+
+            # 2. Cgroup v1 fallback (COS host with no memory.peak): max_usage_in_bytes + total_rss.
+            cg_v1 = root / "v1"
+            (cg_v1 / "memory").mkdir(parents=True)
+            (cg_v1 / "memory" / "memory.max_usage_in_bytes").write_text(
+                str(2048 * 1024 * 1024) + "\n"
+            )
+            (cg_v1 / "memory" / "memory.stat").write_text(
+                f"cache {900 * 1024 * 1024}\nrss {400 * 1024 * 1024}\n"
+                f"total_rss {int(640.5 * 1024 * 1024)}\n"
+            )
+            self.assertEqual(
+                lane_runner.read_cgroup_memory_metrics(cg_v1),
+                {
+                    "peak_memory_mib": 2048.0,
+                    "rss_memory_mib": 640.5,
+                    "cgroup_version": "v1",
+                },
+            )
+
+            # 3. Missing, corrupt, negative, and kernel unlimited sentinel (>= 2**60) fail closed.
+            cg_empty = root / "empty"
+            cg_empty.mkdir()
+            self.assertEqual(
+                lane_runner.read_cgroup_memory_metrics(cg_empty),
+                {"peak_memory_mib": None, "rss_memory_mib": None, "cgroup_version": None},
+            )
+            for idx, bad_raw in enumerate(
+                ("not-a-number", "-123", "max", str(1 << 60), "9223372036854771712")
+            ):
+                cg_bad = root / f"bad-{idx}"
+                (cg_bad / "memory").mkdir(parents=True)
+                (cg_bad / "memory" / "memory.max_usage_in_bytes").write_text(bad_raw)
+                (cg_bad / "memory" / "memory.stat").write_text(f"total_rss {bad_raw}\n")
+                self.assertEqual(
+                    lane_runner.read_cgroup_memory_metrics(cg_bad),
+                    {"peak_memory_mib": None, "rss_memory_mib": None, "cgroup_version": None},
+                )
+
+            # 4. bound_protocol_memory on cgroup v1 observes only (ZERO docker update even if uncapped).
+            cg_v1_uncapped = root / "v1-uncapped"
+            (cg_v1_uncapped / "memory").mkdir(parents=True)
+            (cg_v1_uncapped / "memory" / "memory.limit_in_bytes").write_text(
+                "9223372036854771712\n"
+            )
+            (cg_v1_uncapped / "memory" / "memory.usage_in_bytes").write_text(
+                str(512 * 1024 * 1024) + "\n"
+            )
+            buf = io.StringIO()
+            with (
+                patch.object(lane_runner, "CGROUP_ROOT", cg_v1_uncapped),
+                patch.object(lane_runner, "docker") as docker_mock,
+                redirect_stdout(buf),
+            ):
+                lane_runner.bound_protocol_memory()
+            docker_mock.assert_not_called()
+            self.assertNotIn("no cgroup v2 memory controller", buf.getvalue())
+            self.assertIn("cgroup v1", buf.getvalue())
+            self.assertIn("512.0 MiB", buf.getvalue())
+            self.assertIn("leaving uncapped", buf.getvalue())
+
+            # 5. cmd_run emits peak_memory_mib, rss_memory_mib, and cgroup_version for ANY lane.
+            result_path = root / "lane-result.json"
+            facts = {"job": "web-core-check", "shard": "", "sha": "a" * 40, "event": "pull_request"}
+            fake_runner = Mock()
+            fake_runner.run.return_value = "success"
+            fake_runner.job_env = {}
+            fake_runner.records = [{"name": "build", "seconds": 12.0}]
+            fake_runner.cache = Mock(
+                stats={"enabled": True, "hits": 1, "misses": 0, "seconds": 1.2}
+            )
+            with (
+                patch.object(lane_runner, "facts_from", return_value=facts),
+                patch.object(lane_runner, "load_job", return_value=({}, {})),
+                patch.object(lane_runner, "_policy", return_value={}),
+                patch.object(lane_runner, "JobRunner", return_value=fake_runner),
+                patch.object(lane_runner, "CGROUP_ROOT", cg_v1),
+                redirect_stdout(io.StringIO()),
+            ):
+                rc = lane_runner.cmd_run(Namespace(result=str(result_path)))
+            self.assertEqual(rc, 0)
+            written = json.loads(result_path.read_text(encoding="utf-8"))
+            self.assertEqual(written["peak_memory_mib"], 2048.0)
+            self.assertEqual(written["rss_memory_mib"], 640.5)
+            self.assertEqual(written["cgroup_version"], "v1")
+
+            # 6. Telemetry worker_metrics + report + summary propagate peak & RSS and label cache/services.
+            raw_ok = json.dumps(
+                {
+                    "lane": "web-core-check",
+                    "sha": "a" * 40,
+                    "peak_memory_mib": 2048.0,
+                    "rss_memory_mib": 640.5,
+                    "cgroup_version": "v1",
+                }
+            ).encode()
+            parsed = telemetry.worker_metrics(raw_ok, "web-core-check", "a" * 40)
+            self.assertEqual(parsed["peak_memory_mib"], 2048.0)
+            self.assertEqual(parsed["rss_memory_mib"], 640.5)
+            self.assertEqual(parsed["cgroup_version"], "v1")
+            for bad_mem in (True, -1, "2048", 10**9, None):
+                raw_bad = json.dumps(
+                    {
+                        "lane": "web-core-check",
+                        "sha": "a" * 40,
+                        "peak_memory_mib": bad_mem,
+                        "rss_memory_mib": bad_mem,
+                        "cgroup_version": "v99",
+                    }
+                ).encode()
+                cleaned = telemetry.worker_metrics(raw_bad, "web-core-check", "a" * 40)
+                self.assertNotIn("peak_memory_mib", cleaned)
+                self.assertNotIn("rss_memory_mib", cleaned)
+                self.assertNotIn("cgroup_version", cleaned)
+            self.assertIsNone(telemetry.megabytes(float("nan")))
+            self.assertIsNone(telemetry.megabytes(float("inf")))
+
+            run = cb.LaneRun(
+                cb.Lane("web-core-check"),
+                {"sha": "a" * 40},
+                "k-mem",
+                1,
+                attempts=[("submit", BUILD)],
+            )
+            rep = telemetry.report([run], POLICY, "e2-standard-8", Mock(return_value=raw_ok))
+            self.assertEqual(rep["attempts"][0]["peak_memory_mib"], 2048.0)
+            self.assertEqual(rep["attempts"][0]["rss_memory_mib"], 640.5)
+            self.assertEqual(rep["attempts"][0]["cgroup_version"], "v1")
+            self.assertEqual(rep["submitted_totals"]["peak_memory_mib"], 2048.0)
+            self.assertEqual(rep["submitted_totals"]["rss_memory_mib"], 640.5)
+            md = telemetry.summary(rep)
+            self.assertIn("| Peak MiB | RSS at end MiB |", md)
+            self.assertIn("2048.0", md)
+            self.assertIn("640.5", md)
+            self.assertIn("Peak MiB includes file cache.", md)
+            self.assertIn(
+                "RSS at end MiB is sampled after lane commands exit and is not a peak.", md
+            )
+            self.assertIn("Sibling service containers", md)
+            self.assertNotIn("size lanes with", md)
 
 
 if __name__ == "__main__":

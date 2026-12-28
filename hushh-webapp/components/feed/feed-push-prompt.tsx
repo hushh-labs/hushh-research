@@ -2,7 +2,12 @@
 
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
+import {
+  TOP_CHROME_FALLBACK_TOP_CLASS,
+  useTopChromeClearancePx,
+} from "@/components/app-ui/use-top-chrome-clearance";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
@@ -437,6 +442,9 @@ export function FeedPushPromptView({
     );
   }
 
+  const isMultiLineDenied = permission === "denied" && !Capacitor.isNativePlatform();
+  const isFloatingBanner = variant === "banner";
+
   return (
     <div
       role="status"
@@ -444,23 +452,30 @@ export function FeedPushPromptView({
       data-notification-prompt-variant={variant}
       data-notification-prompt-busy={isBusy ? "true" : undefined}
       className={cn(
-        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
-        variant === "banner" && "mx-auto max-w-xl",
-        variant === "inline" && "mb-2.5",
+        "relative flex items-center gap-2",
+        isFloatingBanner
+          ? cn(
+              "max-w-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)]",
+              isMultiLineDenied
+                ? "w-full max-w-md flex-wrap rounded-2xl px-3.5 py-2 sm:flex-nowrap"
+                : "h-[42px] w-fit flex-nowrap rounded-full pl-2 pr-1.5",
+            )
+          : "mb-2.5 w-full flex-wrap rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
         className,
       )}
     >
       <div
         className={cn(
-          "flex min-w-[165px] flex-1 gap-2.5",
-          permission === "denied" && !Capacitor.isNativePlatform() ? "items-start" : "items-center",
+          "flex min-w-0 gap-2",
+          isFloatingBanner && !isMultiLineDenied ? "items-center" : "min-w-[165px] flex-1",
+          isMultiLineDenied ? "items-start" : "items-center",
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-full",
-            permission === "denied" && !Capacitor.isNativePlatform() && "mt-0.5",
+            isMultiLineDenied && "mt-0.5",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
@@ -475,11 +490,14 @@ export function FeedPushPromptView({
         <div className="min-w-0 flex-1">
           <p
             data-profile-role="description"
-            className="text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]"
+            className={cn(
+              "text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]",
+              isFloatingBanner && !isMultiLineDenied && "truncate whitespace-nowrap",
+            )}
           >
             {isBusy ? "Reconnecting notifications…" : message}
           </p>
-          {permission === "denied" && !Capacitor.isNativePlatform() ? (
+          {isMultiLineDenied ? (
             <ol
               data-testid="notification-permission-recovery-steps"
               className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[12px] leading-[17px] text-[color:var(--app-secondary-label)]"
@@ -492,7 +510,13 @@ export function FeedPushPromptView({
         </div>
       </div>
       {canAct || onDismiss ? (
-        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        <div className={cn("flex shrink-0 items-center", isFloatingBanner ? "gap-0.5" : "ms-auto gap-1.5")}>
+          {isFloatingBanner && !isMultiLineDenied && canAct ? (
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-3.5 w-px shrink-0 bg-[color:var(--app-glass-border)]"
+            />
+          ) : null}
           {canAct ? (
             <Button
               data-profile-role="action"
@@ -501,11 +525,24 @@ export function FeedPushPromptView({
               variant="none"
               effect="fade"
               size="sm"
-              className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+              className={cn(
+                "h-11 min-h-11 shrink-0 justify-center rounded-full disabled:opacity-60",
+                isFloatingBanner
+                  ? "group -my-1 bg-transparent px-0 py-0 hover:bg-transparent"
+                  : "min-w-[64px] bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)]",
+              )}
               disabled={isBusy}
               onClick={() => void enable()}
             >
-              {isBusy ? "Retrying…" : actionLabel}
+              {isFloatingBanner ? (
+                <span className="inline-flex h-7 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors group-hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)]">
+                  {isBusy ? "Retrying…" : actionLabel}
+                </span>
+              ) : isBusy ? (
+                "Retrying…"
+              ) : (
+                actionLabel
+              )}
             </Button>
           ) : null}
           {onDismiss ? (
@@ -513,9 +550,20 @@ export function FeedPushPromptView({
               type="button"
               aria-label="Dismiss notification prompt"
               onClick={onDismiss}
-              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                isFloatingBanner
+                  ? "group -my-1 -mr-1.5 bg-transparent hover:text-[color:var(--app-primary-label)]"
+                  : "hover:bg-muted/70 hover:text-[color:var(--app-primary-label)]",
+              )}
             >
-              <X aria-hidden="true" className="size-4" />
+              {isFloatingBanner ? (
+                <span className="inline-flex size-7 items-center justify-center rounded-full transition-colors group-hover:bg-muted/70">
+                  <X aria-hidden="true" className="size-3.5" />
+                </span>
+              ) : (
+                <X aria-hidden="true" className="size-4" />
+              )}
             </button>
           ) : null}
         </div>
@@ -708,6 +756,20 @@ function OneAppNotificationBannerContent({
     return true;
   });
 
+  // Keep the banner mounted in place during retries so tapping Retry updates
+  // inline instead of unmounting and bouncing the entire page layout up/down.
+  const showCompactBanner =
+    isSessionReady &&
+    Boolean(model) &&
+    bannerAllowed &&
+    !dismissed &&
+    !dialogOpen &&
+    !shouldOfferPermissionDialog;
+
+  const topClearancePx = useTopChromeClearancePx(showCompactBanner, {
+    refreshKey: normalizedPath,
+  });
+
   if (!isSessionReady) {
     return null;
   }
@@ -724,14 +786,6 @@ function OneAppNotificationBannerContent({
       </div>
     ) : null;
   }
-
-  // Keep the banner mounted in place during retries so tapping Retry updates
-  // inline instead of unmounting and bouncing the entire page layout up/down.
-  const showCompactBanner =
-    bannerAllowed &&
-    !dismissed &&
-    !dialogOpen &&
-    !shouldOfferPermissionDialog;
 
   return (
     <>
@@ -789,23 +843,29 @@ function OneAppNotificationBannerContent({
           </AlertDialogContent>
         </AlertDialog>
       ) : null}
-      {showCompactBanner ? (
-        <div
-          data-testid="one-app-notification-banner"
-          className={cn(
-            "one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
-            maxWidthClassName,
-            className,
-          )}
-        >
-          <FeedPushPromptView
-            model={model}
-            variant="banner"
-            voiceControlId={isLocationRoute ? "one-location-notification-recovery" : undefined}
-            onDismiss={() => dismissBanner(dismissKey)}
-          />
-        </div>
-      ) : null}
+      {showCompactBanner && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              data-testid="one-app-notification-banner"
+              style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
+              className={cn(
+                "one-app-notification-banner pointer-events-none fixed inset-x-0 z-[60] mx-auto flex w-full justify-center px-[var(--page-inline-gutter-standard)]",
+                TOP_CHROME_FALLBACK_TOP_CLASS,
+                maxWidthClassName,
+                className,
+              )}
+            >
+              <FeedPushPromptView
+                model={model}
+                variant="banner"
+                voiceControlId={isLocationRoute ? "one-location-notification-recovery" : undefined}
+                onDismiss={() => dismissBanner(dismissKey)}
+                className="pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
+              />
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

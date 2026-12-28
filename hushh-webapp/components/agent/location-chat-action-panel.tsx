@@ -144,6 +144,9 @@ function isUrgentDistressText(value?: string | null): boolean {
   return Boolean(value && URGENT_DISTRESS_RE.test(value));
 }
 
+const STREET_OR_HOUSE_SEGMENT_RE =
+  /^(?:[\d\s#./-]+|(?:(?:flat|apt|apartment|unit|floor|plot|house|h\.?\s*no\.?|qtr\.?\s*no\.?|block|tower|wing|shop|door|bldg|building|t\d+)\b.*)|(?:.*\b(?:rd|road|st|street|ln|lane|ave|avenue|pkwy|parkway|blvd|boulevard|dr|drive|ct|court|way|marg|gali|chowk)\b))$/i;
+
 function compactChatAreaPreview(rawAddress: string): string {
   const cleaned = stripPlusCodeSegment(rawAddress)?.trim() || rawAddress.trim();
   const segments = cleaned
@@ -151,10 +154,23 @@ function compactChatAreaPreview(rawAddress: string): string {
     .map((part) => part.replace(/\b\d{5,6}\b/g, "").trim())
     .filter((part) => part.length > 0 && !/^(india|united states|usa|uk|united kingdom)$/i.test(part));
   if (segments.length <= 1) return cleaned;
-  if (segments.length === 2) return `${segments[0]}, ${segments[1]}`;
-  const first = segments[0]!;
-  const city = segments[segments.length - 2] ?? segments[segments.length - 1]!;
-  return first.toLowerCase() === city.toLowerCase() ? first : `${first}, ${city}`;
+  if (segments.length === 2) {
+    const [first, second] = segments;
+    return STREET_OR_HOUSE_SEGMENT_RE.test(first!) ? second! : `${first}, ${second}`;
+  }
+  if (segments.length >= 4) {
+    const locality = segments[segments.length - 3]!;
+    const city = segments[segments.length - 2]!;
+    if (!STREET_OR_HOUSE_SEGMENT_RE.test(locality)) {
+      return locality.toLowerCase() === city.toLowerCase() ? city : `${locality}, ${city}`;
+    }
+    return city;
+  }
+  const [first, second, third] = segments;
+  if (STREET_OR_HOUSE_SEGMENT_RE.test(first!)) {
+    return second!.toLowerCase() === third!.toLowerCase() ? second! : `${second}, ${third}`;
+  }
+  return first!.toLowerCase() === second!.toLowerCase() ? first! : `${first}, ${second}`;
 }
 
 const previewAddressByCoordKey = new Map<string, string>();

@@ -153,7 +153,6 @@ import type {
 } from "@/lib/one-location/types";
 import { NativeLocationRoute, NativeLocationLayer, NativeLocationReactOnly, nativeLocationDurationRows, useNativeLocationEnabled, useNativeLocationPaneActive } from "./native-location-workspace";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
-import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { LocationHeaderActions, LocationPrimaryShareCard, LocationRequestDurationHeader } from "./location-hub-summary";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
@@ -255,6 +254,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   circleMemberCountLabel,
+  circleOthersLabel,
   circleSharePickerCountLabel,
 } from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
@@ -2039,24 +2039,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     >
       <div className="contents" data-testid="one-location-status-row">
         <h1 className="sr-only">Location</h1>
-        {vm.latestActivePublicInvite ? (
-          <TopBarRouteAccessory>
-            <button
-              type="button"
-              data-testid="one-location-header-status"
-              disabled={vm.busy === "publicRevoke"}
-              onClick={() => {
-                if (vm.latestActivePublicInvite) vm.onRevokePublicInvite(vm.latestActivePublicInvite);
-              }}
-              className="flex min-h-11 flex-col items-center justify-center rounded-xl px-2 text-xs font-semibold"
-            >
-              <span>{vm.locationPaused || vm.locationPausedUntil ? "Link paused" : "Sharing"}</span>
-              <span className="text-[color:var(--app-destructive)]">
-                {vm.busy === "publicRevoke" ? "Stopping…" : "Stop public link"}
-              </span>
-            </button>
-          </TopBarRouteAccessory>
-        ) : <LocationHeaderActions vm={vm} />}
+        <LocationHeaderActions vm={vm} />
       </div>
 
       {tab === "now" && vm.savedPlacesBanner?.visible ? (
@@ -2408,6 +2391,8 @@ function NowHub({
     grantId: string;
     name: string;
     isSms: boolean;
+    expiresAt: string | null;
+    durationMode: string | null;
   } | null>(null);
   const stoppingAllRef = useRef(false);
   useEffect(() => {
@@ -2563,8 +2548,17 @@ function NowHub({
                     if (!grantId) return;
                     const singleName = vm.liveShare?.names?.[0]?.trim() || "this person";
                     const isSms = Boolean(vm.liveShare?.singleGrantIsSms);
+                    const matchedGrant = managedOwnerGrants.find(
+                      (grant) => grant.id === grantId,
+                    );
                     if (!native) {
-                      setPendingStopSingle({ grantId, name: singleName, isSms });
+                      setPendingStopSingle({
+                        grantId,
+                        name: singleName,
+                        isSms,
+                        expiresAt: matchedGrant?.expiresAt ?? null,
+                        durationMode: matchedGrant?.durationMode ?? null,
+                      });
                       return;
                     }
                     vm.onStopGrant(grantId);
@@ -2612,9 +2606,18 @@ function NowHub({
                       : "Stop sharing?"}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  {pendingStopSingle
-                    ? `${pendingStopSingle.name} will immediately stop seeing your live location.`
-                    : "Stop your active live location share."}
+                  {pendingStopSingle ? (
+                    <>
+                      {pendingStopSingle.name} will immediately stop seeing your live location.{" "}
+                      {pendingStopSingle.durationMode === "until_stopped"
+                        ? "Currently shared until you stop."
+                        : pendingStopSingle.expiresAt
+                          ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopSingle.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
+                          : null}
+                    </>
+                  ) : (
+                    "Stop your active live location share."
+                  )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -5057,6 +5060,16 @@ function circleFlowErrorMessage(error: unknown, fallback: string): string {
     : fallback;
 }
 
+function circleSummaryPeopleLabel(circle: OneLocationCircleSummary): string {
+  if (circle.systemKind === "sms" || circle.isSystem) {
+    return circleSharePickerCountLabel({
+      ...circle,
+      systemKind: "sms",
+    });
+  }
+  return circleOthersLabel(circle.memberCount);
+}
+
 export function CircleSummaryGroup({
   circles,
   invitationCount,
@@ -5070,13 +5083,8 @@ export function CircleSummaryGroup({
 }) {
   const { personal, created, joined } = personalCircleSummary(circles);
   const summary = personalCircleCountLabel({ created, joined });
-  const formatCirclePreview = (circle: OneLocationCircleSummary) =>
-    `${circle.name} (${circleMemberCountLabel(circle.memberCount)})`;
-  const circleNamesPreview = personal.length
-    ? personal.length <= 3
-      ? personal.map(formatCirclePreview).join(", ")
-      : `${personal.slice(0, 2).map(formatCirclePreview).join(", ")} +${personal.length - 2}`
-    : null;
+  const visibleCircles = personal.slice(0, 3);
+  const extraCircleCount = Math.max(0, personal.length - visibleCircles.length);
   const invitationTitle =
     invitationCount === 1 ? "Circle invitation" : "Circle invitations";
   return (
@@ -5089,28 +5097,85 @@ export function CircleSummaryGroup({
         onClick={onOpenCircles}
         aria-label={`Circles, ${summary.replace(" · ", " and ")}`}
         className={cn(
-          "grid min-h-[68px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2 py-3 text-left outline-none transition-colors motion-reduce:transition-none sm:px-3.5",
+          "block w-full text-left outline-none transition-colors motion-reduce:transition-none",
           "focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-offset-2",
           "hover:[&_[data-location-row-title]]:text-[color:var(--app-accent)]",
         )}
       >
-        <span className="min-w-0">
-          <span data-location-row-title="" className="block text-[17px] font-semibold leading-[22px] tracking-[-0.3px] text-foreground">
-            Circles
-          </span>
-          <span data-location-row-description="" className="mt-0.5 block text-[13px] font-normal leading-[18px] tracking-[-0.2px] text-[color:var(--app-secondary-label)]">
-            {summary}
-          </span>
-          {circleNamesPreview ? (
-            <span className="mt-0.5 block truncate text-[12px] leading-4 text-[color:var(--app-tertiary-label)]">
-              {circleNamesPreview}
+        <span className="flex min-h-[68px] w-full items-center justify-between gap-3 px-3 py-3 sm:px-3.5">
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+              <UsersRound className="h-5 w-5" aria-hidden="true" />
             </span>
-          ) : null}
+            <span className="min-w-0">
+              <span className="flex items-center gap-2">
+                <span
+                  data-location-row-title=""
+                  className="truncate text-[17px] font-semibold leading-[22px] tracking-[-0.3px] text-foreground"
+                >
+                  Circles
+                </span>
+                {personal.length > 0 ? (
+                  <span
+                    data-testid="one-location-circles-total-count"
+                    className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] px-1.5 text-[11px] font-semibold leading-none tabular-nums text-[color:var(--app-accent)]"
+                  >
+                    {personal.length}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                data-location-row-description=""
+                className="mt-0.5 block truncate text-[13px] font-normal leading-[18px] tracking-[-0.2px] text-[color:var(--app-secondary-label)]"
+              >
+                {summary}
+              </span>
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-accent)]">
+            <span>{personal.length > 0 ? "Manage" : "Open"}</span>
+            <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </span>
         </span>
-        <ChevronRight
-          className="h-4 w-4 text-[color:var(--app-tertiary-label)]"
-          aria-hidden="true"
-        />
+        {visibleCircles.length > 0 ? (
+          <span
+            data-testid="one-location-circles-preview-chips"
+            className="flex w-full flex-wrap items-center gap-1.5 border-t border-[color:var(--app-separator)] px-3 py-2.5 sm:px-3.5"
+          >
+            {visibleCircles.map((circle) => {
+              const isSms =
+                circle.systemKind === "sms" || Boolean(circle.isSystem);
+              return (
+                <span
+                  key={circle.id}
+                  data-circle-preview-chip={circle.id}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[color:var(--app-secondary-surface)] px-2.5 py-1 text-[12px] leading-4 ring-1 ring-inset ring-[color:var(--app-separator)]"
+                >
+                  {isSms ? (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--app-danger,#ff3b30)]"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span className="max-w-[140px] truncate font-medium text-foreground">
+                    {circle.name}
+                  </span>
+                  <span className="shrink-0 font-normal text-[color:var(--app-secondary-label)]">
+                    · {circleSummaryPeopleLabel(circle)}
+                  </span>
+                </span>
+              );
+            })}
+            {extraCircleCount > 0 ? (
+              <span
+                data-testid="one-location-circles-extra-count"
+                className="inline-flex items-center rounded-full px-1.5 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)]"
+              >
+                +{extraCircleCount} more
+              </span>
+            ) : null}
+          </span>
+        ) : null}
       </button>
       {invitationCount > 0 ? (
         <button
@@ -5532,6 +5597,8 @@ export function PeopleHub({
     grantId: string;
     name: string;
     isSms: boolean;
+    expiresAt: string | null;
+    durationMode: string | null;
   } | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -5925,6 +5992,8 @@ export function PeopleHub({
                                   isSms:
                                     singleOutgoingGrant.shareKind === "sos" ||
                                     singleOutgoingGrant.shareKind === "emergency_override",
+                                  expiresAt: singleOutgoingGrant.expiresAt ?? null,
+                                  durationMode: singleOutgoingGrant.durationMode ?? null,
                                 })
                               : onOpenActiveShares()
                         : undefined
@@ -6045,9 +6114,18 @@ export function PeopleHub({
                   : "Stop sharing?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingStopPerson
-                ? `${pendingStopPerson.name} will immediately stop seeing your live location.`
-                : "They will immediately stop seeing your live location."}
+              {pendingStopPerson ? (
+                <>
+                  {pendingStopPerson.name} will immediately stop seeing your live location.{" "}
+                  {pendingStopPerson.durationMode === "until_stopped"
+                    ? "Currently shared until you stop."
+                    : pendingStopPerson.expiresAt
+                      ? `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopPerson.expiresAt) ?? vm.nowMs, vm.nowMs)}.`
+                      : null}
+                </>
+              ) : (
+                "They will immediately stop seeing your live location."
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -6112,7 +6190,8 @@ function publicLinkPreCreateEndSummary(
     option?.label ??
     (hours < 1 ? `${Math.round(hours * 60)} min` : hours === 1 ? "1 hour" : `${hours} hours`);
   const endsAtMs = nowMs + Math.round(hours * 60) * 60_000;
-  return `${durationLabel}, ends ${formatShareEndsAt(endsAtMs)}`;
+  const formattedEndsAt = formatShareEndsAt(endsAtMs).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+  return `${durationLabel}, ends ${formattedEndsAt}`;
 }
 
 function publicLinkExpirySummary(
@@ -6659,19 +6738,6 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
-              <div
-                data-testid="one-location-links-precreate-details"
-                className="space-y-1 rounded-[12px] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
-              >
-                <p>
-                  <strong className="font-medium text-foreground">Who can see:</strong>{" "}
-                  Anyone with this link sees your live location.
-                </p>
-                <p>
-                  <strong className="font-medium text-foreground">Control:</strong>{" "}
-                  Stops automatically when time ends, or revoke it anytime.
-                </p>
-              </div>
               <DurationSelector
                 value={vm.publicLinkDurationHours}
                 onChange={vm.setPublicLinkDurationHours}

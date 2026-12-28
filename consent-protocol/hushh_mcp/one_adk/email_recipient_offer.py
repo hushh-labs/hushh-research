@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Hashable
 from typing import Any
 
+from hushh_mcp.one_adk.choice_answer import Offer, Open, owner_answer
+from hushh_mcp.one_adk.contacts_tool import mailbox_hint
 from hushh_mcp.one_adk.email_draft_choices import RecipientPick, choice_ref
 from hushh_mcp.one_adk.event_guests import on_own_event
 from hushh_mcp.one_adk.people_context import remember_person
@@ -22,10 +25,9 @@ from hushh_mcp.one_adk.person_history import (
     ADDRESS_REF_PREFIX,
     CONTACTS,
     EARLIER_READ,
+    SOURCE_IN_WORDS,
     address_ref,
-    from_named_source,
     mailbox_hints,
-    offered_words,
     opened_rows,
     sealed_rows,
 )
@@ -102,54 +104,46 @@ def settled_names(context: Any, owner: str) -> set[str]:
     return {_group(entry)[1] for entry in _entries(context, owner) if entry.get("chosen")}
 
 
-def _taken(
-    entry: dict[str, Any],
-    peers: list[dict[str, Any]],
-    shown: dict[str, dict[str, str]],
-    text: str,
-    *,
-    only_list: bool,
+def _key(entry: dict[str, Any]) -> Hashable:
+    return ("mail", *_group(entry), entry["ref"])
+
+
+def open_choices(context: Any, owner: str) -> Open:
+    """The recipients numbered for the owner earlier in this chat."""
+    entries = _entries(context, owner)
+    return Open(
+        offers=tuple(
+            Offer(
+                _key(entry),
+                entry["name"],
+                entry.get("shown") or entry["name"],
+                entry["turn"],
+                mailbox=entry.get("hint") or "",
+                source=SOURCE_IN_WORDS.get(entry.get("source") or "", "connections"),
+                number=entry["number"],
+                address=entry.get("email") or "",
+            )
+            for entry in entries
+        ),
+        turns=tuple(entry.get("asked") or entry["turn"] for entry in entries),
+    )
+
+
+def asked_now(context: Any, owner: str) -> list[Offer]:
+    """The recipients this reply asks about, for its buttons. Each question replaces the last."""
+    waiting = {_key(entry) for entry in _entries(context, owner) if not entry.get("chosen")}
+    return [one for one in open_choices(context, owner).offers if one.key in waiting]
+
+
+def _pointed_at(
+    entry: dict[str, Any], peers: list[dict[str, Any]], shown: dict[str, Any], points: str
 ) -> bool:
-    """Whether the owner's current words take this offered choice."""
-    from hushh_mcp.agents.calendar import owner_answer
+    """Whether the owner's own words hold a piece of this one mailbox, which One never saw."""
     from hushh_mcp.agents.calendar.guest_review import _picked
 
-    place = peers.index(entry) + 1 if only_list or _named(entry, text) else 0
-    if owner_answer.picks(text, entry["number"], position=place, last=entry is peers[-1]):
-        return True
-    choices = [shown[peer["ref"]] for peer in peers if peer["ref"] in shown]
-    address = shown.get(entry["ref"], {}).get("email", "")
-    return bool(address) and _picked(address, entry["name"], choices, text)
-
-
-def _took_suggestion(
-    context: Any, entry: dict[str, Any], peers: list[dict[str, Any]], text: str, *, only_list: bool
-) -> bool:
-    """Whether the owner took a past address: its source by name, or a yes to the only one.
-
-    ``text`` is only the part of their message about recipients (``recipient_answer``).
-    """
-    from hushh_mcp.agents.calendar import owner_answer
-    from hushh_mcp.agents.calendar.guest_review import _Words, typed_addresses
-
-    if not entry.get("email") or owner_answer.declines(text) or typed_addresses(text):
-        return False
-    if (only_list or _named(entry, text)) and from_named_source(peers, text) == [entry]:
-        return True
-    about = offered_words(entry["name"], _as_offered(peers))
-    agreed = len(peers) == 1 and owner_answer.approves(text, about)
-    asked = [entry.get("asked") or entry["turn"]]
-    names = [entry["name"], entry["shown"]]
-    return agreed and _Words(context).answers_offer(asked, names, entry["email"], about)
-
-
-def _as_offered(peers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The past addresses among these entries, as they were read to the owner."""
-    return [{**peer, "name": peer["shown"]} for peer in peers if peer.get("email")]
-
-
-def _named(entry: dict[str, Any], text: str) -> bool:
-    return f" {_group(entry)[1]} " in f" {normalize_spoken_name(text)} "
+    address = shown[entry["ref"]].get("email", "")
+    choices = [shown[peer["ref"]] for peer in peers]
+    return bool(address) and _picked(address, entry["name"], choices, points)
 
 
 def taken_addresses(context: Any, owner: str) -> set[str]:
@@ -168,17 +162,18 @@ def offered_source(context: Any, owner: str, address: str) -> str:
     return str(next(offered, EARLIER_READ))
 
 
-def take_choices(
+async def take_choices(
     context: Any, owner: str, rows: list[dict[str, Any]], fields: dict[str, str]
 ) -> tuple[dict[str, str], list[RecipientPick]]:
     """The call's fields with every offered number resolved, and the picks the owner made.
 
-    One says which choice the owner means, and the owner's own words must bear it out. A
-    choice they do not bear out is asked about again, never used.
+    Only the owner's own message takes a choice (``owner_answer``). One saying which it means
+    is not enough: a choice the owner did not take is asked about again, never used.
     """
-    from hushh_mcp.agents.calendar import owner_answer
+    from hushh_mcp.agents.calendar.participant_intake import typed_addresses
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
 
+    reading = await owner_answer(context)
     shown = {ref: _choice(row) for row in rows if (ref := choice_ref(owner, row))}
     for entry in _entries(context, owner):
         if entry.get("email"):
@@ -187,80 +182,36 @@ def take_choices(
     entries = [entry for entry in _entries(context, owner) if entry["ref"] in shown]
     offered = {key: e for e in reversed(entries) for key in (str(e["number"]), e["ref"])}
     said_now = "\n".join(current_user_messages(context))
-    # An edit never takes a recipient: "ok make it shorter" says nothing about whose address.
-    text = owner_answer.recipient_answer(
-        said_now,
-        [
-            word
-            for entry in entries
-            for word in offered_words(
-                entry["name"], [{**shown[entry["ref"]], "source": entry.get("source")}]
-            )
-        ],
-    )
-    fields = _refs_as_choices(fields)
-    tokens = [t.strip("#.") for t in re.split(r"[,;\s]+", fields["recipient_choices"]) if t]
-    if said := offered.get(text.strip()):
-        # The whole reply is the number, so it wins over whatever One passed for that person.
-        tokens = [t for t in tokens if t not in offered or _group(offered[t]) != _group(said)]
-        tokens.append(text.strip())
-    named = [offered[token] for token in dict.fromkeys(tokens) if token in offered]
-    rest = [token for token in tokens if token not in offered]
+    points = "\n".join([*reading.points, *typed_addresses(said_now)])
 
-    open_groups = {_group(entry) for entry in entries if not entry.get("chosen")}
-    everyone = owner_answer.takes_all(text)
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in entries:
         groups.setdefault(_group(entry), []).append(entry)
-    single = len(open_groups) == 1
-    said_by = {
-        group: [
-            e
-            for e in peers
-            if _taken(e, peers, shown, text, only_list=single)
-            or _took_suggestion(context, e, peers, text, only_list=single)
-        ]
-        for group, peers in groups.items()
-    }
     taken: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for group, peers in groups.items():
-        # A past address the owner took needs nothing more from One.
-        mine = [e for e in peers if (e in named or e.get("email")) and e["turn"] != _turn(context)]
-        picked = [entry for entry in mine if entry in said_by[group]]
-        # One choice from the owner is one person, however many One passed.
-        if len(picked) > 1 and not owner_answer.takes_several(
-            text, {entry["number"] for entry in picked}
-        ):
-            picked = []
-        if not picked and everyone and not said_by[group] and len(mine) == len(peers):
-            picked = mine
-        if picked:
+        earlier = [entry for entry in peers if entry["turn"] != _turn(context)]
+        picked = [entry for entry in earlier if reading.took(_key(entry))]
+        # One mailbox their words describe, when the reading could only see its hint.
+        described = [entry for entry in earlier if _pointed_at(entry, peers, shown, points)]
+        if picked := picked or (described if len(described) == 1 else []):
             taken[group] = picked
     for entry in entries:
         if _group(entry) in taken:  # The newest pick wins over an earlier one.
             entry["chosen"] = entry in taken[_group(entry)]
     chosen = {_group(entry) for entry in entries if entry.get("chosen")}
 
-    fields = dict(fields)
+    fields = _refs_as_choices(fields)
+    tokens = [t.strip("#.") for t in re.split(r"[,;\s]+", fields["recipient_choices"]) if t]
+    # The owner's pick wins over whatever One passed for that person.
+    tokens = [t for t in tokens if t not in offered or _group(offered[t]) not in taken]
+    tokens += [entry["ref"] for picked in taken.values() for entry in picked]
+    named = [offered[token] for token in dict.fromkeys(tokens) if token in offered]
+    rest = [token for token in tokens if token not in offered]
     for entry in named:
-        if _group(entry) in chosen:
-            continue
-        # Not the owner's pick yet. A To ref keeps its older rule: the one person their name
-        # alone tells apart, or everyone when the owner asked for everyone. Otherwise the name
-        # is asked about again, and always when this message says nothing about a recipient.
-        peers = groups[_group(entry)]
-        mine = [peer for peer in peers if peer in named]
-        full = [normalize_spoken_name(shown[peer["ref"]]["name"]) for peer in peers]
-        apart = full.count(normalize_spoken_name(shown[entry["ref"]]["name"])) == 1
-        alone = len(mine) == 1 and apart and not said_by[_group(entry)] and bool(text)
-        if entry.get("email"):
-            fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
-        elif entry["role"] == "to" and (alone or (everyone and len(mine) == len(peers))):
-            rest.append(entry["ref"])
-        else:
+        if _group(entry) not in chosen:  # Not the owner's pick, so the name is asked about again.
             fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
     fields["recipient_choices"] = ",".join(dict.fromkeys(rest))
-    if not text:
+    if not taken:
         guests = on_own_event(context, owner, [one.get("email") or "" for one in shown.values()])
         fields = _as_asked(fields, entries, chosen, shown, said_now, guests)
 
@@ -433,11 +384,13 @@ def number_choices(
         if len(found) > 1 and all(len(match) == 1 for match in matches):
             group = (role, normalize_spoken_name(person.name))
             for shown, [ref] in zip(view[key], matches, strict=False):
-                shown["number"] = offer(group, person.name, ref)
+                hint = str(shown.get("mailbox_hint") or "")
+                shown["number"] = offer(group, person.name, ref, shown=shown["name"], hint=hint)
             numbered.add(normalize_spoken_name(person.name))
         for shown, row in zip(view.get("past_addresses", ()), person.history, strict=True):
             group = (role, normalize_spoken_name(person.name))
             kept = {"email": row["email"], "shown": row["name"], "source": row["source"]}
+            kept["hint"] = mailbox_hint(row["email"])
             shown["number"] = offer(group, person.name, address_ref(row["email"]), **kept)
         views.append(view)
     _save(context, owner, entries)
@@ -457,11 +410,13 @@ def draft_names(fields: dict[str, str]) -> list[str]:
 
 
 __all__ = [
+    "asked_now",
     "close_offer",
     "draft_names",
     "number_choices",
     "offered_source",
     "offers_choices",
+    "open_choices",
     "open_offer",
     "settled_names",
     "take_choices",

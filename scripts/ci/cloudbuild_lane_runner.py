@@ -879,12 +879,87 @@ def _policy() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))["ci_compute_backend"]
 
 
-def bound_protocol_memory() -> None:
-    """Give workspace guards a real cgroup limit instead of the 2 GiB Pod fallback."""
-    cgroup = Path("/sys/fs/cgroup")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+CGROUP_UNLIMITED_BYTES = 1 << 60
+
+
+def _parse_cgroup_bytes(raw: str) -> int | None:
+    text = raw.strip()
+    if not text.isdigit():
+        return None
+    value = int(text)
+    if value < 0 or value >= CGROUP_UNLIMITED_BYTES:
+        return None
+    return value
+
+
+def _read_cgroup_bytes(path: Path) -> int | None:
+    try:
+        return _parse_cgroup_bytes(path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
+def _read_cgroup_stat_bytes(path: Path, key: str) -> int | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    prefix = f"{key} "
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return _parse_cgroup_bytes(line[len(prefix) :])
+    return None
+
+
+def _bytes_to_mib(value: int | None) -> float | None:
+    return round(value / (1024 * 1024), 1) if value is not None else None
+
+
+def read_cgroup_memory_metrics(cgroup_root: Path | None = None) -> dict[str, Any]:
+    """Read peak (incl. file cache) and end-of-lane RSS/anon memory (MiB) from cgroup v2 or v1."""
+    root = CGROUP_ROOT if cgroup_root is None else cgroup_root
+    layouts = (
+        ("v2", root / "memory.peak", root / "memory.stat", "anon"),
+        (
+            "v1",
+            root / "memory" / "memory.max_usage_in_bytes",
+            root / "memory" / "memory.stat",
+            "total_rss",
+        ),
+        ("v1", root / "memory.max_usage_in_bytes", root / "memory.stat", "total_rss"),
+    )
+    for version, peak_path, stat_path, rss_key in layouts:
+        peak_mib = _bytes_to_mib(_read_cgroup_bytes(peak_path))
+        rss_mib = _bytes_to_mib(_read_cgroup_stat_bytes(stat_path, rss_key))
+        if peak_mib is not None or rss_mib is not None:
+            return {
+                "peak_memory_mib": peak_mib,
+                "rss_memory_mib": rss_mib,
+                "cgroup_version": version,
+            }
+    return {"peak_memory_mib": None, "rss_memory_mib": None, "cgroup_version": None}
+
+
+def bound_protocol_memory(cgroup_root: Path | None = None) -> None:
+    """Give workspace guards a real cgroup v2 limit instead of the 2 GiB Pod fallback."""
+    cgroup = CGROUP_ROOT if cgroup_root is None else cgroup_root
     maximum = cgroup / "memory.max"
     if not maximum.exists():
-        print("Protocol worker has no cgroup v2 memory controller", flush=True)
+        v1_usage = cgroup / "memory" / "memory.usage_in_bytes"
+        v1_limit = cgroup / "memory" / "memory.limit_in_bytes"
+        if v1_usage.exists() or v1_limit.exists():
+            usage_mib = _bytes_to_mib(_read_cgroup_bytes(v1_usage))
+            limit_mib = _bytes_to_mib(_read_cgroup_bytes(v1_limit))
+            usage_label = f"{usage_mib:.1f} MiB" if usage_mib is not None else "unknown"
+            limit_label = f"{limit_mib:.1f} MiB" if limit_mib is not None else "unlimited"
+            print(
+                f"Protocol worker uses cgroup v1 (usage={usage_label}, limit={limit_label}); "
+                "leaving uncapped",
+                flush=True,
+            )
+            return
+        print("Protocol worker has no cgroup memory controller", flush=True)
         return
     limit = maximum.read_text().strip()
     if limit == "max":
@@ -939,13 +1014,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     started = time.time()
     runner = JobRunner(facts, workflow, job, _policy())
     conclusion = runner.run()
+    memory = read_cgroup_memory_metrics()
+    if memory["cgroup_version"] is not None:
+        peak_s = (
+            f"{memory['peak_memory_mib']:.1f}" if memory["peak_memory_mib"] is not None else "?"
+        )
+        rss_s = f"{memory['rss_memory_mib']:.1f}" if memory["rss_memory_mib"] is not None else "?"
+        print(
+            f"Lane memory (cgroup {memory['cgroup_version']}): "
+            f"peak={peak_s} MiB (incl. file cache), rss_at_end={rss_s} MiB",
+            flush=True,
+        )
     if runner.job_env.get("CI_PROTOCOL_SHARD"):
-        for counter in ("memory.peak", "memory.events"):
-            try:
-                value = (Path("/sys/fs/cgroup") / counter).read_text().split()
-            except OSError:
-                continue
-            print(f"Protocol {counter}: {' '.join(value)}", flush=True)
+        try:
+            events = (CGROUP_ROOT / "memory.events").read_text(encoding="utf-8").split()
+        except OSError:
+            events = []
+        if events:
+            print(f"Protocol memory.events: {' '.join(events)}", flush=True)
     result = {
         "lane": f"{facts['job']}@{facts['shard']}" if facts.get("shard") else facts["job"],
         "job": facts["job"],
@@ -955,6 +1041,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         "conclusion": conclusion,
         "compute": "cloudbuild",
         "seconds": round(time.time() - started, 1),
+        "peak_memory_mib": memory["peak_memory_mib"],
+        "rss_memory_mib": memory["rss_memory_mib"],
+        "cgroup_version": memory["cgroup_version"],
         "steps": runner.records,
         "cache": runner.cache.stats,
     }

@@ -130,7 +130,8 @@ function TopShellTabsBody({
     tabSet.id === "ria" ||
     tabSet.id === "files" ||
     tabSet.id === "gmail-workspace" ||
-    tabSet.id === "feed";
+    tabSet.id === "feed" ||
+    tabSet.id === "goals";
   const usesNarrowSpacing = tabSet.id === "connect-views" || tabSet.id === "memory";
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";

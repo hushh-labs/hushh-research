@@ -17,6 +17,7 @@ from hushh_mcp.services.pod_commit_log import ObjectStore, PodLogTampered
 
 COMMANDS_OBJECT = "checkpoints/commands-v1.bin"
 MCP_OBJECT = "checkpoints/mcp-pending-v1.bin"
+CHAT_TITLES_OBJECT = "checkpoints/chat-title-budget-v1.bin"
 CLOSED_CHECKPOINT = b'{"closed":true,"kind":"pod-action-checkpoint-v1"}'
 MAX_BYTES = 2 * 1024 * 1024
 _T = TypeVar("_T")
@@ -35,7 +36,7 @@ class PodActionCheckpointStorage:
         cipher: ChatCipher | None = None,
         slot: str = COMMANDS_OBJECT,
     ) -> None:
-        if slot not in {COMMANDS_OBJECT, MCP_OBJECT}:
+        if slot not in {COMMANDS_OBJECT, MCP_OBJECT, CHAT_TITLES_OBJECT}:
             raise ValueError("Unknown pod action checkpoint slot.")
         self.owner = owner
         self._slot = slot

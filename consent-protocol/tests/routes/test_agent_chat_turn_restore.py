@@ -762,7 +762,9 @@ async def test_search_uses_visible_selection_labels_and_never_ended_answers(monk
         )
     ]
     assert (await run("hidden-seed-sentinel"))["results"] == []
-    assert (await run("Your selection"))["results"][0]["conversation"]["title"] == "Your selection"
+    result = (await run("Your selection"))["results"][0]
+    assert result["conversation"]["title"] == "New chat"
+    assert result["excerpt"] == "Your selection"
 
 
 @pytest.mark.asyncio

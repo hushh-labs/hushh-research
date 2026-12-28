@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -55,7 +56,19 @@ def duration(span, start="startTime", end="endTime"):
 
 
 def seconds(value):
-    return value if type(value) in (int, float) and 0 <= value <= 86400 else None
+    return (
+        value
+        if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 86400
+        else None
+    )
+
+
+def megabytes(value):
+    return (
+        round(float(value), 1)
+        if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1024 * 1024
+        else None
+    )
 
 
 def worker_metrics(raw: bytes | None, lane: str, sha: str) -> dict[str, Any]:
@@ -73,6 +86,13 @@ def worker_metrics(raw: bytes | None, lane: str, sha: str) -> dict[str, Any]:
                 if type(count) is int and 0 <= count <= 10000:
                     data[f"cache_{key}"] = count
             data["cache_restore_seconds"] = seconds(cache.get("seconds"))
+    for mem_key in ("peak_memory_mib", "rss_memory_mib"):
+        mem_value = megabytes(result.get(mem_key))
+        if mem_value is not None:
+            data[mem_key] = mem_value
+    cgroup_version = result.get("cgroup_version")
+    if cgroup_version in ("v1", "v2"):
+        data["cgroup_version"] = cgroup_version
     steps = result.get("steps")
     if isinstance(steps, list) and len(steps) <= 256:
         data["runner_steps"] = [
@@ -114,6 +134,9 @@ def attempt(build, lane, action, machine, region):
         "cache_hits": None,
         "cache_misses": None,
         "cache_restore_seconds": None,
+        "peak_memory_mib": None,
+        "rss_memory_mib": None,
+        "cgroup_version": None,
         "runner_steps": None,
         "build_steps": {
             step["id"]: {
@@ -174,6 +197,8 @@ def report(runs, policy, machine, read_object):
         "cache_misses",
         "estimated_usd",
     )
+    peaks = [row["peak_memory_mib"] for row in submitted if row["peak_memory_mib"] is not None]
+    rss_values = [row["rss_memory_mib"] for row in submitted if row["rss_memory_mib"] is not None]
     return {
         "region": policy.region,
         "worker_pool": policy.worker_pool,
@@ -184,6 +209,8 @@ def report(runs, policy, machine, read_object):
         "pricing_source": "https://cloud.google.com/build/pricing",
         "submitted_totals": {
             **{key: total(row[key] for row in submitted) for key in keys},
+            "peak_memory_mib": max(peaks) if peaks else None,
+            "rss_memory_mib": max(rss_values) if rss_values else None,
             "same_duration_usd": {
                 model: total(row["same_duration_usd"][model] for row in submitted)
                 for model in RATES
@@ -203,7 +230,8 @@ def summary(data):
         return (
             f"{fmt(row['queue_provision_seconds'])} | {fmt(row['execution_seconds'])} | "
             f"{fmt(row['vcpu_minutes'])} | {fmt(row['cache_hits'], 0)}/{fmt(row['cache_misses'], 0)} | "
-            f"{fmt(row['estimated_usd'], 5)} | {fmt(e2, 5)} / {fmt(n2d, 5)} |"
+            f"{fmt(row['estimated_usd'], 5)} | {fmt(e2, 5)} / {fmt(n2d, 5)} | "
+            f"{fmt(row.get('peak_memory_mib'), 1)} | {fmt(row.get('rss_memory_mib'), 1)} |"
         )
 
     lines = [
@@ -211,8 +239,8 @@ def summary(data):
         f"{data['submitted_build_count']} submitted builds",
         "",
         "| Lane / build | Action | Machine | Queue + provision s | Execution s | vCPU-min | "
-        "Cache hit/miss | Est. USD | E2-4 / N2D-8 USD |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+        "Cache hit/miss | Est. USD | E2-4 / N2D-8 USD | Peak MiB | RSS at end MiB |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in data["attempts"]:
         lines.append(
@@ -223,8 +251,12 @@ def summary(data):
         [
             f"| **Submitted totals** | | | {metrics(data['submitted_totals'])}",
             "",
-            "Machine reflects configuration at submission. Totals sum new attempts including retries. "
-            "? means unknown or disabled. Cache counts are worker-reported. "
+            "Machine reflects configuration at submission. Totals sum new attempts including retries "
+            "(Peak MiB and RSS at end MiB report the max observed across submitted attempts). "
+            "? means unknown or disabled. Cache counts and memory are worker-reported. "
+            "Peak MiB includes file cache. RSS at end MiB is sampled after lane commands exit and is not a peak. "
+            "Sibling service containers (such as command-postgres) run in separate cgroups outside these numbers "
+            "(in-container TempPostgres child processes are included). "
             "Estimates use execution time only at [Iowa list prices](https://cloud.google.com/build/pricing) "
             "for e2-standard-4 and n2d-standard-8 at equal duration, excluding storage and network.",
             "",

@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from hushh_mcp.one_adk.conversation_identity import main_chat_role
+from hushh_mcp.one_adk.conversation_titles import GENERATED_TITLE, MANUAL_TITLE, NEW_CHAT_TITLE
 from hushh_mcp.one_adk.finance_a2ui import native_finance_history_descriptor
 from hushh_mcp.one_adk.finance_chat_cards import finance_card_history_descriptor
 from hushh_mcp.one_adk.history_projection import (
@@ -761,18 +762,12 @@ def normalize_thread_category(raw: Any) -> str | None:
 def _session_title(session: Any) -> str:
     if main_chat_role(session) is True:
         return "One"
-    authored = str((session.state or {}).get("hussh:thread_title") or "").strip()
-    if authored:
-        return authored
-    generated = str((session.state or {}).get("hussh:thread_summary_title") or "").strip()
-    if generated:
-        return generated
-    for event in session.events:
-        if event.author == "user":
-            text = _event_text(event)
-            if text:
-                return text[:80]
-    return "New conversation"
+    state = session.state or {}
+    for key in (MANUAL_TITLE, GENERATED_TITLE):
+        title = state.get(key)
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    return NEW_CHAT_TITLE
 
 
 def _infer_session_category(session: Any, title: str) -> str:

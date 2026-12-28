@@ -320,7 +320,9 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByRole("button", { name: "room 2 members" })).toBeInTheDocument();
     mocks.listCircles.mockResolvedValue([circle("family")]);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    act(() => window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: {
+      userId: "viewer", domains: ["circles"], changedAt: Date.now(),
+    } })));
     await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId("circle-chat")).not.toBeInTheDocument());
     expect(mocks.listCircles).toHaveBeenLastCalledWith("vault-token");
@@ -395,7 +397,9 @@ describe("CircleMessagesPane saved selection", () => {
     );
 
     mocks.listCircles.mockResolvedValue([circle("room")]);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    act(() => window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: {
+      userId: "viewer", domains: ["circles"], changedAt: Date.now(),
+    } })));
     expect(await screen.findByRole("button", { name: "room 2 members" })).toBeInTheDocument();
     const search = screen.getByRole("searchbox", { name: "Search circles" });
     fireEvent.change(search, { target: { value: "missing" } });
@@ -610,8 +614,11 @@ describe("CircleMessagesPane saved selection", () => {
     render(<CircleMessagesPane active onCircleCountChange={count} />);
     await screen.findByRole("button", { name: "room 2 members" });
     expect(count).toHaveBeenLastCalledWith(2);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
-    expect(screen.getByRole("button", { name: "Refresh circles" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("button", { name: "Refresh circles" })).not.toBeInTheDocument();
+    act(() => window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: {
+      userId: "viewer", domains: ["circles"], changedAt: Date.now(),
+    } })));
+    await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
     expect(count).toHaveBeenLastCalledWith(2);
     await act(async () => fail(new Error("synthetic refresh failure")));
     expect(count).toHaveBeenLastCalledWith(2);
@@ -634,7 +641,9 @@ describe("CircleMessagesPane saved selection", () => {
     </VaultContext.Provider>;
     const view = render(renderPane(vault));
     await screen.findByRole("button", { name: "old 2 members" });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    act(() => window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: {
+      userId: "viewer", domains: ["circles"], changedAt: Date.now(),
+    } })));
     await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
     if (change === "owner") mocks.ownerId = "next-owner";
     const nextVault = {
