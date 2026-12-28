@@ -87,4 +87,69 @@ describe("AgentVoiceWaveform", () => {
     // Reduced motion path requests exactly one frame and does not loop.
     expect(window.requestAnimationFrame).toHaveBeenCalledTimes(1);
   });
+
+  describe("with a display clock", () => {
+    let queue: FrameRequestCallback[] = [];
+    let now = 0;
+
+    function run(seconds: number, hz: number) {
+      const end = now + seconds * 1000;
+      while (now < end - 0.01) {
+        now += 1000 / hz;
+        const due = queue;
+        queue = [];
+        due.forEach((cb) => cb(now));
+      }
+    }
+
+    const tallest = (container: HTMLElement) =>
+      Math.max(
+        ...Array.from(container.querySelectorAll<HTMLSpanElement>("span.origin-center")).map(
+          (bar) => Number(bar.style.transform.match(/scaleY\(([0-9.]+)\)/)?.[1] ?? 0),
+        ),
+      );
+
+    beforeEach(() => {
+      queue = [];
+      now = 1000;
+      vi.mocked(window.requestAnimationFrame).mockImplementation((cb) => queue.push(cb));
+    });
+
+    it.each(["idle", "connecting", "error", "muted"] as const)("stops its frames at rest while %s", (status) => {
+      render(<AgentVoiceWaveform level={0} status={status} barCount={8} />);
+      expect(queue).toHaveLength(1);
+      run(2, 60);
+      expect(queue).toHaveLength(0);
+    });
+
+    it("rests when a live session is muted and moves again when it is not", () => {
+      const view = render(<AgentVoiceWaveform level={0.8} status="listening" barCount={8} />);
+      run(1, 60);
+      expect(queue).toHaveLength(1);
+      view.rerender(<AgentVoiceWaveform level={0.8} status="listening" muted barCount={8} />);
+      run(2, 60);
+      expect(queue).toHaveLength(0);
+      expect(tallest(view.container)).toBe(0.06);
+      view.rerender(<AgentVoiceWaveform level={0.8} status="listening" barCount={8} />);
+      expect(queue).toHaveLength(1);
+      run(1, 60);
+      expect(tallest(view.container)).toBeGreaterThan(0.3);
+      view.unmount();
+    });
+
+    it("falls at the same speed on a 60 Hz and a 120 Hz screen", () => {
+      const heights = [60, 120].map((hz) => {
+        queue = [];
+        const view = render(<AgentVoiceWaveform level={1} status="thinking" barCount={8} />);
+        run(1, hz);
+        view.rerender(<AgentVoiceWaveform level={0} status="idle" barCount={8} />);
+        run(0.1, hz);
+        const height = tallest(view.container);
+        view.unmount();
+        return height;
+      });
+      expect(heights[0]).toBeGreaterThan(0.09);
+      expect(Math.abs(heights[0]! - heights[1]!)).toBeLessThan(0.01);
+    });
+  });
 });

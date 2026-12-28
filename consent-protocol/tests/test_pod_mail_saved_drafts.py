@@ -194,6 +194,7 @@ def test_a_draft_opens_with_everything_in_it(gmail, drafts, client):
         "read_only": None,
         "reply": False,
         "answers": None,
+        "scheduled": None,
     }
     assert not re.search(r"\b(r-\d+|dm\d+|dt\d+)\b", answer.text), "Gmail's own ids stay here"
 

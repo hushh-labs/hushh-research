@@ -238,7 +238,7 @@ export function ensureUatEnv() {
 }
 
 async function main() {
-  const sharedPlist = resolveIosFirebasePlist(repoRoot);
+  const sharedPlist = resolveIosFirebasePlist(repoRoot, path.resolve(repoRoot, ".."), "hushh-pda-uat");
   if (!sharedPlist) throw new Error("UAT iOS archive requires the shared Firebase identity plist.");
   verifySharedIosFirebasePlist(sharedPlist);
   await ensureUatIosAnalyticsPlist(repoRoot);

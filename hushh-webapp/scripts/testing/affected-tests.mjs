@@ -58,24 +58,63 @@ const REGISTERED_CONTRACT_INPUTS = new Set([
   "lib/navigation/app-route-layout.contract.json",
 ]);
 
-// Pull requests into dev select exact import closures. Merge groups and pull
-// requests into uat or main keep the wider selection above, so a narrow dev
-// selection never removes coverage from the combined candidate.
+// Pull requests into dev select bounded import closures. Merge groups always
+// run the full un-trimmed Vitest suite, and pull requests into uat or main
+// keep the wider selection below, so a narrow dev selection never removes
+// coverage from the combined candidate.
 const DEV_PULL_REQUEST_SELECTION = "dev-pull-request";
-// One runner finishes about this many affected files in the time a second
-// runner needs for checkout and install.
-const DEV_PULL_REQUEST_SHARD_THRESHOLD = 90;
-// Tests that walk the source tree read files no import graph can see. Any unit
-// test that lists a directory is found automatically; these cover many files
-// through a fixed list, a manifest or a child process instead.
-const REPO_WIDE_SCANNERS = [
-  "__tests__/components/ambient-chrome-tabs.contract.test.ts",
+// Two hops from each test file (test -> module -> dependency, with pure
+// re-export barrels transparent) mirrors scripts/ci/backend_test_selection.py
+// DEPTH = 2 and stops shared utility cycles from fanning out small dev PRs to
+// 800+ unrelated unit tests. Every merge_group runs the full Vitest suite.
+const DEV_PULL_REQUEST_MAX_HOPS = 2;
+// One runner finishes up to ~150 affected files faster than fanning out to
+// three runners (each paying checkout + npm ci + uv + zsh bootstrap overhead).
+const DEV_PULL_REQUEST_SHARD_THRESHOLD = 150;
+// True repo-wide scanners inspect app/components/lib/packages across the whole
+// webapp and must run on every frontend dev PR. Any newly added test that lists
+// a directory is also treated as repo-wide by default (fail-closed) unless its
+// narrow domain scope is registered in SCOPED_DOMAIN_SCANNERS below.
+const TRUE_REPO_WIDE_SCANNERS = [
+  "__tests__/components/iconography-motion.contract.test.ts",
   "__tests__/components/press-ripple.contract.test.tsx",
   "__tests__/components/shared-sheet-consumers.contract.test.tsx",
-  "__tests__/components/iconography-motion.contract.test.ts",
-  "__tests__/devex-config.test.ts",
-  "__tests__/navigation/fullscreen-flow-top-clearance.contract.test.ts",
-  "__tests__/services/cache-hit-rate-contract.test.ts",
+  "__tests__/contracts/app-css-variable-definitions.test.ts",
+  "__tests__/lib/auth/application-owner-ratchet.contract.test.ts",
+  "__tests__/lib/pkm/reserved-branches.test.ts",
+  "__tests__/services/agent-intro-private-runtime.test.ts",
+  "__tests__/ui/toast-two-line-ceiling.test.ts",
+  "lib/contacts/__tests__/google-people-server-boundary.test.ts",
+];
+// Domain-scoped scanners inspect one feature directory or fixed contract set.
+// Wide mode (uat/main/owner-route PRs) runs all of them; ordinary dev PRs run
+// each one only when a changed file matches its scope (or reaches it via
+// imports/direct edits). Every merge_group still runs the full Vitest suite.
+const SCOPED_DOMAIN_SCANNERS = new Map([
+  ["__tests__/api/backend-origin-routing.test.ts", /^(?:app\/api\/|lib\/runtime\/settings\.ts$)/],
+  ["__tests__/app/profile/profile-workspace-handoff-contract.test.ts", /^(?:app\/(?:one\/)?profile\/|components\/(?:profile|consent)\/|lib\/navigation\/routes\.ts$)/],
+  ["__tests__/components/ambient-chrome-tabs.contract.test.ts", /^(?:components\/app-ui\/|app\/(?:globals\.css|providers\.tsx)$|lib\/navigation\/app-route-layout|packages\/morphy\/src\/ui\/ambient-chrome)/],
+  ["__tests__/components/direct-messages-type-classes.contract.test.ts", /^components\/direct-messages\//],
+  ["__tests__/components/finance-charts-animation.contract.test.ts", /^(?:components\/(?:finance|kai|ui\/chart)|app\/(?:kai|one\/(?:finance|kai|setup\/finance)|ria)\/|lib\/(?:finance|kai)\/)/],
+  ["__tests__/components/location-area-header.contract.test.tsx", /^(?:components\/location\/|app\/globals\.css$|lib\/navigation\/back-navigation-graph\.ts$)/],
+  ["__tests__/components/location-map-chrome.contract.test.tsx", /^(?:components\/(?:one-location|ui\/sheet)|app\/one\/location\/)/],
+  ["__tests__/components/mail-corners.contract.test.ts", /^components\/gmail\//],
+  ["__tests__/components/mail-send-label.contract.test.ts", /^components\/gmail\//],
+  ["__tests__/devex-config.test.ts", /^(?:eslint\.config\.mjs|package\.json|tsconfig[^/]*\.json)$/],
+  ["__tests__/lib/connector-artwork.test.tsx", /^(?:public\/icons\/connectors\/|lib\/profile\/connector-artwork|components\/agent\/connector-brand-mark)/],
+  ["__tests__/lib/vault-copy.test.ts", /^(?:components\/(?:vault|onboarding|auth|profile|agent)\/|lib\/vault\/|app\/(?:login|one\/vault)\/)/],
+  ["__tests__/native/css-modules-pure.contract.test.ts", /(?:\.module\.s?css$|^app\/globals\.css$)/],
+  ["__tests__/navigation/fullscreen-flow-top-clearance.contract.test.ts", /^(?:app\/|components\/app-ui\/|lib\/navigation\/app-route-layout)/],
+  ["__tests__/scripts/direct-icon-imports.test.ts", /^(?:components\/icons\/|scripts\/testing\/direct-icon-imports\.ts$|vitest\.config\.ts$)/],
+  ["__tests__/services/advisor-review-service.test.ts", /^(?:lib\/advisor-review\/|components\/(?:finance|ria|advisor))/],
+  ["__tests__/services/cache-hit-rate-contract.test.ts", /^(?:lib\/(?:cache\/|services\/(?:cache|pkm))|components\/profile\/(?:pkm-|use-pkm-)|scripts\/architecture\/audit-cache-coherence|cache-coherence-screen-manifest|app\/.+\/page\.tsx$)/],
+  ["__tests__/services/observability-route-map.test.ts", /^(?:app\/|lib\/observability\/)/],
+  ["__tests__/voice/location-command-contract.test.ts", /^(?:components\/(?:one-location|location|one-voice)\/|app\/one\/location\/|lib\/(?:one-location|one-voice|kai\/actions|finance\/actions)\/|contracts\/kai\/|\.voice-action-contract\.json$)/],
+]);
+// Combined list retained for wide mode and backward-compatible repoWideScanners().
+const REPO_WIDE_SCANNERS = [
+  ...TRUE_REPO_WIDE_SCANNERS,
+  ...SCOPED_DOMAIN_SCANNERS.keys(),
 ];
 const DIRECTORY_LISTING = /\breaddir(?:Sync)?\b|\bglobSync\b|\bls-files\b|\bimport\.meta\.glob\b/;
 // Slow, and the Web Unit verifiers already run the same check on the real tree.
@@ -593,11 +632,16 @@ function sourceImportGraphNode(repoPath, scan, ts) {
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
+  const pureBarrel = sourceFile.statements.length > 0 && sourceFile.statements.every((statement) =>
+    (ts.isExportDeclaration(statement) && Boolean(statement.moduleSpecifier)) ||
+    (ts.isImportDeclaration(statement) && Boolean(statement.importClause?.isTypeOnly)),
+  );
   const node = error ? { error } : {
     edges,
     unresolvedComputed,
     mocked: mocksAreExact ? mocked : [],
     actual,
+    pureBarrel,
     // Only tests, their helpers and scripts can hold source-reading contracts.
     text: isRuntimeModule(relativeWebPath(repoPath) ?? "") ? null : source,
   };
@@ -613,36 +657,49 @@ function testNamesFile(text, file) {
   return text.includes(parts.at(-1)) && (parts.length < 2 || text.includes(parts.at(-2)));
 }
 
-// The tests whose executed modules include a changed file, or whose source (or
-// a helper they load) names that file and reads from disk. Modules a test replaces with a
+// The tests whose executed modules include a changed file within `maxHops`
+// (with pure re-export barrels transparent), or whose source (or a helper they
+// load) names that file and reads from disk. Modules a test replaces with a
 // complete factory, and everything only reachable through them, do not run.
-function unitTestsReaching(scan, unitRoots, changedFiles) {
+function unitTestsReaching(scan, unitRoots, changedFiles, { maxHops = DEV_PULL_REQUEST_MAX_HOPS } = {}) {
   const changed = new Set(changedFiles.map((file) => `hushh-webapp/${file}`));
   const owned = new Set();
   const tests = new Set();
   for (const root of unitRoots) {
     const { mocked } = scan.nodes.get(root);
     const replaced = new Set(mocked);
-    const visited = new Set();
-    const pending = [root];
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (visited.has(current)) continue;
-      visited.add(current);
+    const distances = new Map([[root, 0]]);
+    const queue = [root];
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++];
+      const depth = distances.get(current);
+      if (depth >= maxHops) continue;
       const node = scan.nodes.get(current);
       if (!node) continue;
-      for (const edge of node.edges) if (!replaced.has(edge.repoPath)) pending.push(edge.repoPath);
-      pending.push(...node.actual);
+      const neighbors = [];
+      for (const edge of node.edges) {
+        if (!replaced.has(edge.repoPath)) neighbors.push(edge.repoPath);
+      }
+      for (const actualPath of node.actual) neighbors.push(actualPath);
+      for (const next of neighbors) {
+        const stepCost = scan.nodes.get(next)?.pureBarrel ? 0 : 1;
+        const nextDepth = depth + stepCost;
+        if (nextDepth > maxHops) continue;
+        if ((distances.get(next) ?? Infinity) <= nextDepth) continue;
+        distances.set(next, nextDepth);
+        queue.push(next);
+      }
     }
     const test = relativeWebPath(root);
     // A computed import could load anything, so its whole test always runs.
-    if ([...visited].some((file) => scan.nodes.get(file)?.unresolvedComputed)) tests.add(test);
-    const readers = [...visited].map((file) => scan.nodes.get(file)?.text)
+    if ([...distances.keys()].some((file) => scan.nodes.get(file)?.unresolvedComputed)) tests.add(test);
+    const readers = [...distances.keys()].map((file) => scan.nodes.get(file)?.text)
       .filter((text) => text && DISK_READER.test(text));
     for (const file of changed) {
       const webFile = relativeWebPath(file);
       const name = webFile.replace(/\.[jt]sx?$/, "");
-      if (visited.has(file) || readers.some((text) => testNamesFile(text, webFile)) ||
+      if (distances.has(file) || readers.some((text) => testNamesFile(text, webFile)) ||
           (!scan.tracked.has(file) && scan.nodes.get(root).text.includes(name))) {
         owned.add(webFile);
         tests.add(test);
@@ -652,18 +709,31 @@ function unitTestsReaching(scan, unitRoots, changedFiles) {
   return { tests, owned };
 }
 
-function repoWideScanners(repoRoot, { tracked = listTrackedFiles(repoRoot) } = {}) {
+function repoWideScanners(repoRoot, { tracked = listTrackedFiles(repoRoot), changedFiles } = {}) {
   const units = new Set((tracked ?? []).map(relativeWebPath).filter((file) => file && isVitestFile(file)));
-  const scanners = REPO_WIDE_SCANNERS.filter((file) => units.has(file));
+  const scoped = Array.isArray(changedFiles);
+  const candidates = scoped
+    ? TRUE_REPO_WIDE_SCANNERS.filter((file) => units.has(file))
+    : REPO_WIDE_SCANNERS.filter((file) => units.has(file));
+  if (scoped) {
+    for (const [scanner, pattern] of SCOPED_DOMAIN_SCANNERS) {
+      if (units.has(scanner) && changedFiles.some((file) => pattern.test(file))) {
+        candidates.push(scanner);
+      }
+    }
+  }
   for (const file of units) {
     if (VERIFIER_OWNED_SCANNERS.has(file)) continue;
+    if (scoped && SCOPED_DOMAIN_SCANNERS.has(file)) continue;
     try {
-      if (DIRECTORY_LISTING.test(readFileSync(path.join(repoRoot, "hushh-webapp", file), "utf8"))) scanners.push(file);
+      if (DIRECTORY_LISTING.test(readFileSync(path.join(repoRoot, "hushh-webapp", file), "utf8"))) {
+        candidates.push(file);
+      }
     } catch {
       // A missing checkout file is reported by the selection that names it.
     }
   }
-  return [...new Set(scanners)].sort();
+  return [...new Set(candidates)].sort();
 }
 
 function dynamicImportRisk(repoRoot, changedFiles, { exactUnits = false } = {}) {
@@ -903,7 +973,10 @@ function devPullRequestUnits(repoRoot, files, base) {
 function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
   const rawLevel = env.CI_VALIDATION_LEVEL;
   const requestedLevel = rawLevel || "diagnostic";
-  const devPullRequest = requestedLevel === "focused" && env.CI_UNIT_SELECTION === DEV_PULL_REQUEST_SELECTION;
+  const devPullRequest =
+    requestedLevel === "focused" &&
+    env.CI_UNIT_SELECTION === DEV_PULL_REQUEST_SELECTION &&
+    (!env.GITHUB_EVENT_NAME || env.GITHUB_EVENT_NAME === "pull_request");
   const base = {
     requestedLevel,
     effectiveLevel: "diagnostic",
@@ -923,6 +996,12 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
   if (requestedLevel === "diagnostic") {
     return { ...base, fallbackReason: null };
   }
+  // Every merge_group (dev, uat, main, uat-isolated, integration/pr-train) runs
+  // the 100% full un-trimmed Vitest matrix across all 3 shards. Affected-only
+  // narrowing applies exclusively to pull_request events targeting dev.
+  if (env.GITHUB_EVENT_NAME === "merge_group") {
+    return { ...base, effectiveLevel: "diagnostic", fallbackReason: "merge_group_full_suite" };
+  }
 
   const changed = readChangedFiles(env);
   if (!changed.ok) return { ...base, fallbackReason: changed.reason };
@@ -936,7 +1015,10 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     !documentationHeaderOnly(repoRoot, file, env.CI_IMPACT_BASE_SHA));
   const styles = changed.files.filter((file) => file.endsWith(".css"));
   const removedTests = changed.files.filter((file) => committedTestDeletion(repoRoot, file, env.CI_IMPACT_BASE_SHA));
-  const scanners = unitFiles.length + styles.length + removedTests.length > 0 ? repoWideScanners(repoRoot) : [];
+  const scannerInputs = [...unitFiles, ...styles, ...removedTests];
+  const scanners = scannerInputs.length > 0
+    ? repoWideScanners(repoRoot, devPullRequest ? { changedFiles: scannerInputs } : {})
+    : [];
   if (requestedLevel === "focused" && unitFiles.length === 0 && !(devPullRequest && styles.length > 0)) {
     return { ...base, effectiveLevel: "focused", changedFiles: changed.files, directFiles: scanners,
       noUnitImpact: scanners.length === 0 };
@@ -1201,6 +1283,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 }
 
 export {
+  DEV_PULL_REQUEST_MAX_HOPS,
+  DEV_PULL_REQUEST_SHARD_THRESHOLD,
+  SCOPED_DOMAIN_SCANNERS,
+  TRUE_REPO_WIDE_SCANNERS,
   accountDeletionClientFiles,
   buildPlan,
   coreTestFiles,

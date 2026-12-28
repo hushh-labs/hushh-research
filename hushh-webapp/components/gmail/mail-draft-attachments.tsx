@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 
-import { Archive, FileText, ImageIcon, Paperclip, Table, X } from "@/components/icons";
+import { Archive, FileDoc, FilePdf, FileSlides, FileText, ImageIcon, Paperclip, Table, X } from "@/components/icons";
 import {
   MAX_ATTACHMENT_FILES,
   MAX_ATTACHMENT_TOTAL_BYTES,
@@ -19,7 +19,7 @@ type Pending = { key: string; name: string; mime: string; size: number; controll
 type Problem = { key: string; name: string; reason: string };
 
 /** The kinds a glance should tell apart. The rest look like the page of text they mostly are. */
-const ICONS: Record<string, typeof FileText> = { Image: ImageIcon, Spreadsheet: Table, Archive };
+const ICONS: Record<string, typeof FileText> = { PDF: FilePdf, Document: FileDoc, Slides: FileSlides, Image: ImageIcon, Spreadsheet: Table, Archive };
 
 /** A picture still on this device shows itself. Any other file shows its kind. */
 function FileFace({ name, mime, file }: { name: string; mime: string; file?: File }) {

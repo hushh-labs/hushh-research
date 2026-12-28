@@ -278,9 +278,9 @@ export function PrivateMailOverview({
 
   // Every decision is one Task; saving it is the whole effect. None of them touches an email.
   const decide = useCallback(
-    async (input: Decision) => {
+    async (input: Decision, isCurrent?: () => boolean) => {
       if (!persistence) throw new Error("Unlock your vault to save this.");
-      const result = await TodoListPkmService.decideMailItem(persistence, input);
+      const result = await TodoListPkmService.decideMailItem(persistence, input, isCurrent);
       if (!result.success) throw new Error("That did not save. Try again.");
     },
     [persistence],
@@ -319,7 +319,7 @@ export function PrivateMailOverview({
           status: "deleted",
         }),
       // The time it had, when that is still ahead. A plain suggestion only needs its marker lifted.
-      restore: (row) => {
+      restore: (row, isCurrent) => {
         const again = row.remindAt && row.remindAt.getTime() > Date.now() ? row.remindAt : null;
         return decide({
           meta: metaOf(row.origin, "reminder", row.key, "set", row.date, row.source, row.manual),
@@ -329,7 +329,7 @@ export function PrivateMailOverview({
           notes: row.reason,
           ...(again ? { remindAt: reminderInstant(again) } : {}),
           status: again || row.manual ? "pending" : "deleted",
-        });
+        }, isCurrent);
       },
       add: ({ title, day, time }) => {
         const when = localInstant(day, time);
@@ -353,13 +353,13 @@ export function PrivateMailOverview({
   // Removing a Recent update only hides it. It never touches the email, and it returns if the same notice comes again.
   // Bringing it back replaces that marker with one that hides nothing. Many are one save.
   const updateActions = useMemo<UpdateActions<UpdateItem>>(() => {
-    const mark = (state: MailReminder["state"]) => async (items: UpdateItem[]) => {
+    const mark = (state: MailReminder["state"]) => async (items: UpdateItem[], isCurrent?: () => boolean) => {
       if (!persistence) throw new Error("Unlock your vault to save this.");
       const result = await TodoListPkmService.decideMailItems(persistence, items.map((update) => ({
         meta: metaOf(update.origin, "update", update.id, state, updateStamp(update), update.evidence[0]?.sourceId ?? null),
         title: update.title,
         status: "deleted" as const,
-      })));
+      })), isCurrent);
       if (!result.success) throw new Error("That did not save. Try again.");
     };
     return { remove: mark("dismissed"), restore: mark("set") };
@@ -379,12 +379,12 @@ export function PrivateMailOverview({
           title: card.title,
           status: "deleted",
         }),
-      restore: (card) =>
+      restore: (card, isCurrent) =>
         decide({
           meta: metaOf(card.origin, "attention", card.id, "set", cardStamp(card), card.action.sourceId),
           title: card.title,
           status: "deleted",
-        }),
+        }, isCurrent),
       remindDue: (card, when) =>
         decide({
           meta: metaOf(card.origin, "reminder", `${CARD_DUE_ITEM}${card.id}`, "set", card.due?.date ?? null, card.action.sourceId, true),

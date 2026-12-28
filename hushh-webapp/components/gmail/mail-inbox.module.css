@@ -158,8 +158,10 @@
 .clip, .subject, .preview, .mailbox { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* Beside the name, not the date: the row's own buttons cover the date while a mouse is over it. */
-.file { display: inline-flex; flex: none; color: var(--app-secondary-label); }
+.file { display: inline-flex; flex: none; align-items: center; gap: 3px; color: var(--app-secondary-label); font-size: 12px; }
 .file svg { width: 14px; height: 14px; }
+/* What the number and the paperclip mean, where the name leaves room for it. */
+.unit { display: none; }
 .marks { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-height: 21px; color: var(--app-secondary-label); font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .words { grid-column: 2 / 4; grid-row: 2; display: grid; min-width: 0; }
 .subject { font-size: 14px; line-height: 21px; }
@@ -220,6 +222,7 @@
 }
 
 @container (min-width: 560px) {
+  .row:not([data-view="compact"]) .unit { display: inline; }
   .open:has(.mailbox) { grid-template-columns: 56px minmax(0, 1fr) minmax(0, max-content) auto; }
   .open:has(.mailbox) .marks { grid-column: 4; }
   .open:has(.mailbox) .words { grid-column: 2 / 5; }

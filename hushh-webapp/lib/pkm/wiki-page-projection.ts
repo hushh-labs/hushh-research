@@ -11,7 +11,7 @@ import {
 import { WIKI_PROJECTIONS_BRANCH } from "@/lib/personal-knowledge-model/manifest";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { MEMORY_V2_MAX_CHARS, MEMORY_V2_MAX_PAGES, parseMemoryV2 } from "./memory-v2";
-import { memoryClaimId, pageStatements } from "./memory-v3";
+import { memoryClaimId, olderMemoryClaimId, pageStatements } from "./memory-v3";
 import { PkmDomainResourceService } from "./pkm-domain-resource";
 import { loadUnplacedWikiClaims } from "./wiki-unplaced-claims";
 import { findSecretSpans } from "./secret-patterns";
@@ -19,6 +19,8 @@ import { splitSecretPlaceholders } from "./secret-span-guard";
 
 type Claim = {
   pageId: string; pageRevision: number; claimId: string; statement: string; slug: string;
+  /** Its id before symbols counted. The same as `claimId` for most facts. */
+  olderId: string;
 };
 
 type ProjectionInput = {
@@ -61,7 +63,7 @@ async function claims(markdown: string) {
     const pageRevision = parseInt((await sha256Hex(body)).slice(0, 7), 16) + 1;
     for (const statement of factualStatements(body)) {
       const claimId = await memoryClaimId(statement);
-      if (!facts.has(claimId)) facts.set(claimId, { pageId, pageRevision, claimId, statement, slug });
+      if (!facts.has(claimId)) facts.set(claimId, { pageId, pageRevision, claimId, olderId: await olderMemoryClaimId(statement), statement, slug });
     }
   }
   return facts;
@@ -133,7 +135,13 @@ export async function syncWikiPageProjections(
   if (!pending.length && !removed.size && !backfill) return result;
 
   const owned = backfill || removed.size ? await inventory(access) : [];
-  const stale = owned.filter(({ claimId }) => removed.has(claimId) || (backfill && !current.has(claimId)));
+  // A receipt can carry the id a fact had before symbols counted. It still belongs to that
+  // fact, so it is not withdrawn by an update, and it is withdrawn when that fact is removed.
+  const older = (facts: Iterable<Claim>) => new Set([...facts].filter(({ claimId, olderId }) => claimId !== olderId).map(({ olderId }) => olderId));
+  const removedOlder = older([...previous.values()].filter(({ claimId }) => removed.has(claimId)));
+  const currentOlder = older(current.values());
+  const stale = owned.filter(({ claimId }) => removed.has(claimId) || (!current.has(claimId) &&
+    (removedOlder.has(claimId) || (backfill && !currentOlder.has(claimId)))));
   if (stale.length) {
     const retraction = await retractStaleWikiProjectionsFromPkm(access, stale, { requireSharingImpact: true });
     if (!retraction.allSucceeded) throw new Error("WIKI_PKM_RETRACTION_INCOMPLETE");
@@ -145,8 +153,9 @@ export async function syncWikiPageProjections(
   const projected = new Set(owned.map(({ claimId }) => claimId));
   const unplaced = await loadUnplacedWikiClaims(access, current);
   access.check();
-  const additions = pending.filter(({ claimId }) =>
-    !projected.has(claimId) && (explicitChatSave || !unplaced.has(claimId)));
+  const onlyOlder = (id: string) => !current.has(id) && [...current.values()].filter(({ olderId }) => olderId === id).length === 1;
+  const additions = pending.filter(({ claimId, olderId }) =>
+    !projected.has(claimId) && !(onlyOlder(olderId) && projected.has(olderId)) && (explicitChatSave || !unplaced.has(claimId)));
   if (!additions.length) return result;
   const policy = explicitChatSave ? null : await loadAgentPkmAutoSavePolicy({
     userId: access.owner, vaultKey: access.vaultKey, vaultOwnerToken: access.ownerToken,

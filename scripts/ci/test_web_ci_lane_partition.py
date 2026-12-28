@@ -316,6 +316,56 @@ def test_targeted_pack_stops_after_interruption() -> None:
     assert calls[-1] == "run test:layout-contracts", calls
 
 
+def test_parallel_node_targeted_packs_preserve_failures_and_interruption() -> None:
+    changed = "\n".join((
+        "hushh-webapp/components/calendar/calendar-invitations.tsx",
+        "hushh-webapp/lib/theme/accent.ts",
+        "hushh-webapp/lib/share/app-origin.ts",
+    ))
+    code, serial_calls, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "1",
+    })
+    assert code == 0, output
+    code, parallel_calls, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+    })
+    assert code == 0, output
+    assert sorted(parallel_calls) == sorted(serial_calls), (parallel_calls, serial_calls)
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+        "NPM_STUB_FAIL": "verify:accent",
+        "NPM_STUB_EXIT": "19",
+    })
+    assert code == 1 and "Failed targeted web checks (1):" in output and "  - accent identity" in output, output
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_FULL_SUITE_OWNED": "static",
+        "WEB_TARGETED_WORKERS": "2",
+        "NPM_STUB_FAIL": "test:calendar-hussh-photos",
+        "NPM_STUB_EXIT": "130",
+    })
+    assert code == 130 and "Targeted check interrupted:" in output, output
+
+    code, _, output = _run(TARGETED, {
+        "WEB_TARGETED_PART": "node",
+        "WEB_TARGETED_CHANGED_FILES": changed,
+        "WEB_TARGETED_WORKERS": "0",
+    })
+    assert code == 2 and "Invalid WEB_TARGETED_WORKERS" in output, output
+
+
 def test_browser_commands_report_all_failures_but_stop_on_cancellation() -> None:
     from unittest.mock import patch
     from types import SimpleNamespace
@@ -815,6 +865,51 @@ def collect_browser_shards() -> None:
                       "browser_launches": 0, "partition": "complete and disjoint"}, indent=2))
 
 
+def test_full_suite_auto_sizes_workers_by_cpu_ram_and_guards_low_ram_heap() -> None:
+    cases = (
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "", "HUSHH_HOST_CPUS": "16", "HUSHH_HOST_MEM_GIB": "62"}, "10"),
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "", "HUSHH_HOST_CPUS": "32", "HUSHH_HOST_MEM_GIB": "64"}, "10"),
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "", "HUSHH_HOST_CPUS": "8", "HUSHH_HOST_MEM_GIB": "31"}, "6"),
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "", "HUSHH_HOST_CPUS": "4", "HUSHH_HOST_MEM_GIB": "15"}, "2"),
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "", "HUSHH_HOST_CPUS": "8", "HUSHH_HOST_MEM_GIB": "8"}, "2"),
+        ({"HUSHH_WEB_TEST_MAX_WORKERS": "5", "HUSHH_HOST_CPUS": "16", "HUSHH_HOST_MEM_GIB": "62"}, "5"),
+    )
+    for overrides, expected_workers in cases:
+        code, calls, output = _run(FULL_SUITE, {"WEB_FULL_SUITE_SHARD": "2/3", **overrides})
+        assert code == 0, (overrides, output[-2000:])
+        assert calls == [f"run test:ci -- --shard=2/3 --maxWorkers={expected_workers}"], (overrides, calls)
+
+    # Low-RAM hosts (<=10 GiB) export NODE_OPTIONS=--max-old-space-size=4096 when unset.
+    with tempfile.TemporaryDirectory() as tmp:
+        stub_dir = Path(tmp) / "bin"
+        stub_dir.mkdir()
+        env_log = Path(tmp) / "node_options.log"
+        npm = stub_dir / "npm"
+        npm.write_text(
+            '#!/usr/bin/env bash\n'
+            'if [ "${1:-}" = "run" ] && [ "${2:-}" = "test:ci" ]; then\n'
+            '  printf "%s\\n" "${NODE_OPTIONS:-<unset>}" > "$ENV_LOG"\n'
+            'fi\nexit 0\n',
+            encoding="utf-8",
+        )
+        npm.chmod(0o755)
+        base_env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "GH_"))}
+        base_env.pop("NODE_OPTIONS", None)
+        base_env.pop("HUSHH_WEB_TEST_MAX_WORKERS", None)
+        base_env.update({
+            "PATH": f"{stub_dir}{os.pathsep}{base_env['PATH']}",
+            "ENV_LOG": str(env_log),
+            "WEB_CI_DEPS_INSTALLED": "1",
+            "CI_VALIDATION_LEVEL": "diagnostic",
+            "WEB_FULL_SUITE_SHARD": "2/3",
+            "HUSHH_HOST_CPUS": "8",
+            "HUSHH_HOST_MEM_GIB": "8",
+        })
+        proc = subprocess.run([_bash(), str(FULL_SUITE)], cwd=ROOT, env=base_env, capture_output=True, text=True, timeout=60)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert env_log.read_text(encoding="utf-8").strip() == "--max-old-space-size=4096"
+
+
 def main() -> int:
     tests = (
         test_presentation_filter_preserves_interaction_and_lifecycle_cases,
@@ -825,6 +920,7 @@ def main() -> int:
         test_functional_browser_plans_keep_chromium_from_multi_project_packs,
         test_browser_commands_report_all_failures_but_stop_on_cancellation,
         test_targeted_pack_stops_after_interruption,
+        test_parallel_node_targeted_packs_preserve_failures_and_interruption,
         test_functional_browser_plan_accumulates_project_syntax_and_fails_closed,
         test_browser_plan_skips_only_known_no_browser_selection,
         test_browser_plan_unknown_full_scope_and_missing_metadata_fail_closed,
@@ -835,6 +931,7 @@ def main() -> int:
         test_profile_and_shortcut_inputs_schedule_connections_browser_pack,
         test_layout_overlap_retains_selected_coverage_and_failure_propagation,
         test_full_suite_shards_run_verifiers_once,
+        test_full_suite_auto_sizes_workers_by_cpu_ram_and_guards_low_ram_heap,
         test_unit_lane_reports_independent_failures_and_stops_on_interruption,
         test_full_suite_bootstraps_parser_before_plan_and_skips_when_available,
         test_workflow_schedules_focused_jobs_and_database_pair,

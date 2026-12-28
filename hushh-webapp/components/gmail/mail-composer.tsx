@@ -16,7 +16,7 @@ import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMail
 import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { useUnsavedWork } from "@/lib/navigation/back-layers";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
-import { holdSend, isHeld, keepForSending, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { holdSend, isHeld, keepForSending, noticeAbove, onItsWay, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, documentDoubt, greetingDoubt, ownWords, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
@@ -148,6 +148,8 @@ export function MailComposer({ request: asked, onClose, ...rest }: MailComposerP
   const later = Boolean(asked && held && !held.error);
   useEffect(() => { if (later) toast("Not sent. That email opens when you close this one."); }, [later]);
   const request = asked ?? back;
+  const writing = Boolean(request);
+  useEffect(() => (writing ? noticeAbove() : undefined), [writing]);
   const [shown, setShown] = useState({ request, count: 0 });
   // Kept while the window closes, and replaced by the next request.
   if (request && request !== shown.request) setShown({ request, count: shown.count + 1 });
@@ -195,6 +197,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   /** The draft as it is in Gmail, once it was read. */
   const [kept, setKept] = useState<SavedDraft | null>(held?.kept ?? null);
+  /** Set once this window ended the draft's scheduled send, so that stays said if what follows fails. */
+  const [unscheduled, setUnscheduled] = useState(Boolean(held?.unscheduled));
   const [tried, setTried] = useState<string[]>([]);
   const [warned, setWarned] = useState(false);
   const [reading, setReading] = useState(Boolean((saved && !held) || (reply && !reply.ask && !card?.draft)));
@@ -312,7 +316,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     return () => controller.abort();
   }, [saved, readAgain]);
   useEffect(() => {
-    if (saved || schedule !== undefined || !userId || !areScheduledTasksAvailable()) return;
+    if (schedule !== undefined || !userId || !areScheduledTasksAvailable()) return;
     const controller = new AbortController();
     // An extra: when it cannot be checked it is simply not offered.
     new PodScheduledTasksClient(userId).status(controller.signal)
@@ -322,7 +326,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         setCanKeepFiles(Boolean(status.mail_send_later_files));
       }, () => undefined);
     return () => controller.abort();
-  }, [saved, schedule, userId]);
+  }, [schedule, userId]);
   const start = useEffectEvent(() => { if (reply?.ask || card?.draft) void write(true); });
   useEffect(() => start(), []);
 
@@ -350,6 +354,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const hasRecipient = people.addresses.length > 0 && !people.problem;
   /** A reply keeps the conversation's own subject, so it stays in its thread. */
   const inThread = Boolean(bound || kept?.reply);
+  const waits = kept?.scheduled && !unscheduled ? kept.scheduled : null;
+  const waitsUntil = waits ? whenLabel(new Date(waits.at * 1000)) : "";
+  const stops = waits && !waits.changed;
   const onCard = bound ? card : undefined;
   /** Only words that changed lose the formatting they have in Gmail. */
   const plainer = Boolean(kept?.formatted && words.body !== kept.body);
@@ -431,6 +438,45 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     }
   }
 
+  /** Gmail would not send a changed draft, so its schedule ends first. Nothing else happens when it cannot. */
+  async function endSchedule(signal: AbortSignal) {
+    if (!waits) return;
+    const tasks = new PodScheduledTasksClient(userId!);
+    let status;
+    try {
+      status = await tasks.status(signal);
+    } catch {
+      throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+    }
+    if (!status.available) {
+      throw new Error("The scheduled send could not be checked, so nothing was changed. Try again.");
+    }
+    const task = status.tasks.find(({ id }) => id === waits.id);
+    if (!task) {
+      throw new Error("The scheduled send could not be found, so nothing was changed. Refresh Drafts and try again.");
+    }
+    if (task.state === "completed") {
+      throw new Error("This scheduled send already finished, so nothing was changed. Check Sent or Drafts.");
+    }
+    if (task.state === "needs_review") {
+      throw new Error("This scheduled send is waiting for review, so nothing was changed. Open Scheduled emails to resolve it first.");
+    }
+    if (task.state !== "cancelled") {
+      if (!["scheduled", "pending_delivery", "paused"].includes(task.state)) {
+        throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+      }
+      try {
+        const updated = await tasks.control(task, "cancel", signal);
+        if (updated?.id !== task.id || updated.state !== "cancelled") {
+          throw new Error("CANCEL_NOT_CONFIRMED");
+        }
+      } catch {
+        throw new Error("The scheduled send could not be stopped, so nothing was changed. Try again.");
+      }
+    }
+    setUnscheduled(true);
+    if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing else was changed. This email is in your Gmail Drafts, and is not scheduled.");
+  }
   /**
    * The owner chose their own words over the edit made in Gmail, so the write is about that version now.
    * Gmail cannot write "only if unchanged": an edit in the moment between this read and the write is lost.
@@ -496,6 +542,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     const answered = bound ? reply?.source : held?.answering;
     return attempt("send", async (signal) => {
       if (isHeld(box, { answering: answered, draft: kept?.draft })) throw new Error("This email is already waiting to go out. Undo that one first.");
+      await endSchedule(signal);
       if (sendAt) {
         const when = new Date(sendAt);
         if (schedule) {
@@ -503,27 +550,48 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           letFilesGo();
           return said;
         }
+        if (kept) {
+          // It waits as that same Gmail draft, so no second copy of it is left to send.
+          const ready = await keepForSending({
+            owner: userId!, box, draft, saved: over ? await overGmail(signal) : kept, answering: answered, tried,
+            allowed: () => isVaultUnlockGenerationCurrent(unlocked),
+          }, signal);
+          if (!ready) throw new Error("Your private agent needs an update to schedule this draft.");
+          setKept(ready.kept);
+          if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was scheduled. This email is in your Gmail Drafts.");
+          await MailFollowupsService.scheduleReply(box, { owner: userId!, source: ready.kept.source, draft: ready.draft, sendAt: when }, signal);
+          if (held) reopened.close(held);
+          // The agent keeps its own copy of the files now, so these can go: what was chosen, and what was read back.
+          letFilesGo();
+          const readBack = draftFileIds(ready.kept);
+          chosenFiles.forget(readBack);
+          if (readBack.length) void MailFollowupsService.discardAttachments(readBack);
+          refresh.current?.();
+          return `Scheduled for ${whenLabel(when)}. It stays in Drafts until then. Changing it stops the send.`;
+        }
         await MailFollowupsService.scheduleReply(box, { owner: userId!, source, draft, sendAt: when }, signal);
         letFilesGo();
         return `Scheduled for ${whenLabel(when)}.`;
       }
       // Goes on when the owner moves to another screen: they pressed Send.
       const going = new AbortController().signal;
+      const draftNow = over ? await overGmail(going) : kept;
+      const arrived = onItsWay();
       const ready = await keepForSending({
-        owner: userId!, box, draft, saved: over ? await overGmail(going) : kept, made: madeHere(), answering: answered, tried,
+        owner: userId!, box, draft, saved: draftNow, made: madeHere(), answering: answered, tried,
         allowed: () => isVaultUnlockGenerationCurrent(unlocked),
-      }, going);
+      }, going).finally(() => setTimeout(arrived)); // After holdSend below has marked it too.
       if (!ready) {
         if (held) reopened.close(held);
         letFilesGo();
         refresh.current?.();
-        stayedInDrafts("Nothing was sent. Your private agent needs an update to send this from here. It is in your Gmail Drafts. Open it there to send it.", "mail-older-agent");
+        stayedInDrafts("Nothing was sent. Your private agent needs an update. Send it from Drafts instead.", "mail-older-agent", 1, { owner: userId!, connection: box.connection });
         return "";
       }
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
       const { handOver, delegate, replyAll } = draft;
       holdSend({
-        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current,
+        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current, unscheduled: unscheduled || Boolean(waits), fromDrafts: held ? held.fromDrafts : Boolean(saved),
         // Its card keeps the reply as it was reviewed, not as the Gmail draft it went out from.
         onSent: onCard ? ({ saved: _saved, delegate: _delegate, ...email }, delivered) => onCard.sent(
           { ...email, ...(handOver ? { handOver } : {}), ...(delegate ? { delegate } : {}), ...(replyAll ? { replyAll } : {}) },
@@ -548,13 +616,14 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       await onCard.keep({ ...draft, draftedAt: new Date().toISOString() }, signal);
       return "Saved in Follow-ups.";
     }
+    await endSchedule(signal);
     await saveMailDraft(box, {
       owner: userId!, draft, saved: over ? await overGmail(signal) : kept ?? madeHere(), answering: bound ? reply?.source : undefined, tried,
       allowed: () => isVaultUnlockGenerationCurrent(unlocked),
     }, signal);
     letFilesGo();
     onDrafts?.();
-    return "Saved in Gmail Drafts.";
+    return waits ? "Saved in Gmail Drafts. It is not scheduled any more." : "Saved in Gmail Drafts.";
   }, (cause) => {
     rememberSave(cause);
     return messageOf(cause, "This draft could not be saved. Try again.");
@@ -571,6 +640,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     if (Date.now() - askedAt.current < SAME_PRESS_MS) return;
     void attempt("delete", async (signal) => {
       if (kept) {
+        await endSchedule(signal);
         await deleteMailDraft(box, {
           owner: userId!, saved: over ? await overGmail(signal) : kept, tried,
           allowed: () => isVaultUnlockGenerationCurrent(unlocked),
@@ -709,8 +779,13 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   // Only a question that says whose address it asks for can be answered here. The others stay.
   const askedFor = written?.missingPeople ?? [];
-  const stillAsked = new Set(unanswered(askedFor, { to: people.addresses, cc: extra.cc ?? [], bcc: extra.bcc ?? [] }).map(({ question }) => question));
-  const notes = (written?.notes ?? []).filter((note) => stillAsked.has(note) || !askedFor.some(({ question }) => question === note));
+  const filled = { to: people.addresses, cc: extra.cc ?? [], bcc: extra.bcc ?? [] };
+  const stillAsked = new Map(unanswered(askedFor, filled).map((person) => [person.question, person]));
+  const notes = (written?.notes ?? []).filter((note) => stillAsked.has(note) || !askedFor.some(({ question }) => question === note)).map((note) => {
+    const person = stillAsked.get(note);
+    // The field has an address, so asking for one would read as if it were empty.
+    return person?.name && filled[person.field].length ? `Check ${{ to: "To", cc: "Cc", bcc: "Bcc" }[person.field]}. It may not have ${person.name}’s address.` : note;
+  });
   const readOnly = readOnlyReason(kept);
   // Nothing can be typed over a draft that is not here yet.
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);
@@ -824,7 +899,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             </div>
           ) : question?.about === "delete" ? (
             <div role="group" aria-label="Delete this draft" className={styles.question}>
-              <p role="alert">Delete this draft? You can&#39;t get it back.</p>
+              <p role="alert">Delete this draft? {stops ? `It will not be sent on ${waitsUntil}. ` : ""}You can&#39;t get it back.</p>
               <div className={styles.actions}>
                 <button type="button" className={styles.danger} disabled={busy !== null} aria-busy={busy === "delete"} onClick={() => deleteDraft()}>
                   {busy === "delete" ? "Deleting…" : "Delete draft"}
@@ -836,6 +911,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             <div role="group" aria-label="Close this email" className={styles.question}>
               <p role="alert">
                 {saved || (card?.draft && bound) ? "Save your changes to this draft?" : onCard ? "Save this reply in Follow-ups?" : goes.delegate ? "Save this email in Gmail Drafts?" : reply ? "Save this reply in Gmail Drafts?" : "Save this email in Gmail Drafts?"}
+                {stops ? ` It will then not be sent on ${waitsUntil}.` : ""}
                 {cannotSave ? ` ${cannotSave}` : plainer ? " They remove its formatting." : ""}
               </p>
               <div className={styles.actions}>
@@ -893,16 +969,22 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : null}
                 {sendAt ? (
                   <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
-                ) : (schedule || canSendLater) && (!files.length || filesCanWait) && !(card && !bound) ? (
+                ) : (schedule || canSendLater) && (!files.length || filesCanWait) && !(card && !bound) && !held?.onSent ? (
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
               </div>}
+              {(schedule || canSendLater) && !sendAt && files.length > 0 && !filesCanWait && !(card && !bound) ? <p className={styles.note}>Your private agent needs an update to schedule an email with files.</p> : null}
             </>
           )}
         </div>
       }
     >
+      {waits || unscheduled ? (
+        <p role="status" className={styles.note}>
+          {waits?.changed ? `This draft changed after it was scheduled, so it will not be sent on ${waitsUntil}.` : waits ? `Scheduled for ${waitsUntil}. If you ${readOnly ? "delete it" : "change, send or delete it"} here, that send stops.` : "This email is not scheduled any more."}
+        </p>
+      ) : null}
       {prefill?.about ? <p className={styles.note}>{prefill.about}</p> : null}
       {readOnly ? (
         <div>
@@ -1032,6 +1114,7 @@ function Mailbox({ address }: { address: string }) {
 }
 
 const pickExtra = ({ cc, bcc, replyAll, attachments }: Partial<Draft>) => ({ cc, bcc, replyAll, attachments });
+const draftFileIds = ({ attachments }: SavedDraft) => attachments.flatMap((file) => ("id" in file ? [file.id] : []));
 const list = (addresses: string) => addresses.split(", ").filter(Boolean);
 
 function replySubject(subject: string) {

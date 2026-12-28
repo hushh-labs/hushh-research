@@ -9,7 +9,17 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildPlan, dynamicImportRisk, executePlan, repoWideScanners, unitShardMatrix } from "./affected-tests.mjs";
+import {
+  DEV_PULL_REQUEST_MAX_HOPS,
+  DEV_PULL_REQUEST_SHARD_THRESHOLD,
+  SCOPED_DOMAIN_SCANNERS,
+  TRUE_REPO_WIDE_SCANNERS,
+  buildPlan,
+  dynamicImportRisk,
+  executePlan,
+  repoWideScanners,
+  unitShardMatrix,
+} from "./affected-tests.mjs";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -268,6 +278,7 @@ test("affected shard exits before npm setup; diagnostic shard still reaches its 
       encoding: "utf8",
       env: {
         ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
         HUSHH_WEB_TEST_MAX_WORKERS: "2",
         PATH: `${bin}${path.delimiter}${process.env.PATH}`,
         NPM_TEST_LOG: npmLog,
@@ -840,19 +851,12 @@ test("broad focused and release selections shard related and explicit files acro
 
 const DEV_PULL_REQUEST = { CI_UNIT_SELECTION: "dev-pull-request" };
 
-test("every frontend change keeps the repo-wide source scanners", () => {
-  const named = [
-    "__tests__/components/ambient-chrome-tabs.contract.test.ts",
-    "__tests__/components/iconography-motion.contract.test.ts",
-    "__tests__/components/press-ripple.contract.test.tsx",
-    "__tests__/components/shared-sheet-consumers.contract.test.tsx",
-    "__tests__/lib/auth/application-owner-ratchet.contract.test.ts",
-    "__tests__/lib/pkm/reserved-branches.test.ts",
-    "__tests__/services/agent-intro-private-runtime.test.ts",
-    "__tests__/services/cache-hit-rate-contract.test.ts",
-    "__tests__/ui/toast-two-line-ceiling.test.ts",
-    "lib/contacts/__tests__/google-people-server-boundary.test.ts",
-  ];
+test("every frontend change keeps true repo-wide scanners while dev PRs scope domain scanners", () => {
+  const wideScanners = repoWideScanners(REPO_ROOT);
+  assert.equal(TRUE_REPO_WIDE_SCANNERS.length, 9);
+  assert.equal(SCOPED_DOMAIN_SCANNERS.size, 19);
+  assert.equal(wideScanners.length, 28);
+
   for (const extraEnv of [{}, DEV_PULL_REQUEST]) {
     for (const file of ["lib/theme/accent.ts", "app/globals.css", DIRECT_TEST]) {
       const plan = buildPlan({ env: {
@@ -860,9 +864,163 @@ test("every frontend change keeps the repo-wide source scanners", () => {
       } });
       // A diagnostic plan runs every test, so nothing can drop out of it.
       if (plan.effectiveLevel === "diagnostic") continue;
-      for (const scanner of named) assert.ok(plan.directFiles.includes(scanner), `${file} dropped ${scanner}`);
+      for (const scanner of TRUE_REPO_WIDE_SCANNERS) {
+        assert.ok(plan.directFiles.includes(scanner), `${file} dropped ${scanner}`);
+      }
+      if (!extraEnv.CI_UNIT_SELECTION) {
+        // Wide mode (uat/main/owner-route PRs) keeps every scanner, including domain scanners.
+        for (const scanner of wideScanners) {
+          assert.ok(plan.directFiles.includes(scanner), `wide mode dropped ${scanner} for ${file}`);
+        }
+      }
     }
   }
+
+  // Ordinary dev PRs skip unrelated domain scanners and include matching ones.
+  const accentDevPlan = buildPlan({ env: {
+    CI_VALIDATION_LEVEL: "focused",
+    CI_CHANGED_FILES: "hushh-webapp/lib/theme/accent.ts",
+    ...DEV_PULL_REQUEST,
+  } });
+  assert.equal(accentDevPlan.effectiveLevel, "focused", accentDevPlan.fallbackReason);
+  for (const unrelated of [
+    "__tests__/api/backend-origin-routing.test.ts",
+    "__tests__/components/direct-messages-type-classes.contract.test.ts",
+    "__tests__/components/mail-corners.contract.test.ts",
+    "__tests__/components/mail-send-label.contract.test.ts",
+    "__tests__/components/ambient-chrome-tabs.contract.test.ts",
+    "__tests__/services/cache-hit-rate-contract.test.ts",
+    "__tests__/native/css-modules-pure.contract.test.ts",
+  ]) {
+    assert.ok(!accentDevPlan.directFiles.includes(unrelated), `unrelated domain scanner ${unrelated} ran for accent.ts`);
+  }
+
+  const scopedPairs = [
+    ["components/gmail/mail-composer.tsx", ["__tests__/components/mail-corners.contract.test.ts", "__tests__/components/mail-send-label.contract.test.ts"]],
+    ["app/globals.css", ["__tests__/components/ambient-chrome-tabs.contract.test.ts", "__tests__/native/css-modules-pure.contract.test.ts"]],
+    ["lib/services/cache-service.ts", ["__tests__/services/cache-hit-rate-contract.test.ts"]],
+    ["app/api/_utils/backend.ts", ["__tests__/api/backend-origin-routing.test.ts"]],
+  ];
+  for (const [changed, expected] of scopedPairs) {
+    const selected = repoWideScanners(REPO_ROOT, { changedFiles: [changed] });
+    for (const scanner of expected) {
+      assert.ok(selected.includes(scanner), `${changed} failed to select scoped scanner ${scanner}`);
+    }
+  }
+});
+
+test("dev pull requests bound import-graph traversal to two hops while keeping pure barrels transparent", () => {
+  assert.equal(DEV_PULL_REQUEST_MAX_HOPS, 2);
+  assert.equal(DEV_PULL_REQUEST_SHARD_THRESHOLD, 150);
+
+  const files = {
+    "hushh-webapp/lib/leaf.ts": "export const leaf = 1;\n",
+    "hushh-webapp/lib/barrel.ts": 'export { leaf } from "./leaf";\n',
+    "hushh-webapp/lib/mid.ts": 'import { leaf } from "./leaf"; export const mid = leaf + 1;\n',
+    "hushh-webapp/lib/mid-barrel.ts": 'import { leaf } from "./barrel"; export const midBarrel = leaf + 1;\n',
+    "hushh-webapp/lib/outer.ts": 'import { mid } from "./mid"; export const outer = mid + 1;\n',
+    "hushh-webapp/__tests__/hop1.test.ts": 'import { leaf } from "@/lib/leaf"; void leaf;\n',
+    "hushh-webapp/__tests__/hop2.test.ts": 'import { mid } from "@/lib/mid"; void mid;\n',
+    "hushh-webapp/__tests__/hop2-barrel.test.ts": 'import { midBarrel } from "@/lib/mid-barrel"; void midBarrel;\n',
+    "hushh-webapp/__tests__/hop3.test.ts": 'import { outer } from "@/lib/outer"; void outer;\n',
+  };
+  const devPlan = buildImportGraphFixture(files, ["lib/leaf.ts"], undefined, {
+    GITHUB_EVENT_NAME: "pull_request",
+    ...DEV_PULL_REQUEST,
+  });
+  assert.equal(devPlan.effectiveLevel, "focused", devPlan.fallbackReason);
+  assert.deepEqual(devPlan.directFiles, [
+    "__tests__/hop1.test.ts",
+    "__tests__/hop2-barrel.test.ts",
+    "__tests__/hop2.test.ts",
+  ]);
+  assert.equal(devPlan.sharded, false);
+
+  // Wide mode (uat/main PRs) retains Vitest related full transitive discovery.
+  const widePlan = buildImportGraphFixture(files, ["lib/leaf.ts"], undefined, {
+    GITHUB_EVENT_NAME: "pull_request",
+    CI_UNIT_SELECTION: "wide",
+  });
+  assert.equal(widePlan.effectiveLevel, "focused", widePlan.fallbackReason);
+  assert.deepEqual(widePlan.relatedFiles, ["lib/leaf.ts"]);
+});
+
+test("dev pull request sharding stays single-runner below 150 files and fans out at 150+", () => {
+  const makeFixture = (testCount) => {
+    const files = { "hushh-webapp/lib/shared-leaf.ts": "export const value = 1;\n" };
+    for (let i = 0; i < testCount; i += 1) {
+      files[`hushh-webapp/__tests__/t-${String(i).padStart(3, "0")}.test.ts`] =
+        'import { value } from "@/lib/shared-leaf"; void value;\n';
+    }
+    return buildImportGraphFixture(files, ["lib/shared-leaf.ts"], undefined, {
+      GITHUB_EVENT_NAME: "pull_request",
+      ...DEV_PULL_REQUEST,
+    });
+  };
+
+  const single = makeFixture(DEV_PULL_REQUEST_SHARD_THRESHOLD - 1);
+  assert.equal(single.effectiveLevel, "focused", single.fallbackReason);
+  assert.equal(single.directFiles.length, DEV_PULL_REQUEST_SHARD_THRESHOLD - 1);
+  assert.equal(single.sharded, false);
+  assert.deepEqual(unitShardMatrix(single), { shard: ["1/1"] });
+
+  const sharded = makeFixture(DEV_PULL_REQUEST_SHARD_THRESHOLD);
+  assert.equal(sharded.effectiveLevel, "focused", sharded.fallbackReason);
+  assert.equal(sharded.directFiles.length, DEV_PULL_REQUEST_SHARD_THRESHOLD);
+  assert.equal(sharded.sharded, true);
+  assert.deepEqual(unitShardMatrix(sharded), { shard: ["1/3", "2/3", "3/3"] });
+});
+
+test("every merge_group on dev, uat, and main runs the 100% full un-trimmed Vitest matrix", () => {
+  const leafChange = "hushh-webapp/lib/theme/accent.ts";
+  for (const branch of ["dev", "uat", "main", "uat-isolated", "integration/pr-train"]) {
+    for (const unitSelection of ["wide", "dev-pull-request", ""]) {
+      for (const level of ["focused", "release"]) {
+        const plan = buildPlan({
+          env: {
+            GITHUB_EVENT_NAME: "merge_group",
+            GITHUB_BASE_REF: branch,
+            CI_VALIDATION_LEVEL: level,
+            ...(unitSelection ? { CI_UNIT_SELECTION: unitSelection } : {}),
+            CI_CHANGED_FILES: leafChange,
+          },
+        });
+        assert.equal(plan.effectiveLevel, "diagnostic", `${branch}/${unitSelection}/${level}`);
+        assert.equal(plan.fallbackReason, "merge_group_full_suite", `${branch}/${unitSelection}/${level}`);
+        assert.deepEqual(unitShardMatrix(plan), { shard: ["1/3", "2/3", "3/3"] });
+
+        let fullCalls = 0;
+        let targetedCalls = 0;
+        const status = executePlan(plan, {
+          shard: "1/3",
+          runVitestCommand() {
+            targetedCalls += 1;
+            return { status: 1 };
+          },
+          runFullSuite(args) {
+            fullCalls += 1;
+            assert.deepEqual(args, { maxWorkers: "2", shard: "1/3" });
+            return { status: 0 };
+          },
+        });
+        assert.equal(status, 0);
+        assert.equal(fullCalls, 1);
+        assert.equal(targetedCalls, 0);
+      }
+    }
+  }
+
+  // Non-PR events (such as workflow_dispatch) must never use dev-pull-request narrowing either.
+  const dispatchPlan = buildPlan({
+    env: {
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      CI_VALIDATION_LEVEL: "focused",
+      CI_UNIT_SELECTION: "dev-pull-request",
+      CI_CHANGED_FILES: "hushh-webapp/components/app-ui/top-shell-tabs.tsx",
+    },
+  });
+  assert.equal(dispatchPlan.effectiveLevel, "diagnostic");
+  assert.equal(dispatchPlan.fallbackReason, "shared_dependency");
 });
 
 test("a new test that lists a directory becomes a scanner without registration", () => {

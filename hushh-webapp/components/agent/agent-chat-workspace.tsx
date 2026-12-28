@@ -9949,7 +9949,7 @@ export function AgentChatWorkspace({
       ...Array.from({ length: otherCards }, (_, index) => card(`review-${index}`, "Allow once", false)),
       ...(liveLocationCard() ? [card("location", "the button", false)] : []),
       ...(directive ? [card("directive", String(directive.directive.payload.confirmLabel ?? "Confirm"),
-        Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload)))] : []),
+        Boolean(calendarPayload && !requireTapConfirmation && !calendarProposalNeedsTap(calendarPayload)))] : []),
       ...(connectCard ? [card(connectCard.id.proposalId,
         connectCard.unanswered.length > 1 ? `Send all ${connectCard.unanswered.length}` : "Send request", false)] : []),
       ...appCards.map(pending => {

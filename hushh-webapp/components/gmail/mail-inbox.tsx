@@ -25,7 +25,7 @@ import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, searchWords, 
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { MailInboxNotAvailableError } from "@/lib/services/mail-inbox-service";
 import { whenLabel } from "./mail-brief-menu";
 import { MailBulkBar, MailBulkQuestion, useMailBulk, type BulkAsked } from "./mail-bulk";
@@ -44,7 +44,7 @@ import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
 import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
-import { MAIL_NOTICE, failedNotice, startTurn, undoNotice } from "./mail-undo";
+import { MAIL_NOTICE, failedNotice, sessionGuard, startTurn, undoNotice } from "./mail-undo";
 import { useFolderCounts, useMailMenu, type OwnLabel } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
@@ -117,11 +117,6 @@ export function MailInbox(props: MailInboxProps) {
   return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
 }
 
-/** Whether the vault session of this moment still lasts: not locked, renewed or handed to another account. */
-function sessionGuard() {
-  const epoch = snapshotVaultSessionEpoch();
-  return () => isVaultSessionEpochCurrent(epoch);
-}
 const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
 type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 

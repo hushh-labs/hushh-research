@@ -142,6 +142,19 @@ describe("native Cloud chat", () => {
   const busy = 'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n';
   const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
 
+  it.each(["Please add my website login", "Can you save a passkey for example.com?"])(
+    "keeps the blank Vault handoff local for %s", async message => {
+      const onToken = vi.fn();
+      const onComplete = vi.fn();
+      const result = await streamAgentChat({ ...input, message, handlers: { onToken, onComplete } });
+      expect(result.text).toContain("encrypted Vault form");
+      expect(result.text).not.toContain("example.com");
+      expect(onToken).toHaveBeenCalledWith(result.text);
+      expect(onComplete).toHaveBeenCalledWith({ conversationId: input.conversationId, confirmed: false });
+      expect(ApiService.ownerPodRequest).not.toHaveBeenCalled();
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    });
+
   it("measures native response text once, excluding startup, activity and whitespace", async () => {
     const marks = vi.spyOn(performance, "mark");
     const phases = () => marks.mock.calls.map(([name]) => name)

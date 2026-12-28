@@ -660,8 +660,12 @@ After the migration gate passes, UAT derives its Cloud Build scheduling from the
 shared backend template with `scripts/ci/uat_backend_build_config.py`. Only the
 pinned, zero-traffic UAT candidate may warm alongside the provider jobs. The
 required aggregate joins that candidate and the configured provider's core proof
-before selection or promotion. Full diagnostics retain both provider results. The generated config refuses an unexpected DAG;
-Dev and production retain the shared template's predeployment Vertex gate.
+before selection or promotion. Full diagnostics retain both provider results. The generated config refuses an unexpected DAG.
+Shared Dev and standard Production releases overlap the same way, but keep their own
+Vertex verdict: the probe holds its result, and the final required step refuses the
+build unless that exact build passed. Traffic never moves before it. A failed gate can
+now leave an unused candidate with no traffic. Preview, cold phone and any other shape
+use the shared template, which still runs the Vertex gate before deployment.
 
 Backend images compile dependency bytecode while installing the locked graph,
 so cold instances and probe jobs can read it with runtime bytecode writes disabled.

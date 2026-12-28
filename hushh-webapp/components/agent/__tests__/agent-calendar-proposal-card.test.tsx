@@ -94,9 +94,9 @@ describe("AgentCalendarProposalCard", () => {
     expect(screen.getByText("Review the quarterly roadmap")).toBeTruthy();
     expect(screen.getByText(/Guest: person@example.com/)).toBeTruthy();
     expect(screen.getByText(/invite will be emailed/)).toBeTruthy();
-    expect(screen.getByText("Google Meet link will be included")).toBeTruthy();
+    expect(screen.getByText("Request a Google Meet link")).toBeTruthy();
     expect(
-      screen.getByText(/created and shared in the Calendar invite after scheduling/),
+      screen.getByText(/Google receives the request after you confirm/),
     ).toBeTruthy();
     expect(screen.getByText("Schedule meeting")).toBeTruthy();
   });

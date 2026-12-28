@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import WebKit
 import GoogleSignIn
 import FirebaseAuth
 
@@ -93,11 +94,46 @@ enum AppLifecycleHandlers {
     }
 
     static func didEnterBackground() {
+        finishStartedWork()
         NativeWebMediaLifecycle.shared.suspend()
         HushhSessionPrivacyShield.shared.markAppBackgrounded()
     }
 
+    private static var workTask = UIBackgroundTaskIdentifier.invalid
+
+    /// Waits while Mail has an email on its way: see `onItsWay` in mail-held-sends.ts.
+    private static let untilMailIsSent = """
+    const end = Date.now() + 25000;
+    while (globalThis.mailOnItsWay > 0 && Date.now() < end) await new Promise((next) => setTimeout(next, 200));
+    """
+
+    /// iOS puts the page to sleep as soon as the owner leaves, which stops an
+    /// email halfway. Background time covers the app but not the page, and a
+    /// script that has not returned keeps the page awake. It returns at once
+    /// when no email is on its way.
+    private static func finishStartedWork() {
+        // The scene and the application both report the same transition.
+        guard workTask == .invalid,
+              let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let host = scene.windows.lazy.compactMap({ $0.rootViewController as? CAPBridgeViewController }).first,
+              let webView = host.webView else { return }
+        let task = UIApplication.shared.beginBackgroundTask {
+            MainActor.assumeIsolated { endStartedWork() }
+        }
+        workTask = task
+        webView.callAsyncJavaScript(untilMailIsSent, arguments: [:], in: nil, in: .page) { _ in
+            MainActor.assumeIsolated { if workTask == task { endStartedWork() } }
+        }
+    }
+
+    private static func endStartedWork() {
+        guard workTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(workTask)
+        workTask = .invalid
+    }
+
     static func didBecomeActive() {
+        endStartedWork()
         NativeWebMediaLifecycle.shared.resumePlayback()
         HushhSessionPrivacyShield.shared.markAppActive()
         (UIApplication.shared.delegate as? AppDelegate)?.logNotificationSettingsOnActivation()

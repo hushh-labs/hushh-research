@@ -89,6 +89,16 @@ describe("shared encrypted memory.md stable scope retrieval", () => {
     expect(resultValue(edited, NAME, "identity_profile.full_name")).toBe("Updated account");
   });
 
+  it("sends only the approved value, never the export's own metadata", async () => {
+    // The agent refuses an answer with anything beside the approved value.
+    transport.export.mockResolvedValue({ sourceContentRevision: 3, sourceManifestRevision: 1,
+      payload: { identity: { identity_profile: { full_name: "Saved Ava" } }, __export_metadata: { scope: NAME, approved_paths: ["identity_profile.full_name"] } } });
+    identity = { revision: 3, manifestRevision: 1, paths: ["identity_profile.full_name"], value: { identity_profile: { full_name: "Saved Ava" } } };
+    const result = await retrieveApprovedMemoryScopes({ ...SESSION, approvedScopes: [NAME], ownerIdentity: { displayName: "Account Ava" } });
+    expect(result.projections.map(({ payload }) => payload)).toEqual([{ identity_profile: { full_name: "Saved Ava" } }]);
+    expect(JSON.stringify([result.projections, projection])).not.toContain("__export_metadata");
+  });
+
   it("refreshes cold persisted age on the birthday without publishing DOB", async () => {
     soul = { revision: 9, markdown: "- Date of birth: 1998-10-13\n", deletedFactLabels: [] };
     const before = await retrieveApprovedMemoryScopes({ ...SESSION, approvedScopes: [AGE], now: new Date("2026-10-12T23:59:59Z") });

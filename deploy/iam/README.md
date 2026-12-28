@@ -142,7 +142,8 @@ are separate evidence from a successful run of the real production preflight.
 For Dev to UAT, use the separate [UAT image promotion plan](#uat-image-promotion).
 
 `deploy-production.yml` can deploy the exact backend image UAT verified for a
-SHA instead of rebuilding it (`backend_image_source=promote-from-uat`). The
+SHA, or for a commit with identical image inputs, instead of rebuilding it
+(`backend_image_source=promote-from-uat`). The
 default stays `build-from-source` until these bindings exist and the founder
 flips the default. The production frontend is always built in `hushh-pda`: its
 image compiles production-only `NEXT_PUBLIC_*` values, so a UAT web image must
@@ -167,6 +168,14 @@ promotion run stops with a message naming it: read access is checked before the
 secret sync, backup gate, fence and migrations; write access fails at the copy,
 still before the fence. Re-dispatch with `backend_image_source=build-from-source`
 to ship without promotion.
+
+Reusing the private agent image (`PRODUCTION_REUSE_UAT_POD_IMAGE=true`) needs two
+more bindings for the same deployer, which the script above does not grant:
+`roles/artifactregistry.reader` on
+`projects/hushh-pda-uat/locations/us-central1/repositories/one-pod-release` and
+`roles/artifactregistry.writer` on the repository of the same name in
+`hushh-pda`. Check inherited access first. Keep the variable unset until both
+are confirmed.
 
 ## UAT image promotion
 

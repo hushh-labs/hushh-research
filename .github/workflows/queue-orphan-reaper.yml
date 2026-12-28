@@ -1,0 +1,47 @@
+name: Queue Orphan Reaper
+
+# Cancels orphaned queued or in-progress Queue Validation runs whose
+# gh-readonly-queue/* ref GitHub has already removed or replaced after a pull
+# request leaves the merge queue.
+# Uses only the officially supported pull_request `dequeued` activity type,
+# runs with zero checkout, never executes PR code, and cancels nothing unless
+# git ls-remote positively proves the ref is absent or points to a new SHA.
+on:
+  pull_request:
+    branches: [main, integration/pr-train, dev, uat, uat-isolated]
+    types: [dequeued]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: queue-orphan-reaper-${{ github.event.pull_request.base.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    name: Cancel orphaned queued merge-group runs
+    if: >-
+      github.repository == 'hushh-labs/hushh-research' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Reap queued Queue Validation runs for absent queue refs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          reaper=scripts/ci/reap_orphaned_queue_runs.py
+          mkdir -p "$(dirname "$reaper")"
+          if ! gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/hushh-labs/hushh-research/contents/$reaper?ref=$BASE_SHA" > "$reaper"; then
+            echo "::notice::Base branch $BASE_SHA does not yet carry $reaper; skipping orphan reap."
+            exit 0
+          fi
+          python3 -I "$reaper" --apply

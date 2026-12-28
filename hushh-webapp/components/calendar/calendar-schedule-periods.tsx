@@ -38,8 +38,9 @@ function DateButton({ date, selected, today, zone, events, onPick, month, count 
   const label = [dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), date === today ? "today" : "",
     meetings === null ? "" : `${meetings} meeting${meetings === 1 ? "" : "s"}`].filter(Boolean).join(", ");
   const outside = month ? !date.startsWith(month) : false;
-  return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : ""].filter(Boolean).join(" ")}
-    aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} onClick={() => onPick(date)}>
+  const past = date < today;
+  return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : "", past ? styles.past : ""].filter(Boolean).join(" ")}
+    aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} data-past={past ? "true" : undefined} onClick={() => onPick(date)}>
     {month ? null : <span className={styles.weekday}>{dateLabel(date, { weekday: "short" })}</span>}
     <span className={styles.number}>{Number(date.slice(-2))}</span>
   </button>;

@@ -7,7 +7,7 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { WIKI_PROJECTIONS_BRANCH } from "@/lib/personal-knowledge-model/manifest";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
-import { memoryClaimId } from "@/lib/pkm/memory-v3";
+import { memoryClaimId, olderMemoryClaimId } from "@/lib/pkm/memory-v3";
 import { retractStaleWikiProjectionsFromPkm } from "@/lib/files/wiki/pkm-projection-sync";
 import { syncWikiPageProjections } from "@/lib/pkm/wiki-page-projection";
 
@@ -114,6 +114,26 @@ describe("paged Wiki scope projection", () => {
     expect(result.retractedCount).toBe(1);
     expect(data.preferences).toEqual({ cabin: "Coach" });
     expect(data[WIKI_PROJECTIONS_BRANCH]).toBeUndefined();
+  });
+
+  it("keeps a value saved before symbols counted, and still withdraws it after Forget", async () => {
+    const fact = `${statement} +1`;
+    const document = documentWith(`# Facts\n- ${fact}`);
+    vi.mocked(ApiService.apiFetch).mockClear();
+    await syncWikiPageProjections(access, { markdown });
+    const [entry] = Object.values(data[WIKI_PROJECTIONS_BRANCH]) as { page_id: string; claim_id: string; receipt_id: string }[];
+    entry!.claim_id = await olderMemoryClaimId(fact);
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(
+      `paged-wiki|${entry!.page_id}|${entry!.claim_id}|travel|preferences.seat`));
+    entry!.receipt_id = `wpr_${Buffer.from(hash).toString("hex").slice(0, 16)}`;
+    vi.mocked(ApiService.apiFetch).mockClear();
+    const updated = await syncWikiPageProjections(access, { markdown: document });
+    expect(updated).toMatchObject({ retractedCount: 0, materializedCount: 0 });
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+    expect(data.preferences.seat).toBe("Window");
+    const removed = await syncWikiPageProjections(access, { previousMarkdown: document, markdown: emptyMemoryV2() });
+    expect(removed.retractedCount).toBe(1);
+    expect(data.preferences).toEqual({ cabin: "Coach" });
   });
 
   it("never infers a removal from an incomplete backfill document", async () => {

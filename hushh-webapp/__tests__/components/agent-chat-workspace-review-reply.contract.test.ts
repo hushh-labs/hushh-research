@@ -184,7 +184,7 @@ describe("typed yes on a waiting card", () => {
     expect(handler).toContain('decision.kind === "ask_which"');
     expect(handler).toContain("typedYesAllowed(");
     expect(handler).toContain("readVoicePreferences(applicationOwnerId).requireTapConfirmation");
-    expect(handler).toContain("calendarProposalNeedsTap(calendarPayload)");
+    expect(handler).toContain("!requireTapConfirmation && !calendarProposalNeedsTap(calendarPayload)");
     expect(handler).toContain("repeatedConfirmation(last, conversation, Date.now())");
     // Connector approvals are never confirmed by text; they only count toward "which one".
     expect(handler).not.toMatch(/confirmMcpCall|setPendingMcpReviews|resume\(/);

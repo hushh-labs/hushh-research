@@ -46,6 +46,14 @@ Refused = _provenance.Refused
 require = _provenance.require
 _required_checks = _provenance.required_checks
 
+_INPUTS_SPEC = importlib.util.spec_from_file_location(
+    "image_input_manifest", Path(__file__).with_name("image_input_manifest.py")
+)
+if not _INPUTS_SPEC or not _INPUTS_SPEC.loader:
+    raise RuntimeError("Image input comparison is unavailable")
+image_inputs = importlib.util.module_from_spec(_INPUTS_SPEC)
+_INPUTS_SPEC.loader.exec_module(image_inputs)
+
 _PROCESS_SPEC = importlib.util.spec_from_file_location(
     "release_acceptance_process_group", Path(__file__).with_name("process_group.py")
 )
@@ -341,6 +349,40 @@ class GitHub:
             "No complete healthy predecessor receipt for this exact SHA and resolved services"
         )
 
+    def backend_image_for_inputs(self, environment: str, sha: str, root: Path) -> dict:
+        """Find a backend image a healthy release proved for this commit's inputs.
+
+        The run title only narrows the search. The accepted commit, its health and
+        its image come from the verified receipt; equality comes from Git content.
+        """
+        runs = self.read(
+            f"workflows/deploy-{environment}.yml/runs?event=workflow_dispatch"
+            "&status=success&per_page=100"
+        ).get("workflow_runs", [])
+        named = [
+            (run.get("id"), found[1])
+            for run in runs
+            if (found := re.search(r"\b([0-9a-f]{40})\b", str(run.get("display_title") or "")))
+        ]
+        same = image_inputs.matching(root, [commit for _, commit in named], sha, "backend")
+        for run_id, commit in named:
+            if commit not in same:
+                continue
+            for pin in self.attempt_pins(environment, run_id):
+                try:
+                    accepted = self.accept(pin, environment, commit, "backend")
+                except Refused:
+                    continue
+                if accepted.get("image_reference"):
+                    return {
+                        **accepted,
+                        "accepted_sha": commit,
+                        "image_inputs_sha256": image_inputs.require_same_inputs(
+                            root, commit, sha, "backend"
+                        ),
+                    }
+        raise MissingAcceptance("No healthy release proves a backend image for these inputs")
+
     def attempt_pins(self, environment: str, run_id: int) -> list[dict]:
         require(type(run_id) is int and run_id > 0, "Invalid acceptance run")
         inventory = self.read(f"runs/{run_id}/artifacts?per_page=100")
@@ -572,7 +614,7 @@ def pinned_backend_image(args) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("create", "require", "backend-image", "direct-uat", "testflight-uat", "main-source"))
+    parser.add_argument("command", choices=("create", "require", "backend-image", "backend-image-inputs", "direct-uat", "testflight-uat", "main-source"))
     parser.add_argument("--environment", choices=(*LANES, "production"), required=True)
     parser.add_argument("--sha")
     parser.add_argument("--scope")
@@ -623,6 +665,9 @@ def main() -> int:
                 receipt = direct_uat(args)
             elif args.command == "backend-image":
                 receipt = pinned_backend_image(args)
+            elif args.command == "backend-image-inputs":
+                require(args.environment == "dev", "Image reuse requires a healthy Dev release")
+                receipt = GitHub().backend_image_for_inputs("dev", args.sha, Path.cwd())
             elif args.recorded_recovery_uat:
                 receipt = GitHub().recorded_recovery_uat(args.sha, args.scope)
             else:

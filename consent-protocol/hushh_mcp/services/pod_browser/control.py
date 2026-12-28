@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from typing import Literal
@@ -39,6 +40,26 @@ ACTIVE_SECONDS_CAP = 900
 NO_PROGRESS_ACTIONS = 20
 _SEGMENT_PROGRESS_MIN = 3
 _MAX_SEEN_FRAMES = 512
+
+logger = logging.getLogger(__name__)
+
+# Refusals guaranteed to occur BEFORE any mutating input or remote side effect
+# is dispatched to Chromium. Post-input/post-navigation failures (such as
+# BROWSER_ACTION_FAILED or BROWSER_NAVIGATION_TIMEOUT) are deliberately excluded
+# so ambiguous effects stay uncertain=True and cannot be blindly replayed.
+# Dispatch ledger settlement still runs and fails closed to outcome_uncertain
+# if ledger settlement itself fails.
+_PRE_DISPATCH_SAFE_REFUSALS: frozenset[str] = frozenset(
+    {
+        "BROWSER_NATIVE_ACTION_UNSUPPORTED",
+        "BROWSER_COORDINATES_INVALID",
+        "BROWSER_ACTION_INVALID",
+        "BROWSER_WAIT_LIMIT",
+        "BROWSER_TAB_NOT_FOUND",
+        "BROWSER_TAB_LIMIT_REACHED",
+        "BROWSER_NO_HISTORY",
+    }
+)
 
 
 class BrowserControl:
@@ -404,14 +425,30 @@ class BrowserControl:
                 self._notify()
                 return frame
             except BaseException as exc:
-                uncertain = (
-                    isinstance(exc, BrowserRefused) and exc.code == "BROWSER_OUTCOME_UNCERTAIN"
+                code = exc.code if isinstance(exc, BrowserRefused) else None
+                uncertain = code == "BROWSER_OUTCOME_UNCERTAIN"
+                pre_dispatch_refusal = (
+                    not uncertain
+                    and isinstance(exc, BrowserRefused)
+                    and code in _PRE_DISPATCH_SAFE_REFUSALS
                 )
                 if effect and not settled:
                     settled = await settle_interrupted_action(
-                        self._authority, self.binding, action, confirmed=result_confirmed
+                        self._authority,
+                        self.binding,
+                        action,
+                        confirmed=result_confirmed or pre_dispatch_refusal,
                     )
                     uncertain = uncertain or not settled
+                # Content-free diagnostic only: use reason= so OAuth code= redaction preserves enum codes.
+                logger.warning(
+                    "pod_browser.control.execute_error op=%s actor=%s exc_type=%s reason=%s uncertain=%s",
+                    action.operation,
+                    actor,
+                    type(exc).__name__,
+                    code or "none",
+                    uncertain,
+                )
                 if uncertain:
                     self._outcome_uncertain = True
                     if self._mode != "stopped":

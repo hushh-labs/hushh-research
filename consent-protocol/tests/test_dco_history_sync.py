@@ -189,7 +189,7 @@ def test_ordinary_pr_range_keeps_strict_dco_behavior(tmp_path: Path) -> None:
 
 def test_ci_limits_history_sync_mode_to_dev_and_uat_reviewed_changes() -> None:
     workflow = (_REPO / ".github/workflows/ci.yml").read_text()
-    job = workflow.split("  dco-check:\n", 1)[1].split("\n  pr-base-policy:", 1)[0]
+    job = workflow.split("  preflight-checks:\n", 1)[1].split("\n  preflight-gate:", 1)[0]
     assert "GITHUB_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}" in job
     assert "GH_TOKEN: ${{ github.token }}" in job
     assert '"${GITHUB_EVENT_NAME:-}" == pull_request' in job

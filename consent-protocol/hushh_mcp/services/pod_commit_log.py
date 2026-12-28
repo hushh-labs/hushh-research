@@ -262,13 +262,13 @@ class LocalObjectStore:
 
     _JOURNAL = ".pending-write.json"
 
-    def __init__(self, root: str) -> None:
+    def __init__(self, root: str, *, durable_sync: bool = True) -> None:
         self._root = Path(root)
+        self._durable_sync = durable_sync
         self._ensure_directory(self._root)
 
-    @staticmethod
-    def _sync_directory(directory: Path) -> None:
-        if os.name == "nt":
+    def _sync_directory(self, directory: Path) -> None:
+        if os.name == "nt" or not self._durable_sync:
             return
         descriptor = os.open(directory, os.O_RDONLY)
         try:
@@ -304,7 +304,8 @@ class LocalObjectStore:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(data)
                 handle.flush()
-                os.fsync(handle.fileno())
+                if self._durable_sync:
+                    os.fsync(handle.fileno())
             os.replace(temporary_path, path)
             self._sync_directory(path.parent)
         finally:
@@ -1608,7 +1609,14 @@ class PodCommitLog:
             else ""
         )
         page_cursor = initial_cursor
-        page_limit = min(1000, max(100, head_seq - anchor_seq + 32))
+        gap = head_seq - anchor_seq
+        page_limit = min(1000, max(100, gap + 32))
+        if not initial_cursor:
+            # This listing starts at the first record ever written, however short
+            # the gap. Without it the walk reads ``gap`` records one by one.
+            page_limit = 1000
+            if head_seq > gap * page_limit:
+                return []
         by_seq: dict[int, Optional[str]] = {}
         max_pages = max((head_seq // 100) + 32, 64)
         for _ in range(max_pages):
