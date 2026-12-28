@@ -1619,7 +1619,7 @@ describe("several cards in one reply", { timeout: 20000 }, () => {
     expect((await storedFirst(asked))?.leaving).toBeUndefined();
     await reload(view);
     await quiet();
-    expect(emails()).toHaveLength(left);
+    await waitFor(() => expect(emails()).toHaveLength(left));
   });
 
   it.each([[true, 0], [false, 2]])("takes both message cards off a deleted exchange, and gives them back only if it stays (%s)", async (removed, left) => {
