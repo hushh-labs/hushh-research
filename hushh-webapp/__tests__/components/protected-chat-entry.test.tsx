@@ -42,7 +42,7 @@ beforeEach(() => {
   f.cached.mockReturnValue(null);
   f.intent = false;
   f.session.userId = "a";
-  Object.assign(f.state, { setupCompleted: false, phoneVerified: true, hasVault: true, oneRuntimeSetupChoice: "managed", onboardingCallbackState: "none" });
+  Object.assign(f.state, { setupCompleted: false, phoneVerified: true, hasVault: true, oneRuntimeSetupChoice: "managed", onboardingCallbackState: "none", onboardingJourneyVersion: null, onboardingPhase: null });
   f.session.isSessionCurrent.mockReturnValue(true);
   f.hasOneCloudProject.mockReturnValue(true);
   f.hasOneRuntimeChoice.mockReturnValue(true);
@@ -56,6 +56,19 @@ it("opens chat directly for a returning owner without extra reads or writes", ()
   expect(f.bootstrapState).not.toHaveBeenCalled();
   expect(f.updatePreVaultState).not.toHaveBeenCalled();
   expect(f.router.replace).not.toHaveBeenCalled();
+});
+it("finishes an unresolved journey instead of bouncing to a guarded page", async () => {
+  Object.assign(f.state, { setupCompleted: null, onboardingJourneyVersion: 1, onboardingPhase: "setup_hub" });
+  mount("/one");
+  await waitFor(() => expect(f.router.replace).toHaveBeenCalledWith("/one"));
+  expect(f.updatePreVaultState).toHaveBeenCalledWith("a", expect.objectContaining({ setupCompleted: true }));
+  expect(f.updatePreVaultState.mock.invocationCallOrder[0]).toBeLessThan(f.router.replace.mock.invocationCallOrder[0]);
+});
+it("opens chat directly for a legacy vault owner without a journey", () => {
+  Object.assign(f.state, { setupCompleted: null, onboardingJourneyVersion: null, onboardingPhase: null });
+  mount();
+  expect(screen.getByText("Chat")).toBeVisible();
+  expect(f.updatePreVaultState).not.toHaveBeenCalled();
 });
 it("requires phone first and preserves a child return", async () => {
   f.state.phoneVerified = false;

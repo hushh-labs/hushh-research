@@ -53,6 +53,8 @@ import type { VoiceLiveClientLike } from "@/components/one-voice/voice-session-p
 
 const SOCKET_OPEN = 1;
 const DEFAULT_CONNECT_TIMEOUT_MS = 18_000;
+/** Covers a 30 to 40 s cold wake of a sleeping private pod before giving up. */
+const DEFAULT_MINT_TIMEOUT_MS = 60_000;
 /** How long an error waits for the close event that says why, before reporting on its own. */
 const SOCKET_ERROR_CLOSE_GRACE_MS = 500;
 const BACKLOG_RECOVER_BYTES = BACKLOG_DROP_BYTES / 2;
@@ -569,7 +571,10 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     if (prepared) {
       minted = prepared;
     } else {
-      const mintDeadlineMs = Math.max(4_000, Math.min(timeoutMs, 15_000));
+      const mintDeadlineMs =
+        this.options.connectTimeoutMs !== undefined
+          ? Math.max(4_000, this.options.connectTimeoutMs)
+          : DEFAULT_MINT_TIMEOUT_MS;
       let mintTimer: ReturnType<typeof setTimeout> | null = null;
       const mintPromise = this.mintPodSession();
       // Suppress unhandled late rejection if mint settles after timeout.

@@ -250,6 +250,69 @@ describe("PodAdkLiveClient", () => {
     });
   });
 
+  it("allows a cold-waking pod past 15s to mint a voice session ticket and connect", async () => {
+    vi.useFakeTimers();
+    try {
+      let observedSignal: AbortSignal | undefined;
+      vi.spyOn(ApiService, "ownerPodRequest").mockImplementationOnce(
+        (_url, options) =>
+          new Promise<Response>((resolve) => {
+            observedSignal = options?.signal;
+            setTimeout(() => {
+              resolve(
+                new Response(
+                  JSON.stringify({
+                    ticket: "cold-wake-ticket",
+                    session_id: "voice_cold_wake",
+                    expires_at: 9999999999,
+                    model: "gemini-3.8-live",
+                    ws_path: "/api/one/pod/live/ws",
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
+              );
+            }, 35_000);
+          }),
+      );
+
+      const client = new PodAdkLiveClient({
+        podBaseUrl: "https://pod.example/u/ha1_owner_1",
+        localFlociPod: false,
+        userId: "uid-1",
+        model: "gemini-3.8-live",
+        options: {
+          ticket: async () => ({ ticket: "unused", wsPath: "/unused" }),
+          auth: () => ({
+            vaultOwnerToken: "vault-tok",
+            conversationId: "conv-cold-wake",
+            client: "web",
+          }),
+          onFrame: vi.fn(),
+          onClose: vi.fn(),
+          WebSocketImpl: FakeSocket as unknown as new (url: string) => LiveSocket,
+        },
+      });
+
+      const connectPromise = client.connect();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(observedSignal?.aborted).toBe(false);
+      expect(FakeSocket.instances).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(FakeSocket.instances).toHaveLength(1);
+      const ws = FakeSocket.instances[0]!;
+      expect(ws.url).toContain("ticket=cold-wake-ticket");
+
+      ws.emitOpen();
+      ws.emitMessage({ setupComplete: {} });
+      await connectPromise;
+      expect(client.isReady).toBe(true);
+      client.close("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("F3: forwards toolTrace and actionDirective frames and wires confirm, cancel, and uiSettled over pod WS", async () => {
     const frames: ServerFrame[] = [];
     const client = new PodAdkLiveClient({
