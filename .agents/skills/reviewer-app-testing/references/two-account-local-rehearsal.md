@@ -5,28 +5,28 @@ read-only unless the exact exchange is authorized. Choose the authorized journey
 `verify-reviewer-consent-profile.mjs`, `verify-reviewer-consent-readback.mjs` or
 `verify-reviewer-scope-commerce.mjs`.
 
-1. **Prepare the local backend.** Match `REVIEWER_SECRET_PROJECT` and the database to the Firebase
-   Admin environment. Do not mix Dev and UAT. When using the local Cloud SQL proxy, start
+1. **Prepare the local backend.** Match the database to the Firebase Admin
+   environment. Do not mix Dev and UAT. When using the local Cloud SQL proxy, start
    `cloud-sql-proxy` on `127.0.0.1:6543` before the backend. For a local reviewer overlay only,
    confirm `ENVIRONMENT` is development, local or test, `APP_REVIEW_MODE=true` and
    `HUSHH_DEPLOY_ENV` is empty. Run preflight before opening Chromium. Leave hosted settings intact.
-2. **Load both accounts.** Every developer uses the same two test accounts and the same four names:
+2. **Load your own two accounts.** Each developer uses two test accounts they own and fills these four
+   names in their ignored `consent-protocol/.env.local` (mode `0600`):
    `REVIEWER_UID`, `REVIEWER_VAULT_PASSPHRASE`, `REVIEWER_COUNTERPART_UID` and
-   `REVIEWER_COUNTERPART_VAULT_PASSPHRASE`. UAT Secret Manager is the source. The preflight reads both
-   accounts into its own process, so nothing is typed, copied or saved:
+   `REVIEWER_COUNTERPART_VAULT_PASSPHRASE`. There is no shared pair, and two-account runs never read these
+   values from Secret Manager. Use accounts without personal information where you can. Then run:
 
    ```bash
-   REVIEWER_SECRET_PROJECT=hushh-pda-uat REVIEWER_COUNTERPART_REQUIRED=true \
-   REVIEWER_APP_ORIGIN=http://localhost:3000 \
+   REVIEWER_COUNTERPART_REQUIRED=true REVIEWER_APP_ORIGIN=http://localhost:3000 \
    node .agents/skills/reviewer-app-testing/scripts/reviewer-rehearsal-preflight.mjs
    ```
 
-   Expect `accounts=2`. Without `REVIEWER_SECRET_PROJECT` it uses a maintainer's ignored local settings.
-   A permission error means your developer group cannot read these secrets yet. Ask an administrator;
-   do not ask for the values in chat. Keep identifiers, emails, passphrases and vault hashes out of
-   files, screenshots, logs, pull requests and chat.
-   These accounts are for local, Dev and UAT tests. On the dark stage, which uses Production accounts,
-   the account owner signs in and unlocks by hand.
+   Expect `accounts=2`. Start the backend from a shell with the same accounts. Do not run
+   `reviewer_mode.sh enable` with its default source here, because it replaces your account with the UAT one.
+   Set `APP_REVIEW_MODE=true` in the same ignored file, and remove it when you finish.
+   Never put identifiers, emails, passphrases or vault hashes in committed files, screenshots, logs, pull
+   requests or chat. On the dark stage, which uses Production accounts, the account owner signs in and
+   unlocks by hand.
 3. **Separate sessions.** Hold the shared browser lock (`/tmp/hushh-browser-test.lock`) and use one
    headless Chromium instance with `--disable-gpu` and `--workers=1`. Create two isolated
    `BrowserContext` instances, each with its own `createReviewerSessionHarness`. Never share cookies,

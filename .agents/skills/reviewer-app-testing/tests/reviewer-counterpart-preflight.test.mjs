@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { loadReviewerCounterpart } from "../scripts/reviewer-rehearsal-preflight.mjs";
+import { loadReviewerCounterpart, prepareReviewerRehearsal } from "../scripts/reviewer-rehearsal-preflight.mjs";
 import * as identityModule from "../../../../hushh-webapp/scripts/testing/reviewer-test-identity.mjs";
 
 const UID = "REVIEWER_COUNTERPART_UID";
@@ -10,19 +10,18 @@ const load = (extra = {}) => loadReviewerCounterpart({
 });
 beforeEach(() => { delete process.env[UID]; delete process.env[PASS]; });
 
-test("reads the second account from the selected project", () => {
-  const asked = [];
-  const result = load({ secretProject: "synthetic-project", readSecret: (project, name) => {
-    asked.push(`${project}/${name}`);
-    return name === UID ? "synthetic-requester" : "synthetic-passphrase";
-  } });
-  assert.equal(result.reviewerUid, "synthetic-requester");
-  assert.deepEqual(asked, [`synthetic-project/${UID}`, `synthetic-project/${PASS}`]);
+test("two-account runs refuse shared cloud values", async () => {
+  await assert.rejects(
+    prepareReviewerRehearsal({ appOrigin: "http://localhost:3000", counterpart: true, secretProject: "synthetic-project" }),
+    /your own local accounts/,
+  );
 });
 
-test("never mixes half of one account with another source", () => {
+test("accepts a complete local pair and refuses half of one", () => {
   process.env[UID] = "synthetic-requester";
-  assert.throws(() => load({ secretProject: "synthetic-project", readSecret: () => assert.fail("read a secret") }), /both UID and passphrase/);
+  assert.throws(() => load(), /both UID and passphrase/);
+  process.env[PASS] = "synthetic-passphrase";
+  assert.equal(load().reviewerUid, "synthetic-requester");
 });
 
 test("refuses the same account twice and a missing account", () => {

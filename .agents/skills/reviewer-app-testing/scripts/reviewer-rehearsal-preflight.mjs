@@ -22,22 +22,14 @@ function secretManagerValue(project, secret) {
   ).trim();
 }
 
-// Load the second account the same way as the first: a complete process pair
-// wins, then the selected Secret Manager project, then ignored env files.
+// Two-account runs use the developer's own pair: a complete process pair, then
+// ignored local env files. Shared cloud values are never read for them.
 // Values stay in this process and are never printed or written.
-export function loadReviewerCounterpart({
-  identityModule, envFiles, primaryUid, secretProject = "", readSecret = secretManagerValue,
-}) {
+export function loadReviewerCounterpart({ identityModule, envFiles, primaryUid }) {
   const uid = configuredValue(process.env.REVIEWER_COUNTERPART_UID);
   const passphrase = configuredValue(process.env.REVIEWER_COUNTERPART_VAULT_PASSPHRASE);
   if (Boolean(uid) !== Boolean(passphrase)) {
     throw new Error("The second reviewer account needs both UID and passphrase; refusing to mix accounts.");
-  }
-  if (!uid && secretProject) {
-    process.env.REVIEWER_COUNTERPART_UID = readSecret(secretProject, "REVIEWER_COUNTERPART_UID");
-    process.env.REVIEWER_COUNTERPART_VAULT_PASSPHRASE = readSecret(
-      secretProject, "REVIEWER_COUNTERPART_VAULT_PASSPHRASE",
-    );
   }
   const counterpart = identityModule.resolveReviewerCounterpartIdentity({ envFiles, required: true });
   if (counterpart.reviewerUid === primaryUid) {
@@ -71,6 +63,9 @@ export async function prepareReviewerRehearsal({
 } = {}) {
   const identityModule = await loadIdentityModule(repoRoot);
   const authMode = resolveReviewerAuthMode(process.env.REVIEWER_AUTH_MODE);
+  if (counterpart && secretProject) {
+    throw new Error("Two-account runs use your own local accounts. Unset REVIEWER_SECRET_PROJECT.");
+  }
   if (authMode === "operator_issued_token") {
     const origin = new URL(appOrigin);
     if (origin.protocol !== "https:" || origin.origin !== appOrigin || !configuredValue(process.env.REVIEWER_UID)) {
@@ -146,7 +141,7 @@ export async function prepareReviewerRehearsal({
   }
   if (counterpart) {
     loadReviewerCounterpart({
-      identityModule, envFiles: identityOptions.envFiles, primaryUid: identity.reviewerUid, secretProject,
+      identityModule, envFiles: identityOptions.envFiles, primaryUid: identity.reviewerUid,
     });
   }
 
