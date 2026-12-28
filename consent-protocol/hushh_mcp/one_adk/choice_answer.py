@@ -170,11 +170,12 @@ async def _ask(context: Any, request: dict[str, Any]) -> ChoiceAnswer:
     """One reading. The gene has no tools, so asking a slow or failed call again changes nothing."""
     from hushh_mcp.hushh_adk.single_turn import first_answer
 
-    return await first_answer(
+    answer: ChoiceAnswer = await first_answer(
         lambda seconds: _call(context, request, seconds),
         seconds=TIMEOUT_SECONDS,
         second_after=SECOND_CALL_AFTER_SECONDS,
     )
+    return answer
 
 
 async def _call(context: Any, request: dict[str, Any], timeout_seconds: float) -> ChoiceAnswer:
