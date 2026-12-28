@@ -30,6 +30,7 @@ from hushh_mcp.services.gmail_receipts_service import (
     GmailReceiptsService,
     get_gmail_receipts_service,
 )
+from hushh_mcp.services.google_provider_errors import RETRYABLE_403_REASONS
 from hushh_mcp.services.pod_connector_credentials import read_login
 
 MailboxAction = Literal["archive", "add_label", "remove_label", "mark_read", "mark_unread", "trash"]
@@ -315,12 +316,29 @@ class GmailMailboxActions(SelectedMailboxProposalMixin):
                 return {"status": "executed", "count": len(message_ids)}
 
 
+def gmail_busy(response: httpx.Response) -> bool:
+    """Whether Gmail refused only because this mailbox was asked too often. Nothing was changed."""
+    if response.status_code != 403:
+        return response.status_code == 429
+    try:
+        reasons = {row["reason"] for row in response.json()["error"]["errors"]}
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(reasons) and reasons <= RETRYABLE_403_REASONS
+
+
+def busy_error() -> GmailApiError:
+    return _error("GMAIL_BUSY", "Gmail is busy. Nothing was changed. Try again in a minute.")
+
+
 def _check(response: httpx.Response) -> None:
     """Authored errors only; provider bodies never leave this module."""
     if response.status_code in {200, 204}:
         return
     if response.status_code == 401:
         raise _error("GMAIL_RECONNECT_REQUIRED", "Reconnect Gmail to continue.")
+    if gmail_busy(response):
+        raise busy_error()
     if response.status_code == 403:
         raise _error(
             "GMAIL_MODIFY_PERMISSION_REQUIRED", "Allow Gmail changes before organizing mail."

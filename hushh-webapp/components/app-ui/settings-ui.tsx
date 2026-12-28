@@ -1096,6 +1096,8 @@ export type AdaptiveDetailSurfaceProps = {
   contentClassName?: string;
   /** On a phone: a full-screen drawer, a bottom sheet, or the same centred dialog as on a wide screen. */
   mobilePresentation?: "fullscreen" | "sheet" | "dialog";
+  /** False where the page already moves the surface above the keyboard, so the drawer does not move it a second time. */
+  repositionInputs?: boolean;
   /** Guided tasks retain one bottom sheet across responsive breakpoints. */
   presentation?: "adaptive" | "sheet";
   /** Direct-decision sheets may omit a redundant visual X. */
@@ -1124,6 +1126,7 @@ export function AdaptiveDetailSurface({
   surfaceClassName,
   contentClassName,
   mobilePresentation = "fullscreen",
+  repositionInputs,
   presentation = "adaptive",
   showCloseButton = true,
   showMobileCloseButton = showCloseButton,
@@ -1246,7 +1249,7 @@ export function AdaptiveDetailSurface({
     }
 
     return (
-      <Drawer open={open} onOpenChange={onOpenChange} modal>
+      <Drawer open={open} onOpenChange={onOpenChange} modal repositionInputs={repositionInputs}>
         <DrawerContent
           onCloseAutoFocus={onCloseAutoFocus}
           respectNativePresentationRegions={mobilePresentation === "fullscreen"}

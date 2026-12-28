@@ -5,6 +5,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Check, ChevronRight, ChevronDown } from "@/components/icons";
 import { mailSyncComplete } from "@/lib/mail/mail-all-mail";
 import { formatMailMoment } from "@/lib/mail/mail-overview-copy";
+import { localDay } from "@/lib/mail/mail-reminder-model";
 import type { MailBrief, MailHistoryChoice, SharedMailHistoryDays } from "@/lib/mail/mail-brief-client";
 import { zoneName } from "./mail-brief-menu";
 import { MailHero } from "./mail-hero";
@@ -83,7 +84,9 @@ export function MailOverviewBanner({
   const analysisPending = !!brief?.incomplete?.length || (complete && coverage?.mayBePartial);
   const partial = unavailable || !!gaps.length || analysisPending || (!syncing && coverage?.mayBePartial);
   const customEpoch = Date.parse(custom) / 1000;
-  const future = customEpoch >= Date.now() / 1000;
+  // The owner's own day: in the evening the UTC day is already tomorrow.
+  const ownDay = localDay(new Date());
+  const future = custom > ownDay || customEpoch >= Date.now() / 1000;
   const seen = brief?.scanProgress?.checked ?? 0;
   const doubtful = brief?.verification?.threads ?? 0;
   const selectedDate = coverage?.historySince;
@@ -184,7 +187,7 @@ export function MailOverviewBanner({
                         <input
                           type="date"
                           className="block min-h-11 w-full items-center rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value supports-[-webkit-touch-callout:none]:flex"
-                          max={new Date().toISOString().slice(0, 10)}
+                          max={ownDay}
                           value={custom}
                           onChange={(event) => setCustom(event.target.value)}
                         />

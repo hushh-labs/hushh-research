@@ -1756,8 +1756,9 @@ async def run_delegated_mail_read(
                 following["reading_is_all"] = plan.reading_is_all
                 following["more_mail"] = bool(more)
                 return following
-            if all(map(asks_for_files, searches)):
-                # Gmail returned only emails with a file. The rows alone do not say so.
+            if operation != "read_thread" and all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so. A conversation
+                # is found by one email in it, so its other emails may have none.
                 evidence["untrusted_external_content"] = [
                     {**row, "has_attachment": True}
                     for row in evidence["untrusted_external_content"]

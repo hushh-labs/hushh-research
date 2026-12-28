@@ -49,6 +49,27 @@ describe("EmailDraftCard", () => {
     vi.spyOn(ConnectionsService, "listConnections").mockResolvedValue([]);
   });
 
+  it.each([
+    ["pat@example.com", "Hello Pat,"],
+    ["someone@example.com", "The launch is on Friday."],
+  ])("never opens a written draft to %s with a greeting that names nobody", async (to, first) => {
+    vi.mocked(ConnectionsService.listConnections).mockResolvedValue([
+      { connectionId: "connection-1", userId: "user-1", displayName: "Pat Example", photoUrl: null, email: "pat@example.com", createdAt: null },
+    ]);
+    // One takes longer to write than the connections take to load.
+    const written = { to, cc: "", bcc: "", subject: "Launch", body: "Hello,\n\nThe launch is on Friday.", missingDetails: [] };
+    vi.mocked(EmailDeliveryService.draft).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(written), 50)),
+    );
+    const onDraftChange = vi.fn();
+    render(
+      <EmailDraftCard autoDraft initialInstruction="Say when the launch is" onDraftChange={onDraftChange}
+        getAuth={getAuth} onRequireVault={vi.fn()} onDismiss={vi.fn()} onSent={vi.fn()} />,
+    );
+    await waitFor(() => expect(onDraftChange.mock.lastCall?.[0].body).toContain("The launch is on Friday."));
+    expect(onDraftChange.mock.lastCall![0].body.split("\n")[0]).toBe(first);
+  });
+
   it("fills the recipient from a connected person without bypassing review", async () => {
     vi.mocked(ConnectionsService.listConnections).mockResolvedValue([
       {

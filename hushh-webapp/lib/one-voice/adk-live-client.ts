@@ -1299,6 +1299,19 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       return;
     }
 
+    // An email draft names no action. Its card is in chat, so the draft goes on there.
+    if (kind === "prompt" && payload.kind === "gmail_email_draft") {
+      this.emitFrame({
+        type: "client_step.request",
+        step_id: `pod_dir_${++this.traceSeq}`,
+        turn_id: this.activeTurnId,
+        kind: "continue_mail_draft_in_chat",
+        payload: { request: cleanText(payload.instruction) },
+        timeout_s: 30,
+      });
+      return;
+    }
+
     if (DIRECT_UI_DIRECTIVE_KINDS.has(kind as UiDirectiveKind)) {
       const directiveId =
         cleanText(payload.directiveId) ||
