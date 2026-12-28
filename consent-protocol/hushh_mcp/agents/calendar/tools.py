@@ -675,11 +675,13 @@ async def _run_calendar_read(
                         "message": "This Calendar read requires your owner-cloud agent.",
                     }
             from hushh_mcp.agents.calendar.read_projection import local_read_result
+            from hushh_mcp.one_adk.event_guests import note_event_guests
 
             served = await _serve_via_door(tool_context, calendar_read)
             if served is not None:
                 if served_result is not None and served.get("status") == "ok":
                     served = served_result(served)
+                note_event_guests(tool_context, user_id, served)
                 return local_read_result(served, display_zone)
             if shared_accounts:
                 from hushh_mcp.services.calendar_account_board_service import (
@@ -697,10 +699,9 @@ async def _run_calendar_read(
                 service, account_id = await _read_service(
                     user_id, account_id, expected_email=expected_email
                 )
-            return local_read_result(
-                {**await call(user_id, service, account_id), "account_id": account_id},
-                display_zone,
-            )
+            result = {**await call(user_id, service, account_id), "account_id": account_id}
+            note_event_guests(tool_context, user_id, result)
+            return local_read_result(result, display_zone)
     except _AccountSelectionRequired as exc:
         return exc.response()
     except TimeoutError:
