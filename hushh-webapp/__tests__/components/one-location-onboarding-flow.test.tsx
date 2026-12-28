@@ -135,8 +135,8 @@ describe("OneLocationOnboardingFlow introduction", () => {
       const hero = screen.getByTestId("onboarding-place-prepermission-hero");
       expect(within(hero).getByText("Ready to find your spot")).toBeTruthy();
       expect(within(hero).getByText("Allow location access to find your place.")).toBeTruthy();
-      expect(within(hero).getByText("Only used to drop your pin")).toBeTruthy();
-      expect(screen.getByText("Tap to enter address manually")).toBeTruthy();
+      expect(within(hero).getByText("Used to find and save this place")).toBeTruthy();
+      expect(screen.getByText("Not set yet")).toBeTruthy();
       expect(screen.queryByText("Not found yet")).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Use my location" }));

@@ -180,7 +180,7 @@ export function OnboardingPlaceScreen({
               {!capturing && !isLocationBlocked ? (
                 <span className="relative z-10 mt-0.5 hidden items-center gap-1.5 rounded-full bg-[color:var(--app-primary-surface)]/90 px-3 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)] ring-1 ring-inset ring-[color:var(--app-separator)] [@media(min-height:640px)]:inline-flex">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
-                  <span>Only used to drop your pin</span>
+                  <span>Used to find and save this place</span>
                 </span>
               ) : null}
             </div>
@@ -206,7 +206,7 @@ export function OnboardingPlaceScreen({
                       ? "Add an address"
                       : error || isLocationBlocked
                         ? "Not found yet"
-                        : "Tap to enter address manually")}
+                        : "Not set yet")}
               </span>
             </span>
             <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
