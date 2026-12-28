@@ -608,7 +608,6 @@ Sources: [Follow-ups](../../components/gmail/mail-followups-screen.tsx),
 [header](../../components/gmail/mail-header.tsx),
 [brief client](../../lib/mail/mail-brief-client.ts),
 [brief state](../../lib/mail/use-mail-brief.ts),
-[price-rise wording](../../lib/mail/receipt-price-update.ts),
 [brief service](../../../consent-protocol/hushh_mcp/services/mail_overview_brief.py).
 
 ## Receipts tab: scan, rows, filters and detail

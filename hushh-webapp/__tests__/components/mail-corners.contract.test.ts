@@ -6,9 +6,6 @@ import { globSync, readFileSync } from "node:fs";
 
 import { expect, it } from "vitest";
 
-/** The segmented tabs' own corners: this toggle is drawn like them. */
-const ALLOWED: Record<string, string[]> = { "mail-view-toggle.module.css": ["10px", "8px"] };
-
 const FROM_MAIL = /^(var\(--mail-radius(-inner|-button)?(, (var\(--app-radius-pill\)|9999px))?\)|50%|0|inherit)( !important)?$/;
 
 const hardCoded = (css: string) =>
@@ -22,8 +19,8 @@ it("finds a hard-coded corner and leaves the shared ones alone", () => {
   expect(hardCoded(".a { border-radius: var(--mail-radius-inner); } .b { border-radius: 50%; } /* border-radius: 3px */")).toEqual([]);
 });
 
-it.each(files)("$name takes its corners from Mail", ({ name, css }) => {
-  expect(hardCoded(css).filter((value) => !ALLOWED[name]?.includes(value))).toEqual([]);
+it.each(files)("$name takes its corners from Mail", ({ css }) => {
+  expect(hardCoded(css)).toEqual([]);
 });
 
 // A dialog is drawn outside the Mail page, so without this class its corners have no value and turn square.
