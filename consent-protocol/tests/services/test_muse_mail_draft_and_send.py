@@ -788,7 +788,7 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     assert pid.startswith("gmod_")
     assert opened["draft"]["proposalId"] == pid
     assert "Confirm and send" in opened["message"]
-    assert "mail_write" in active_tool_families(ctx.state)
+    assert "gmail_write" in active_tool_families(ctx.state)
     assert sent_calls == []
 
     # Follow-up turn: explicit owner prose "Confirm and send" sends the sealed envelope
