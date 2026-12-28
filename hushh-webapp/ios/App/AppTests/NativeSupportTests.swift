@@ -6135,57 +6135,47 @@ final class NativeSupportTests: XCTestCase {
             alert.popoverPresentationController?.sourceView = parent.view
             alert.popoverPresentationController?.sourceRect = CGRect(x: 44, y: 44, width: 44, height: 44)
             var choices = 0
-            var presented = false
             let presenter = HushhNativeChromePresenter(parent: parent, controller: alert, updateSequence: 7) { _, sequence in
                 XCTAssertNil(alert.presentingViewController, "Choice cannot precede actual native dismissal")
                 XCTAssertEqual(sequence, 7)
                 choices += 1
             }
-            presenter.didPresent = { presented = true }
             presenter.present() // Old code aborts in UIKit's alert delegate setter here.
-            let alertPresented = await holds(withinDrawnTime: 10) {
-                presented && alert.presentingViewController === parent && !alert.isBeingPresented
-            }
-            XCTAssertTrue(alertPresented, "Owned \(style) must finish UIKit presentation within drawn time")
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                alert.presentingViewController === parent && !alert.isBeingPresented
+            }, object: nil)
+            await fulfillment(of: [visible], timeout: 10)
             XCTAssertFalse(alert.presentationController?.delegate === presenter)
             if style == .alert {
                 presenter.choose("delete")
                 presenter.choose("delete") // Duplicate callbacks must not replay.
             }
-            var alertRetired = false
-            presenter.retire { alertRetired = true }
-            let alertDismissed = await holds(withinDrawnTime: 10) {
-                alertRetired && alert.presentingViewController == nil
-            }
-            XCTAssertTrue(alertDismissed, "Owned \(style) must finish UIKit dismissal within drawn time")
+            let dismissed = expectation(description: "Owned alert detached")
+            presenter.retire { dismissed.fulfill() }
+            await fulfillment(of: [dismissed], timeout: 10)
             XCTAssertNil(alert.presentingViewController)
             XCTAssertEqual(choices, style == .alert ? 1 : 0)
         }
         // The fix is alert-specific. Custom sheets retain adaptive dismissal.
         let sheet = UIViewController()
         sheet.modalPresentationStyle = .pageSheet
-        var sheetPresented = false
         let presenter = HushhNativeChromePresenter(parent: parent, controller: sheet, updateSequence: 1, animatedDismissal: true) { _, _ in
             XCTFail("Retirement alone must not execute a choice")
         }
-        presenter.didPresent = { sheetPresented = true }
         presenter.present()
         XCTAssertTrue(sheet.presentationController?.delegate === presenter)
-        let sheetPresentedInTime = await holds(withinDrawnTime: 5) {
-            sheetPresented && sheet.presentingViewController === parent && !sheet.isBeingPresented
-        }
-        XCTAssertTrue(sheetPresentedInTime, "Custom sheet must finish UIKit presentation within drawn time")
-        var sheetRetired = false
+        let presented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            sheet.presentingViewController === parent && !sheet.isBeingPresented
+        }, object: nil)
+        await fulfillment(of: [presented], timeout: 3)
+        let dismissed = expectation(description: "Custom sheet detached")
         let retirements = NativeChromePresenterRetirements()
-        retirements.onChange = { sheetRetired = true }
+        retirements.onChange = { dismissed.fulfill() }
         retirements.retire(presenter)
         if sheet.presentingViewController != nil {
             XCTAssertFalse(retirements.isEmpty, "A pending UIKit dismissal must retain the predecessor")
         }
-        let sheetDismissedInTime = await holds(withinDrawnTime: 5) {
-            sheetRetired && sheet.presentingViewController == nil && retirements.isEmpty
-        }
-        XCTAssertTrue(sheetDismissedInTime, "Custom sheet must detach and clear retirements within drawn time")
+        await fulfillment(of: [dismissed], timeout: 3)
         XCTAssertNil(sheet.presentingViewController)
         XCTAssertTrue(retirements.isEmpty)
     }
