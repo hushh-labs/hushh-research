@@ -305,7 +305,7 @@ def select_daypart_candidate(
             return DaypartCandidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
-                title=f"{meetings_label} {meeting_word}, {items_label} {item_word} today",
+                title=f"{meetings_label} {meeting_word}, {items_label} open {item_word}",
                 body="Tap for a 30-second rundown before your day gets busy.",
                 deep_link="/?brief=morning",
             )
@@ -1009,13 +1009,57 @@ async def _claim_upcoming_calendar_meetings(
     return claimed_jobs
 
 
+# Closed allowlist of actionable/decision/blocker feed_events that warrant a
+# Morning Brief open-items count (excludes purely informational activity rows).
+_MORNING_BRIEF_ACTIONABLE_FEED_EVENTS: tuple[str, ...] = (
+    "advisor_review_requested",
+    "answer_request_counter_offer",
+    "answer_request_payment_ready",
+    "answer_request_received",
+    "attention_advisor_request",
+    "attention_connection_request",
+    "calendar_action_failed",
+    "calendar_reconnect_required",
+    "circle_member_invited",
+    "connected_systems_failed",
+    "connected_systems_mutation_partial",
+    "connector_reconnect_required",
+    "consent_requested",
+    "document_share_payment_ready",
+    "document_share_question",
+    "document_share_request",
+    "document_share_review_ready",
+    "document_share_review_requested",
+    "document_share_revocation_outcome",
+    "drive_bulk_failed",
+    "drive_bulk_partial",
+    "drive_question_retry_required",
+    "drive_share_failed",
+    "drive_share_unconfirmed",
+    "drive_trash_failed",
+    "drive_trash_unconfirmed",
+    "followup_reminder",
+    "kai_analysis_failed",
+    "location_access_request",
+    "mail_delivery_unconfirmed",
+    "mail_information_request_detected",
+    "mail_mailbox_failed",
+    "mail_message_failed",
+    "mail_reconnect_required",
+    "personal_agent_failed",
+    "profile_discovery_failed",
+    "profile_discovery_needs_details",
+    "wallet_card_request",
+)
+
+
 async def _load_pending_signals_for_users(
     conn: Any,
     *,
     morning_targets: dict[str, tuple[ResolvedUserTimeZone, date]],
     now: datetime,
 ) -> dict[str, dict[str, int]]:
-    """Batch-load safe Zero-PII counts (today's meetings + unread feed items) for Morning Brief."""
+    """Batch-load safe Zero-PII counts (timed meetings today + actionable unread feed items)."""
     user_ids = list(morning_targets.keys())
     if not user_ids:
         return {}
@@ -1034,6 +1078,8 @@ async def _load_pending_signals_for_users(
                   FROM calendar_event_index
                  WHERE user_id = ANY($1::text[])
                    AND COALESCE(status, 'confirmed') <> 'cancelled'
+                   AND COALESCE(all_day, FALSE) = FALSE
+                   AND COALESCE(is_recurring_master, FALSE) = FALSE
                    AND start_at BETWEEN $2::timestamptz AND $3::timestamptz
                 """,
                 user_ids,
@@ -1071,11 +1117,14 @@ async def _load_pending_signals_for_users(
                   FROM feed_events
                  WHERE user_id = ANY($1::text[])
                    AND read_at IS NULL
+                   AND dismissed_at IS NULL
+                   AND event_type = ANY($3::text[])
                    AND created_at >= $2::timestamptz - INTERVAL '7 days'
                  GROUP BY user_id
                 """,
                 user_ids,
                 now,
+                list(_MORNING_BRIEF_ACTIONABLE_FEED_EVENTS),
             )
             for feed_row in feed_rows:
                 uid = str(feed_row["user_id"])

@@ -318,9 +318,9 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
 
     expect(harness.shown).toHaveLength(1);
     expect(harness.shown[0]).toEqual({
-      title: "Pick files to share",
+      title: "Review a file request",
       options: expect.objectContaining({
-        body: "Matching files are ready. Choose which ones to send.",
+        body: "Tap to check the request and choose what to share.",
         requireInteraction: false,
         renotify: false,
         silent: false,
@@ -714,6 +714,18 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
       "/one/consent?tab=pending&requestId=drive_query_request%3A22222222-2222-4222-8222-222222222222",
     );
     expect(data.question).toBeUndefined();
+  });
+
+  it("shows neutral attention copy when a revocation outcome leaves some file access unremoved", async () => {
+    const harness = createHarness({ clientState: "none" });
+    await harness.push("document_share_revocation_outcome", {
+      type: "document_share_revocation_outcome",
+      request_id: "33333333-3333-4333-8333-333333333333",
+    });
+    expect(harness.shown[0]?.title).toBe("File access needs review");
+    expect(harness.shown[0]?.options?.body).toBe(
+      "Some file access needs your attention. Tap to review.",
+    );
   });
 
   it("fails closed to Feed for a malformed document-share tap", async () => {

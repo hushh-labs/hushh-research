@@ -1365,15 +1365,17 @@ def send_world_model_ready_push(
         if clean_ref
         else "/one/profile/world-model"
     )
+    is_ready = str(outcome or "ready").strip().lower() == "ready"
+    title = "Profile insights are ready" if is_ready else "Profile check needs review"
     body = (
         "See what One found about you and pick what to save."
-        if str(outcome or "ready").strip().lower() == "ready"
-        else "One found new insights about you. Tap to review."
+        if is_ready
+        else "Your profile research has results that need your review."
     )
     return send_user_data_push(
         user_id,
         notification_type="world_model_ready",
-        title="Profile insights are ready",
+        title=title,
         body=body,
         deep_link=deep_link,
         notification_tag=f"world-model-ready:{clean_ref or 'latest'}",
@@ -1400,11 +1402,11 @@ def send_advisor_review_push(
         f"/one/connect?advisorReviewId={quote(clean_ref, safe='')}" if clean_ref else "/one/connect"
     )
     is_advisor = str(role or "").strip().lower() == "advisor"
-    title = "Client waiting on you" if is_advisor else "Update from your advisor"
+    title = "Update on a client review" if is_advisor else "Update from your advisor"
     body = (
-        "A client portfolio review needs your response."
+        "A client portfolio review has a new update. Tap to view."
         if is_advisor
-        else "Your advisor sent a new proposal or time. Tap to view."
+        else "Your advisor updated your review or meeting. Tap to view."
     )
     return send_user_data_push(
         user_id,

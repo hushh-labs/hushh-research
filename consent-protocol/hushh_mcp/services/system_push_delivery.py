@@ -198,15 +198,34 @@ def _source(conn, event: dict) -> dict | None:
 def _notification(conn, event: dict, source: dict) -> dict:
     if event["source_kind"] == NOTICE_KIND:
         schedule_id, occurrence_id = source["schedule_id"], source["occurrence_id"]
+        transition = str(source.get("transition") or "").strip().lower()
+        outcome = str(source.get("outcome") or "").strip().lower()
+        if transition == "review":
+            title = "Routine needs approval"
+            body = "Your routine is waiting for your OK. Tap to review."
+        elif outcome == "failed":
+            title = "Routine didn't finish"
+            body = "A routine hit an issue. Tap to check what happened."
+        elif transition == "finished" and outcome == "completed":
+            title = "Your routine finished"
+            body = "Tap to see what One wrapped up for you."
+        else:
+            title = "Routine update"
+            body = "Tap to check your routine's latest status in Tasks."
         query = urlencode({"scheduled": schedule_id, "occurrence": occurrence_id})
+        notice_data = {"schedule_id": schedule_id, "occurrence_id": occurrence_id}
+        if transition in {"finished", "review"}:
+            notice_data["transition"] = transition
+        if outcome in {"completed", "failed"}:
+            notice_data["outcome"] = outcome
         return {
             "user_id": event["recipient_user_id"],
             "notification_type": NOTICE_TYPE,
-            "title": "Your routine finished",
-            "body": "Tap to see what One wrapped up for you.",
+            "title": title,
+            "body": body,
             "request_url": "/one/tasks?" + query,
             "notification_tag": "scheduled-run:" + occurrence_id,
-            "data": {"schedule_id": schedule_id, "occurrence_id": occurrence_id},
+            "data": notice_data,
             "show_alert": True,
         }
     if event["source_kind"] == "calendar_email_followup":
@@ -217,7 +236,7 @@ def _notification(conn, event: dict, source: dict) -> dict:
             # Only the kind of request is named, never anything from the email.
             "title": "Meeting waiting to book"
             if source.get("kind") == "meeting"
-            else "Email needs your reply",
+            else "Email follow-up waiting",
             "body": "Someone emailed about a meeting. Tap to schedule it."
             if source.get("kind") == "meeting"
             else "You have a follow-up from your inbox waiting in One.",
@@ -247,8 +266,8 @@ def _notification(conn, event: dict, source: dict) -> dict:
             req_url = f"/one/feed?answerRequestId={req_id}"
         elif status_val == "approved":
             ntype = "answer_request_payment_ready"
-            title = "Your answer is ready"
-            body = "Complete payment in One to unlock and read your reply."
+            title = "Payment needed to unlock"
+            body = "Complete payment in One to unlock your private reply."
             req_url = f"/one/feed?answerPaymentRequestId={req_id}"
         else:
             ntype = "answer_request_received"

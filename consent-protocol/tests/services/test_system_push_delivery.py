@@ -393,7 +393,113 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
     assert db.sent[0].data["occurrence_id"] == notice.occurrence_id
     assert db.sent[0].data["schedule_id"] == notice.schedule_id
     assert db.sent[0].data["user_id"] == owner
-    assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Your routine finished"
+    assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Routine update"
+    assert db.sent[0].notification.title == "Routine update"
+    assert db.sent[0].notification.body == "Tap to check your routine's latest status in Tasks."
+
+
+def test_scheduled_run_notice_copy_distinguishes_failed_review_and_completed(push_db, monkeypatch):
+    """Proof test: failed, waiting-for-approval, and completed routines render accurate words."""
+    import hashlib
+    import json
+    import time
+
+    from hushh_mcp.services.scheduled_run_notice import (
+        ScheduledRunNotice,
+        enqueue_scheduled_run_notice,
+    )
+
+    db = push_db
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    sql(db, (ROOT / "db/migrations/486_scheduled_run_notifications.sql").read_text())
+    sql(
+        db,
+        """CREATE TABLE personal_agent_registry (
+        user_id text, hushh_id text, pod_signing_key_id text, status text,
+        deployment_target text, backend text, backend_metadata jsonb
+    )""",
+    )
+    pod, owner, key = "pod-copy-test", "recipient", "live-key"
+    url = f"https://sandbox.example.test/u/{pod}"
+    admission = {
+        "version": 1,
+        "environment": "dev",
+        "ownerId": owner,
+        "ownerHash": "sha256:" + hashlib.sha256(owner.encode()).hexdigest(),
+        "hushhId": pod,
+        "url": url,
+    }
+    sql(
+        db,
+        """INSERT INTO personal_agent_registry
+        VALUES (:owner,:pod,:key,'provisioned','ace','ace',CAST(:metadata AS JSONB))""",
+        {
+            "owner": owner,
+            "pod": pod,
+            "key": key,
+            "metadata": json.dumps(
+                {"tenancy": "hussh-hosted", "url": url, "hostedAceAdmission": admission}
+            ),
+        },
+    )
+    sql(
+        db,
+        "INSERT INTO user_push_installations(user_id,token,platform) VALUES ('recipient','browser','web')",
+    )
+
+    cases = [
+        (
+            "failed",
+            ScheduledRunNotice(
+                schedule_id="schedule_" + "1" * 32,
+                occurrence_id="2" * 32,
+                transition_id="2" * 32,
+                transition="finished",
+                outcome="failed",
+                settled_at=int(time.time()),
+            ),
+            "Routine didn't finish",
+            "A routine hit an issue. Tap to check what happened.",
+        ),
+        (
+            "review",
+            ScheduledRunNotice(
+                schedule_id="schedule_" + "3" * 32,
+                occurrence_id="4" * 32,
+                transition_id="5" * 32,
+                transition="review",
+                settled_at=int(time.time()),
+            ),
+            "Routine needs approval",
+            "Your routine is waiting for your OK. Tap to review.",
+        ),
+        (
+            "completed",
+            ScheduledRunNotice(
+                schedule_id="schedule_" + "6" * 32,
+                occurrence_id="7" * 32,
+                transition_id="7" * 32,
+                transition="finished",
+                outcome="completed",
+                settled_at=int(time.time()),
+            ),
+            "Your routine finished",
+            "Tap to see what One wrapped up for you.",
+        ),
+    ]
+    for label, notice, expected_title, expected_body in cases:
+        db.sent.clear()
+        enqueue_scheduled_run_notice(notice, user_id=owner, pod_id=pod, key_id=key, db=db)
+        assert pushes.dispatch_system_pushes(db) == 1, label
+        assert len(db.sent) == 1, label
+        sent = db.sent[0]
+        assert sent.notification.title == expected_title, label
+        assert sent.notification.body == expected_body, label
+        assert sent.data["transition"] == notice.transition, label
+        if notice.outcome is not None:
+            assert sent.data["outcome"] == notice.outcome, label
+        else:
+            assert "outcome" not in sent.data, label
 
 
 def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_block(
