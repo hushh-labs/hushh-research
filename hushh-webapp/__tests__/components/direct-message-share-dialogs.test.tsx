@@ -582,7 +582,8 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     render(<DirectMessageAnswerRequestDialog open presentation="question" onOpenChange={vi.fn()}
       peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={send} />);
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    expect(screen.getByText(/agent stays asleep until they tap Check with One/)).toBeVisible();
+    expect(screen.getByText(/Nothing is charged when you ask\./)).toBeVisible();
+    expect(screen.queryByText(/agent stays asleep/)).toBeNull();
     fireEvent.change(screen.getByPlaceholderText("What is the best way to contact you?"), { target: { value: "What is the best way to contact you?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send request" }));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());

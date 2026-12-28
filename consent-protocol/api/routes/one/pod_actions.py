@@ -966,6 +966,7 @@ def _explain(exc: Exception) -> HTTPException:
             "calendar_review_version_required",
             "calendar_cancelled_requires_review",
             "calendar_diverged_requires_review",
+            "calendar_undo_out_of_date",
         }:
             return _refused(status, exc.reason_code)
         return _refused(status, "CALENDAR_ACTION_REFUSED" if status != 502 else "PROVIDER_FAILED")

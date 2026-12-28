@@ -6,7 +6,7 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { Bell, CalendarClock, CalendarPlus, Plus, X } from "@/components/icons";
 import { mailDay } from "@/lib/mail/mail-time";
-import { localDay, localInstant, suggestedReminderTime, type ReminderRow } from "@/lib/mail/mail-reminder-model";
+import { byReminderDate, localDay, localInstant, suggestedReminderTime, type ReminderRow } from "@/lib/mail/mail-reminder-model";
 import briefStyles from "./mail-brief.module.css";
 import { BriefDialog, WhenChoices, remindChoices, whenLabel, ZoneNote, type WhenOption } from "./mail-brief-menu";
 import menuStyles from "./mail-brief-menu.module.css";
@@ -192,7 +192,7 @@ export function MailReminders({
   const [dated, setDated] = useState<ReminderRow | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // One list, whatever comes first on top, so the count under it is the count of what is in it.
-  const all = given.filter((row) => !hidden.has(rowId(row))).sort((a, b) => a.effectiveAt.getTime() - b.effectiveAt.getTime());
+  const all = given.filter((row) => !hidden.has(rowId(row))).sort(byReminderDate);
   const today = localDay(now);
   const spots = useSpots(all.map(rowId), { limit: LIST_FIRST, reserve, loading, away, pressing: (id) =>
     all.some((row) => rowId(row) === id && (row.date === today || localDay(row.effectiveAt) <= today)) });

@@ -5,7 +5,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -321,6 +321,9 @@ describe("the cards", () => {
 });
 
 describe("Reminders", () => {
+  // The calendar window loads on demand. Loading it first keeps a slow machine out of the waits below.
+  beforeAll(async () => { await import("@/components/gmail/mail-reminder-calendar"); }, 30_000);
+
   const reminders = [suggestion("rem_a", "2026-12-20"), suggestion("rem_b", "2026-12-10", { title: "Offer reply due", kind: "deadline", reason: "Reply to the offer." })];
 
   const openRow = (row = screen.getAllByTestId("reminder-row")[0]!) => {
@@ -361,6 +364,18 @@ describe("Reminders", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     await waitFor(() => expect(calendar.review).toHaveBeenCalledWith(expect.objectContaining({ title: "Offer reply due", attendees: [], location: "", meetingType: "phone", reviewFirst: true })));
     expect(calendar.execute).not.toHaveBeenCalled();
+    calendar.accounts = [];
+  });
+
+  it("opens the calendar at the time the email states", async () => {
+    calendar.accounts = [{ account_id: "default", google_email: "alex@example.test", connected: true, access_level: "manage" }];
+    const quote = "Your interview is on 10 December 2099 from 2:15 to 3 PM";
+    mount({}, briefOf({ reminders: [suggestion("rem_far", "2099-12-10", { kind: "event", dateText: "10 December 2099", evidence: [{ ...evidence("rem_far"), quote }] })] }));
+    openRow();
+    fireEvent.click(screen.getByTestId("reminder-calendar"));
+    expect(await screen.findByLabelText("Date")).toHaveValue("2099-12-10");
+    expect(screen.getByLabelText("Start")).toHaveValue("14:15");
+    expect(screen.getByLabelText("End")).toHaveValue("15:00");
     calendar.accounts = [];
   });
 

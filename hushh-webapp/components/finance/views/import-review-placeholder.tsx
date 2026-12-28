@@ -9,6 +9,7 @@ import { DataTable } from "@/components/app-ui/data-table";
 import { Accordion } from "@/components/ui/accordion";
 import { PortfolioReviewSummary } from "@/components/finance/cards/portfolio-review-summary";
 import { PortfolioReviewSection, PortfolioReviewHoldingsPanel } from "./portfolio-review-layout";
+import { classifyHoldingAssetLabel } from "@/lib/finance/asset-classification";
 import type { LiveHoldingPreview } from "@/lib/finance/import/live-holdings-preview";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,31 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
   const currency = facts?.currency || facts?.statement_details?.currency;
   const account = facts?.statement_details;
   const summary = facts?.portfolio_summary;
+  const liveAllocationFacts = useMemo(() => {
+    if (sourceRows.length === 0) return null;
+    const totals = new Map<string, number>();
+    let grand = 0;
+    for (const row of sourceRows) {
+      const mv = typeof row.market_value === "number" && Number.isFinite(row.market_value) && row.market_value > 0
+        ? row.market_value
+        : 0;
+      if (mv <= 0) continue;
+      const bucket = classifyHoldingAssetLabel({
+        symbol: row.symbol || row.ticker || undefined,
+        name: row.name || row.description || undefined,
+        asset_type: (row as unknown as Record<string, unknown>).asset_type as string | undefined,
+      });
+      totals.set(bucket, (totals.get(bucket) ?? 0) + mv);
+      grand += mv;
+    }
+    if (grand <= 0) return null;
+    const out: Record<string, string> = {};
+    for (const [label, value] of Array.from(totals.entries()).sort((a, b) => b[1] - a[1])) {
+      out[label] = `${((value / grand) * 100).toFixed(1)}% (${formatImportNumber(value, currency) ?? value.toFixed(0)})`;
+    }
+    return out;
+  }, [currency, sourceRows]);
+
   const data: PreviewRow[] = sourceRows.map(holding => ({ id: holding.source_id, holding, currency: holding.currency || currency }));
   const remaining = sourceRows.length === 0 ? 3 : typeof total === "number" ? Math.max(0, Math.min(1, total - sourceRows.length)) : 1;
   for (let index = 0; index < remaining; index++) data.push({ id: `pending-${index}` });
@@ -78,7 +104,7 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
     } : undefined} />
     <Accordion type="multiple" className="w-full min-w-0 space-y-3">
       <PortfolioReviewSection pending value="account" title="Account Information" icon={<Building2 className="size-4" aria-hidden="true" />} pendingContent={<ReadOnlyFacts facts={{ Institution: account?.institution_name, Account: account?.account_name, "Account number": account?.account_number, Type: account?.account_type, "Period start": account?.statement_period_start, "Period end": account?.statement_period_end }} />} />
-      <PortfolioReviewSection pending value="allocation" title="Asset Allocation" icon={<PieChart className="size-4" aria-hidden="true" />} />
+      <PortfolioReviewSection pending value="allocation" title="Asset Allocation" icon={<PieChart className="size-4" aria-hidden="true" />} pendingContent={liveAllocationFacts ? <ReadOnlyFacts facts={liveAllocationFacts} /> : undefined} />
       <PortfolioReviewSection pending value="income" title="Income Summary" icon={<Wallet className="size-4" aria-hidden="true" />} pendingContent={<ReadOnlyFacts facts={{ Income: formatImportNumber(summary?.income, currency), Fees: formatImportNumber(summary?.fees, currency) }} />} />
     </Accordion>
     <PortfolioReviewHoldingsPanel

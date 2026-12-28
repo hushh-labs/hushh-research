@@ -8,7 +8,7 @@ export function shortDate(iso: string | null | undefined, withYear = false): str
   if (!iso) return "";
   const at = new Date(`${iso.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(at.getTime())) return "";
-  return new Intl.DateTimeFormat("en-GB", withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" }).format(at);
+  return new Intl.DateTimeFormat(undefined, withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" }).format(at);
 }
 
 /** The figure beside a bill: the agreed amount, or "Last ₹1,780" for a variable bill. */

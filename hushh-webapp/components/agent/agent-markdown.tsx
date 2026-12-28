@@ -7,6 +7,8 @@ import remarkGfm from "remark-gfm";
 import { AgentMath } from "@/components/agent/agent-math";
 import { AgentMermaidBlock } from "@/components/agent/agent-mermaid-block";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { MailRowActions } from "@/components/agent/mail-answer-rows";
+import { MailRowNumberContext, useMailRows } from "@/components/agent/mail-rows-context";
 import {
   Check,
   ChevronDown,
@@ -20,6 +22,7 @@ import {
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
 import { tokenizeCode } from "@/lib/agent/code-highlight";
+import { mailRowNumber } from "@/lib/agent/mail-rows";
 import {
   remarkCalloutAdmonitions,
   remarkSafeMath,
@@ -32,6 +35,7 @@ import {
   stabilizeStreamingMarkdown,
   type UnclosedFenceInfo,
 } from "@/lib/agent/streaming-markdown";
+import { rehypeTableFit } from "@/lib/agent/table-fit";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
@@ -324,9 +328,26 @@ function headingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   return Heading;
 }
 
-function Paragraph({ children }: { children?: ReactNode }) {
+/** A line that lists one email, in an answer that can open its emails. */
+function useMailRowNumber(node: HastElement | undefined): number | null {
+  const rows = useMailRows();
+  return useMemo(() => (rows ? mailRowNumber(node) : null), [rows, node]);
+}
+
+function Paragraph({ children, node }: { children?: ReactNode } & ExtraProps) {
   const sources = useContext(SourcesLabel);
+  const email = useMailRowNumber(node);
   if (sources) return <span className="min-w-0">{children}</span>;
+  if (email !== null) {
+    return (
+      <MailRowNumberContext.Provider value={email}>
+        <div className="my-3 first:mt-0 last:mb-0">
+          <p dir="auto" className="leading-6 tabular-nums">{children}</p>
+          <MailRowActions number={email} />
+        </div>
+      </MailRowNumberContext.Provider>
+    );
+  }
   return (
     <p dir="auto" className="my-3 leading-6 tabular-nums first:mt-0 last:mb-0">
       {children}
@@ -353,8 +374,9 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
   );
 }
 
-function ListItem({ children, className, id }: { children?: ReactNode; className?: string; id?: string }) {
+function ListItem({ children, className, id, node }: { children?: ReactNode; className?: string; id?: string } & ExtraProps) {
   const sources = useContext(SourcesLabel);
+  const email = useMailRowNumber(node);
   if (sources) {
     return (
       <li id={id} className="agent-md-source flex min-w-0 items-start gap-2 text-[14px] leading-6">
@@ -369,7 +391,12 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
       // The box hangs in the margin, so bold words, links and nested points flow normally.
       className={cn("leading-6", task ? "relative list-none ps-6" : "pl-1")}
     >
-      {children}
+      {email === null ? children : (
+        <MailRowNumberContext.Provider value={email}>
+          {children}
+          <MailRowActions number={email} />
+        </MailRowNumberContext.Provider>
+      )}
     </li>
   );
 }
@@ -379,6 +406,7 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
 // Keep short labels and numeric figures crisp on one line while allowing
 // descriptive cells to wrap cleanly inside the 760px desktop reading column.
 const SHORT_LABEL_CHARACTERS = 18;
+const LONG_WORD_CHARACTERS = 26;
 const NUMERIC_CELL_RE = /^[+-]?(?:\$[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?%?|~?\$[\d,]+(?:\.\d+)?)$/;
 
 function isNumericCell(node: HastElement | undefined): boolean {
@@ -423,7 +451,9 @@ function cellClassName(
   if (raw.length <= SHORT_LABEL_CHARACTERS) {
     return cn("whitespace-nowrap", alignClass);
   }
-  return cn("min-w-[5.5rem] max-w-[14rem] whitespace-normal break-words leading-5", alignClass);
+  // An address or link keeps to one line where there is room for it.
+  const longWord = raw.split(/\s+/).some((word) => word.length > LONG_WORD_CHARACTERS);
+  return cn("min-w-[5.5rem] whitespace-normal break-words leading-5", !longWord && "max-w-[14rem]", alignClass);
 }
 
 // Module scope on purpose: a components map rebuilt per render gives every
@@ -455,8 +485,8 @@ const components: Components = {
     </ul>
   ),
   ol: ({ children, start }) => <OrderedList start={start}>{children}</OrderedList>,
-  li: ({ children, className: itemClass, id }) => (
-    <ListItem className={itemClass} id={id}>
+  li: ({ children, className: itemClass, id, node }) => (
+    <ListItem className={itemClass} id={id} node={node}>
       {children}
     </ListItem>
   ),
@@ -535,23 +565,33 @@ const components: Components = {
   hr: () => (
     <hr className="my-4 h-px border-0 bg-gradient-to-r from-transparent via-[color:var(--app-accent-border)] to-transparent" />
   ),
-  table: ({ children }) => (
-    <div
-      data-agent-table-scroll
-      role="region"
-      aria-label="Table"
-      tabIndex={0}
-      className="my-3 max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none"
-    >
-      <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
-        {children}
-      </table>
-    </div>
-  ),
+  table: ({ children, node }) => {
+    const stack = stringProperty(node, "dataStack") ?? undefined;
+    // A reply shrinks to its content. The track asks for a full reading width and
+    // takes what there is, so a table that depends on its box is never squeezed.
+    return (
+      <div className={cn("my-3 first:mt-0 last:mb-0", stack && "grid grid-cols-[minmax(0,46rem)]")}>
+        <div
+          data-agent-table-scroll
+          data-stack={stack}
+          role="region"
+          aria-label="Table"
+          tabIndex={0}
+          className={cn("max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none", stack && "@container")}
+        >
+          <table role="table" className="agent-md-table w-full border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+            {children}
+          </table>
+        </div>
+      </div>
+    );
+  },
+  tr: ({ children }) => <tr role="row">{children}</tr>,
   th: ({ children, style, node }) => {
     const explicitAlign = resolveCellAlignment(style, node);
     return (
       <th
+        role="columnheader"
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
@@ -567,6 +607,8 @@ const components: Components = {
     const explicitAlign = resolveCellAlignment(style, node);
     return (
       <td
+        role="cell"
+        data-label={stringProperty(node, "dataLabel") ?? undefined}
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn("px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
@@ -586,6 +628,8 @@ const REMARK_PLUGINS = [
   remarkSoftLineBreaks,
 ];
 
+const REHYPE_PLUGINS = [rehypeTableFit];
+
 function AgentMarkdownSection({
   content,
   clobberPrefix,
@@ -596,6 +640,7 @@ function AgentMarkdownSection({
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
       remarkRehypeOptions={{
         clobberPrefix,
         footnoteLabel: "Sources",

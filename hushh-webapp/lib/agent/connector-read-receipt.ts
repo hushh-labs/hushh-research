@@ -1,3 +1,5 @@
+import type { MailRow } from "@/lib/agent/mail-rows";
+
 /** Only authored metadata may leave the read result boundary. No provider text or URLs. */
 export const CONNECTOR_READ_EXPERIENCE_TYPE = "one.connector_read.v1" as const;
 export type DriveOwnerCompileWindow = {
@@ -49,6 +51,8 @@ export type ConnectorReadExperience = {
   truncationReasons?: MailTruncationReason[];
   /** Ephemeral display rows for live Mail turns only; stripped before persistence. */
   liveSources?: LiveMailSource[];
+  /** Where each numbered email opens in One. Live turns only, like the rows above. */
+  mailRows?: MailRow[];
   sourcePages?: (number | null)[];
   backgroundSearchAvailable?: boolean;
   backgroundSearchQuery?: string;

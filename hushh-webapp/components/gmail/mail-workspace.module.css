@@ -57,6 +57,15 @@
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
 }
+/* On iPhone a date box is as wide as its words unless it is told not to be, and then runs out of its card. */
+.typography :is(input[type="date"], input[type="time"], input[type="datetime-local"]) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.typography :is(input[type="date"], input[type="time"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: start; }
 .typography :global([data-slot="page-header-description"]),
 .typography :global([data-slot="settings-row-description"]),
 .typography :global(p.text-muted-foreground),

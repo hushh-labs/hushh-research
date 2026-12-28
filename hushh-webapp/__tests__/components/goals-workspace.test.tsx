@@ -162,7 +162,7 @@ describe("Goals workspace", () => {
     expect(mutation).toHaveBeenCalledOnce();
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
     if (kind === "delete") expect(screen.queryByText(goal.title)).toBeNull();
-    else expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    else expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     if (kind === "add") expect(screen.getByRole("button", { name: `Rename ${nextStep.title}` })).toBeVisible();
   });
 
@@ -220,7 +220,10 @@ describe("Goals workspace", () => {
 
     it("asks, changes nothing by itself, and completes on the owner's tap", async () => {
       const step = open();
-      mocks.setTaskStatus.mockResolvedValue({ success: true });
+      mocks.setTaskStatus.mockImplementation(async () => {
+        mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [step.id] }], tasks: [{ ...step, status: "done" }] });
+        return { success: true };
+      });
       await show(step, range([event(step)]));
       const done = await screen.findByRole("button", { name: "Mark Draft agenda done" });
       expect(screen.getByRole("checkbox", { name: "Complete Draft agenda" })).not.toBeChecked();
@@ -311,7 +314,7 @@ describe("Goals workspace", () => {
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
     expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
     await act(async () => { readback.resolve({ goals: [goal], tasks: [task] }); });
-    expect(await screen.findByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     expect(screen.queryByText("This goal is unavailable.")).toBeNull();
   });
 
@@ -737,7 +740,7 @@ describe("Goals workspace", () => {
     expect(current().contentKey).toBe(goal.id);
     expect(screen.getByText("1 of 1 steps done")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
-    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
     expect(screen.getByLabelText("Target date (optional)")).toHaveValue("2028-02-29");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark complete", exact: true }));
@@ -769,9 +772,10 @@ describe("Goals workspace", () => {
     await screen.findByText("No goals yet");
     expect(screen.queryByRole("button", { name: /guided/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
-    expect(screen.queryByLabelText("Category (optional)")).toBeNull();
+    expect(screen.getByLabelText("Category (optional)")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: "New goal" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Write a goal name to save.");
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: name } });
@@ -779,7 +783,7 @@ describe("Goals workspace", () => {
     await screen.findByRole("alert");
     expect(screen.getByLabelText("Goal name")).toHaveValue(name);
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    await screen.findByRole("button", { name: "Rename", exact: true });
+    await screen.findByRole("button", { name: "Edit goal", exact: true });
     const first = mocks.create.mock.calls[0];
     expect(first?.[0]).toMatchObject({ title: name, outcome: name, taskIds: [], category: null });
     const saved = goalInput(first[0]);
@@ -799,10 +803,10 @@ describe("Goals workspace", () => {
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.queryByRole("textbox", { name: "Write the step" })).toBeNull();
     expect(mocks.savePlan).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Private unsaved edit" } });
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
-    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(false); });
@@ -1173,7 +1177,8 @@ describe("Goals workspace", () => {
         ),
       ).toBeVisible();
       expect(mocks.loadWorkspace).not.toHaveBeenCalled();
-      expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "New goal" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Unlock vault" })).toBeVisible();
 
       fireEvent.click(card);
       expect(await screen.findByText("1 of 1 steps done")).toBeVisible();
@@ -1202,7 +1207,7 @@ describe("Goals workspace", () => {
     expect(screen.queryByRole("textbox", { name: "Write the step" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-empty");
     expect(screen.getByText("Manage this goal’s steps in Tasks")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit goal", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
   });

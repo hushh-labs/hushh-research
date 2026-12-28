@@ -175,6 +175,9 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             "# the ones recorded in\n"
             "# .agents/skills/analytics-observability-governance/references/property-stream-dataset-matrix.md\n"
         )
+        cache_to = ":buildcache,mode=max"
+        assert body.count(cache_to) == 1
+        body = body.replace(cache_to, cache_to + ",compression=zstd,compression-level=3")
         assert body.count(ga4_note) == 1
         body = body.replace(
             ga4_note, "# Refuse cross-environment GA4 measurement IDs (prod vs UAT).\n"
@@ -334,6 +337,8 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             )
             assert deploy_step["args"][1].count(old_iam) == 1
             deploy_step["args"][1] = deploy_step["args"][1].replace(old_iam, new_iam)
+        assert historical["options"]["machineType"] == "E2_HIGHCPU_8"
+        historical["options"]["machineType"] = "E2_HIGHCPU_32"
         assert historical == reviewed
     assert changed == 3
 

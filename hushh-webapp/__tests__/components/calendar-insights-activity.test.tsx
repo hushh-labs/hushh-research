@@ -9,8 +9,16 @@ import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(),
-  session: vi.fn(), people: vi.fn(),
+  session: vi.fn(), people: vi.fn(), info: vi.fn(), dismiss: vi.fn(),
 }));
+vi.mock("@hushh/morphy/ui/morphy", async importOriginal => {
+  const actual = await importOriginal<typeof import("@hushh/morphy/ui/morphy")>();
+  return { ...actual, morphyToast: { ...actual.morphyToast, info: mocks.info } };
+});
+vi.mock("sonner", async importOriginal => {
+  const actual = await importOriginal<typeof import("sonner")>();
+  return { ...actual, toast: Object.assign((...args: Parameters<typeof actual.toast>) => actual.toast(...args), actual.toast, { dismiss: mocks.dismiss }) };
+});
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => mocks.session() ?? null }));
 vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(),
@@ -79,6 +87,7 @@ function workspace(props: Partial<React.ComponentProps<typeof CalendarInsightsAc
 describe("Calendar Insights page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.info.mockReturnValue("notice-1");
     CacheService.getInstance().clear();
     vi.stubGlobal("open", mocks.open);
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
@@ -334,7 +343,7 @@ describe("Calendar Insights page", () => {
     expect(onOpenMailRequest).toHaveBeenCalledWith("second", "two");
   });
 
-  it("offers Drive only on demand and never counts unverified attachment labels", async () => {
+  it("says to connect Drive in one notice, only when a Drive item is opened, and never counts unverified attachment labels", async () => {
     mocks.read.mockResolvedValue({ complete: true, next_offset: null, events: [
       { ...review, attachments: [{ kind: "recording" }, { kind: "notes" }] },
     ] });
@@ -342,8 +351,16 @@ describe("Calendar Insights page", () => {
     await screen.findByText("Weekly review");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Notes, No meetings yet" })).toBeVisible();
+    // Opening Insights says nothing on its own.
+    expect(mocks.info).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Recordings, No meetings yet" }));
-    expect(await screen.findByRole("link", { name: "Connect Google Drive" })).toBeVisible();
+    const notice = ["Please connect your Drive connector.", expect.objectContaining({ action: expect.objectContaining({ label: "Connect" }) })];
+    expect(mocks.info.mock.calls).toEqual([notice]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A second tap answers again, by replacing the first notice.
+    fireEvent.click(screen.getByRole("button", { name: "Notes, No meetings yet" }));
+    expect(mocks.info.mock.calls).toEqual([notice, notice]);
+    expect(mocks.dismiss).toHaveBeenCalledWith("notice-1");
     expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
   });
 
@@ -375,7 +392,7 @@ describe("Calendar Insights page", () => {
     const detail = await screen.findByRole("dialog", { name: "Weekly review" });
     fireEvent.click(await within(detail).findByRole("button", { name: "Ask organiser" }));
     const mailPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
-    expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
+    expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", expect.stringContaining("connector%3Agmail"));
   });
 
   it("shows each guest's Hussh name and photo, asking about only this meeting's guests", async () => {

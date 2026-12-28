@@ -5,10 +5,6 @@ import { ChevronRight, Mail } from "@/components/icons";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { DialogTitle } from "@/components/ui/dialog";
-import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { MailThread } from "@/components/gmail/mail-thread";
-import mailStyles from "@/components/gmail/mail-workspace.module.css";
-import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { InsightsFrame } from "./calendar-insights-sheets";
 import sheet from "./calendar-insights-sheets.module.css";
 import styles from "./calendar-followups-dialog.module.css";
@@ -80,14 +76,4 @@ export function RequestDetail({ title, from, quote, note, sendBy, links, childre
     {failed ? <p className={sheet.problem} role="alert">{failed}</p> : null}
     {actions ? <div className={styles.detailActions}>{actions}</div> : null}
   </div>;
-}
-
-/** The email itself, as Mail shows it: the whole conversation, its links, pictures and files. */
-export function RequestEmail({ box, source, subject, sender, onReply, onClose }: {
-  box: FollowupMailbox; source: string; subject?: string; sender?: string; onReply?: (source: string) => void; onClose: () => void;
-}) {
-  return <AdaptiveDetailSurface open title="Email" onOpenChange={open => { if (!open) onClose(); }} mobilePresentation="dialog"
-    desktopMaxWidthClassName="sm:!max-w-[720px]" surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}>
-    <MailThread box={box} source={source} subject={subject} sender={sender} marked={source} keepOpen onReply={onReply} />
-  </AdaptiveDetailSurface>;
 }

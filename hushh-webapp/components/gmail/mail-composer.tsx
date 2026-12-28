@@ -13,6 +13,7 @@ import { draftAge } from "@/lib/mail/mail-card-record";
 import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
+import { useUnsavedWork } from "@/lib/navigation/back-layers";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 import { holdSend, isHeld, keepForSending, noticeAbove, reopened, stayedInDrafts, tellUnsent, type HeldSend } from "@/lib/mail/mail-held-sends";
 import { attachmentDoubt, documentDoubt, greetingDoubt, ownWords, unanswered, type MissingPerson } from "@/lib/mail/mail-send-doubts";
@@ -51,7 +52,7 @@ export type MailReplyCard = {
   /** False keeps the send on record, so pressing Send again finds that email and never repeats it. */
   sent: (draft: Draft, sent: { source: string | null; at: string; keepOpen: boolean }) => Promise<boolean>;
   /** How this card sends later, and the time already chosen on it. False when it cannot. */
-  schedule?: false | { at?: string; send: (draft: Draft, when: Date, signal: AbortSignal) => Promise<string> };
+  schedule?: false | { at?: string; files?: boolean; send: (draft: Draft, when: Date, signal: AbortSignal) => Promise<string> };
 };
 /** A new email another screen already started for the owner. `about` says what it is for, above the fields. */
 export type MailPrefill = {
@@ -203,6 +204,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   /** Why this email cannot be answered here at all. */
   const [refused, setRefused] = useState("");
   const [canSendLater, setCanSendLater] = useState(false);
+  const [canKeepFiles, setCanKeepFiles] = useState(false);
   const [sendAt, setSendAt] = useState((schedule && schedule.at) || "");
   /** Choosing a time to send at. The ready times are counted from the moment it opened. */
   const [timing, setTiming] = useState<Date | null>(null);
@@ -311,7 +313,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     const controller = new AbortController();
     // An extra: when it cannot be checked it is simply not offered.
     new PodScheduledTasksClient(userId).status(controller.signal)
-      .then((status) => { if (!controller.signal.aborted) setCanSendLater(Boolean(status.available && status.mail_send_later)); }, () => undefined);
+      .then((status) => {
+        if (controller.signal.aborted) return;
+        setCanSendLater(Boolean(status.available && status.mail_send_later));
+        setCanKeepFiles(Boolean(status.mail_send_later_files));
+      }, () => undefined);
     return () => controller.abort();
   }, [schedule, userId]);
   const start = useEffectEvent(() => { if (reply?.ask || card?.draft) void write(true); });
@@ -360,6 +366,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
+  useUnsavedWork(open && typed);
   const change = (next: Partial<Words>) => { setWords((now) => ({ ...now, ...next })); setAsked(""); };
 
   function close() {
@@ -486,9 +493,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     if (doubt && Date.now() - askedAt.current < SAME_PRESS_MS) return;
     void deliver();
   }
+  const filesCanWait = schedule ? Boolean(schedule.files) : canKeepFiles;
   function attachInstead() {
     if (Date.now() - askedAt.current < SAME_PRESS_MS) return;
-    if (sendAt) setFileOverTime(true);
+    if (sendAt && !filesCanWait) setFileOverTime(true);
     picker.current?.click();
   }
   function addFile(file: MailAttachment) {
@@ -504,7 +512,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       await endSchedule(signal);
       if (sendAt) {
         const when = new Date(sendAt);
-        if (schedule) return schedule.send(draft, when, signal);
+        if (schedule) {
+          const said = await schedule.send(draft, when, signal);
+          letFilesGo();
+          return said;
+        }
         if (kept) {
           // It waits as that same Gmail draft, so no second copy of it is left to send.
           const ready = await keepForSending({
@@ -516,10 +528,16 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was scheduled. This email is in your Gmail Drafts.");
           await MailFollowupsService.scheduleReply(box, { owner: userId!, source: ready.kept.source, draft: ready.draft, sendAt: when }, signal);
           if (held) reopened.close(held);
+          // The agent keeps its own copy of the files now, so these can go: what was chosen, and what was read back.
+          letFilesGo();
+          const readBack = draftFileIds(ready.kept);
+          chosenFiles.forget(readBack);
+          if (readBack.length) void MailFollowupsService.discardAttachments(readBack);
           refresh.current?.();
           return `Scheduled for ${whenLabel(when)}. It stays in Drafts until then. Changing it stops the send.`;
         }
         await MailFollowupsService.scheduleReply(box, { owner: userId!, source, draft, sendAt: when }, signal);
+        letFilesGo();
         return `Scheduled for ${whenLabel(when)}.`;
       }
       // Goes on when the owner moves to another screen: they pressed Send.
@@ -733,8 +751,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);
   const cannotSave = unfinished ? "Finish the Cc or Bcc address to save it." : people.problem ? "Finish the To address to save it." : "";
   const when = sendAt ? Date.parse(sendAt) : null;
-  // A scheduled email carries no files, and a follow-up for someone else is an email of its own: neither can wait.
-  const cannotWait = when !== null && (files.length > 0 || Boolean(card && !bound));
+  // An older agent cannot keep files until then, and a follow-up for someone else is an email of its own: it cannot wait with its card.
+  const cannotWait = when !== null && ((files.length > 0 && !filesCanWait) || Boolean(card && !bound));
   const noFile = Boolean(asked && attachmentDoubt(draft));
   const past = when !== null && !(when > Date.now());
   const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || past;
@@ -909,7 +927,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 ) : null}
                 {sendAt ? (
                   <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
-                ) : (schedule || canSendLater) && !files.length && !(card && !bound) && !held?.onSent ? (
+                ) : (schedule || canSendLater) && (!files.length || filesCanWait) && !(card && !bound) && !held?.onSent ? (
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
@@ -978,8 +996,14 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         <MailDraftAttachments
           attachments={files}
           disabled={still}
-          addDisabled={Boolean(sendAt) && !fileOverTime}
-          notice={sendAt ? "A scheduled email cannot carry files." : fileOverTime && files.length ? "Not scheduled any more: a scheduled email cannot carry files." : undefined}
+          addDisabled={Boolean(sendAt) && !filesCanWait && !fileOverTime}
+          notice={
+            sendAt && !filesCanWait
+              ? "Your private agent needs an update to schedule an email with files."
+              : fileOverTime && files.length
+                ? "Not scheduled any more: your private agent needs an update to schedule an email with files."
+                : undefined
+          }
           picker={picker}
           upload={MailFollowupsService.attach}
           discard={(ids) => { void MailFollowupsService.discardAttachments(ids); }}
@@ -1046,6 +1070,7 @@ function Mailbox({ address }: { address: string }) {
 }
 
 const pickExtra = ({ cc, bcc, replyAll, attachments }: Partial<Draft>) => ({ cc, bcc, replyAll, attachments });
+const draftFileIds = ({ attachments }: SavedDraft) => attachments.flatMap((file) => ("id" in file ? [file.id] : []));
 const list = (addresses: string) => addresses.split(", ").filter(Boolean);
 
 function replySubject(subject: string) {

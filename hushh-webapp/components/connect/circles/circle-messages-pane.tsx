@@ -24,7 +24,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Archive, ArchiveRestore, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -257,7 +257,9 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   const closeThread = () => {
     setSelectedId(null);
-    writeLastMessagesSelection(ownerId, { lane: "circles", circleId: null });
+    if (paneActiveRef.current) {
+      writeLastMessagesSelection(ownerId, { lane: "circles", circleId: null });
+    }
   };
 
   useEffect(() => {
@@ -686,10 +688,143 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         </header>
       </> : <EmptyState
         className={styles.threadEmptyCard}
-        icon={<UsersRound aria-hidden="true" className="size-6" />}
-        title="Select a circle to start chatting."
+        icon={
+          <svg
+            viewBox="0 0 160 156"
+            fill="none"
+            className={styles.threadEmptyIllustration}
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id="circle-empty-ground-shadow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#6E99CC" stopOpacity="0.34" />
+                <stop offset="55%" stopColor="#8BB2E0" stopOpacity="0.14" />
+                <stop offset="100%" stopColor="#6E99CC" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="circle-empty-side-head" cx="34%" cy="28%" r="68%">
+                <stop offset="0%" stopColor="#7AC2FF" />
+                <stop offset="38%" stopColor="#3B9EFF" />
+                <stop offset="82%" stopColor="#0B6CE8" />
+                <stop offset="100%" stopColor="#064FB5" />
+              </radialGradient>
+              <radialGradient id="circle-empty-side-body" cx="35%" cy="22%" r="76%">
+                <stop offset="0%" stopColor="#6BB8FF" />
+                <stop offset="40%" stopColor="#3B9EFF" />
+                <stop offset="84%" stopColor="#0B6CE8" />
+                <stop offset="100%" stopColor="#064BB0" />
+              </radialGradient>
+              <radialGradient id="circle-empty-center-head" cx="34%" cy="26%" r="70%">
+                <stop offset="0%" stopColor="#6BB8FF" />
+                <stop offset="36%" stopColor="#2892FF" />
+                <stop offset="80%" stopColor="#0062E6" />
+                <stop offset="100%" stopColor="#0044AD" />
+              </radialGradient>
+              <radialGradient id="circle-empty-center-body" cx="36%" cy="20%" r="78%">
+                <stop offset="0%" stopColor="#5AAEFF" />
+                <stop offset="38%" stopColor="#2892FF" />
+                <stop offset="82%" stopColor="#0062E6" />
+                <stop offset="100%" stopColor="#0041A6" />
+              </radialGradient>
+              <radialGradient id="circle-empty-specular" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.72" />
+                <stop offset="60%" stopColor="#FFFFFF" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </radialGradient>
+              <linearGradient id="circle-empty-back-bubble" x1="26" y1="20" x2="76" y2="68" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#DFF0FF" />
+                <stop offset="42%" stopColor="#C6E2FF" />
+                <stop offset="100%" stopColor="#9BC7F8" />
+              </linearGradient>
+              <linearGradient id="circle-empty-back-rim" x1="26" y1="18" x2="78" y2="68" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
+                <stop offset="55%" stopColor="#C9E3FF" stopOpacity="0.7" />
+                <stop offset="100%" stopColor="#86B7F0" stopOpacity="0.85" />
+              </linearGradient>
+              <linearGradient id="circle-empty-front-bubble" x1="68" y1="6" x2="124" y2="60" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#5EB3FF" />
+                <stop offset="35%" stopColor="#3399FF" />
+                <stop offset="78%" stopColor="#0066EB" />
+                <stop offset="100%" stopColor="#004BB8" />
+              </linearGradient>
+              <radialGradient id="circle-empty-front-gloss" cx="44%" cy="18%" r="54%">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.6" />
+                <stop offset="50%" stopColor="#9CD3FF" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#3399FF" stopOpacity="0" />
+              </radialGradient>
+              <linearGradient id="circle-empty-front-rim" x1="66" y1="6" x2="126" y2="62" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#9AD6FF" stopOpacity="0.92" />
+                <stop offset="48%" stopColor="#3399FF" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#003D9E" stopOpacity="0.7" />
+              </linearGradient>
+              <radialGradient id="circle-empty-dot" cx="38%" cy="32%" r="65%">
+                <stop offset="0%" stopColor="#FFFFFF" />
+                <stop offset="70%" stopColor="#F2F7FF" />
+                <stop offset="100%" stopColor="#CBE0FA" />
+              </radialGradient>
+              <filter id="circle-empty-center-shadow" x="34" y="56" width="92" height="96" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                <feDropShadow dx="0" dy="4" stdDeviation="4.5" floodColor="#003E99" floodOpacity="0.24" />
+              </filter>
+              <filter id="circle-empty-side-shadow" x="8" y="68" width="144" height="80" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                <feDropShadow dx="0" dy="3" stdDeviation="3.5" floodColor="#004BB5" floodOpacity="0.16" />
+              </filter>
+              <filter id="circle-empty-front-shadow" x="50" y="0" width="96" height="82" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                <feDropShadow dx="-2" dy="5" stdDeviation="4.5" floodColor="#004EC2" floodOpacity="0.24" />
+              </filter>
+              <filter id="circle-empty-back-shadow" x="14" y="10" width="84" height="72" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+                <feDropShadow dx="0" dy="4" stdDeviation="3.5" floodColor="#5B8DD0" floodOpacity="0.16" />
+              </filter>
+              <filter id="circle-empty-dot-shadow" x="-30%" y="-30%" width="160%" height="180%">
+                <feDropShadow dx="0" dy="1.2" stdDeviation="1" floodColor="#003899" floodOpacity="0.34" />
+              </filter>
+            </defs>
+            <ellipse cx="80" cy="143" rx="54" ry="8.5" fill="url(#circle-empty-ground-shadow)" />
+            <g>
+              <g filter="url(#circle-empty-side-shadow)">
+                <g>
+                  <path d="M21 125.5C21 114.2 30.8 106.5 43 106.5C55.2 106.5 65 114.2 65 125.5C65 130.6 61.5 134 56 134H30C24.5 134 21 130.6 21 125.5Z" fill="url(#circle-empty-side-body)" />
+                  <ellipse cx="36" cy="113.5" rx="9" ry="4" transform="rotate(-14 36 113.5)" fill="url(#circle-empty-specular)" />
+                  <circle cx="43" cy="91.5" r="12.5" fill="url(#circle-empty-side-head)" />
+                  <ellipse cx="38.5" cy="86.2" rx="4.6" ry="2.8" transform="rotate(-28 38.5 86.2)" fill="url(#circle-empty-specular)" />
+                </g>
+                <g>
+                  <path d="M95 125.5C95 114.2 104.8 106.5 117 106.5C129.2 106.5 139 114.2 139 125.5C139 130.6 135.5 134 130 134H104C98.5 134 95 130.6 95 125.5Z" fill="url(#circle-empty-side-body)" />
+                  <ellipse cx="110" cy="113.5" rx="9" ry="4" transform="rotate(-14 110 113.5)" fill="url(#circle-empty-specular)" />
+                  <circle cx="117" cy="91.5" r="12.5" fill="url(#circle-empty-side-head)" />
+                  <ellipse cx="112.5" cy="86.2" rx="4.6" ry="2.8" transform="rotate(-28 112.5 86.2)" fill="url(#circle-empty-specular)" />
+                </g>
+              </g>
+              <g filter="url(#circle-empty-center-shadow)">
+                <path d="M50.5 128.5C50.5 113.8 63.4 103.5 80 103.5C96.6 103.5 109.5 113.8 109.5 128.5C109.5 134.8 105.2 139 98.2 139H61.8C54.8 139 50.5 134.8 50.5 128.5Z" fill="url(#circle-empty-center-body)" />
+                <ellipse cx="70" cy="112.5" rx="12" ry="5" transform="rotate(-14 70 112.5)" fill="url(#circle-empty-specular)" />
+                <path d="M62 136.8H98C101.8 136.8 104.8 135.2 106.4 132.8C104.2 134.6 101.2 135.5 97.6 135.5H62.4C58.8 135.5 55.8 134.6 53.6 132.8C55.2 135.2 58.2 136.8 62 136.8Z" fill="#6BC0FF" fillOpacity="0.32" />
+                <circle cx="80" cy="84" r="15.8" fill="url(#circle-empty-center-head)" />
+                <ellipse cx="74.2" cy="77.2" rx="5.8" ry="3.5" transform="rotate(-28 74.2 77.2)" fill="url(#circle-empty-specular)" />
+              </g>
+            </g>
+            <g className={styles.threadEmptyBubblesFloat}>
+              <g filter="url(#circle-empty-back-shadow)">
+                <path d="M53.5 20C38.3 20 26 30.1 26 42.6C26 48.2 28.45 53.35 32.55 57.3C32.25 60.35 31.2 63.65 29.95 66.25C29.58 67.02 30.28 67.85 31.1 67.65C34.2 66.9 38.2 65.15 41.5 62.9C45.2 64.45 49.25 65.2 53.5 65.2C68.7 65.2 81 55.1 81 42.6C81 30.1 68.7 20 53.5 20Z" fill="url(#circle-empty-back-bubble)" stroke="url(#circle-empty-back-rim)" strokeWidth="1.25" />
+                <ellipse cx="48" cy="31.5" rx="15" ry="6.5" fill="url(#circle-empty-specular)" />
+              </g>
+              <g filter="url(#circle-empty-front-shadow)">
+                <path d="M97 8C78.2 8 63 20.3 63 35.5C63 50.7 78.2 63 97 63C102.2 63 107.15 62 111.6 60.2C115.6 62.95 120.5 65.05 124.25 65.85C125.25 66.06 126.08 65.08 125.68 64.12C124.3 60.85 123.15 56.8 122.85 53.1C127.9 48.35 131 42.2 131 35.5C131 20.3 115.8 8 97 8Z" fill="url(#circle-empty-front-bubble)" stroke="url(#circle-empty-front-rim)" strokeWidth="1.25" />
+                <path d="M97 10.8C80.8 10.8 68 20.4 66.6 32.8C72.8 25.4 84 21.4 97 21.4C110 21.4 121.2 25.4 127.4 32.8C126 20.4 113.2 10.8 97 10.8Z" fill="url(#circle-empty-front-gloss)" />
+                <path d="M80 57.5C85 59.6 90.8 60.8 97 60.8C112.2 60.8 124.8 52 127.8 40.5C124 50.2 112 58.2 97 58.2C91 58.2 85.2 58 80 57.5Z" fill="#66BFFF" fillOpacity="0.28" />
+                <g filter="url(#circle-empty-dot-shadow)">
+                  <circle cx="82.5" cy="35.6" r="4.3" fill="url(#circle-empty-dot)" />
+                  <circle cx="97" cy="35.6" r="4.3" fill="url(#circle-empty-dot)" />
+                  <circle cx="111.5" cy="35.6" r="4.3" fill="url(#circle-empty-dot)" />
+                </g>
+              </g>
+            </g>
+          </svg>
+        }
+        title="Start a circle conversation"
         action={managementScope ? (
-          <Button size="flow" onClick={() => openManagement()}>Create a circle</Button>
+          <Button size="flow" onClick={() => openManagement()}>
+            <FilePenLine className="size-4" aria-hidden="true" />
+            Create a circle
+          </Button>
         ) : null}
       />}
       {sessions.map(session => {

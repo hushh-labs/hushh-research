@@ -6,6 +6,7 @@ tests/test_runtime_readiness.py
 tests/test_server_startup_guards.py
 
 # PLG exports are signed, production-only and limited to enrolled task metadata.
+tests/services/test_calendar_undo.py
 tests/services/test_plg_evidence.py
 tests/services/test_plg_audience_index.py
 tests/services/test_product_activity_postgres.py
@@ -119,6 +120,7 @@ tests/agents/test_calendar_attendee_follow_up.py
 tests/agents/test_calendar_insights_tool.py
 # Calendar current-turn authority and existing Follow-ups producer/read contracts.
 tests/test_calendar_routes.py
+tests/agents/test_calendar_owner_change_check.py
 tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py
@@ -251,6 +253,7 @@ tests/test_pod_workspace_providers_settled.py
 tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
+tests/test_one_email_draft_event_guests.py
 tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
@@ -1499,6 +1502,8 @@ tests/services/test_mail_receipt_month.py
 tests/test_pod_mail_followups.py
 tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
+tests/test_pod_mail_notices.py
+tests/test_pod_mail_places.py
 tests/test_pod_mail_account_doors.py
 tests/test_pod_gmail_push_config.py
 tests/test_pod_local_consent.py
@@ -1515,6 +1520,7 @@ tests/test_calendar_series_replies_and_whole_days.py
 tests/test_reschedule_task_tool.py
 tests/test_calendar_cancel_live_event.py
 tests/test_calendar_schedule_table_once.py
+tests/test_plain_mail_results.py
 tests/agents/test_calendar_move_guests.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py

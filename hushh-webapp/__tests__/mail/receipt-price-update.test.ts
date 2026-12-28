@@ -44,7 +44,7 @@ describe("an announced renewal", () => {
     expect(update).toEqual({
       findingId: "f_price_1",
       title: "Netflix renewal increases by ₹600",
-      line: "You paid ₹1,200. The 26 Nov renewal is ₹1,800.",
+      line: "You paid ₹1,200. The Nov 26 renewal is ₹1,800.",
     });
   });
 

@@ -74,7 +74,10 @@ function useImportProgress(stage: keyof typeof stageLabels) {
 }
 
 function fileSizeLabel(bytes: number): string {
-  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes >= 100) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${Math.max(1, Math.round(bytes))} B`;
 }
 
 interface ImportProgressViewProps {
@@ -138,7 +141,11 @@ function ImportStatusContent({
         : countDetail
           ? `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]} (${countDetail})`
           : slow
-            ? `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]}. Still working. Larger statements take a little longer.`
+            ? `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]}. Still working.${
+                typeof fileSize === "number" && fileSize >= 512 * 1024
+                  ? " Larger statements take a little longer."
+                  : " Finishing extraction."
+              }`
             : `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]}`;
 
   return <section aria-label="Statement import status" className="space-y-2">

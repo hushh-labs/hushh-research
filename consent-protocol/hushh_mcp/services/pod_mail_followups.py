@@ -48,6 +48,7 @@ from hushh_mcp.services.mail_source_identity import (
 )
 from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+from hushh_mcp.services.pod_mail_notices import add_calendar_notices
 from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
@@ -781,7 +782,7 @@ async def run_mail(
         key = existing_log_key() if cached_only else await asyncio.to_thread(resolve_pod_log_key)
         place = {"key": key, "owner_user_id": owner, "account": held.gmail_mailbox_id}
         if operation == "inbox":
-            return await _inbox_page(selection, new_reader(), place)
+            return await _inbox_page(selection, new_reader(), place, new_reader())
         try:
             opened = [
                 open_source_id(source, key=key, owner_user_id=owner) for source in selection.sources
@@ -940,7 +941,9 @@ async def run_mail(
     return result
 
 
-async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> dict[str, Any]:
+async def _inbox_page(
+    selection: InboxPage, reader, place: dict[str, Any], notices_reader
+) -> dict[str, Any]:
     """One page of conversations with every Gmail identifier sealed."""
     query = selection.query.strip()
     filters = selection.filters.terms()
@@ -966,6 +969,12 @@ async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> di
     )
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
+    await add_calendar_notices(
+        notices_reader,
+        page["conversations"],
+        owner_user_id=place["owner_user_id"],
+        account=place["account"],
+    )
     return {
         "items": [
             {

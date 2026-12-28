@@ -168,7 +168,7 @@ function normalizeHoldings(holdings: AnyObj[] | undefined): AnyObj[] {
       return {
         ...row,
         symbol,
-        name: name || "Unknown",
+        name: name || symbol || "Unnamed security",
         quantity,
         price,
         market_value: marketValue,

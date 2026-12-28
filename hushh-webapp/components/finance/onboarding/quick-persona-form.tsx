@@ -5,7 +5,6 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Check } from "@/components/icons";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import {
-  getInvestingPersona,
   inferPortfolioBehaviorPersona,
   portfolioPlanningSignals,
   type LossCapacity,
@@ -57,21 +56,8 @@ const QUICK_PERSONA_QUESTIONS = [
   },
 ] as const;
 
-const DRAWDOWN_TO_VOLATILITY: Record<DrawdownResponse, VolatilityPreference> = {
-  reduce: "small",
-  stay: "moderate",
-  buy_more: "large",
-};
-
 function initialDrawdown(preferences: PersonaPreferences): DrawdownResponse | null {
-  if (preferences.drawdown_response) return preferences.drawdown_response;
-  if (preferences.detailed_assessment_v1) {
-    const { kind } = getInvestingPersona(preferences);
-    if (kind === "careful") return "reduce";
-    if (kind === "balanced") return "stay";
-    if (kind === "growth") return "buy_more";
-  }
-  return null;
+  return preferences.drawdown_response ?? null;
 }
 
 export function QuickPersonaForm({
@@ -90,10 +76,14 @@ export function QuickPersonaForm({
   const signals = portfolioPlanningSignals(initial);
   const inferred = inferPortfolioBehaviorPersona(model);
 
-  const [horizon, setHorizon] = useState<InvestmentHorizon | null>(signals.horizon ?? null);
-  const [drawdown, setDrawdown] = useState<DrawdownResponse | null>(() => initialDrawdown(initial));
+  const initialHorizon = signals.horizon ?? null;
+  const initialDrawdownVal = initialDrawdown(initial);
+  const initialLossCapacity = signals.lossCapacity ?? null;
+
+  const [horizon, setHorizon] = useState<InvestmentHorizon | null>(initialHorizon);
+  const [drawdown, setDrawdown] = useState<DrawdownResponse | null>(initialDrawdownVal);
   const [lossCapacity, setLossCapacity] = useState<LossCapacity | null>(
-    signals.lossCapacity ?? null,
+    initialLossCapacity,
   );
   const [saved, setSaved] = useState<PersonaPreferences | null>(null);
   const [busy, setBusy] = useState(false);
@@ -101,17 +91,18 @@ export function QuickPersonaForm({
   const saving = useRef(false);
 
   const answeredCount = [horizon, drawdown, lossCapacity].filter(Boolean).length;
+  const isDirty =
+    horizon !== initialHorizon ||
+    drawdown !== initialDrawdownVal ||
+    lossCapacity !== initialLossCapacity;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving.current) return;
-    const volatility: VolatilityPreference | null = drawdown
-      ? DRAWDOWN_TO_VOLATILITY[drawdown]
-      : initial.volatility_preference ?? null;
     const updates: QuickPersonaUpdates = {
       investment_horizon: horizon,
       drawdown_response: drawdown,
-      volatility_preference: volatility,
+      volatility_preference: null,
       loss_capacity: lossCapacity,
       detailed_assessment_v1: null,
     };
@@ -173,7 +164,23 @@ export function QuickPersonaForm({
 
       <div className="flex items-center justify-between gap-2 ui-text-helper-text">
         <span>Quick profile</span>
-        <span className="tabular-nums text-muted-foreground">{answeredCount} of 3 answered</span>
+        <div className="flex items-center gap-3">
+          <span className="tabular-nums text-muted-foreground">{answeredCount} of 3 answered</span>
+          {answeredCount > 0 ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setHorizon(null);
+                setDrawdown(null);
+                setLossCapacity(null);
+              }}
+              className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Clear answers
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="space-y-4">
@@ -258,7 +265,7 @@ export function QuickPersonaForm({
           variant="pill"
           className={`${styles.assessmentAction} ${styles.primary} ui-text-compact-button-label`}
           rippleEffect="fill"
-          disabled={busy || answeredCount === 0}
+          disabled={busy || (answeredCount === 0 && !isDirty)}
         >
           {busy ? "Saving…" : "Save profile"}
         </ShellActionSurface>

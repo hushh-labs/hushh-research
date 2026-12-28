@@ -100,6 +100,16 @@ describe("EmailDeliveryService private connector custody guards", () => {
     expect(mocks.apiFetch).not.toHaveBeenCalled();
   });
 
+  it("prepares nothing when the agent is too old to keep the email's files", async () => {
+    const prepare = vi.fn(async () => ({ proposalId: PROPOSAL }));
+    const later = () => EmailDeliveryService.schedulePrepared({ sendAt, recipient: "ravi@example.com", subject: "Update", files: true, prepare });
+    tasksAnswer();
+    await expect(later()).rejects.toThrow("Your private agent needs an update to schedule an email with files.");
+    expect(prepare).not.toHaveBeenCalled();
+    tasksAnswer({ mail_send_later_files: true }, json(row()));
+    await expect(later()).resolves.toMatchObject({ state: "scheduled" });
+  });
+
   it("explains a changed session in plain words, and prepares nothing", async () => {
     tasksAnswer();
     mocks.admission.mockResolvedValue({ ownerId: "someone-else", podId: "pod-1" });

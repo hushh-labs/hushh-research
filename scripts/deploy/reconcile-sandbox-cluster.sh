@@ -126,10 +126,20 @@ IMAGE_REF="${HUSSH_SANDBOX_EDGE_IMAGE:-}"
 if [[ -z "${IMAGE_REF}" ]]; then
   EXPECTED_TAG="${HUSSH_EXPECTED_POD_TAG:-}"
   if [[ -n "${EXPECTED_TAG}" ]]; then
-    TAG_DIGEST="$(gcloud artifacts docker images describe "${POD_REPO}:${EXPECTED_TAG}" \
-      --project="${PROJECT_ID}" --format='value(image_summary.digest)' 2>/dev/null || true)"
-    if [[ "${TAG_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
-      IMAGE_REF="${POD_REPO}@${TAG_DIGEST}"
+    for _attempt in 1 2 3 4 5; do
+      TAG_DIGEST="$(gcloud artifacts docker images describe "${POD_REPO}:${EXPECTED_TAG}" \
+        --project="${PROJECT_ID}" --format='value(image_summary.digest)' 2>/dev/null || true)"
+      if [[ "${TAG_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+        IMAGE_REF="${POD_REPO}@${TAG_DIGEST}"
+        break
+      fi
+      sleep "${HUSSH_POD_DIGEST_RETRY_SECONDS:-2}"
+    done
+    # A release names its own image. Falling back to the newest one could install
+    # an image from a release that is still running or has already failed.
+    if [[ -z "${IMAGE_REF}" ]]; then
+      echo "Exact pod image for ${EXPECTED_TAG} is unavailable; refusing another image." >&2
+      exit 1
     fi
   fi
 fi
@@ -746,6 +756,19 @@ case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
   dev:|dev:1) PUPPY_RELAY=1 ;;
   uat:1|production:1) PUPPY_RELAY="${DEPLOY_ENV}" ;;
 esac
+# The image carries a source name only. Each release tells its agents the exact
+# release name here, so one digest can run in any environment.
+POD_IMAGE_TAG_ENV=""
+if [[ -n "${EXPECTED_TAG:-}" ]]; then
+  if [[ ! "${EXPECTED_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+    echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid pod image tag." >&2
+    exit 1
+  fi
+  POD_IMAGE_TAG_ENV="
+            - name: HUSSH_POD_IMAGE_TAG
+              value: \"${EXPECTED_TAG}\""
+fi
+
 SANDBOX_NOTICES_ENV=""
 if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
   SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
@@ -834,7 +857,7 @@ spec:
             - name: ONE_MAIN_CHAT_LOCATION_ENABLED
               value: "${SANDBOX_LOCATION_ENABLED}"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}${POD_IMAGE_TAG_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
