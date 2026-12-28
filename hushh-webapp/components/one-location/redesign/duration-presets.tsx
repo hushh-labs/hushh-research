@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
+import { Minus, Plus } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { DurationWheelPicker } from "./duration-wheel-picker";
 import { DURATION_SELECTED_OPTION_CLASSNAME } from "./duration-option-styles";
 
 export type DurationRung = { value: string; label: string };
@@ -118,6 +118,8 @@ export const DURATION_COMPACT_GRID_CLASS =
   "grid w-full grid-cols-2 gap-2 sm:max-w-[280px]";
 /** Two-column duration options for Share Step 2. */
 export const DURATION_STACKED_GRID_CLASS = "grid w-full grid-cols-2 gap-2";
+export const DURATION_SINGLE_ROW_GRID_CLASS =
+  "grid w-full grid-cols-2 gap-2 sm:grid-cols-4";
 export const DURATION_CELL_CLASS =
   "flex min-h-11 items-center justify-center whitespace-nowrap rounded-[14px] border px-2 text-center text-[15px] font-semibold leading-5 transition-colors touch-manipulation sm:px-4";
 export const DURATION_COMPACT_CELL_CLASS = "rounded-full px-3";
@@ -151,6 +153,7 @@ export function DurationPresetPicker({
   centered = false,
   compact = false,
   stacked = false,
+  singleRow = false,
   labelledBy,
   activeClassName,
 }: {
@@ -188,6 +191,8 @@ export function DurationPresetPicker({
   compact?: boolean;
   /** Stacks the duration choices vertically instead of a 2x2 grid. */
   stacked?: boolean;
+  /** Places all four duration choices on one horizontal row from `sm` up. */
+  singleRow?: boolean;
   labelledBy?: string;
   activeClassName?: string;
 }) {
@@ -214,6 +219,7 @@ export function DurationPresetPicker({
   const pickRung = useCallback(
     (next: string) => {
       setWheelOpen(false);
+      setMaxLimitNotice(false);
       onChange(next);
     },
     [onChange],
@@ -225,17 +231,108 @@ export function DurationPresetPicker({
   }, [isUntilStop, lastTimed, onChange]);
 
   const customPressed = wheelOpen || isCustomValue;
+  const hoursId = useId();
+  const minutesId = useId();
+  const rawHours = Number(isUntilStop ? lastTimed : value);
+  const clampedHours = Number.isFinite(rawHours)
+    ? Math.min(24, Math.max(0.25, rawHours))
+    : 1;
+  const totalMinutes = Math.round(clampedHours * 60);
+  const wholeHours = Math.min(24, Math.floor(totalMinutes / 60));
+  const wholeMinutes = wholeHours >= 24 ? 0 : totalMinutes % 60;
+
+  const [focusedField, setFocusedField] = useState<"hours" | "minutes" | null>(
+    null,
+  );
+  const [maxLimitNotice, setMaxLimitNotice] = useState(false);
+  const [hoursDraft, setHoursDraft] = useState(String(wholeHours));
+  const [minutesDraft, setMinutesDraft] = useState(
+    String(wholeMinutes).padStart(2, "0"),
+  );
+  useEffect(() => {
+    if (focusedField !== "hours") setHoursDraft(String(wholeHours));
+    if (focusedField !== "minutes") {
+      setMinutesDraft(String(wholeMinutes).padStart(2, "0"));
+    }
+  }, [focusedField, wholeHours, wholeMinutes]);
+
+  const emitIfValid = (nextHoursRaw: string, nextMinutesRaw: string) => {
+    const h = nextHoursRaw === "" ? 0 : Number(nextHoursRaw);
+    const m = nextMinutesRaw === "" ? 0 : Number(nextMinutesRaw);
+    const total = h * 60 + m;
+    if (total > 1440) {
+      setMaxLimitNotice(true);
+      return;
+    }
+    setMaxLimitNotice(false);
+    if (m <= 59 && total >= 15) {
+      onChange(String(Number((total / 60).toFixed(4))));
+    }
+  };
+  const handleHoursChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, "").slice(0, 2);
+    setHoursDraft(digits);
+    emitIfValid(digits, minutesDraft);
+  };
+  const handleMinutesChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, "").slice(0, 2);
+    setMinutesDraft(digits);
+    emitIfValid(hoursDraft, digits);
+  };
+  const commitCustomDraft = () => {
+    const h = hoursDraft === "" ? 0 : Number(hoursDraft);
+    const m = minutesDraft === "" ? 0 : Number(minutesDraft);
+    const rawTotal = h * 60 + m;
+    setMaxLimitNotice(rawTotal > 1440);
+    const clampedTotal = Math.min(1440, Math.max(15, rawTotal));
+    const clampedH = Math.floor(clampedTotal / 60);
+    const clampedM = clampedTotal % 60;
+    setFocusedField(null);
+    setHoursDraft(String(clampedH));
+    setMinutesDraft(String(clampedM).padStart(2, "0"));
+    onChange(String(Number((clampedTotal / 60).toFixed(4))));
+  };
+  const stepHours = (delta: number) => {
+    const h = hoursDraft === "" ? wholeHours : Number(hoursDraft);
+    const m = minutesDraft === "" ? wholeMinutes : Number(minutesDraft);
+    const attemptedTotal = (h + delta) * 60 + m;
+    setMaxLimitNotice(attemptedTotal > 1440);
+    const clampedTotal = Math.min(1440, Math.max(15, attemptedTotal));
+    const clampedH = Math.floor(clampedTotal / 60);
+    const clampedM = clampedTotal % 60;
+    setHoursDraft(String(clampedH));
+    setMinutesDraft(String(clampedM).padStart(2, "0"));
+    onChange(String(Number((clampedTotal / 60).toFixed(4))));
+  };
+  const stepMinutes = (delta: number) => {
+    const h = hoursDraft === "" ? wholeHours : Number(hoursDraft);
+    const m = minutesDraft === "" ? wholeMinutes : Number(minutesDraft);
+    const attemptedTotal = h * 60 + m + delta;
+    setMaxLimitNotice(attemptedTotal > 1440);
+    const clampedTotal = Math.min(1440, Math.max(15, attemptedTotal));
+    const clampedH = Math.floor(clampedTotal / 60);
+    const clampedM = clampedTotal % 60;
+    setHoursDraft(String(clampedH));
+    setMinutesDraft(String(clampedM).padStart(2, "0"));
+    onChange(String(Number((clampedTotal / 60).toFixed(4))));
+  };
+  const currentHours = hoursDraft === "" ? wholeHours : Number(hoursDraft);
+  const currentMinutes =
+    minutesDraft === "" ? wholeMinutes : Number(minutesDraft);
+  const currentTotal = currentHours * 60 + currentMinutes;
 
   return (
     <div role="group" aria-labelledby={labelledBy} className="space-y-2">
       <div
         className={cn(
-          stacked
-            ? DURATION_STACKED_GRID_CLASS
-            : compact
-              ? DURATION_COMPACT_GRID_CLASS
-              : DURATION_GRID_CLASS,
-          centered && !compact && !stacked && "sm:justify-center",
+          singleRow
+            ? DURATION_SINGLE_ROW_GRID_CLASS
+            : stacked
+              ? DURATION_STACKED_GRID_CLASS
+              : compact
+                ? DURATION_COMPACT_GRID_CLASS
+                : DURATION_GRID_CLASS,
+          centered && !compact && !stacked && !singleRow && "sm:justify-center",
         )}
       >
         {rungs.map((rung) => {
@@ -307,23 +404,110 @@ export function DurationPresetPicker({
       </div>
 
       {wheelOpen ? (
-        <div className="space-y-2 pt-1">
-          <DurationWheelPicker
-            value={isUntilStop ? lastTimed : value}
-            onChange={onChange}
-            /* The toggle lives on the ladder above now — one piece of state,
-               one control. */
-            showUntilStop={false}
-            /* The mask stops (30%/70%) still clear the centre row completely
-               at 3 rows: full alpha spans 36–84px, the centre row spans
-               40–80px. */
-            visibleRows={DURATION_CUSTOM_VISIBLE_ROWS}
-          />
-          {/* No "Done" row. The wheel emits on every settle, so the value was
-              already chosen before that button existed — it confirmed nothing
-              and closed a panel the person can close by picking any other rung.
-              It cost 52px on the tallest state of the tallest control on this
-              screen, which is the screen that was called too busy. */}
+        <div className="space-y-1.5 pt-1">
+          <fieldset className="m-0 flex flex-wrap items-end gap-3 border-0 p-0">
+          <legend className="sr-only">Custom duration</legend>
+          <div className="flex flex-col">
+            <label
+              htmlFor={hoursId}
+              className="mb-1 text-[12px] font-medium text-[color:var(--app-secondary-label)]"
+            >
+              Hours
+            </label>
+            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-1 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
+              <button
+                type="button"
+                aria-label="Decrease hours"
+                disabled={currentHours <= 0 || currentTotal <= 15}
+                onClick={() => stepHours(-1)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <input
+                id={hoursId}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={2}
+                placeholder="0"
+                value={hoursDraft}
+                onFocus={(event) => {
+                  setFocusedField("hours");
+                  event.currentTarget.select();
+                }}
+                onChange={(event) => handleHoursChange(event.target.value)}
+                onBlur={commitCustomDraft}
+                className="w-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-[color:var(--app-label)] outline-none placeholder:text-muted-foreground/50 selection:bg-[color:var(--app-accent)] selection:text-[color:var(--app-accent-fg)]"
+              />
+              <button
+                type="button"
+                aria-label="Increase hours"
+                onClick={() => stepHours(1)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <span
+            aria-hidden="true"
+            className="pb-2.5 text-[16px] font-bold text-[color:var(--app-secondary-label)]"
+          >
+            :
+          </span>
+          <div className="flex flex-col">
+            <label
+              htmlFor={minutesId}
+              className="mb-1 text-[12px] font-medium text-[color:var(--app-secondary-label)]"
+            >
+              Minutes
+            </label>
+            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-1 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
+              <button
+                type="button"
+                aria-label="Decrease minutes"
+                disabled={currentTotal <= 15}
+                onClick={() => stepMinutes(-15)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <input
+                id={minutesId}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={2}
+                placeholder="00"
+                value={minutesDraft}
+                onFocus={(event) => {
+                  setFocusedField("minutes");
+                  event.currentTarget.select();
+                }}
+                onChange={(event) => handleMinutesChange(event.target.value)}
+                onBlur={commitCustomDraft}
+                className="w-11 bg-transparent text-center text-[16px] font-semibold tabular-nums text-[color:var(--app-label)] outline-none placeholder:text-muted-foreground/50 selection:bg-[color:var(--app-accent)] selection:text-[color:var(--app-accent-fg)]"
+              />
+              <button
+                type="button"
+                aria-label="Increase minutes"
+                onClick={() => stepMinutes(15)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          </fieldset>
+          {maxLimitNotice ? (
+            <p
+              role="status"
+              className="px-1 text-[12px] font-medium text-[color:var(--app-secondary-label)]"
+            >
+              Maximum duration is 24 hours.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

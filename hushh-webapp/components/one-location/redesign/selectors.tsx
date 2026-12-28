@@ -49,7 +49,7 @@ import { withLocationTypography } from "./location-typography";
 const SelectContent = withLocationTypography(UnscopedSelectContent);
 
 export const LOCATION_SEARCH_INPUT_CLASSNAME =
-  "ui-text-input-value h-11 w-full rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] pl-10 pr-4 text-[color:var(--app-label)] outline-none transition-shadow placeholder:text-[color:var(--app-tertiary-label)] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent-ring)] [&::-webkit-search-cancel-button]:appearance-none";
+  "ui-text-input-value h-11 w-full rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-10 pr-4 text-[color:var(--app-label)] shadow-none outline-none transition-shadow placeholder:text-[color:var(--app-secondary-label)] focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-inset focus:ring-[color:var(--app-accent-ring)] [&::-webkit-search-cancel-button]:appearance-none";
 
 /**
  * Mirrors the existing page DURATION_OPTIONS so the Select/menu values stay
@@ -78,6 +78,8 @@ export function DurationSelector({
   centered = false,
   compact = false,
   stacked = false,
+  singleRow = false,
+  inline = false,
   equalWidthButtons = false,
   maxWidthClassName = "max-w-[420px]",
   selectClassName,
@@ -120,6 +122,10 @@ export function DurationSelector({
   compact?: boolean;
   /** `ladder` only: stack duration options vertically. */
   stacked?: boolean;
+  /** `ladder` only: place all four duration options on one row from `sm` up. */
+  singleRow?: boolean;
+  /** `select` only: render label, dropdown, and end-time hint on one wrapping row. */
+  inline?: boolean;
   /** `buttons` only: distribute a short option set evenly across the group. */
   equalWidthButtons?: boolean;
   /**
@@ -157,6 +163,87 @@ export function DurationSelector({
       ) ?? null,
     );
   }, []);
+
+  const selectControl =
+    presentation === "select" ? (
+      <Select
+        value={value}
+        onValueChange={onChange}
+        disabled={disabled}
+        onOpenChange={setSelectOpen}
+      >
+        <SelectTrigger
+          ref={selectTriggerRef}
+          aria-label={label ? undefined : "Duration"}
+          aria-labelledby={label ? labelId : undefined}
+          aria-describedby={hint ? hintId : undefined}
+          className={cn(
+            inline
+              ? "h-9 min-h-9 [@media(pointer:coarse)]:min-h-10 w-auto min-w-[7.5rem] rounded-[10px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 shadow-none"
+              : "h-11 min-h-11 w-full rounded-[12px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
+            selectClassName,
+          )}
+        >
+          <InputValue as="span">
+            <SelectValue />
+          </InputValue>
+        </SelectTrigger>
+        <SelectContent
+          searchable={false}
+          align="start"
+          position="popper"
+          side="bottom"
+          collisionBoundary={dialogBoundary ?? undefined}
+          collisionPadding={dialogBoundary ? 16 : undefined}
+          className={cn(
+            "rounded-[14px]",
+            dialogBoundary && "max-h-[min(var(--radix-select-content-available-height),40dvh)]",
+          )}
+        >
+          {options.map((option) => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              className={dialogBoundary ? "min-h-11 py-2.5" : undefined}
+            >
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+        {/* Radix portals the list, so reserve its space in modal layouts.
+            The dialog grows naturally and keeps its viewport/keyboard cap;
+            short screens scroll the options inside the dialog boundary. */}
+        {selectOpen && dialogBoundary ? (
+          <div
+            aria-hidden="true"
+            style={{ height: `min(${options.length * 44 + 18}px, 40dvh)` }}
+          />
+        ) : null}
+      </Select>
+    ) : null;
+
+  if (inline && presentation === "select") {
+    return (
+      <div
+        className={cn(
+          maxWidthClassName,
+          "flex flex-wrap items-center gap-x-3 gap-y-2",
+        )}
+      >
+        {label ? (
+          <FormLabel as="p" id={labelId} className="shrink-0">
+            {label}
+          </FormLabel>
+        ) : null}
+        {selectControl}
+        {hint ? (
+          <p id={hintId} className={cn(MUTED_TEXT, "shrink-0")} aria-live="polite">
+            {hint}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     // `max-w-[420px]` on the GROUP, not on the ladder inside it. The label and
@@ -198,6 +285,7 @@ export function DurationSelector({
           centered={centered}
           compact={compact}
           stacked={stacked}
+          singleRow={singleRow}
           labelledBy={label ? labelId : undefined}
           activeClassName={activeClassName}
           {...(untilStopValue ? { untilStopValue } : {})}
@@ -210,57 +298,7 @@ export function DurationSelector({
           {...(untilStopValue ? { untilStopValue } : {})}
         />
       ) : presentation === "select" ? (
-        <Select
-          value={value}
-          onValueChange={onChange}
-          disabled={disabled}
-          onOpenChange={setSelectOpen}
-        >
-          <SelectTrigger
-            ref={selectTriggerRef}
-            aria-label={label ? undefined : "Duration"}
-            aria-labelledby={label ? labelId : undefined}
-            aria-describedby={hint ? hintId : undefined}
-            className={cn(
-              "h-11 min-h-11 w-full rounded-[12px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
-              selectClassName,
-            )}
-          >
-            <InputValue as="span">
-              <SelectValue />
-            </InputValue>
-          </SelectTrigger>
-          <SelectContent
-            align="start"
-            position="popper"
-            side="bottom"
-            collisionBoundary={dialogBoundary ?? undefined}
-            collisionPadding={dialogBoundary ? 16 : undefined}
-            className={cn(
-              "rounded-[14px]",
-              dialogBoundary && "max-h-[min(var(--radix-select-content-available-height),40dvh)]",
-            )}
-          >
-            {options.map((option) => (
-              <SelectItem
-                key={option.value}
-                value={option.value}
-                className={dialogBoundary ? "min-h-11 py-2.5" : undefined}
-              >
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-          {/* Radix portals the list, so reserve its space in modal layouts.
-              The dialog grows naturally and keeps its viewport/keyboard cap;
-              short screens scroll the options inside the dialog boundary. */}
-          {selectOpen && dialogBoundary ? (
-            <div
-              aria-hidden="true"
-              style={{ height: `min(${options.length * 44 + 18}px, 40dvh)` }}
-            />
-          ) : null}
-        </Select>
+        selectControl
       ) : (
         <div
           className={cn(
@@ -547,7 +585,7 @@ export function PersonSearchInput({
 }) {
   return (
     <div className="relative">
-      <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--app-tertiary-label)]" />
+      <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]" />
       <input
         type="search"
         data-location-type-role="input"

@@ -9,16 +9,17 @@
 export const PUBLIC_LINK_CONTROLS_CLASSNAME =
   "w-full border-t border-[color:var(--app-separator)]";
 
-/** Aligns the create-link form with the row's 16px gutter. */
+/** Aligns the create-link form with the row's 16px gutter in one minimal row on sm+. */
 export const PUBLIC_LINK_CREATE_FORM_CLASSNAME =
-  "flex w-full max-w-[420px] flex-col items-stretch gap-4 px-4 pb-4 pt-1";
+  "flex w-full flex-col gap-3 px-4 pb-4 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4";
 
-export const PUBLIC_LINK_DURATION_GROUP_CLASSNAME = "w-full max-w-[11rem]";
+export const PUBLIC_LINK_DURATION_GROUP_CLASSNAME = "min-w-0 flex-1";
 
-export const PUBLIC_LINK_SELECT_CLASSNAME = "h-11 rounded-[14px] px-4";
+export const PUBLIC_LINK_SELECT_CLASSNAME =
+  "h-9 min-h-9 [@media(pointer:coarse)]:min-h-10 w-auto min-w-[7.5rem] rounded-[10px] px-3";
 
 export const PUBLIC_LINK_CREATE_BUTTON_CLASSNAME =
-  "ui-text-button-label h-11 min-h-11 w-auto max-w-full self-start rounded-full px-6";
+  "w-full shrink-0 px-5 sm:w-auto";
 
 export const DURATION_EQUAL_BUTTONS_GROUP_CLASSNAME =
   "grid w-full grid-cols-3 gap-2";

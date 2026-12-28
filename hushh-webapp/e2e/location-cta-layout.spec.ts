@@ -140,11 +140,12 @@ async function buildFixture(): Promise<string> {
 <main class="p-4">
   <section data-public-card class="mx-auto w-full max-w-[560px] p-4">
     <div data-public-controls class="${PUBLIC_LINK_CREATE_FORM_CLASSNAME}">
-      <div data-public-duration class="${PUBLIC_LINK_DURATION_GROUP_CLASSNAME} space-y-2.5">
-        <p>Duration</p>
-        <button data-public-select class="${PUBLIC_LINK_SELECT_CLASSNAME} w-full border">1 hour</button>
+      <div data-public-duration class="${PUBLIC_LINK_DURATION_GROUP_CLASSNAME} flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p class="shrink-0">Duration</p>
+        <button data-public-select class="${PUBLIC_LINK_SELECT_CLASSNAME} border">1 hour</button>
+        <p class="shrink-0">Ends at 8:27 PM</p>
       </div>
-      <button data-public-cta class="${PUBLIC_LINK_CREATE_BUTTON_CLASSNAME} inline-flex items-center justify-center">Create link</button>
+      <button data-public-cta class="${PUBLIC_LINK_CREATE_BUTTON_CLASSNAME} h-9 min-h-9 rounded-full inline-flex items-center justify-center">Create link</button>
     </div>
   </section>
   <section data-share-card class="mx-auto w-full max-w-[560px] p-5">
@@ -264,13 +265,10 @@ test.describe("One Location compact CTA layout", () => {
 
       expect(result.overflow).toBeLessThanOrEqual(1);
 
-      // The form shares the row gutter: it starts on the card's content edge
-      // and fills it up to the 420px cap, rather than floating centred.
+      // The minimal form spans the card content width: Duration + dropdown + end
+      // summary sit on the left and the standard 36px CTA sits right-aligned on sm+.
       expect(result.publicControls.width).toBeCloseTo(
-        Math.min(
-          420,
-          result.publicCard.width - result.publicCardPaddingLeft * 2,
-        ),
+        result.publicCard.width - result.publicCardPaddingLeft * 2,
         0,
       );
       expect(
@@ -279,32 +277,29 @@ test.describe("One Location compact CTA layout", () => {
             (result.publicCard.left + result.publicCardPaddingLeft),
         ),
       ).toBeLessThanOrEqual(1);
-      expect(result.publicDuration.width).toBeCloseTo(
-        Math.min(
-          176,
-          result.publicControls.width -
-            result.publicControlsPaddingLeft -
-            result.publicControlsPaddingRight,
-        ),
-        0,
-      );
-      expect(
-        Math.abs(
-          result.publicDuration.left -
-            (result.publicControls.left + result.publicControlsPaddingLeft),
-        ),
-      ).toBeLessThanOrEqual(1);
-      expect(result.publicSelect.height).toBeCloseTo(44, 0);
-      expect(result.publicSelect.width).toBeCloseTo(
-        result.publicDuration.width,
-        0,
-      );
-      expect(result.publicCta.height).toBeCloseTo(44, 0);
-      expect(result.publicCta.width).toBeLessThan(result.publicDuration.width);
-      expect(result.publicCta.width).toBeLessThanOrEqual(244);
-      expect(
-        Math.abs(result.publicCta.left - result.publicDuration.left),
-      ).toBeLessThanOrEqual(1);
+      expect(result.publicSelect.height).toBeCloseTo(36, 0);
+      expect(result.publicCta.height).toBeCloseTo(36, 0);
+      if (width >= 640) {
+        expect(
+          Math.abs(
+            (result.publicCta.top + result.publicCta.height / 2) -
+              (result.publicDuration.top + result.publicDuration.height / 2),
+          ),
+        ).toBeLessThanOrEqual(2);
+        expect(result.publicCta.left).toBeGreaterThanOrEqual(
+          result.publicDuration.right - 1,
+        );
+        expect(
+          Math.abs(
+            result.publicCta.right -
+              (result.publicControls.right - result.publicControlsPaddingRight),
+          ),
+        ).toBeLessThanOrEqual(1);
+      } else {
+        expect(result.publicCta.top).toBeGreaterThanOrEqual(
+          result.publicDuration.bottom - 1,
+        );
+      }
 
       expect(result.shareOptions.width).toBeCloseTo(
         width < 640
