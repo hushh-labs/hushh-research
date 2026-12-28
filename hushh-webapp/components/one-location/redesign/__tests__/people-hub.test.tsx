@@ -331,13 +331,13 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(onStartShare).not.toHaveBeenCalled();
   });
 
-  it("keeps the Circles summary free of stacked system identity icons", () => {
+  it("keeps the Circles summary free of stacked system identity icons and shows clear people counts per circle", () => {
     renderPeopleHub({
       viewModel: vm({
         circles: [
           { id: "a", name: "Family", memberCount: 3, role: "owner" },
           { id: "b", name: "Friends", memberCount: 5, role: "owner" },
-          { id: "c", name: "Neighbors", memberCount: 4, role: "owner" },
+          { id: "c", name: "Neighbors", memberCount: 1, role: "owner" },
           { id: "d", name: "Team", memberCount: 6, role: "member" },
         ] as LocationHubViewModel["circles"],
       }),
@@ -347,7 +347,61 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(summary.querySelector("[data-circle-identity-stack]")).toBeNull();
     expect(summary.querySelector("[data-circle-overflow-count]")).toBeNull();
     expect(within(summary).getByText("Circles")).toBeTruthy();
+    expect(within(summary).getByTestId("one-location-circles-total-count")).toHaveTextContent("4");
     expect(within(summary).getByText("3 created · 1 joined")).toBeTruthy();
+    expect(within(summary).getByText("Manage")).toBeTruthy();
+
+    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
+    expect(chips).toHaveTextContent("Family");
+    expect(chips).toHaveTextContent("3 people");
+    expect(chips).toHaveTextContent("Friends");
+    expect(chips).toHaveTextContent("5 people");
+    expect(chips).toHaveTextContent("Neighbors");
+    expect(chips).toHaveTextContent("Only you");
+    expect(within(summary).getByTestId("one-location-circles-extra-count")).toHaveTextContent("+1 more");
+  });
+
+  it("shows contact counts for SMS Circle instead of misleading member counts", () => {
+    renderPeopleHub({
+      viewModel: vm({
+        circles: [
+          {
+            id: "sms_empty",
+            name: "SMS Circle",
+            memberCount: 1,
+            role: "owner",
+            systemKind: "sms",
+            isSystem: true,
+          },
+          {
+            id: "sms_one",
+            name: "Backup SMS",
+            memberCount: 2,
+            role: "owner",
+            systemKind: "sms",
+            isSystem: true,
+          },
+        ] as LocationHubViewModel["circles"],
+      }),
+    });
+
+    const summary = screen.getByTestId("one-location-circles-summary");
+    const chips = within(summary).getByTestId("one-location-circles-preview-chips");
+    expect(chips).toHaveTextContent("No contacts yet");
+    expect(chips).toHaveTextContent("1 contact");
+    expect(chips).not.toHaveTextContent("1 member");
+  });
+
+  it("omits the circle count pill and chip strip when no circles exist", () => {
+    renderPeopleHub({
+      viewModel: vm({ circles: [] }),
+    });
+
+    const emptySummary = screen.getByTestId("one-location-circles-summary");
+    expect(within(emptySummary).getByText("Create or join a Circle")).toBeTruthy();
+    expect(within(emptySummary).getByText("Open")).toBeTruthy();
+    expect(within(emptySummary).queryByTestId("one-location-circles-total-count")).toBeNull();
+    expect(within(emptySummary).queryByTestId("one-location-circles-preview-chips")).toBeNull();
   });
 
   it("wires the add-people plus button directly to Invite to One and separates secondary actions", () => {
