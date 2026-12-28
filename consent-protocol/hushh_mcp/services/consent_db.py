@@ -964,15 +964,17 @@ class ConsentDBService:
         db = self._get_db()
         now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
 
-        response = (
+        query = (
             db.table("consent_audit")
             .select("*")
             .eq("user_id", user_id)
             .eq("agent_id", agent_id)
             .eq("scope", scope)
+            # One row per read of a grant, without limit, and never a pending request.
+            .neq("action", "EXPORT_READ")
             .order("issued_at", desc=True)
-            .execute()
         )
+        response = await asyncio.to_thread(query.execute)
 
         latest_per_request: dict[str, Dict[str, Any]] = {}
         for row in response.data or []:
@@ -2420,7 +2422,7 @@ class ConsentDBService:
         """
         db = self._get_db()
 
-        response = (
+        query = (
             db.table("consent_audit")
             .select("action,scope,agent_id,issued_at")
             .eq("user_id", user_id)
@@ -2428,8 +2430,8 @@ class ConsentDBService:
             .in_("action", ["CONSENT_GRANTED", "CONSENT_DENIED"])
             .order("issued_at", desc=True)
             .limit(1)
-            .execute()
         )
+        response = await asyncio.to_thread(query.execute)
 
         if response.data and len(response.data) > 0:
             row = response.data[0]
@@ -2446,7 +2448,7 @@ class ConsentDBService:
         """
         db = self._get_db()
 
-        response = (
+        query = (
             db.table("consent_audit")
             .select(
                 "id,user_id,token_id,request_id,action,scope,agent_id,issued_at,scope_description,metadata,expires_at,poll_timeout_at"
@@ -2456,8 +2458,8 @@ class ConsentDBService:
             .neq("action", "EXPORT_READ")
             .order("issued_at", desc=True)
             .limit(1)
-            .execute()
         )
+        response = await asyncio.to_thread(query.execute)
 
         if response.data and len(response.data) > 0:
             return await self._admitted_request_status(

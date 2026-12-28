@@ -453,3 +453,57 @@ async def test_missing_or_invalid_chat_context_stays_manual(context, monkeypatch
     await approvals.admit(object(), state)
     assert state["temp:one_verified_approvals"] == []
     current.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_setting_is_read_without_opening_every_owner_record_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+
+    log = _log(tmp_path)
+    await record_pod_config(log, hushh_id=OWNER, changes={"session_only_lockdown": True})
+    # Past its bound the projection gives up, and used to replay everything on every read.
+    projection = OwnerRecoveryProjection(owner=OWNER, max_records=1)
+    held = AsyncMock()
+    authority = SimpleNamespace(
+        recovery_projection=projection, store=SimpleNamespace(_log=log), require_held=held
+    )
+    monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: authority)
+    for idx in range(20):
+        await log.append("agent_memory", {"hushh_id": OWNER, "seq_note": idx})
+    assert (await resolve_pod_config(log, hushh_id=OWNER)).session_only_lockdown is True
+
+    opened, open_record = [], log._unseal
+    monkeypatch.setattr(log, "_unseal", lambda blob: opened.append(1) or open_record(blob))
+    monkeypatch.setattr(log, "replay", AsyncMock(side_effect=AssertionError("whole history")))
+    held.reset_mock()
+    for _ in range(5):
+        assert (await resolve_pod_config(log, hushh_id=OWNER)).session_only_lockdown is True
+    assert opened == []
+    assert held.await_count == 10
+
+    # Another device's change is still seen, and another owner's is still not.
+    other = _log(tmp_path)
+    await other.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": OWNER, "version": 1, "config": {"session_only_lockdown": False}},
+    )
+    await other.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": OTHER, "version": 1, "config": {"session_only_lockdown": True}},
+    )
+    assert (await resolve_pod_config(log, hushh_id=OWNER)).session_only_lockdown is False
+
+    # A lost lease, before or during the read, or an erased log never answers.
+    for outcome in ([RuntimeError("lease lost")], [None, RuntimeError("lease lost")]):
+        held.side_effect = outcome
+        with pytest.raises(RuntimeError, match="lease lost"):
+            await resolve_pod_config(log, hushh_id=OWNER)
+    held.side_effect = None
+    monkeypatch.setattr(log, "require_open", AsyncMock(side_effect=PodLogFenced("erased")))
+    with pytest.raises(PodLogFenced):
+        await resolve_pod_config(log, hushh_id=OWNER)

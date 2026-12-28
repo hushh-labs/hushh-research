@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const DEFAULT_STREAM_RENDER_FRAME_MS = 16;
+/** The longest wait between two paints. The reveal speed below holds up to here. */
+const MAX_PAINT_GAP_MS = 48;
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
@@ -74,6 +76,17 @@ export function useAnimatedStreamText(
   const activeRef = useRef(active);
   const frameRef = useRef(0);
   const lastPaintAtRef = useRef(0);
+  const paintStartedAtRef = useRef(0);
+  const paintCostRef = useRef(0);
+
+  // Every paint renders the open markdown block again, and a long table or list
+  // is one block. Text that takes long to render is painted less often, so it
+  // uses at most half of the main thread until the longest wait is reached.
+  useLayoutEffect(() => {
+    if (!paintStartedAtRef.current) return;
+    paintCostRef.current = performance.now() - paintStartedAtRef.current;
+    paintStartedAtRef.current = 0;
+  }, [displayedText]);
 
   useEffect(() => {
     const wasActive = activeRef.current;
@@ -155,14 +168,15 @@ export function useAnimatedStreamText(
 
         if (
           lastPaintAtRef.current &&
-          now - lastPaintAtRef.current < frameMs
+          now - lastPaintAtRef.current <
+            Math.max(frameMs, Math.min(MAX_PAINT_GAP_MS, paintCostRef.current * 2))
         ) {
           frameRef.current = window.requestAnimationFrame(tick);
           return;
         }
 
         const elapsedMs = lastPaintAtRef.current
-          ? Math.min(48, Math.max(12, now - lastPaintAtRef.current))
+          ? Math.min(MAX_PAINT_GAP_MS, Math.max(12, now - lastPaintAtRef.current))
           : frameMs;
         lastPaintAtRef.current = now;
 
@@ -183,6 +197,7 @@ export function useAnimatedStreamText(
         );
         const nextText = target.slice(0, nextEnd);
         displayedTextRef.current = nextText;
+        paintStartedAtRef.current = performance.now();
         setDisplayedText(nextText);
 
         if (nextText.length < targetTextRef.current.length) {

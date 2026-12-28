@@ -1419,3 +1419,98 @@ async def test_writer_authority_survives_a_long_unrelated_history(tmp_path, smal
     assert successor.lease["generation"] == 2
     with pytest.raises(PodLogFenced):
         await first.append(_open(store), "fact", "stale", None)
+
+
+def _chat_record(
+    session: str, revision: int, size: int, seq: int, *, deleted: bool = False
+) -> dict:
+    from hushh_mcp.one_adk.pod_adk_session_repository import CHAT_CIPHERTEXT_LIKE
+
+    payload = {"format": 1, "owner": OWNER, "hushhId": HUSHH_ID, "app": "one", "session": session}
+    payload |= {"previous": revision - 1, "operation": "delete" if deleted else "write"}
+    if not deleted:
+        text = CHAT_CIPHERTEXT_LIKE.removesuffix("%") + "\u00e9" + "c" * size
+        sealed = {"ciphertext": text, "iv": "i", "tag": "t", "algorithm": "a"}
+        row = {"session_id": session, "revision": revision}
+        payload["record"] = {**row, **{"payload_" + key: value for key, value in sealed.items()}}
+    return {"seq": seq, "kind": "adk_session_v1", "payload": payload}
+
+
+def test_the_running_chat_size_equals_the_size_of_every_chat_encoded_together():
+    import random
+
+    from hushh_mcp.one_adk import pod_adk_session_repository as repository
+    from hushh_mcp.one_adk.pod_adk_projection import SessionFold
+
+    kind, rng = repository._KIND, random.Random(7)  # noqa: S311
+    entries: dict = {}
+    revisions: dict = {}
+    dead: set = set()
+    seq, total = 0, None
+    for _ in range(30):
+        batch = []
+        for _ in range(rng.randint(1, 8)):
+            session = f"chat-{rng.randint(1, 12)}"
+            if session in dead:
+                continue
+            seq, revisions[session] = seq + 1, revisions.get(session, 0) + 1
+            gone = rng.random() < 0.08
+            dead |= {session} if gone else set()
+            record = _chat_record(
+                session, revisions[session], rng.randint(1, 900), seq, deleted=gone
+            )
+            batch.append({**record, "kind": kind})
+        fold = SessionFold(owner=OWNER, hushh_id=HUSHH_ID, baseline=entries, baseline_bytes=total)
+        for record in reversed(batch):
+            fold.visit(record)
+        entries, total = fold.finish(), fold.bytes
+        if entries:
+            assert total == len(json.dumps(list(entries.values())).encode())
+        assert (fold.live, fold.tombstones) == repository._count_live_and_tombstone(entries)
+
+
+async def test_the_chat_size_limit_is_exact_and_an_append_encodes_only_its_own_chat(
+    tmp_path, monkeypatch
+):
+    from hushh_mcp.one_adk import pod_adk_projection
+    from hushh_mcp.one_adk import pod_adk_session_repository as repository
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), KEY, owner_id=HUSHH_ID)
+
+    def open_chats():
+        projection = repository.PodAdkSessionProjection(owner_id=OWNER, hushh_id=HUSHH_ID, log=log)
+        return repository.PodAdkSessionRepository(projection=projection, require_access=AsyncMock())
+
+    async def save(chats, name: str, size: int, revision: int = 0):
+        sealed = _chat_record(name, revision + 1, size, 1)["payload"]["record"]
+        payload = {
+            key: sealed["payload_" + key] for key in ("ciphertext", "iv", "tag", "algorithm")
+        }
+        rows = await chats._write(
+            app="one", user=OWNER, session=name, revision=revision, payload=payload
+        )
+        assert rows.data
+
+    chats = open_chats()
+    for index in range(20):
+        await save(chats, f"chat-{index}", 2_000)
+    encoded, encode = [], pod_adk_projection.encoded_bytes
+    monkeypatch.setattr(
+        pod_adk_projection, "encoded_bytes", lambda row: encoded.append(1) or encode(row)
+    )
+    await save(chats, "chat-3", 2_100, revision=1)
+    await chats._projection.snapshot()
+    # Both sides of its own change, checked and then read back, and the append before it.
+    assert len(encoded) <= 5
+
+    # Exactly at the limit is allowed. One more byte is not, now or after a restart.
+    _, entries = await chats._projection.snapshot()
+    now = len(json.dumps(list(entries.values())).encode())
+    monkeypatch.setattr(repository, "_MAX_PROJECTION_BYTES", now + 10)
+    with pytest.raises(repository.PodAdkSessionCapacityReached):
+        await save(chats, "chat-3", 2_111, revision=2)
+    await save(chats, "chat-3", 2_110, revision=2)
+    await open_chats()._projection.snapshot()
+    monkeypatch.setattr(repository, "_MAX_PROJECTION_BYTES", now + 9)
+    with pytest.raises(repository.PodAdkSessionCapacityReached):
+        await open_chats()._projection.snapshot()
