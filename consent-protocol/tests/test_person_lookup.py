@@ -462,6 +462,23 @@ async def test_two_open_people_keep_their_numbers_and_settle_one_at_a_time(monke
     assert (done["envelope"]["to"], done["envelope"]["cc"]) == (HOME, "raj@two.example")
 
 
+async def test_buttons_are_only_for_what_this_reply_asks(monkeypatch, mail):
+    rows = [
+        *ROSTER,
+        {"displayName": "Raj Rao", "email": "raj@one.example", "publicPersonRef": "raj1"},
+        {"displayName": "Raj Rao", "email": "raj@two.example", "publicPersonRef": "raj2"},
+    ]
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: rows)
+    await mail.say("Email Bo", BO)
+    asked = await mail.say("Email Raj", {"recipient_names": "Raj"})
+    assert [step["label"][:7] for step in asked["next_steps"]] == ["Raj Rao", "Raj Rao"]
+    # Someone on Hussh is numbered with the rest, so buttons would leave them out.
+    mixed = await mail.say("Email Bo and Dev", {"recipient_names": "Bo, Dev"})
+    assert "next_steps" not in mixed
+    [bo, dev] = mixed["people"]
+    assert dev["directory_matches"] and all(one["number"] for one in bo["choices"])
+
+
 async def test_a_choice_belongs_to_its_own_request_and_connection(monkeypatch, mail):
     await mail.say("Email Bo", BO)
     await mail.say("1", {**BO, "recipient_choices": "1"})

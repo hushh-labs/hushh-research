@@ -236,6 +236,35 @@ async def test_another_meeting_with_the_same_person_is_not_an_edit(two_cards, mo
     assert not await guest_review.is_waiting_meeting(context, [])
 
 
+async def test_one_guest_of_a_waiting_card_does_not_mean_that_card(chat, monkeypatch):
+    await chat.say("Book Ari and Jhumma at 5", attendee_names=["Ari", "Jhumma"])
+    same = AsyncMock(return_value=SimpleNamespace(separate=False))
+    monkeypatch.setattr(guest_review, "owner_answer", same)
+    context = chat.context("book Ari at 6")
+    assert not await guest_review.is_waiting_meeting(context, ["Ari"])
+    assert await guest_review.is_waiting_meeting(context, ["Jhumma", "Ari"])
+
+
+async def test_one_more_meeting_with_someone_still_being_asked_about_is_its_own(chat):
+    await chat.say("Book Bo at 5", attendee_names=["Bo"])
+    context = chat.context("and a separate one with Bo at 8")
+    asks_again = guest_review._asks_again
+    for separate in (True, False):
+        reading = SimpleNamespace(separate=separate)
+        assert asks_again(context, "create", "", ["Bo"], reading) is not separate
+
+
+async def test_only_the_card_one_names_is_checked_for_an_answer(two_cards, monkeypatch):
+    [ari, jhumma] = [one["proposal_id"] for one in tools._waiting_cards(two_cards.state)]
+    asked = AsyncMock(return_value=None)
+    service = SimpleNamespace(proposals=SimpleNamespace(executed_receipt=asked))
+    monkeypatch.setattr(tools, "_calendar_service", lambda *_args: service)
+    for named, checked in ((jhumma, jhumma), (ari, ari), ("", ari)):
+        found = await tools.confirm_prepared_calendar_proposal(two_cards.context("done?"), named)
+        assert found["reason_code"] == "calendar_owner_confirmation_required"
+        assert found["proposal_id"] == asked.await_args.kwargs["proposal_id"] == checked
+
+
 async def test_a_second_try_at_one_meeting_is_not_a_second_card(chat):
     context = chat.context("Book Ari at 5")
     await chat.call(context, attendee_names=["Ari"])
@@ -303,7 +332,8 @@ async def test_an_edit_to_one_card_keeps_the_question_about_the_other_meeting(ch
     assert chat.state[CARD]["payload"]["stillOpen"] == [ari]
 
 
-async def test_what_side_by_side_calls_save_keeps_both_meetings_apart(chat):
+@pytest.mark.parametrize("marked", [True, False])
+async def test_what_side_by_side_calls_save_keeps_both_meetings_apart(chat, marked):
     """ADK joins what the calls saved key by key. A list one of them moved must not come back."""
     text = "Book Ari at 5 and Bo at 6"
     chat.reader.people[text] = [{"phrase": "Ari", "meeting": 1}, {"phrase": "Bo", "meeting": 2}]
@@ -320,7 +350,7 @@ async def test_what_side_by_side_calls_save_keeps_both_meetings_apart(chat):
     chat.state = {**before, **json.loads(json.dumps(saved))}
     # One can mark the answer as a new meeting. It is still Bo's, and Ari's card stays.
     tapped = asked["next_steps"][1]["label"]
-    done = await chat.say(tapped, hour=18, attendees=[f"Bo Reed <{BO}>"], new_meeting=True)
+    done = await chat.say(tapped, hour=18, attendees=[f"Bo Reed <{BO}>"], new_meeting=marked)
     assert done["status"] == "confirmation_required"
     assert cards(chat) == [([BO], "18")]
     assert chat.state[CARD]["payload"]["stillOpen"] == [first["proposal_id"]]
@@ -352,6 +382,15 @@ async def test_calling_it_off_ends_every_card_and_one_answered_card_ends_alone(t
     await tools.withdraw_rejected_review(two_cards.context("thanks"))
     assert [one["proposal_id"] for one in tools._waiting_cards(two_cards.state)] == [jhumma]
     await tools.withdraw_rejected_review(two_cards.context("forget it"))
+    assert tools._waiting_cards(two_cards.state) == []
+
+
+async def test_calling_it_off_leaves_no_card_that_can_still_be_confirmed(two_cards):
+    waiting = {one["proposal_id"] for one in tools._waiting_cards(two_cards.state)}
+    before = two_cards.supersede.await_count
+    await tools.withdraw_rejected_review(two_cards.context("forget it"))
+    ended = two_cards.supersede.await_args_list[before:]
+    assert {one.kwargs["proposal_id"] for one in ended if one.kwargs.get("expire", True)} == waiting
     assert tools._waiting_cards(two_cards.state) == []
 
 

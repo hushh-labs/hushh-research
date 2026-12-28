@@ -129,7 +129,7 @@ class _Google:
 
     def __init__(self):
         self.mine, self.etag, self.patches, self.told = {"responseStatus": "needsAction"}, 1, [], []
-        self.fails = None
+        self.fails, self.listed, self.series_etag = None, None, None
 
     async def __call__(self, **kw):
         target = kw["path"].split("/")[-1]
@@ -145,7 +145,9 @@ class _Google:
             self.etag += 1
         return {
             "id": target,
-            "etag": f"v{self.etag}",
+            "etag": self.series_etag
+            if self.series_etag and target.startswith("s")
+            else f"v{self.etag}",
             "attendees": [{"email": EMAIL, **self.mine}],
             **(
                 {"recurrence": ["RRULE:FREQ=DAILY"]}
@@ -166,7 +168,7 @@ def _replies(google):
     async def ask(row, card, **over):
         fresh = {
             **event,
-            "etag": f"v{google.etag}",
+            "etag": google.listed or f"v{google.etag}",
             "response_status": google.mine["responseStatus"],
         }
         if fresh["response_status"] != "needsAction":
@@ -228,6 +230,20 @@ async def test_undo_only_takes_back_the_reply_this_card_gave():
     late = await ask(row, name, response="needsAction", attempt=1)
     assert late["status"] == "changed" and google.mine == {"responseStatus": "accepted"}
     assert google.patches == ["s1"]
+
+
+@pytest.mark.parametrize("changed", ["the event", "its series"])
+async def test_a_reply_never_lands_on_an_event_changed_since_the_list_was_read(changed):
+    google = _Google()
+    ask, card, _ = _replies(google)
+    row, name = await card()
+    if changed == "the event":
+        google.etag, google.listed = 2, "v1"
+    else:
+        google.series_etag = "v2"
+    scope = "instance" if changed == "the event" else "series"
+    assert (await ask(row, name, scope=scope))["status"] == "changed"
+    assert google.patches == []
 
 
 async def test_an_undo_google_refused_keeps_the_reply_and_can_be_tried_again(monkeypatch):

@@ -130,10 +130,8 @@ def open_choices(context: Any, owner: str) -> Open:
 
 
 def asked_now(context: Any, owner: str) -> list[Offer]:
-    """The recipients this very reply asks about, for the buttons under it."""
-    turn = _turn(context)
-    entries = [e for e in _entries(context, owner) if e.get("asked") == turn]
-    waiting = {_key(entry) for entry in entries if not entry.get("chosen")}
+    """The recipients this reply asks about, for its buttons. Each question replaces the last."""
+    waiting = {_key(entry) for entry in _entries(context, owner) if not entry.get("chosen")}
     return [one for one in open_choices(context, owner).offers if one.key in waiting]
 
 
