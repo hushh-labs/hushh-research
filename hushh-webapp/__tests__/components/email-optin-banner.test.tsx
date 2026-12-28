@@ -105,12 +105,15 @@ afterEach(() => {
 });
 
 describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", () => {
-  it("renders a single-line toggle-free floating pill without h2 and dismisses on X with ZERO write requests", async () => {
+  it("renders benefit-led single-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
     render(<EmailOptInBanner />);
 
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner).toBeInTheDocument();
-    expect(screen.getByText("Email reminders?")).toBeInTheDocument();
+    expect(
+      screen.getByText("Get email alerts for requests, invites & shares"),
+    ).toBeInTheDocument();
+    expect(banner.textContent).not.toMatch(/optional|backup/i);
     // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
     expect(banner.querySelector("h2")).toBeNull();
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
@@ -120,15 +123,15 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
     );
 
     // Clicking dismiss closes the overlay with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss email reminders prompt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
-  it("opts into action reminders only on explicit Allow emails tap and dismisses cleanly", async () => {
+  it("opts into action reminders only on explicit Turn on tap and dismisses cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
+    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
     expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
@@ -278,7 +281,7 @@ describe("EmailOptInBanner (Option 1 floating top-center frosted glass pill)", (
   it("stays open with an alert and does not dismiss when saving fails", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
+    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
 
