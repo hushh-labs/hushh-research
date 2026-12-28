@@ -450,6 +450,98 @@ esac
             self.assertIn("Location action catalog (duplicate status) (exit 1)", dup_res.stderr)
             self.assertIn("Static generators row count (10 != 9) (exit 1)", dup_res.stderr)
 
+    def test_backend_summarizes_passing_import_collection_and_surfaces_collection_failures(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("consent-protocol/scripts/ci/backend-check.sh", "scripts/ci/validation-results.sh"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text((ROOT / name).read_text())
+            (root / "consent-protocol/tests").mkdir(parents=True)
+            (root / "consent-protocol/scripts/sync_runtime_requirements.sh").write_text("exit 0\n")
+            (root / "consent-protocol/scripts/run-test-ci.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+            binaries = root / "bin"
+            binaries.mkdir()
+            (binaries / "node").write_text("#!/bin/bash\nexit 0\n")
+            (binaries / "uv").write_text(
+                '#!/usr/bin/env bash\n'
+                'case "$*" in\n'
+                '  *"--collect-only -q tests/"*)\n'
+                '    case "${COLLECT_MODE:-pass_large}" in\n'
+                '      pass_large)\n'
+                '        for ((i=1; i<=5000; i++)); do\n'
+                '          printf "tests/test_item_%04d.py::test_fn\\n" "$i"\n'
+                '        done\n'
+                '        printf "\\n5000 tests collected in 1.23s\\n"\n'
+                '        exit 0\n'
+                '        ;;\n'
+                '      fail_short)\n'
+                '        printf "ERROR collecting tests/test_broken.py\\nImportError: broken_module\\n"\n'
+                '        exit 2\n'
+                '        ;;\n'
+                '      fail_large)\n'
+                '        for ((i=1; i<=5000; i++)); do\n'
+                '          printf "tests/test_item_%04d.py::test_fn\\n" "$i"\n'
+                '        done\n'
+                '        printf "==================================== ERRORS ====================================\\n"\n'
+                '        printf "ERROR collecting tests/test_late_boom.py\\nImportError: late_module_boom\\n"\n'
+                '        printf "5000 tests collected, 1 error in 2.34s\\n"\n'
+                '        exit 2\n'
+                '        ;;\n'
+                '    esac\n'
+                '    ;;\n'
+                'esac\n'
+                'exit 0\n'
+            )
+            for b in ("node", "uv"):
+                (binaries / b).chmod(0o755)
+
+            base_env = {**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}"}
+
+            # 1. Passing large collection: summarizes tail without dumping 5,000 nodeids.
+            pass_res = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={**base_env, "COLLECT_MODE": "pass_large"},
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(pass_res.returncode, 0, pass_res.stdout + pass_res.stderr)
+            self.assertIn("== Backend import collection ==", pass_res.stdout)
+            self.assertIn("5000 tests collected in 1.23s", pass_res.stdout)
+            self.assertNotIn("tests/test_item_0001.py::test_fn", pass_res.stdout)
+            self.assertLess(len(pass_res.stdout.splitlines()), 100)
+
+            # 2. Short failing collection: surfaces full error output and fails the run.
+            fail_short = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={**base_env, "COLLECT_MODE": "fail_short"},
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(fail_short.returncode, 1, fail_short.stdout + fail_short.stderr)
+            self.assertIn("ImportError: broken_module", fail_short.stdout)
+            self.assertIn("Backend import collection (exit 2)", fail_short.stderr)
+
+            # 3. Large failing collection: omits passing nodeid spam while surfacing ERRORS traceback.
+            fail_large = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={**base_env, "COLLECT_MODE": "fail_large"},
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(fail_large.returncode, 1, fail_large.stdout + fail_large.stderr)
+            self.assertIn("ERRORS", fail_large.stdout)
+            self.assertIn("ImportError: late_module_boom", fail_large.stdout)
+            self.assertIn("Backend import collection (exit 2)", fail_large.stderr)
+            self.assertNotIn("tests/test_item_0001.py::test_fn", fail_large.stdout)
+            self.assertLess(len(fail_large.stdout.splitlines()), 500)
+
     def test_run_test_ci_skip_import_collection_flag(self):
         result, calls = self._run_manifest(
             ["tests/a.py"], "parallel", shard={"PROTOCOL_SKIP_IMPORT_COLLECTION": "1"}
