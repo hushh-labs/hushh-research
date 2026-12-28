@@ -407,8 +407,8 @@ subagents:
       what the meeting is about, someone from another request, someone the owner does not
       want there, or someone who only says which event to change. word is that one word,
       message_index the message it is in, and quote is that word with the one to four words
-      next to it, copied exactly, such as "about giri's onboarding". Without maybe_people,
-      leave it empty.
+      next to it, copied exactly, such as "about giri's onboarding". The other words in quote
+      still go in their own field too. Without maybe_people, leave it empty.
 
       other_words holds all the remaining words of every message, copied in order as short
       pieces, so that each word of each message appears in exactly one field. Before you
