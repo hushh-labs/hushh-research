@@ -1069,13 +1069,23 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --quiet
 fi
 
-# After a --no-traffic staged deploy, Cloud Run pins traffic to prior revisions until routed explicitly.
+# Traffic pinned to a named revision stays there until routed explicitly. Cloud Run
+# retires a new revision without traffic, so latestReadyRevisionName can still name
+# the old one. Route the revision this deploy created, and prove its image first.
 PROMOTED_EDGE_REVISION="$(gcloud run services describe "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
-  --format='value(status.latestReadyRevisionName)')"
+  --format='value(status.latestCreatedRevisionName)')"
 if [[ -z "${PROMOTED_EDGE_REVISION}" ]]; then
   echo "Sandbox cluster reconcile (${DEPLOY_ENV}): failed to resolve promoted ${EDGE_SERVICE} revision." >&2
+  exit 1
+fi
+PROMOTED_EDGE_IMAGE="$(gcloud run revisions describe "${PROMOTED_EDGE_REVISION}" \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --format='value(spec.containers[0].image)')"
+if [[ "${PROMOTED_EDGE_IMAGE}" != "${EDGE_IMAGE_REF}" ]]; then
+  echo "Sandbox cluster reconcile (${DEPLOY_ENV}): ${PROMOTED_EDGE_REVISION} does not run the image just deployed." >&2
   exit 1
 fi
 echo "Routing 100% traffic on ${EDGE_SERVICE} to promoted revision ${PROMOTED_EDGE_REVISION}..."
