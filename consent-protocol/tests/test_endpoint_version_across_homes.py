@@ -161,3 +161,61 @@ async def test_leaving_a_replaced_stage_gateway_publishes_a_newer_address(
     assert first["url"].startswith(_OLD_DARK_EDGE) and first["version"] == 1
     assert second["url"].startswith(_NEW_DARK_EDGE) and second["version"] == 2
     assert _row(pg)["a2a_route"] == second["url"]
+
+
+@pg_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_since", ["device", "deletion", "address"])
+async def test_a_slow_move_keeps_what_another_request_saved(
+    pg: TempPostgres, monkeypatch: pytest.MonkeyPatch, saved_since: str
+):
+    """Two first opens after a stage deploy overlap: the slower one still holds the old row."""
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pooled_sandbox_cutover import ensure_pooled_sandbox_placement
+    from tests.test_pooled_sandbox_cutover import (
+        _NEW_DARK_EDGE,
+        _OLD_DARK_EDGE,
+        _enable_cutover,
+        _FakeGrants,
+        _FakeJobs,
+    )
+
+    pg.apply_file(ROOT / "db/migrations/462_hosted_ace_deployment_target.sql")
+    repo = PersonalAgentRegistryRepo(client=_Client(pg))
+    _enable_cutover(monkeypatch)
+
+    async def open_agent(row: dict | None = None) -> dict:
+        opened = await ensure_pooled_sandbox_placement(
+            user_id=OWNER,
+            existing_row=row,
+            registry=repo,
+            job_repo=_FakeJobs(),
+            grant_service=_FakeGrants(),
+        )
+        assert opened is not None
+        return opened
+
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _OLD_DARK_EDGE)
+    read_early = await open_agent()
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", _NEW_DARK_EDGE)
+    if saved_since == "address":
+        await open_agent()
+    else:
+        change = {
+            "device": """{"puppyAccess": {"mac": {"enabled": true}}}""",
+            "deletion": """{"erasure": {"phase": "started"}}""",
+        }[saved_since]
+        pg.execute(
+            "UPDATE personal_agent_registry SET backend_metadata = backend_metadata || "
+            f"'{change}'::jsonb WHERE user_id = '{OWNER}'"
+        )
+    before = _row(pg)
+
+    await open_agent(read_early)
+
+    after = _row(pg)
+    if saved_since == "device":
+        assert after["a2a_route"].startswith(_NEW_DARK_EDGE)
+        assert after["backend_metadata"]["puppyAccess"] == {"mac": {"enabled": True}}
+    else:
+        assert after == before

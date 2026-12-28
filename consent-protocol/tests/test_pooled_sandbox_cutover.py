@@ -66,6 +66,17 @@ class _FakeRegistry:
         merged = {**existing, **{k: v for k, v in kwargs.items() if v is not None}}
         self.rows[uid] = merged
 
+    async def move_hosted_address(
+        self, *, user_id: str, hushh_id: str, pod_pubkey: str, old_url: str, new_url: str
+    ) -> bool:
+        row = self.rows[user_id]
+        meta = row["backend_metadata"]
+        assert (row["hushh_id"], row["pod_pubkey"], meta["url"]) == (hushh_id, pod_pubkey, old_url)
+        row["a2a_route"] = meta["url"] = new_url
+        for key in ("directReadiness", "hostedAceAdmission"):
+            meta[key]["url"] = new_url
+        return True
+
 
 class _FakeJobs:
     def __init__(self, jobs: dict[str, dict[str, Any]] | None = None) -> None:

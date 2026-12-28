@@ -263,27 +263,6 @@ def _is_on_replaced_dark_edge(
     )
 
 
-async def _move_to_current_edge(
-    repo: Any, *, user_id: str, row: Mapping[str, Any], pod_url: str
-) -> None:
-    """Change only the address. The agent, its keys and its read grant stay as they are."""
-    meta = copy.deepcopy(dict(row["backend_metadata"]))
-    meta["url"] = pod_url
-    for key in ("directReadiness", "hostedAceAdmission"):
-        if isinstance(meta.get(key), Mapping):
-            meta[key] = {**meta[key], "url": pod_url}
-    await repo.upsert(
-        user_id=user_id,
-        hushh_id=row["hushh_id"],
-        phone_e164_hash=row["phone_e164_hash"],
-        status=row["status"],
-        a2a_route=pod_url,
-        backend=row["backend"],
-        backend_metadata=meta,
-        deployment_target=row["deployment_target"],
-    )
-
-
 class PooledSandboxGrantRefused(PermissionError):
     """Standing read authority could not be established for this placement."""
 
@@ -352,7 +331,14 @@ async def ensure_pooled_sandbox_placement(
     pod_url = f"{edge_base}/u/{urllib.parse.quote(hushh_id, safe='')}"
     keys = derive_pooled_owner_public_keys(seed, hushh_id)
     if row is not None and _is_on_replaced_dark_edge(row, pod_url=pod_url, keys=keys):
-        await _move_to_current_edge(repo, user_id=user_id, row=row, pod_url=pod_url)
+        # Only the address changes. When another request got there first, its row is used as it is.
+        await repo.move_hosted_address(
+            user_id=user_id,
+            hushh_id=hushh_id,
+            pod_pubkey=keys["pod_pubkey"],
+            old_url=str(row["backend_metadata"]["url"]).rstrip("/"),
+            new_url=pod_url,
+        )
         row = await repo.get(user_id)
 
     if _should_preserve_existing_row(
