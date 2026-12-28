@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { ArrowLeft, Loader2, MapPin, Pencil } from "@/components/icons";
+import { ArrowLeft, Loader2, MapPin, Pencil, ShieldCheck } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
@@ -117,18 +117,72 @@ export function OnboardingPlaceScreen({
             <div
               role="status"
               aria-live="polite"
+              data-testid="onboarding-place-prepermission-hero"
               className={cn(
-                "flex h-full min-h-0 flex-col items-center justify-center bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground",
+                "relative flex h-full min-h-0 flex-col items-center justify-center overflow-hidden bg-[color:var(--app-secondary-surface)] px-4 text-center",
                 COMPACT_ONBOARDING_INNER_RADIUS_CLASSNAME,
-                isLocationBlocked ? "gap-1.5 py-3" : "gap-2",
+                isLocationBlocked ? "gap-1.5 py-3" : "gap-2 py-4 sm:gap-2.5 sm:px-6 sm:py-5",
               )}
             >
-              {capturing ? (
-                <Loader2 className={isLocationBlocked ? "h-5 w-5 animate-spin" : "h-7 w-7 animate-spin"} aria-hidden />
-              ) : (
-                <MapPin className={isLocationBlocked ? "h-5 w-5" : "h-7 w-7"} aria-hidden />
-              )}
-              <p data-location-type-role="row-description">{capturing ? "Finding your location…" : "Allow location access to find your place."}</p>
+              {/* Subtle stylized map-grid artwork so the pre-permission state feels purposeful instead of a blank white frame */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 360 220"
+                preserveAspectRatio="xMidYMid slice"
+                className="pointer-events-none absolute inset-0 h-full w-full text-foreground/[0.045] dark:text-white/[0.055]"
+              >
+                <defs>
+                  <radialGradient id="onboarding-map-glow" cx="50%" cy="46%" r="48%">
+                    <stop offset="0%" stopColor="var(--app-accent, #007aff)" stopOpacity="0.14" />
+                    <stop offset="100%" stopColor="var(--app-accent, #007aff)" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+                <rect width="360" height="220" fill="url(#onboarding-map-glow)" />
+                <g stroke="currentColor" strokeWidth="1.25" fill="none">
+                  <path d="M0 44 H360 M0 112 H360 M0 174 H360" />
+                  <path d="M62 0 V220 M156 0 V220 M258 0 V220 M318 0 V220" />
+                  <path d="M0 156 L156 112 L360 72" strokeWidth="2.5" opacity="0.7" />
+                  <path d="M98 0 L156 112 L214 220" strokeWidth="2" opacity="0.55" />
+                </g>
+              </svg>
+              <div
+                className={cn(
+                  "relative z-10 flex shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)]",
+                  isLocationBlocked ? "h-9 w-9" : "h-12 w-12 sm:h-14 sm:w-14",
+                )}
+              >
+                <div
+                  className={cn(
+                    "flex items-center justify-center rounded-full bg-[color:var(--app-primary-surface)] text-[color:var(--app-accent)] shadow-sm ring-1 ring-inset ring-[color:var(--app-accent)]/25",
+                    isLocationBlocked ? "h-7 w-7" : "h-8 w-8 sm:h-10 sm:w-10",
+                  )}
+                >
+                  {capturing ? (
+                    <Loader2 className={isLocationBlocked ? "h-4 w-4 animate-spin" : "h-5 w-5 animate-spin"} aria-hidden />
+                  ) : (
+                    <MapPin className={isLocationBlocked ? "h-4 w-4" : "h-5 w-5"} aria-hidden />
+                  )}
+                </div>
+              </div>
+              <div className="relative z-10 flex max-w-[260px] flex-col items-center gap-0.5">
+                {!capturing && !isLocationBlocked ? (
+                  <p className="text-[15px] font-semibold leading-5 tracking-[-0.2px] text-[color:var(--app-label)]">
+                    Ready to find your spot
+                  </p>
+                ) : null}
+                <p
+                  data-location-type-role="row-description"
+                  className="text-[color:var(--app-secondary-label)]"
+                >
+                  {capturing ? "Finding your location…" : "Allow location access to find your place."}
+                </p>
+              </div>
+              {!capturing && !isLocationBlocked ? (
+                <span className="relative z-10 mt-0.5 hidden items-center gap-1.5 rounded-full bg-[color:var(--app-primary-surface)]/90 px-3 py-1 text-[12px] font-medium leading-4 text-[color:var(--app-secondary-label)] ring-1 ring-inset ring-[color:var(--app-separator)] [@media(min-height:640px)]:inline-flex">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
+                  <span>Only used to drop your pin</span>
+                </span>
+              ) : null}
             </div>
           )}
         </div>
@@ -145,7 +199,14 @@ export function OnboardingPlaceScreen({
             <span className="min-w-0 flex-1">
               <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
               <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 leading-snug" title={address}>
-                {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Not found yet")}
+                {address ||
+                  (loadingAddress
+                    ? "Finding this address…"
+                    : hasPoint
+                      ? "Add an address"
+                      : error || isLocationBlocked
+                        ? "Not found yet"
+                        : "Tap to enter address manually")}
               </span>
             </span>
             <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
