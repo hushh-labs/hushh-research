@@ -8716,6 +8716,10 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
+  // An invite or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
+  const conversationOnScreen = messages.some((message) => message.id !== "agent-greeting" &&
+    !getOneStreamEventPayload(message.specialistDirective ?? null) &&
+    !getPendingConsentRequestPayload(message.specialistDirective ?? null));
   const modelSwitch = useModelSwitchNotice({
     ownerId: isVaultUnlocked ? applicationOwnerId : null,
     threadId: openingConversationId ?? conversationId,
@@ -16325,7 +16329,7 @@ export function AgentChatWorkspace({
     (!historyReadyForSlot || isLoadingHistory) && !slotHistoryFailed;
   const sidebarHistoryLoading = !isPuppySurface &&
     (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
-  const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
+  const restoringFirstChat = waitingForHistory && !conversationOnScreen && !voiceActive &&
     !chatOnboarding.pending;
   const calendarConnectDirective =
     pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
@@ -20745,7 +20749,7 @@ export function AgentChatWorkspace({
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
-              {slotHistoryFailed && !isPuppySurface && (!hasStartedConversation || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
+              {slotHistoryFailed && !isPuppySurface && (!conversationOnScreen || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
                 <p>{calendarRestorePending
                   ? "Your conversation could not be restored. Your Calendar selection is retained."
                   : "Your conversation could not be restored."}</p>
