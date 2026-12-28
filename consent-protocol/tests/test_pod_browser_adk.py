@@ -1444,8 +1444,14 @@ async def test_browser_control_partial_type_and_post_dispatch_ambiguity_stay_unc
         assert any(
             "pod_browser.control.execute_error" in rec.message
             and "op=observe" in rec.message
-            and "reason=BROWSER_NAVIGATION_TIMEOUT" in rec.message
+            and "actor=agent" in rec.message
+            and "exc_type=BrowserRefused" in rec.message
+            and (
+                "reason=BROWSER_NAVIGATION_TIMEOUT" in rec.message
+                or "reason=[REDACTED]" in rec.message
+            )
             and "uncertain=False" in rec.message
+            and "https://" not in rec.message
             for rec in caplog.records
         )
         # Follow-up read-only observe succeeds cleanly.

@@ -123,8 +123,11 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== "0px") {
         root.style.setProperty("--app-bottom-shell-height", "0px");
       }
-      if (root.style.getPropertyValue("--app-bottom-shell-visual-height") !== "0px") {
-        root.style.setProperty("--app-bottom-shell-visual-height", "0px");
+      if (
+        shellRef.current &&
+        shellRef.current.style.getPropertyValue("--app-bottom-shell-visual-height") !== "0px"
+      ) {
+        shellRef.current.style.setProperty("--app-bottom-shell-visual-height", "0px");
       }
       if (root.style.getPropertyValue("--bottom-nav-travel") !== "0px") {
         root.style.setProperty("--bottom-nav-travel", "0px");
@@ -169,8 +172,8 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== height) {
         root.style.setProperty("--app-bottom-shell-height", height);
       }
-      if (root.style.getPropertyValue("--app-bottom-shell-visual-height") !== visualHeight) {
-        root.style.setProperty("--app-bottom-shell-visual-height", visualHeight);
+      if (shell.style.getPropertyValue("--app-bottom-shell-visual-height") !== visualHeight) {
+        shell.style.setProperty("--app-bottom-shell-visual-height", visualHeight);
       }
       if (
         !navCollapsedByKeyboard &&
