@@ -1641,8 +1641,9 @@ async def run_delegated_mail_read(
                     for row, place in zip(rows, places, strict=True)
                 ]
             searches = [str(arguments.get("query") or ""), *arguments.get("also_find", [])]
-            if all(map(asks_for_files, searches)):
-                # Gmail returned only emails with a file. The rows alone do not say so.
+            if operation != "read_thread" and all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so. A conversation
+                # is found by one email in it, so its other emails may have none.
                 evidence["untrusted_external_content"] = [
                     {**row, "has_attachment": True}
                     for row in evidence["untrusted_external_content"]
