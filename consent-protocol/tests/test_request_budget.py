@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import subprocess
 import sys
 import textwrap
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -51,16 +52,14 @@ async def test_a_request_that_cannot_be_counted_never_runs(monkeypatch, counts):
     counts.down = True
     with pytest.raises(BudgetUnavailable):
         await within_budget("ana", "t", limit="2/minute")
-    # A database that hangs is given up on.
-    monkeypatch.setattr(request_budget, "_SECONDS", 0.05)
-    released = asyncio.Event()
-
-    async def hangs(*_):
-        await released.wait()
-
-    monkeypatch.setattr(asyncio, "to_thread", hangs)
+    counts.down, counts.forgets = False, True
     with pytest.raises(BudgetUnavailable):
-        await asyncio.wait_for(within_budget("ana", "t", limit="2/minute"), 1)
+        await within_budget("ana", "t", limit="2/minute", chat="c", chat_limit="2/minute")
+    # A database that hangs is given up on, and nobody else on this server waits for it.
+    counts.slow = 0.5
+    monkeypatch.setattr(request_budget, "_SECONDS", 0.05)
+    with pytest.raises(BudgetUnavailable):
+        await within_budget("ana", "t", limit="2/minute")
 
 
 async def test_a_private_agent_counts_for_itself_and_asks_no_database(monkeypatch, counts):
@@ -97,6 +96,28 @@ async def test_chat_turns_stop_a_looping_client_in_one_chat_and_across_chats(cou
     with pytest.raises(HTTPException) as refused:
         await admit_chat_turn("bo", "c1")
     assert (refused.value.status_code, refused.value.detail["code"]) == (503, "CHAT_UNAVAILABLE")
+
+
+async def test_both_chat_routes_count_before_anything_else_runs(monkeypatch, counts):
+    from ag_ui.core import RunAgentInput
+    from starlette.requests import Request
+
+    from api.routes.one import agent_chat, pod_agent_chat
+
+    counts.down = True
+    with pytest.raises(HTTPException) as refused:
+        await pod_agent_chat.chat(SimpleNamespace(thread_id="c1"), SimpleNamespace(owner="ana"))
+    assert refused.value.detail["code"] == "CHAT_UNAVAILABLE"
+
+    signed_in = AsyncMock(return_value=("", "", None, "ana"))
+    monkeypatch.setattr(agent_chat, "_resolve_turn_credentials", signed_in)
+    monkeypatch.setattr(agent_chat, "admit_hub_content", AsyncMock())
+    turn = RunAgentInput(
+        thread_id="c1", run_id="r", state={}, messages=[], tools=[], context=[], forwarded_props={}
+    )
+    with pytest.raises(HTTPException) as refused:
+        await agent_chat._extract_state(Request({"type": "http", "headers": []}), turn)
+    assert refused.value.detail["code"] == "CHAT_UNAVAILABLE"
 
 
 SERVER = """

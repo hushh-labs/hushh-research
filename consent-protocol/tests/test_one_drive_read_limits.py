@@ -103,8 +103,8 @@ async def test_only_a_few_reads_run_at_once_and_waiting_counts(monkeypatch):
     drive = _use(monkeypatch, _Drive(wait=0.02))
     await asyncio.gather(*(_read(_context()) for _ in range(8)))
     assert (drive.calls, drive.most) == (8, 3)
-    monkeypatch.setattr(drive_tools, "READ_SECONDS", 0.05)
-    drive.wait = 0.04
+    monkeypatch.setattr(drive_tools, "READ_SECONDS", 0.5)
+    drive.wait = 0.3
     late = await asyncio.gather(*(_read(_context("c2")) for _ in range(6)))
     assert [one["status"] for one in late].count("unavailable") == 3
 
