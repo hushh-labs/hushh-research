@@ -3211,6 +3211,20 @@ async def _propose(
         proof = scope_receipt(tool_context)
         if proof is None or action not in proof.get("actions", []):
             return scope_refusal(action, tool_context)
+        # Chat creates request a new conference. Text supplied by a model is not a
+        # provider response, even when it contains a well-formed meeting code.
+        if action == "create" and any(
+            "meet.google.com/" in str(payload.get(key) or "").casefold()
+            for key in ("title", "description", "location")
+        ):
+            return {
+                "status": "input_required",
+                "reason_code": "calendar_unverified_meet_link",
+                "message": (
+                    "Remove the Meet URL from the event details. Google can create a link "
+                    "after you confirm the event."
+                ),
+            }
         extended = (
             any(
                 key in payload
@@ -3743,7 +3757,7 @@ async def _propose(
         confirmation_message = (
             "The app is showing the meeting details for owner confirmation. "
             f'Tap "{confirm_label}" to confirm.'
-            + (" A Google Meet link will be added after scheduling." if google_meet else "")
+            " Google will be asked to create a Meet link after confirmation. No link is available yet."
         )
     elif action == "reschedule":
         confirmation_message = (
@@ -3790,11 +3804,10 @@ async def confirm_prepared_calendar_proposal(
     tool_context: ToolContext,
     proposal_id: str = "",
 ) -> dict[str, Any]:
-    """Execute a server-sealed Calendar proposal after explicit owner confirmation in chat.
+    """Check whether the owner already confirmed the pending Calendar change.
 
-    Only executes a previously prepared proposal bound to this owner and conversation.
-    Refuses on scheduled runs and whenever untrusted external content was read in the
-    same turn.
+    Only the owner app may execute the reviewed card. A model-supplied proposal
+    ID is a reference, never evidence of approval.
     """
     from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
     from hushh_mcp.one_adk.pod_connector_tools import (
@@ -3837,64 +3850,33 @@ async def confirm_prepared_calendar_proposal(
         pending = raw_pending if isinstance(raw_pending, dict) else None
         explicit_id = str(proposal_id or "").strip()
         current_conv = _conversation_id(tool_context)
-        default_action = "create"
-        review_contract: int | None = None
+        pending_id = str((pending or {}).get("proposal_id") or "").strip()
+        resolved_id = explicit_id or pending_id
+        if resolved_id and not _PROPOSAL_ID_RE.fullmatch(resolved_id):
+            return {
+                "status": "input_required",
+                "reason_code": "invalid_proposal_id",
+                "message": "Invalid calendar proposal reference.",
+            }
+        from hushh_mcp.agents.calendar.guest_review import confirmation_block
 
-        if explicit_id:
-            if not _PROPOSAL_ID_RE.fullmatch(explicit_id):
-                return {
-                    "status": "input_required",
-                    "reason_code": "invalid_proposal_id",
-                    "message": "Invalid calendar proposal reference.",
-                }
-            resolved_id = explicit_id
-            if pending is not None and str(pending.get("proposal_id") or "").strip() == explicit_id:
-                pending_conv = str(pending.get("conversation_id") or "").strip()
-                if pending_conv and current_conv and pending_conv != current_conv:
-                    return {
-                        "status": "refused",
-                        "reason_code": "conversation_mismatch",
-                        "message": (
-                            "That Calendar proposal belongs to a different conversation. "
-                            "Prepare the change again."
-                        ),
-                    }
-                resolved_account = str(pending.get("account_id") or "default").strip() or "default"
-                raw_rc = pending.get("review_contract")
-                review_contract = 1 if raw_rc in {1, 2} else None
-                default_action = str(pending.get("action") or "create")
-        else:
-            if pending is None or not str(pending.get("proposal_id") or "").strip():
-                return {
-                    "status": "input_required",
-                    "reason_code": "no_pending_proposal",
-                    "message": (
-                        "There is no pending Calendar proposal to confirm. "
-                        "Ask me to prepare the change first."
-                    ),
-                }
-            pending_conv = str(pending.get("conversation_id") or "").strip()
-            if (pending_conv or current_conv) and pending_conv != current_conv:
-                return {
-                    "status": "refused",
-                    "reason_code": "conversation_mismatch",
-                    "message": (
-                        "That Calendar proposal belongs to a different conversation. "
-                        "Prepare the change again."
-                    ),
-                }
-            resolved_id = str(pending.get("proposal_id") or "").strip()
-            if not _PROPOSAL_ID_RE.fullmatch(resolved_id):
-                return {
-                    "status": "input_required",
-                    "reason_code": "invalid_proposal_id",
-                    "message": "Invalid calendar proposal reference.",
-                }
-            resolved_account = str(pending.get("account_id") or "default").strip() or "default"
-            raw_rc = pending.get("review_contract")
-            review_contract = 1 if raw_rc in {1, 2} else None
-            default_action = str(pending.get("action") or "create")
-
+        if resolved_id:
+            blocked = confirmation_block(tool_context, resolved_id)
+            if blocked is not None:
+                return blocked
+        if not pending or not pending_id or resolved_id != pending_id:
+            return {
+                "status": "input_required",
+                "reason_code": "no_pending_proposal",
+                "message": "There is no matching pending Calendar proposal. Prepare it again.",
+            }
+        if not current_conv or str(pending.get("conversation_id") or "").strip() != current_conv:
+            return {
+                "status": "refused",
+                "reason_code": "conversation_mismatch",
+                "message": "Prepare this Calendar change again in the current conversation.",
+            }
+        resolved_account = str(pending.get("account_id") or "default").strip() or "default"
         service = _calendar_service(resolved_account)
         receipt_lookup = getattr(getattr(service, "proposals", None), "executed_receipt", None)
         prior = (
@@ -3902,24 +3884,20 @@ async def confirm_prepared_calendar_proposal(
             if callable(receipt_lookup)
             else None
         )
-        if isinstance(prior, dict):
-            result: dict[str, Any] = {
-                **prior,
-                "status": "confirmed",
-                "alreadyConfirmed": True,
+        if not isinstance(prior, dict):
+            return {
+                "status": "confirmation_required",
+                "reason_code": "calendar_owner_confirmation_required",
+                "proposal_id": resolved_id,
+                "message": "Review the Calendar change and tap the confirmation button in the app.",
             }
-        else:
-            from hushh_mcp.agents.calendar.guest_review import confirmation_block
-
-            blocked = confirmation_block(tool_context, resolved_id)
-            if blocked is not None:
-                return blocked
-            result = await service.execute(
-                user_id=user_id,
-                proposal_id=resolved_id,
-                account_id=resolved_account,
-                client_review_contract=review_contract,
-            )
+        if str(prior.get("account_id") or "default") != resolved_account:
+            return {
+                "status": "refused",
+                "reason_code": "calendar_account_mismatch",
+                "message": "The Calendar account changed. Review the event again.",
+            }
+        result = prior
     except GoogleConnectionError as exc:
         directive = _handle_connection_error(
             tool_context,
@@ -3953,8 +3931,7 @@ async def confirm_prepared_calendar_proposal(
 
     close_review(tool_context, resolved_id)
 
-    already_confirmed = bool(result.get("alreadyConfirmed") or result.get("already_confirmed"))
-    action = str(result.get("action") or default_action)
+    action = str(result.get("action") or pending.get("action") or "create")
     event_raw = result.get("event") if isinstance(result.get("event"), dict) else {}
     event_summary: dict[str, Any] = {
         key: value
@@ -3964,23 +3941,18 @@ async def confirm_prepared_calendar_proposal(
             "start": event_raw.get("start") or event_raw.get("local_start_at"),
             "end": event_raw.get("end") or event_raw.get("local_end_at"),
             "attendees": event_raw.get("attendees"),
-            "conference_url": event_raw.get("conference_url") or event_raw.get("hangoutLink"),
             "html_link": event_raw.get("html_link") or event_raw.get("htmlLink"),
         }.items()
         if value is not None
     }
     return {
         "status": "confirmed",
-        "already_confirmed": already_confirmed,
+        "already_confirmed": True,
         "proposal_id": resolved_id,
         "action": action,
         "account_id": str(result.get("account_id") or resolved_account),
         "event": event_summary,
-        "message": (
-            "This Calendar change was already confirmed."
-            if already_confirmed
-            else "Calendar change confirmed."
-        ),
+        "message": "This Calendar change was already confirmed.",
     }
 
 

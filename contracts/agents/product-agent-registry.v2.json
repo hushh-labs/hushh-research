@@ -604,7 +604,7 @@
           "required_scope": "cap.one.invoke"
         },
         {
-          "description": "Execute a previously staged server-sealed Calendar proposal after explicit owner confirmation in chat (refused during scheduled runs or after untrusted external reads in the same turn).",
+          "description": "Verify a previously staged server-sealed Calendar proposal after owner tap confirmation; returns confirmation_required until the owner taps the confirmation button in the app (never executes from spoken or prose yes alone).",
           "name": "confirm_prepared_calendar_proposal",
           "py_func": "hushh_mcp.agents.calendar.tools.confirm_prepared_calendar_proposal",
           "required_scope": "cap.one.invoke"

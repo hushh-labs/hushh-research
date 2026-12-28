@@ -31,6 +31,11 @@
   color: var(--app-warning-deep);
 }
 
+.heroIcon[data-tone="blocked"] {
+  background: var(--app-destructive-tint);
+  color: var(--app-destructive-deep);
+}
+
 :global(.dark) .heroIcon[data-tone="accent"] {
   color: var(--app-accent-bright);
 }
@@ -41,6 +46,10 @@
 
 :global(.dark) .heroIcon[data-tone="caution"] {
   color: var(--app-warning-bright);
+}
+
+:global(.dark) .heroIcon[data-tone="blocked"] {
+  color: var(--app-destructive-bright);
 }
 
 .heroIcon > svg {
@@ -139,6 +148,50 @@
   color: var(--app-secondary-label);
   font-size: 13px;
   line-height: 1.45;
+}
+
+.recoveryCallout,
+.recoveryInline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--app-warning-border);
+  background: var(--app-warning-tint);
+  text-align: start;
+}
+
+.recoveryCallout {
+  width: min(100%, 24rem);
+  margin-block-start: 18px;
+  padding: 14px 16px;
+  border-radius: var(--app-radius-md);
+}
+
+.recoveryInline {
+  margin-block-end: 14px;
+  padding: 12px 14px;
+  /* Concentric inside SurfaceCard (--app-radius-lg with 18px padding -> 8px min). */
+  border-radius: var(--app-radius-sm);
+}
+
+.recoveryCallout[data-tone="blocked"],
+.recoveryInline[data-tone="blocked"] {
+  border-color: var(--app-destructive-border);
+  background: var(--app-destructive-tint);
+}
+
+.recoveryLabel {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.recoveryText {
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 
 .testReset {

@@ -390,3 +390,20 @@ describe("canonical Secrets website logins", () => {
     expect(remainingLogins.some((row) => row.id === ghSummary!.id)).toBe(false);
   });
 });
+
+it("encrypts passkey metadata and prevents changing its access policy", async () => {
+  const record = { rpDomain: "example.org", username: "test-owner", authenticator: "Personal tablet" };
+  const draft = { label: "Passkey", kind: "passkey" as const, value: JSON.stringify(record), notes: "See recovery folder" };
+  const { id } = await SecretsVaultService.saveManualSecret(CONTEXT, draft);
+  const governance = { agentAccess: "blind_broker_only" as const, shareable: true, boundAdapter: "browser_login" as const };
+  await SecretsVaultService.saveManualSecret(CONTEXT, { ...draft, id, governance });
+  expect(await SecretsVaultService.listSecrets(CONTEXT)).toMatchObject([{
+    id, kind: "passkey", notes: draft.notes, governance: { agentAccess: "never", shareable: false, boundAdapter: "none" },
+  }]);
+  expect(await SecretsVaultService.revealSecret({ ...CONTEXT, secretId: id })).toBe(draft.value);
+  for (const value of [...Object.values(record), draft.notes]) expect(JSON.stringify(sent)).not.toContain(value);
+  await expect(SecretsVaultService.saveManualSecret(CONTEXT, {
+    ...draft, value: JSON.stringify({ ...record, privateKey: "unexpected" }),
+  })).rejects.toThrow();
+  expect(sent).toHaveLength(2);
+});

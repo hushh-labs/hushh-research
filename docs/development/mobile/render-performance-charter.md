@@ -28,10 +28,12 @@ hygiene budgets across Web and native clients, see the
 
 Measured on a real phone with the gestures below, three runs, median.
 
+**Adaptive native-display refresh smoothness (`60 Hz` / `120 Hz` ProMotion and LTPO):** Never hardcode a `60 Hz` ceiling when designing, profiling, or verifying motion. Every surface targets and is measured against each device's native maximum display refresh rate (`<= 16.67 ms` per frame at `60 Hz`; `<= 8.33 ms` per frame on `120 Hz` ProMotion and LTPO panels) using compositor-only `transform` and `opacity` animations, zero forced synchronous layouts or layout thrash, zero dropped frames relative to native VSync, and real hardware verification on physical devices.
+
 | KPI | Source | Target | Release gate |
 |---|---|---|---|
 | Hitch time ratio per gesture | Instruments *Animation Hitches* (`xctrace`) | ≤ 5 ms/s (Apple's "good") | ≤ 10 ms/s |
-| p95 / p99 frame interval at the display's rate | in-app probe | ≤ budget / ≤ 2× budget | p99 ≤ 50 ms |
+| p95 / p99 frame interval at native display rate (`16.67 ms` at `60 Hz`; `8.33 ms` at `120 Hz` ProMotion/LTPO) | in-app probe | ≤ native VSync budget / ≤ 2× budget (0 dropped frames) | p99 ≤ 50 ms |
 | Frames over 50 ms during any gesture | in-app probe | 0 | ≤ 1 per gesture |
 | Forced synchronous layouts per second of scroll | Web Inspector (iOS), CDP tracing (Android, CI) | 0 | 0 |
 | Tab switch, tap to settled | probe `→route` window + the 150ms token | ≤ 150 ms and no frame over 33 ms | |
@@ -43,8 +45,8 @@ Both native shells request the panel's peak refresh rate (`CADisableMinimumFrame
 in iOS `Info.plist` for ProMotion-capable iPhones and `preferHighRefreshDisplayMode()` in Android
 `MainActivity.kt` locked to the active physical resolution), while WebKit's effective
 `requestAnimationFrame` cadence still varies by device model and Low Power Mode. The probe measures
-the real rate at boot and derives the budget from it (8.3 ms at 120 Hz, 16.7 ms at 60 Hz) rather
-than assuming 120 Hz blindly. The boot reading is the **median**
+the real rate at boot and derives the budget from it (`8.33 ms` at `120 Hz` ProMotion/LTPO, `16.67 ms` at `60 Hz`) rather
+than hardcoding a `60 Hz` ceiling or assuming `120 Hz` blindly. The boot reading is the **median**
 frame interval over the first second, snapped to 30 / 60 / 80 / 90 / 120 Hz:
 boot is when frames drop, and an average over it read a 120 Hz Android panel
 as 102 Hz and judged it against a 90 Hz budget. The export keeps the mean as
@@ -382,10 +384,14 @@ symmetric methods, same phone, same gesture, same session:
    on the recording; the script reports delivered %, repeated frames and the
    worst stall. Crude, but applied identically to both apps.
 
-The phone's own refresh rate is the bar: an iPhone 16e is a 60 Hz panel, so
-the budget is 16.7 ms there; a Pro model is 120 Hz and needs the
-`CADisableMinimumFrameDurationOnPhone` experiment before the web engine can
-be judged at 8.3 ms.
+The device's native maximum refresh rate is always the bar: never hardcode a
+`60 Hz` ceiling when designing or verifying motion. A `60 Hz` panel carries a
+`16.67 ms` frame budget, while a `120 Hz` ProMotion or LTPO panel carries an
+`8.33 ms` frame budget with high-refresh display mode enabled
+(`CADisableMinimumFrameDurationOnPhone` on iOS and
+`preferHighRefreshDisplayMode()` on Android) and is judged against native VSync
+with compositor-only `transform`/`opacity` animations, zero layout thrash, and
+real physical-device verification.
 
 ### Threads web as the reference
 

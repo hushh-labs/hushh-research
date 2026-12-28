@@ -10,7 +10,7 @@ export type VaultAgentAccess = "never" | "blind_broker_only";
 
 export type VaultBoundAdapter = "browser_login" | "browser_checkout" | "none";
 
-export type VaultItemCategory = "login" | "card" | "api_key" | "identity_or_note";
+export type VaultItemCategory = "passkey" | "login" | "card" | "api_key" | "identity_or_note";
 
 export type VaultItemGovernance = {
   /** Whether One may request an owner-approved Blind Broker adapter for this item. */
@@ -55,6 +55,7 @@ export function vaultCategoryForSecretKind(
   kind: string,
   isWebsiteLogin = false,
 ): VaultItemCategory {
+  if (kind === "passkey") return "passkey";
   if (isWebsiteLogin) return "login";
   if (kind === "payment_card") return "card";
   if (kind === "credential" || kind === "api_key" || kind === "token" || kind === "private_key") {
@@ -68,7 +69,7 @@ export function normalizeVaultGovernance(
   category: VaultItemCategory,
 ): VaultItemGovernance {
   const defaults = defaultVaultGovernance(category);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+  if (category === "passkey" || !raw || typeof raw !== "object" || Array.isArray(raw)) {
     return defaults;
   }
   const rec = raw as Record<string, unknown>;

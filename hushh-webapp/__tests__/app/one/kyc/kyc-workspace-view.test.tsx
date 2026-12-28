@@ -7,7 +7,17 @@ const fixture = vi.hoisted(() => ({
     status: "verified",
     errorCode: null,
     verifiedAt: "2026-12-27T12:00:00Z",
-  } as { status: string; errorCode?: string | null; verifiedAt?: string | null },
+  } as {
+    status: string;
+    errorCode?: string | null;
+    verifiedAt?: string | null;
+    failure_code?: string | null;
+    failure_category?: string | null;
+    user_summary?: string | null;
+    recovery_action?: string | null;
+    retryable?: boolean;
+    can_resume_existing_session?: boolean;
+  },
   refresh: vi.fn(),
 }));
 
@@ -91,5 +101,84 @@ describe("KYC verified workspace (Documents & Monitoring UI)", () => {
     });
     expect(handled).toBe(true);
     expect(screen.getByTestId("kyc-photo-id-dropzone")).toBeTruthy();
+  });
+
+  it("renders user_summary, recovery_action, and retry button for retryable failures", () => {
+    fixture.status = {
+      status: "requires_input",
+      errorCode: "document_expired",
+      verifiedAt: null,
+      failure_code: "document_expired",
+      failure_category: "document",
+      user_summary: "The ID has expired.",
+      recovery_action: "Use a current, unexpired U.S. photo ID.",
+      retryable: true,
+      can_resume_existing_session: true,
+    };
+
+    render(<IdentityVerificationPageClient />);
+
+    expect(screen.getByRole("heading", { name: "Try verification again" })).toBeTruthy();
+    expect(screen.getByText("The ID has expired.")).toBeTruthy();
+    expect(screen.getByTestId("kyc-recovery-guidance")).toHaveTextContent(
+      "Use a current, unexpired U.S. photo ID.",
+    );
+    const retryButton = screen.getByRole("button", { name: "Try again on Stripe" });
+    expect(retryButton).toHaveAttribute("data-ui-action-size", "flow");
+    expect(retryButton).toHaveAttribute("data-voice-control-id", "identity_verification_continue");
+  });
+
+  it("blocks retries cleanly and shows recovery guidance when retryable is false", () => {
+    fixture.status = {
+      status: "requires_input",
+      errorCode: "under_supported_age",
+      verifiedAt: null,
+      failure_code: "under_supported_age",
+      failure_category: "eligibility",
+      user_summary: "The age requirement was not met.",
+      recovery_action: "Contact support if you think this is incorrect.",
+      retryable: false,
+      can_resume_existing_session: false,
+    };
+
+    render(<IdentityVerificationPageClient />);
+
+    expect(screen.getByRole("heading", { name: "Verification paused" })).toBeTruthy();
+    expect(screen.getByText("The age requirement was not met.")).toBeTruthy();
+    expect(screen.getByTestId("kyc-recovery-guidance")).toHaveTextContent(
+      "Contact support if you think this is incorrect.",
+    );
+    expect(screen.queryByRole("button", { name: "Try again on Stripe" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resume on Stripe" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to One" })).toHaveAttribute(
+      "data-ui-action-size",
+      "flow",
+    );
+    expect(screen.getByRole("button", { name: "Check status" })).toHaveAttribute(
+      "data-voice-control-id",
+      "identity_verification_check_status",
+    );
+  });
+
+  it("does not manufacture retry permission for legacy error responses normalized to retryable false", () => {
+    fixture.status = {
+      status: "requires_input",
+      errorCode: "document_expired",
+      verifiedAt: null,
+      failure_code: null,
+      failure_category: null,
+      user_summary: null,
+      recovery_action: null,
+      retryable: false,
+      can_resume_existing_session: false,
+    };
+
+    render(<IdentityVerificationPageClient />);
+
+    expect(screen.getByRole("heading", { name: "Verification paused" })).toBeTruthy();
+    expect(screen.getByTestId("kyc-recovery-guidance")).toHaveTextContent(
+      "Use a current, unexpired U.S. ID.",
+    );
+    expect(screen.queryByRole("button", { name: "Try again on Stripe" })).toBeNull();
   });
 });
