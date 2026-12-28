@@ -577,14 +577,39 @@ def _landed_pull_matches_run(repository, record, member, branch, read):
     return landed == 1
 
 
-def current_validations(state, read=api):
+HEAD_SHA_EMPTY_RETRY_DELAYS = (1, 2, 4)
+
+
+def _read_pr_validation_runs(prefix, head, owner, read, *, sleep=time.sleep):
+    """Retry transient empty head_sha index reads while failing closed."""
+    path = f"{prefix}/runs?head_sha={head}&event=pull_request&per_page=100"
+    for attempt in range(len(HEAD_SHA_EMPTY_RETRY_DELAYS) + 1):
+        runs = owner.validation_runs(read(path))
+        has_pr_validation = any(
+            run.path == owner.PR_VALIDATION_WORKFLOW_PATH
+            and run.event == "pull_request"
+            and run.head_sha == head
+            and (
+                run.name == owner.PR_VALIDATION_WORKFLOW_NAME
+                or run.name.startswith("PR #")
+            )
+            for run in runs
+        )
+        if has_pr_validation or attempt == len(HEAD_SHA_EMPTY_RETRY_DELAYS):
+            return runs
+        sleep(HEAD_SHA_EMPTY_RETRY_DELAYS[attempt])
+
+
+def current_validations(state, read=api, *, sleep=time.sleep):
     """Every included PR must retain its latest successful, complete attempt."""
     owner = _module("verify-queue-entry-reuses-pr-validation.py", "queue_attempt_owner")
     result = []
     for member in state["members"]:
         prefix = f"repos/{state['repository']}/actions"
-        payload = read(f"{prefix}/runs?head_sha={member['head']}&event=pull_request&per_page=100")
-        run = owner.latest_pr_validation_run(owner.validation_runs(payload), member["head"])
+        runs = _read_pr_validation_runs(
+            prefix, member["head"], owner, read, sleep=sleep
+        )
+        run = owner.latest_pr_validation_run(runs, member["head"])
         inventory = read(f"{prefix}/runs/{run.run_id}/attempts/{run.attempt}/jobs?per_page=100")
         jobs = inventory.get("jobs")
         require(isinstance(jobs, list) and inventory.get("total_count") == len(jobs)
@@ -619,9 +644,10 @@ def current_validations(state, read=api):
         require(record.get("run_attempt") == run.attempt
                 and record.get("status") == "completed" and record.get("conclusion") == "success",
                 "Validation attempt changed during queue inspection")
-        owner.require_unchanged_authority(run, owner.validation_runs(read(
-            f"{prefix}/runs?head_sha={member['head']}&event=pull_request&per_page=100"
-        )), member["head"])
+        refreshed = _read_pr_validation_runs(
+            prefix, member["head"], owner, read, sleep=sleep
+        )
+        owner.require_unchanged_authority(run, refreshed, member["head"])
         result.append({"number": member["number"], "head": member["head"],
                        "run": run.run_id, "attempt": run.attempt})
     return result
@@ -644,18 +670,47 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Protocol (Python)",
     "Protocol (Python) (2/3)",
     "Protocol (Python) (3/3)",
-    "Protocol Database (1/4)",
-    "Protocol Database (2/4)",
-    "Protocol Database (3/4)",
-    "Protocol Database (4/4)",
+    "Protocol Database (1/8)",
+    "Protocol Database (2/8)",
+    "Protocol Database (3/8)",
+    "Protocol Database (4/8)",
+    "Protocol Database (5/8)",
+    "Protocol Database (6/8)",
+    "Protocol Database (7/8)",
+    "Protocol Database (8/8)",
     "MCP Package",
     "Integration",
     "CI Status Gate",
 })
+CLOUDBUILD_COORDINATOR_JOB = "Cloud Build Lanes"
+CLOUDBUILD_MIRRORED_JOB_IDS = {
+    "Governance": "repo-governance",
+    "Web Core (Next.js)": "web-core-check",
+    "Web Targeted Contracts (node)": "web-targeted-check",
+    "Android Native (Gradle)": "android-native-check",
+    "Protocol (Python)": "protocol-check",
+    "Protocol (Python) (2/3)": "protocol-check-two",
+    "Protocol (Python) (3/3)": "protocol-check-three",
+    "Protocol Database (1/8)": "protocol-database-check",
+    "Protocol Database (2/8)": "protocol-database-check-two",
+    "Protocol Database (3/8)": "protocol-database-check-three",
+    "Protocol Database (4/8)": "protocol-database-check-four",
+    "Protocol Database (5/8)": "protocol-database-check-five",
+    "Protocol Database (6/8)": "protocol-database-check-six",
+    "Protocol Database (7/8)": "protocol-database-check-seven",
+    "Protocol Database (8/8)": "protocol-database-check-eight",
+    "MCP Package": "mcp-package-check",
+    "Integration": "integration-check",
+}
+CLOUDBUILD_FULL_MATRIX_JOB_IDS = frozenset(CLOUDBUILD_MIRRORED_JOB_IDS.values()) | {
+    "web-full-suite-check",
+}
 # Preflight Checks replaced these jobs and fails unless each check succeeded.
 SPLIT_PREFLIGHT_JOBS = frozenset({
     "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
 })
+PREFLIGHT_CHECKS_JOB = "Preflight Checks"
+PREFLIGHT_CHECKS_STEPS = ("Require every authority check", "Require every UI contract step")
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -691,14 +746,123 @@ def receipt_matches(receipt, state, validation):
     }
 
 
-def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
+def _cloudbuild_full_matrix_succeeded(
+    state,
+    validation,
+    jobs,
+    succeeded,
+    required,
+    read,
+    *,
+    artifacts=None,
+    read_artifact=None,
+    require_auth_health=False,
+):
+    """Fail-closed check that Cloud Build Lanes proved every mirrored full-matrix lane."""
+    if CLOUDBUILD_COORDINATOR_JOB not in succeeded:
+        return False
+    non_mirrored = required - set(CLOUDBUILD_MIRRORED_JOB_IDS)
+    if not non_mirrored.issubset(succeeded):
+        return False
+    for job in jobs:
+        name = str(job.get("name", ""))
+        if name in CLOUDBUILD_MIRRORED_JOB_IDS or name.startswith("Web Unit Contracts"):
+            if job.get("status") != "completed" or job.get("conclusion") not in {
+                "success",
+                "skipped",
+            }:
+                return False
+    rows = artifacts
+    if rows is None:
+        inventory = read(
+            f"repos/{state['repository']}/actions/runs/{validation['run']}/artifacts?per_page=100"
+        )
+        rows = inventory.get("artifacts")
+        if not (
+            isinstance(rows, list)
+            and inventory.get("total_count") == len(rows)
+            and len(rows) <= 100
+        ):
+            return False
+    artifact_name = f"cloudbuild-telemetry-{validation['run']}-{validation['attempt']}"
+    matches = [row for row in rows if isinstance(row, dict) and row.get("name") == artifact_name]
+    if len(matches) != 1 or matches[0].get("expired") is not False:
+        return False
+    try:
+        if read_artifact is not None:
+            raw = read_artifact(state["repository"], matches[0])
+        else:
+            from release_artifact_receipts import immutable_archive, _status_bytes
+
+            archive = immutable_archive(
+                state["repository"],
+                matches[0],
+                run_command=lambda argv, **kw: subprocess.run(
+                    argv, check=True, capture_output=True, **kw
+                ),
+                timeout=60,
+            )
+            raw = _status_bytes(archive, "cloudbuild-telemetry.json")
+        payload = json.loads(raw)
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if (
+        payload.get("mode") != "cloudbuild"
+        or payload.get("event") != "pull_request"
+        or payload.get("base_sha") != state["base"]
+    ):
+        return False
+    cb_jobs = payload.get("jobs")
+    cb_lanes = payload.get("lanes")
+    if not (isinstance(cb_jobs, dict) and isinstance(cb_lanes, dict) and cb_lanes):
+        return False
+    if not CLOUDBUILD_FULL_MATRIX_JOB_IDS.issubset(cb_jobs):
+        return False
+    if any(value != "success" for value in cb_jobs.values()):
+        return False
+    if any(value != "success" for value in cb_lanes.values()):
+        return False
+    lane_jobs = {str(lane_id).split("@", 1)[0] for lane_id in cb_lanes}
+    if not CLOUDBUILD_FULL_MATRIX_JOB_IDS.issubset(lane_jobs):
+        return False
+    unit_lanes = [
+        lane_id
+        for lane_id in cb_lanes
+        if lane_id == "web-full-suite-check" or str(lane_id).startswith("web-full-suite-check@")
+    ]
+    if not unit_lanes:
+        return False
+    if require_auth_health:
+        if "Governance" in succeeded:
+            governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
+            if len(governance_jobs) != 1:
+                return False
+            steps = governance_jobs[0].get("steps")
+            if not isinstance(steps, list) or not any(
+                isinstance(step, dict)
+                and step.get("name") == "Run exact auth-health contracts"
+                and step.get("conclusion") == "success"
+                for step in steps
+            ):
+                return False
+        elif payload.get("auth_health") is not True or cb_jobs.get("repo-governance") != "success":
+            return False
+    return True
+
+
+def _api_truncated_full_matrix_reusable(
+    receipt, state, validation, read=api, *, artifacts=None, read_artifact=None
+):
     """Admit >=3,000-file PR receipts only when every governed PR lane succeeded.
 
     GitHub's /pulls/<n>/files REST API caps at 3,000 entries, so paths-filter
     cannot match the complete git diff on large release trains. Intra-job
     selectors already use local git diff; reusing the receipt is safe only when
     the exact merge tree matches AND every governed PR validation lane executed
-    and succeeded on the same attempt.
+    and succeeded on the same attempt (either directly on GitHub or through a
+    verified Cloud Build Lanes coordinator verdict artifact).
     """
     if not (isinstance(receipt, dict) and receipt == {
         "version": 2, "repository": state["repository"], "event": "pull_request",
@@ -730,30 +894,61 @@ def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
     }
     required = FULL_PR_MATRIX_JOBS
     present = {str(job.get("name", "")) for job in jobs}
-    if "Preflight Checks" in present:
+    if PREFLIGHT_CHECKS_JOB in present:
+        preflight_jobs = [job for job in jobs if job.get("name") == PREFLIGHT_CHECKS_JOB]
+        if len(preflight_jobs) != 1:
+            return False
+        preflight_steps = preflight_jobs[0].get("steps")
+        if not isinstance(preflight_steps, list):
+            return False
+        for step_name in PREFLIGHT_CHECKS_STEPS:
+            matched = [
+                step
+                for step in preflight_steps
+                if isinstance(step, dict) and step.get("name") == step_name
+            ]
+            if len(matched) != 1 or matched[0].get("conclusion") != "success":
+                return False
         # Any split job that still ran must also have passed.
-        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
-    if not required.issubset(succeeded):
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {PREFLIGHT_CHECKS_JOB}
+    database = [job["name"] for job in jobs if str(job.get("name", "")).startswith("Protocol Database (")]
+    if sorted(database) != sorted(name for name in required if name.startswith("Protocol Database (")):
         return False
     unit_jobs = [job for job in jobs if str(job.get("name", "")).startswith("Web Unit Contracts")]
-    if not unit_jobs or not all(
-        job.get("status") == "completed" and job.get("conclusion") == "success"
-        for job in unit_jobs
-    ):
-        return False
-    if changed & AUTH_HEALTH_PATHS:
-        governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
-        if len(governance_jobs) != 1:
-            return False
-        steps = governance_jobs[0].get("steps")
-        if not isinstance(steps, list) or not any(
-            isinstance(step, dict)
-            and step.get("name") == "Run exact auth-health contracts"
-            and step.get("conclusion") == "success"
-            for step in steps
-        ):
-            return False
-    return True
+    github_matrix_ok = (
+        required.issubset(succeeded)
+        and bool(unit_jobs)
+        and all(
+            job.get("status") == "completed" and job.get("conclusion") == "success"
+            for job in unit_jobs
+        )
+    )
+    require_auth_health = bool(changed & AUTH_HEALTH_PATHS)
+    if github_matrix_ok:
+        if require_auth_health:
+            governance_jobs = [job for job in jobs if job.get("name") == "Governance"]
+            if len(governance_jobs) != 1:
+                return False
+            steps = governance_jobs[0].get("steps")
+            if not isinstance(steps, list) or not any(
+                isinstance(step, dict)
+                and step.get("name") == "Run exact auth-health contracts"
+                and step.get("conclusion") == "success"
+                for step in steps
+            ):
+                return False
+        return True
+    return _cloudbuild_full_matrix_succeeded(
+        state,
+        validation,
+        jobs,
+        succeeded,
+        required,
+        read,
+        artifacts=artifacts,
+        read_artifact=read_artifact,
+        require_auth_health=require_auth_health,
+    )
 
 
 def reusable(state, validations, read=api, *, reasons=None):
@@ -782,7 +977,7 @@ def reusable(state, validations, read=api, *, reasons=None):
         timeout=60)
     receipt = json.loads(_status_bytes(archive, "ci-combined-inputs.json"))
     matches = receipt_matches(receipt, state, validation) or _api_truncated_full_matrix_reusable(
-        receipt, state, validation, read=read
+        receipt, state, validation, read=read, artifacts=rows
     )
     if not matches:
         # Explain only machine fields, never provider/account payloads. Exact

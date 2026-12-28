@@ -33,6 +33,7 @@
 #   BACKEND_REVISION, BACKEND_SERVICE_URL, FRONTEND_REVISION, FRONTEND_SERVICE_URL
 #   RUN_URL            the GitHub Actions run URL, for the annotation
 #   ACTOR              who dispatched the deploy
+#   POD_IMAGE_REFERENCE  exact private agent image this release installed, if any
 #
 # Named *_SERVICE_URL, not *_URL — this repo's runtime config contract
 # (scripts/ci/verify-runtime-config-contract.py) retired one specific bare
@@ -51,6 +52,7 @@ FRONTEND_SERVICE_URL="${FRONTEND_SERVICE_URL:-}"
 RUN_URL="${RUN_URL:-}"
 ACTOR="${ACTOR:-unknown}"
 AUTH_DOMAIN_REPAIR="${AUTH_DOMAIN_REPAIR:-false}"
+POD_IMAGE_REFERENCE="${POD_IMAGE_REFERENCE:-}"
 
 case "$AUTH_DOMAIN_REPAIR" in
   true)
@@ -94,6 +96,10 @@ actor: ${ACTOR}
 tagged_at: ${TIMESTAMP}
 EOF
 )"
+if [ -n "$POD_IMAGE_REFERENCE" ]; then
+  MESSAGE="${MESSAGE}
+pod_image: ${POD_IMAGE_REFERENCE}"
+fi
 
 # A fresh actions/checkout has no committer identity configured, and an
 # annotated tag needs one (2026-08-19: first real run failed here with

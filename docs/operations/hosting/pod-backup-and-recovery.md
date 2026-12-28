@@ -464,8 +464,10 @@ image carried no build identity at all.
 **The pod says what it runs, the hub says what it wants, and the difference is the
 update.**
 
-- `Dockerfile.pod` bakes `POD_IMAGE_TAG` (Cloud Build passes `--build-arg
-  POD_IMAGE_TAG=${_IMAGE_TAG}`) into `HUSSH_POD_IMAGE_TAG`. `/pod/info` reports it as
+- `Dockerfile.pod` bakes `POD_IMAGE_TAG` into `HUSSH_POD_IMAGE_TAG`. The Dev owner
+  image bakes its build tag. The UAT and Production sandbox image bakes only
+  `src-<source sha>`, and the cluster overrides it with the release name, so one
+  digest can serve either environment. `/pod/info` reports it as
   `imageTag` with the Cloud Run `revision`; a pod built outside Cloud Build reports
   nothing rather than a guess.
 - The heartbeat now carries that self-report (`imageTag`, `revision`, and the

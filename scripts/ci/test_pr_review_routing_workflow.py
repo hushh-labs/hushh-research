@@ -27,14 +27,16 @@ def test_only_base_sources_run_with_the_review_token():
     }
     assert workflow["permissions"] == {"contents": "read", "pull-requests": "write"}
     assert workflow["concurrency"] == {
-        "group": "review-routing-${{ github.event.number }}", "cancel-in-progress": False,
+        "group": "review-routing-${{ github.event.number }}", "cancel-in-progress": True,
     }
     (job,) = workflow["jobs"].values()
     assert job["runs-on"] == "ubuntu-24.04"
     assert "permissions" not in job
-    assert job["if"] == (
+    assert " ".join(job["if"].split()) == (
         "github.repository == 'hushh-labs/hushh-research' && !github.event.pull_request.draft"
         " && github.event.pull_request.head.repo.full_name == github.repository"
+        " && !(contains(github.event.pull_request.requested_teams.*.slug, 'allowed-maintainers-to-approve')"
+        " && contains(github.event.pull_request.requested_teams.*.slug, 'pipeline-editors'))"
     )
     (step,) = job["steps"]
     assert "uses" not in step

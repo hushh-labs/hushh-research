@@ -11,6 +11,17 @@ import unittest
 from web_ci_lane_fixture import ROOT, _bash
 
 
+def _protocol_python() -> str:
+    """Resolve the consent-protocol virtualenv Python when invoked under bare python3."""
+    for candidate in (
+        ROOT / "consent-protocol/.venv/bin/python",
+        ROOT / "consent-protocol/.venv/Scripts/python.exe",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
 class ProtocolManifestTransportTest(unittest.TestCase):
     def _run_manifest(self, manifest, partition=None, missing=(), shard=None, failure=0):
         with tempfile.TemporaryDirectory(prefix="protocol-manifest-") as temporary:
@@ -166,26 +177,19 @@ esac
                  "tests/b_postgres.py", "tests/services/test_document_delivery_custody.py", "tests/c_postgres.py"]
         unsharded, expected = self._run_manifest(files, "database")
         self.assertEqual(unsharded.returncode, 0, unsharded.stderr)
-        observed = []
-        for index in ("1", "2"):
-            result, calls = self._run_manifest(files, "database", shard={
-                "PROTOCOL_DATABASE_SHARD_COUNT": "2", "PROTOCOL_DATABASE_SHARD_INDEX": index,
-            })
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(calls, [["-q", *expected[0][int(index)::2]]])
-            observed.extend(calls[0][1:])
-        self.assertCountEqual(observed, expected[0][1:])
-        self.assertEqual(len(set(observed)), len(observed))
-
-        observed_four = []
-        for index in ("1", "2", "3", "4"):
-            result, calls = self._run_manifest(files, "database", shard={
-                "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": index,
-            })
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            observed_four.extend(calls[0][1:])
-        self.assertCountEqual(observed_four, expected[0][1:])
-        self.assertEqual(len(set(observed_four)), len(observed_four))
+        for count in (2, 4, 8):
+            for index in range(1, count + 1):
+                result, calls = self._run_manifest(files, "database", shard={
+                    "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
+                })
+                selected = expected[0][index::count]
+                if selected:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(calls, [["-q", *selected]])
+                else:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("Database shard contains no tests", result.stderr)
+                    self.assertEqual(calls, [])
 
         parallel_files = ["tests/p1.py", "tests/p2.py", "tests/p3.py", "tests/p4.py", "tests/a_postgres.py"]
         observed_parallel = []
@@ -212,30 +216,38 @@ esac
         expected = calls[0][1:]
         slow = [
             {"tests/test_private_agent_adoption_postgres.py"},
-            {"tests/test_account_erasure_lock_timeout_postgres.py",
-             "tests/services/test_drive_pay_stream_acceptance_postgres.py"},
-            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py",
-             "tests/services/test_drive_request_bulk_postgres.py",
+            {"tests/test_account_erasure_lock_timeout_postgres.py"},
+            {"tests/services/test_drive_autoshare_pay_then_stream_postgres.py"},
+            {"tests/test_hosted_pod_preparation_postgres.py"},
+            {"tests/services/test_drive_pay_stream_acceptance_postgres.py"},
+            {"tests/test_hosted_pilot_admission_postgres.py"},
+            {"tests/services/test_drive_request_bulk_postgres.py",
              "tests/services/test_drive_reusable_packets_postgres.py"},
-            {"tests/test_hosted_pod_preparation_postgres.py",
-             "tests/test_hosted_pilot_admission_postgres.py",
-             "tests/test_legacy_cloud_removal_postgres.py"},
+            {"tests/test_legacy_cloud_removal_postgres.py"},
         ]
         every_slow = set().union(*slow)
         # A renamed slow file would quietly rejoin the rotation.
         self.assertLessEqual(every_slow, set(expected))
-        for count in (2, 4):
+        for count in (2, 4, 8):
             shards = []
             for index in range(1, count + 1):
                 result, calls = self._run_manifest(manifest, "database", shard={
                     "PROTOCOL_DATABASE_SHARD_COUNT": str(count), "PROTOCOL_DATABASE_SHARD_INDEX": str(index),
                 })
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][0], "-q")
+                selected = set(calls[0][1:])
+                self.assertEqual(calls[0][1:], [name for name in expected if name in selected])
                 shards.append(calls[0][1:])
             self.assertCountEqual([name for shard in shards for name in shard], expected)
+            slots = range(8) if count == 8 else (0, 1, 2, 3, 1, 3, 2, 3)
+            pinned = [set() for _ in range(count)]
+            for slot, group in zip(slots, slow):
+                pinned[slot % count].update(group)
+            self.assertEqual([set(shard) & every_slow for shard in shards], pinned)
             ordinary = [len(set(shard) - every_slow) for shard in shards]
             self.assertLessEqual(max(ordinary) - min(ordinary), 1)
-        self.assertEqual([set(shard) & every_slow for shard in shards], slow)
 
     def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
         replay = "tests/test_migrations_are_replay_safe.py"
@@ -290,6 +302,475 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, [])
         self.assertIn("Missing backend CI test file", result.stderr)
+
+    def test_backend_runs_static_checks_in_parallel_with_mandatory_bandit_and_strict_generator_completeness(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("consent-protocol/scripts/ci/backend-check.sh", "scripts/ci/validation-results.sh"):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text((ROOT / name).read_text())
+            (root / "consent-protocol/tests").mkdir(parents=True)
+            (root / "consent-protocol/hushh_mcp/services").mkdir(parents=True)
+            (root / "consent-protocol/hushh_mcp/services/alpha.py").write_text("x = 1\n")
+            (root / "consent-protocol/api").mkdir(parents=True)
+            (root / "consent-protocol/api/main.py").write_text("y = 2\n")
+            (root / "consent-protocol/server.py").write_text("z = 3\n")
+            (root / "consent-protocol/scripts/sync_runtime_requirements.sh").write_text("exit 0\n")
+            (root / "consent-protocol/scripts/run-test-ci.sh").write_text(
+                '#!/usr/bin/env bash\n'
+                'echo "run-test-ci skip_collect=${PROTOCOL_SKIP_IMPORT_COLLECTION:-0}" >> "$CHECK_LOG"\n'
+                'touch "$SYNC_DIR/pytest.started"\n'
+                'for ((i=0; i<100; i++)); do [ -f "$SYNC_DIR/mypy.started" ] && break; sleep 0.02; done\n'
+                '[ -f "$SYNC_DIR/mypy.started" ] || exit 124\n'
+            )
+            binaries = root / "bin"
+            binaries.mkdir()
+            (binaries / "node").write_text("#!/bin/bash\nexit 0\n")
+            (binaries / "uv").write_text(
+                '#!/usr/bin/env bash\n'
+                'echo "uv $*" >> "$CHECK_LOG"\n'
+                'case "$*" in\n'
+                '  *"mypy "*)\n'
+                '    touch "$SYNC_DIR/mypy.started"\n'
+                '    for ((i=0; i<100; i++)); do [ -f "$SYNC_DIR/pytest.started" ] && break; sleep 0.02; done\n'
+                '    [ -f "$SYNC_DIR/pytest.started" ] || exit 124\n'
+                '    ;;\n'
+                '  *"generate_capability_graph.py"*)\n'
+                '    if [ -n "${GEN_ABORT_EXIT:-}" ]; then exit "$GEN_ABORT_EXIT"; fi\n'
+                '    ;;\n'
+                'esac\n'
+                'exit 0\n'
+            )
+            for b in ("node", "uv"):
+                (binaries / b).chmod(0o755)
+
+            # Both all AND affected scopes MUST run mandatory parallel Bandit alongside pytest
+            for scope in ("all", "affected"):
+                sync_dir = root / f"sync_{scope}"
+                sync_dir.mkdir()
+                log = root / f"checks_{scope}.log"
+                env = {
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(log),
+                    "SYNC_DIR": str(sync_dir),
+                    "PROTOCOL_TEST_SCOPE": scope,
+                }
+                res = subprocess.run(
+                    [_bash(), "scripts/ci/backend-check.sh"],
+                    cwd=root / "consent-protocol",
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                logged = log.read_text()
+                self.assertIn("run-test-ci skip_collect=1", logged)
+                self.assertIn("pytest --collect-only -q tests/", logged)
+                self.assertIn("bandit -r -c pyproject.toml -ll -q", logged, (scope, logged))
+                self.assertIn("hushh_mcp/services/alpha.py", logged, (scope, logged))
+                self.assertIn("api/main.py", logged, (scope, logged))
+                self.assertIn("server.py", logged, (scope, logged))
+
+            # Interrupted generator wrapper (exits 124 after 2 of 9 generators) MUST fail hard
+            # and never pass silently on partial status.
+            sync_abort = root / "sync_abort"
+            sync_abort.mkdir()
+            log_abort = root / "checks_abort.log"
+            abort_res = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(log_abort),
+                    "SYNC_DIR": str(sync_abort),
+                    "GEN_ABORT_EXIT": "124",
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(abort_res.returncode, 124, abort_res.stdout + abort_res.stderr)
+            self.assertIn("Capability graph (exit 124)", abort_res.stderr)
+
+            # Truncated/incomplete generators.status (missing remaining 7 labels when wrapper exits 1)
+            # MUST also fail hard and report missing labels.
+            original_backend_script = (root / "consent-protocol/scripts/ci/backend-check.sh").read_text()
+            (root / "consent-protocol/scripts/sync_runtime_requirements.sh").write_text("exit 0\n")
+            patched_script = original_backend_script.replace(
+                'run_one_gen "PLG observations"',
+                'exit 1; run_one_gen "PLG observations"',
+            )
+            (root / "consent-protocol/scripts/ci/backend-check.sh").write_text(patched_script)
+            sync_partial = root / "sync_partial"
+            sync_partial.mkdir()
+            partial_res = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(root / "checks_partial.log"),
+                    "SYNC_DIR": str(sync_partial),
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(partial_res.returncode, 1, partial_res.stdout + partial_res.stderr)
+            self.assertIn("Static generators wrapper (exit 1)", partial_res.stderr)
+            self.assertIn("PLG observations (missing status) (exit 1)", partial_res.stderr)
+
+            # A 10-row generators.status with a duplicate or extra row MUST fail hard even when all exit 0.
+            dup_script = original_backend_script.replace(
+                'run_one_gen "Location action catalog" node ../hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check',
+                'run_one_gen "Location action catalog" node ../hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check\n'
+                '      printf "%s\\t0\\n" "Location action catalog" >> "$status_file"',
+            )
+            (root / "consent-protocol/scripts/ci/backend-check.sh").write_text(dup_script)
+            sync_dup = root / "sync_dup"
+            sync_dup.mkdir()
+            dup_res = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(root / "checks_dup.log"),
+                    "SYNC_DIR": str(sync_dup),
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(dup_res.returncode, 1, dup_res.stdout + dup_res.stderr)
+            self.assertIn("Location action catalog (duplicate status) (exit 1)", dup_res.stderr)
+            self.assertIn("Static generators row count (10 != 9) (exit 1)", dup_res.stderr)
+
+    def test_run_test_ci_skip_import_collection_flag(self):
+        result, calls = self._run_manifest(
+            ["tests/a.py"], "parallel", shard={"PROTOCOL_SKIP_IMPORT_COLLECTION": "1"}
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, [["-q", "-n", "auto", "--dist", "loadfile", "tests/a.py"]])
+
+    def test_database_worker_isolation_nonce_ram_cap_unwind_and_loud_cleanup(self):
+        manifest = ["tests/a_postgres.py", "tests/b_postgres.py", "tests/c_postgres.py", "tests/d_postgres.py"]
+        with tempfile.TemporaryDirectory(prefix="pg-worker-iso-") as temporary:
+            root = Path(temporary)
+            for test_path in manifest:
+                target = root / test_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch()
+            (root / "manifest.txt").write_text("\n".join(manifest) + "\n")
+            (root / "tests/helpers").mkdir(parents=True, exist_ok=True)
+            (root / "tests/__init__.py").touch()
+            (root / "tests/helpers/__init__.py").touch()
+            (root / "tests/helpers/isolated_postgres.py").write_text("if __name__ == '__main__': pass\n")
+            sql_log = root / "sql.log"
+            call_log = root / "calls.jsonl"
+            (root / "psycopg2.py").write_text(
+                "import os, sys\n"
+                "class _Id:\n"
+                "    def __init__(self, n): self.n = n\n"
+                "class _Sql:\n"
+                "    def __init__(self, t): self.t = t\n"
+                "    def format(self, arg): return self.t.replace('{}', arg.n)\n"
+                "class sql:\n"
+                "    SQL = _Sql\n"
+                "    Identifier = _Id\n"
+                "class _Cur:\n"
+                "    def __enter__(self): return self\n"
+                "    def __exit__(self, *a): return False\n"
+                "    def execute(self, q, p=None):\n"
+                "        with open(os.environ['SQL_LOG'], 'a') as f: f.write(f'{q}\\n')\n"
+                "        fail_create = os.environ.get('FAIL_CREATE_SUFFIX', '')\n"
+                "        if fail_create and q.startswith('CREATE DATABASE ') and fail_create in q:\n"
+                "            raise RuntimeError('create failed mid-setup')\n"
+                "        fail_drop = os.environ.get('FAIL_DROP_SUFFIX', '')\n"
+                "        if fail_drop and q.startswith('DROP DATABASE ') and fail_drop in q:\n"
+                "            raise RuntimeError('drop failed on one db')\n"
+                "class _Conn:\n"
+                "    autocommit = False\n"
+                "    def cursor(self): return _Cur()\n"
+                "    def close(self): pass\n"
+                "def connect(**kw):\n"
+                "    if os.environ.get('FAIL_PG_CONNECT') == '1':\n"
+                "        raise RuntimeError('sidecar unavailable')\n"
+                "    return _Conn()\n"
+            )
+            (root / "pytest.py").write_text(
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "args = []\n"
+                "for arg in sys.argv[1:]:\n"
+                "    args.extend(Path(arg[1:]).read_text().splitlines() if arg.startswith('@') else [arg])\n"
+                "with open(os.environ['PYTEST_LOG'], 'a') as f:\n"
+                "    f.write(json.dumps({'args': args, 'prefix': os.environ.get('HUSSH_POSTGRES_WORKER_DB_PREFIX', '')}) + '\\n')\n"
+            )
+            scratch = root / "tmp"
+            scratch.mkdir()
+            base_env = {
+                **os.environ,
+                "PYTHON_BIN": _protocol_python(),
+                "ONE_COMMAND_TEST_DATABASE_URL": "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test",
+                "PROTOCOL_TEST_PARTITION": "database",
+                "HUSHH_HOST_CPUS": "8",
+                "HUSHH_HOST_MEM_GIB": "32",
+                "TMPDIR": str(scratch),
+                "SQL_LOG": str(sql_log),
+                "PYTEST_LOG": str(call_log),
+            }
+            base_env.pop("PROTOCOL_DB_PARALLEL_WORKERS", None)
+
+            # High RAM (>=20 GiB) & 8 CPUs -> 4 nonce-scoped DBs, CREATE ONLY before pytest, DROP ONCE on cleanup
+            res = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env=base_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(calls[0]["args"], ["-q", "-n", "4", "--dist", "loadfile", *manifest])
+            prefix = calls[0]["prefix"]
+            self.assertRegex(prefix, r"^command_test_w_[0-9a-f]{8}_$")
+            sql_lines = sql_log.read_text().splitlines()
+            for idx in range(4):
+                self.assertIn(f"CREATE DATABASE {prefix}gw{idx} ENCODING 'UTF8'", sql_lines)
+                # Never pre-drop before create; drop exactly once during cleanup.
+                self.assertEqual(sql_lines.count(f"DROP DATABASE IF EXISTS {prefix}gw{idx}"), 1, sql_lines)
+                self.assertLess(
+                    sql_lines.index(f"CREATE DATABASE {prefix}gw{idx} ENCODING 'UTF8'"),
+                    sql_lines.index(f"DROP DATABASE IF EXISTS {prefix}gw{idx}"),
+                )
+            self.assertEqual(list(scratch.iterdir()), [], "Clean run must remove worker DB manifest")
+
+            # Low RAM (<=10 GiB) even with 8 CPUs, 4 files, AND explicit PROTOCOL_DB_PARALLEL_WORKERS=4 -> clamped to 2!
+            call_log.unlink()
+            sql_log.unlink()
+            low_ram = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "HUSHH_HOST_MEM_GIB": "8"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(low_ram.returncode, 0, low_ram.stdout + low_ram.stderr)
+            low_calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(low_calls[0]["args"], ["-q", "-n", "2", "--dist", "loadfile", *manifest])
+
+            call_log.unlink()
+            sql_log.unlink()
+            low_ram_override = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root,
+                env={**base_env, "HUSHH_HOST_MEM_GIB": "8", "PROTOCOL_DB_PARALLEL_WORKERS": "4"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(low_ram_override.returncode, 0, low_ram_override.stdout + low_ram_override.stderr)
+            low_override_calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(low_override_calls[0]["args"], ["-q", "-n", "2", "--dist", "loadfile", *manifest])
+
+            # Partial setup failure on gw2 -> unwinds ONLY gw0 and gw1, then falls back cleanly to serial
+            call_log.unlink()
+            sql_log.unlink()
+            partial = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "FAIL_CREATE_SUFFIX": "gw2"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+            self.assertIn("unwinding partial setup", partial.stderr)
+            partial_sql = sql_log.read_text()
+            self.assertRegex(partial_sql, r"DROP DATABASE IF EXISTS command_test_w_[0-9a-f]{8}_gw0")
+            self.assertRegex(partial_sql, r"DROP DATABASE IF EXISTS command_test_w_[0-9a-f]{8}_gw1")
+            self.assertNotIn("_gw2\n", partial_sql.split("CREATE DATABASE")[-1].replace("CREATE DATABASE", ""))
+            self.assertNotRegex(partial_sql, r"DROP DATABASE IF EXISTS command_test_w_[0-9a-f]{8}_gw2")
+            self.assertEqual([json.loads(line) for line in call_log.read_text().splitlines()],
+                             [{"args": ["-q", *manifest], "prefix": ""}])
+
+            # Partial setup unwind failure (gw2 create fails AND gw0 drop fails) -> MUST fail hard,
+            # retain unresolved gw0 in manifest, and NEVER allow a green serial fallback exit!
+            call_log.unlink()
+            sql_log.unlink()
+            bad_unwind = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root,
+                env={**base_env, "FAIL_CREATE_SUFFIX": "gw2", "FAIL_DROP_SUFFIX": "gw0"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(bad_unwind.returncode, 1, bad_unwind.stdout + bad_unwind.stderr)
+            self.assertIn("Worker PostgreSQL unwind cleanup (exit 1)", bad_unwind.stderr)
+            retained_unwind = list(scratch.glob("hushh-worker-pg-dbs.*"))
+            self.assertEqual(len(retained_unwind), 1)
+            self.assertRegex(retained_unwind[0].read_text().strip(), r"^command_test_w_[0-9a-f]{8}_gw0$")
+            retained_unwind[0].unlink()
+
+            # Cleanup drop failure on gw1 -> STILL drops gw0, gw2, gw3, retains manifest, and fails loudly!
+            call_log.unlink()
+            sql_log.unlink()
+            bad_clean = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "FAIL_DROP_SUFFIX": "gw1"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(bad_clean.returncode, 1, bad_clean.stdout + bad_clean.stderr)
+            self.assertIn("failed to drop 1 worker PostgreSQL database(s)", bad_clean.stderr)
+            self.assertIn("Worker PostgreSQL cleanup (exit 1)", bad_clean.stderr)
+            clean_sql = sql_log.read_text()
+            for idx in (0, 1, 2, 3):
+                self.assertRegex(clean_sql, rf"DROP DATABASE IF EXISTS command_test_w_[0-9a-f]{{8}}_gw{idx}")
+            retained = list(scratch.glob("hushh-worker-pg-dbs.*"))
+            self.assertEqual(len(retained), 1, "Failed cleanup must retain manifest with undropped DB")
+            self.assertRegex(retained[0].read_text().strip(), r"^command_test_w_[0-9a-f]{8}_gw1$")
+            retained[0].unlink()
+
+            # Explicit PROTOCOL_DB_PARALLEL_WORKERS=1 forces serial; invalid exits 2
+            call_log.unlink()
+            ser = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "PROTOCOL_DB_PARALLEL_WORKERS": "1"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(ser.returncode, 0, ser.stdout + ser.stderr)
+            self.assertEqual([json.loads(line) for line in call_log.read_text().splitlines()],
+                             [{"args": ["-q", *manifest], "prefix": ""}])
+            bad = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root, env={**base_env, "PROTOCOL_DB_PARALLEL_WORKERS": "0"}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(bad.returncode, 2)
+
+    def test_conftest_worker_postgres_router_normalizes_dsn_kwargs_and_asyncpg(self):
+        code = """
+import sys
+from unittest.mock import MagicMock
+from psycopg2.extensions import parse_dsn
+sys.path.insert(0, 'consent-protocol')
+import tests.conftest as cf
+
+base_args = dict(base_port=5432, base_db='command_test', worker_db='command_test_w_deadbeef_gw2')
+
+# 1. psycopg2: URI DSN, DSN + kwarg override TO command_test, DSN + kwarg override AWAY, quoted libpq, unrelated host/port
+a, k = cf._rewrite_psycopg2_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {}, **base_args
+)
+assert parse_dsn(a[0])['dbname'] == 'command_test_w_deadbeef_gw2', a
+
+a_to, k_to = cf._rewrite_psycopg2_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/other_db',), {'dbname': 'command_test', 'cursor_factory': object}, **base_args
+)
+assert parse_dsn(a_to[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_to
+assert k_to == {'cursor_factory': object}, k_to
+
+a_away, k_away = cf._rewrite_psycopg2_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {'dbname': 'connector_test_abc'}, **base_args
+)
+assert a_away == ('postgresql://command_test:pw@127.0.0.1:5432/command_test',) and k_away == {'dbname': 'connector_test_abc'}
+
+a_quoted, _ = cf._rewrite_psycopg2_connect_args(
+    ("host='127.0.0.1' port='5432' dbname='command_test' user='command_test'",), {}, **base_args
+)
+assert parse_dsn(a_quoted[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_quoted
+
+a_remote, _ = cf._rewrite_psycopg2_connect_args(
+    ('postgresql://command_test:pw@prod.example:5432/command_test',), {}, **base_args
+)
+assert a_remote[0].endswith('/command_test'), a_remote
+
+a_port, k_port = cf._rewrite_psycopg2_connect_args(
+    (), {'host': '127.0.0.1', 'port': 25432, 'dbname': 'command_test'}, **base_args
+)
+assert a_port == () and k_port['dbname'] == 'command_test'
+
+# Explicit positional None and dsn=None MUST still normalize effective kwargs!
+a_pos_none, _ = cf._rewrite_psycopg2_connect_args(
+    (None,), {'host': '127.0.0.1', 'port': 5432, 'dbname': 'command_test'}, **base_args
+)
+assert parse_dsn(a_pos_none[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_pos_none
+a_kw_none, _ = cf._rewrite_psycopg2_connect_args(
+    (), {'dsn': None, 'host': 'localhost', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert parse_dsn(a_kw_none[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_kw_none
+
+# 2. asyncpg: URI DSN, positional None / dsn=None, query-only ?dbname, multi-host URI, overrides, remote passthrough
+aa1, ak1 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {'min_size': 1}, **base_args
+)
+assert aa1[0].endswith('/command_test_w_deadbeef_gw2') and ak1 == {'min_size': 1}, (aa1, ak1)
+
+aa_pos_none, ak_pos_none = cf._rewrite_asyncpg_connect_args(
+    (None,), {'host': '127.0.0.1', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert aa_pos_none == (None,) and ak_pos_none['database'] == 'command_test_w_deadbeef_gw2', (aa_pos_none, ak_pos_none)
+
+aa_kw_none, ak_kw_none = cf._rewrite_asyncpg_connect_args(
+    (), {'dsn': None, 'host': 'localhost', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert ak_kw_none['database'] == 'command_test_w_deadbeef_gw2', (aa_kw_none, ak_kw_none)
+
+aa_q1, ak_q1 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432?dbname=command_test',), {}, **base_args
+)
+assert ak_q1['database'] == 'command_test_w_deadbeef_gw2', (aa_q1, ak_q1)
+
+aa_q2, ak_q2 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://?host=127.0.0.1&port=5432&dbname=command_test',), {}, **base_args
+)
+assert ak_q2['database'] == 'command_test_w_deadbeef_gw2', (aa_q2, ak_q2)
+
+aa_mh, ak_mh = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,localhost:5432/command_test',), {}, **base_args
+)
+assert ak_mh['database'] == 'command_test_w_deadbeef_gw2', (aa_mh, ak_mh)
+
+# Multi-host containing a remote host or non-matching port MUST NOT rewrite
+aa_mh_remote, ak_mh_remote = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,prod.example:5432/command_test',), {}, **base_args
+)
+assert 'database' not in ak_mh_remote and aa_mh_remote[0].endswith('/command_test'), (aa_mh_remote, ak_mh_remote)
+
+aa_mh_port, ak_mh_port = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,localhost:25432/command_test',), {}, **base_args
+)
+assert 'database' not in ak_mh_port and aa_mh_port[0].endswith('/command_test'), (aa_mh_port, ak_mh_port)
+
+aa2, ak2 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/other_db',), {'database': 'command_test', 'max_size': 3}, **base_args
+)
+assert ak2['database'] == 'command_test_w_deadbeef_gw2' and ak2['max_size'] == 3, (aa2, ak2)
+
+aa3, ak3 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {'database': 'connector_test_9'}, **base_args
+)
+assert aa3[0].endswith('/command_test') and ak3 == {'database': 'connector_test_9'}, (aa3, ak3)
+
+aa4, ak4 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {'host': 'remote.example'}, **base_args
+)
+assert aa4[0].endswith('/command_test') and ak4 == {'host': 'remote.example'}, (aa4, ak4)
+
+# 3. Live router wraps psycopg2.connect and preserves passthrough for isolated_postgres
+import psycopg2
+seen = []
+def fake_connect(*args, **kwargs):
+    seen.append((args, kwargs))
+    return MagicMock()
+psycopg2.connect = fake_connect
+ok = cf._install_worker_postgres_db_router(
+    'postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test',
+    'command_test_w_deadbeef_gw2',
+)
+assert ok
+psycopg2.connect(host='127.0.0.1', port=5432, dbname='command_test')
+assert parse_dsn(seen[-1][0][0])['dbname'] == 'command_test_w_deadbeef_gw2', seen[-1]
+psycopg2.connect('postgresql://command_test:pw@127.0.0.1:5432/command_test', dbname='connector_test_123')
+assert seen[-1][1]['dbname'] == 'connector_test_123', seen[-1]
+
+ns = {'__name__': 'tests.helpers.isolated_postgres', 'psycopg2': psycopg2}
+exec("psycopg2.connect(host='127.0.0.1', port=5432, dbname='command_test')", ns)
+assert seen[-1][1]['dbname'] == 'command_test', seen[-1]
+print('CONFTEST_ROUTER_OK')
+"""
+        res = subprocess.run([_protocol_python(), "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("CONFTEST_ROUTER_OK", res.stdout)
 
 
 if __name__ == "__main__":
