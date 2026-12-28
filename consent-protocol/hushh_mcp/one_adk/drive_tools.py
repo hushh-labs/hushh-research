@@ -118,13 +118,14 @@ async def _within_budget(user_id: str, tool_context: ToolContext) -> bool:
     from api.middlewares.rate_limit import RateLimits
     from hushh_mcp.services.request_budget import within_budget
 
-    return await within_budget(
+    allowed: bool = await within_budget(
         user_id,
         "drive_chat_read",
         limit=RateLimits.DRIVE_CHAT_READ,
         chat=str(tool_context.state.get("hussh:conversation_id") or ""),
         chat_limit=RateLimits.DRIVE_CHAT_READ_ONE_CHAT,
     )
+    return allowed
 
 
 async def _bounded_read(user_id: str, tool_name: str, arguments: dict[str, Any]) -> Any:
