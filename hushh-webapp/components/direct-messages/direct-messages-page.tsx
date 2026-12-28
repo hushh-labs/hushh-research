@@ -4313,7 +4313,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 <span className={styles.attachmentIconCircle}><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Request a document</span>
-                                  <span className={styles.attachmentRowHint}>Collect a PDF or signed file</span>
+                                  <span className={styles.attachmentRowHint} aria-hidden="true">Collect a PDF or signed file</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4326,7 +4326,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 <span className={styles.attachmentIconCircle}><MessageCircle className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Ask a question</span>
-                                  <span className={styles.attachmentRowHint}>Create a quick poll or decision</span>
+                                  <span className={styles.attachmentRowHint} aria-hidden="true">Create a quick poll or decision</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4339,7 +4339,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 <span className={styles.attachmentIconCircle}><CreditCard className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentRowTitle}>Request a card</span>
-                                  <span className={styles.attachmentRowHint}>Ask for a verified Wallet pass</span>
+                                  <span className={styles.attachmentRowHint} aria-hidden="true">Ask for a verified Wallet pass</span>
                                 </span>
                                 <ChevronRight className={styles.attachmentRowChevron} aria-hidden="true" />
                               </DropdownMenuItem>
@@ -4355,7 +4355,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 <span className={styles.attachmentShareIcon}><MapPin className="h-[17px] w-[17px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentShareTitle}>Share location</span>
-                                  <span className={styles.attachmentShareHint}>Drop a pin</span>
+                                  <span className={styles.attachmentShareHint} aria-hidden="true">Drop a pin</span>
                                 </span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
@@ -4366,7 +4366,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 <span className={styles.attachmentShareIcon}><Wallet className="h-[17px] w-[17px]" aria-hidden="true" /></span>
                                 <span className={styles.attachmentRowCopy}>
                                   <span className={styles.attachmentShareTitle}>Share Wallet card</span>
-                                  <span className={styles.attachmentShareHint}>Verified pass</span>
+                                  <span className={styles.attachmentShareHint} aria-hidden="true">Verified pass</span>
                                 </span>
                               </DropdownMenuItem>
                             </div>
