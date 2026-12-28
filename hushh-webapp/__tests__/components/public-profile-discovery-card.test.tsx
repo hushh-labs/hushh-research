@@ -25,10 +25,11 @@ describe("PublicProfileDiscoveryCard", () => {
     render(<PublicProfileDiscoveryCard userId="owner-1" />);
 
     expect(await screen.findByText("Claim your public profile")).toBeInTheDocument();
-    expect(screen.getByText(/account deletion do not remove that shared record/)).toBeInTheDocument();
-    const start = screen.getByRole("button", { name: "Start one-time search" });
+    expect(screen.getByText(/Deleting my account won’t remove the public record/)).toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start search" });
     expect(start).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/I agree to a one-time public-web search/));
+    expect(screen.getByRole("checkbox", { name: /send my verified phone number/i })).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText(/I agree to a one-time public web search/));
     expect(start).toBeEnabled();
     fireEvent.click(start);
 
@@ -50,10 +51,10 @@ describe("PublicProfileDiscoveryCard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Claim your profile" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(mocks.start).not.toHaveBeenCalled();
-    expect(screen.getByText(/account deletion do not remove that shared record/)).toBeInTheDocument();
-    const start = screen.getByRole("button", { name: "Start one-time search" });
+    expect(screen.getByText(/Deleting my account won’t remove the public record/)).toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start search" });
     expect(start).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/I agree to a one-time public-web search/));
+    fireEvent.click(screen.getByLabelText(/I agree to a one-time public web search/));
     fireEvent.click(start);
     await waitFor(() => expect(mocks.start).toHaveBeenCalledWith("firebase-token", expect.objectContaining({
       consent: true, externalPhoneConsent: false,

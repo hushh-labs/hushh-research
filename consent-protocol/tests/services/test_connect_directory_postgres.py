@@ -1883,7 +1883,12 @@ def test_typed_directory_search_matches_spacing_variants_before_paging(connectio
         previous_ids = ids
 
 
-def test_typed_directory_search_uses_literal_short_name_matches_and_explicit_contacts(connection):
+def test_typed_directory_search_uses_literal_short_name_matches_and_explicit_contacts(
+    connection, monkeypatch
+):
+    from hushh_mcp.services import one_location_agent_service
+    from hushh_mcp.services.connections_service import _default_directory_search
+
     _person(connection, "prefix", "Neelesh Meena")
     _person(connection, "substring", "Dinesh Kumar")
     _person(connection, "joined-only", "John Ellis")
@@ -1914,6 +1919,25 @@ def test_typed_directory_search_uses_literal_short_name_matches_and_explicit_con
     assert [row["userId"] for row in search("ne@")["items"]] == ["contact-only"]
     assert [row["userId"] for row in search("415 555")["items"]] == ["contact-only"]
     assert search("%")["items"] == []
+
+    monkeypatch.setattr(one_location_agent_service, "OneLocationAgentService", lambda: service)
+
+    def search_connect(query, *, typed_search=True, **kwargs):
+        return _default_directory_search(
+            OWNER, query=query, page=1, limit=20, typed_search=typed_search, **kwargs
+        )["items"]
+
+    for query in ("+1 (415) 555-0100", "14155550100", "4155550100", "415 555", "415"):
+        assert search_connect(query) == []
+        assert search_connect(query, typed_search=False) == []
+        assert search_connect(query, mail_only=True) == []
+    assert {row["userId"] for row in search_connect("NE", name_only=True)} == {
+        "friend-n",
+        "prefix",
+        "substring",
+    }
+    assert [row["userId"] for row in search_connect("ne@")] == ["contact-only"]
+    assert [row["userId"] for row in search_connect("ne", mail_only=True)] == ["contact-only"]
 
 
 def test_directory_email_typeahead_ranks_names_and_pages_contact_matches(connection, monkeypatch):
@@ -1977,11 +2001,16 @@ def test_directory_email_typeahead_ranks_names_and_pages_contact_matches(connect
 def test_directory_contact_search_recovers_provider_names_before_paging(connection, monkeypatch):
     _person(connection, "recovered", "", email="match@example.test")
     _person(connection, "cached", "Zoe Peer", email="match@example.test")
+    _person(connection, "private-recovered", "", email="match@example.test", discoverable=False)
     service = _Directory(connection)
+    auth_profiles = {
+        "recovered": {"display_name": "Aaron Peer", "photo_url": None},
+        "private-recovered": {"display_name": "Private Peer", "photo_url": None},
+    }
     monkeypatch.setattr(
         service,
         "_directory_auth_profiles",
-        lambda ids: {"recovered": {"display_name": "Aaron Peer", "photo_url": None}},
+        lambda ids: {uid: auth_profiles[uid] for uid in ids if uid in auth_profiles},
     )
     first = service.search_directory_candidates(
         owner_user_id=OWNER, query="match@", limit=1, rotation_seed="contact-seed"
@@ -1992,6 +2021,12 @@ def test_directory_contact_search_recovers_provider_names_before_paging(connecti
     assert first["hasMore"] is True
     assert second["hasMore"] is False
     assert {first["items"][0]["userId"], second["items"][0]["userId"]} == {"recovered", "cached"}
+    mail_only = service.search_directory_candidates(
+        owner_user_id=OWNER, query="match", typed_search=True, mail_only=True
+    )
+    assert {row["userId"] for row in mail_only["items"]} == {"recovered", "cached"}
+    name_only = service.search_directory_candidates(owner_user_id=OWNER, query="Private Peer")
+    assert [row["userId"] for row in name_only["items"]] == ["private-recovered"]
 
 
 @pytest.mark.parametrize(
