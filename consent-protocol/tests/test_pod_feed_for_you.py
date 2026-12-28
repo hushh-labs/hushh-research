@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -220,7 +220,11 @@ def test_routes_are_owner_local_app_doors():
     from api.routes.one.pod_feed_for_you import router
 
     paths = {getattr(route, "path", "") for route in router.routes}
-    for path in ("/api/one/pod/feed/for-you", "/api/one/pod/feed/for-you/refresh"):
+    for path in (
+        "/api/one/pod/feed/for-you",
+        "/api/one/pod/feed/for-you/refresh",
+        "/api/one/pod/feed/for-you/wake",
+    ):
         assert path in paths and path in APP_SURFACE_EXACT
     server = (Path(__file__).parents[1] / "pod_server.py").read_text()
     assert "    pod_feed_for_you_router,\n" in server
@@ -232,3 +236,249 @@ def test_cards_are_erased_with_the_pod():
     from hushh_mcp.services import pod_crypto_erase
 
     assert "FEED_CARDS_KEY" in inspect.getsource(pod_crypto_erase)
+
+
+# --- Without a Feed page -----------------------------------------------------------------
+
+INTEREST_PAGES = (
+    "<!-- PAGE: career-goals | folder: career | updated: 2026-12-20 -->\n"
+    "# Career goals\n- Building an AI startup\n\n"
+    "<!-- PAGE: money | folder: financial | updated: 2026-12-20 -->\n# Money\n- Salary 90k\n\n"
+    "<!-- PAGE: doctor | folder: health | updated: 2026-12-20 -->\n# Health\n- Knee surgery\n\n"
+    "<!-- PAGE: family | folder: relationships | updated: 2026-12-20 -->\n# Family\n- Sister Ana\n\n"
+    "<!-- PAGE: home | folder: identity | updated: 2026-12-20 -->\n# Home\n- Lives at 4 Elm St\n\n"
+    "<!-- PAGE: sports | folder: lifestyle | updated: 2026-12-20 | owner -->\n"
+    "# Sports\n- Watches every Formula 1 race\n"
+)
+
+
+def test_interest_pages_stand_in_only_from_interest_folders():
+    text = feed.interest_pages_text(CORE + "\n" + INTEREST_PAGES)
+    assert "AI startup" in text and "Formula 1" in text
+    for private in ("Salary", "Knee", "Ana", "Elm St", "Likes tea"):
+        assert private not in text
+    leaked = INTEREST_PAGES.replace(
+        "- Building", "- api key sk-ant-api03-" + "a" * 40 + "\n- Building"
+    )
+    assert "AI startup" not in (feed.interest_pages_text(leaked) or "")
+    assert feed.interest_pages_text(CORE) is None
+
+
+@pytest.mark.asyncio
+async def test_generation_falls_back_to_interest_pages(log):
+    await _memory(log, CORE + "\n" + INTEREST_PAGES)
+    generator = _cards("F1 news")
+    assert await feed.generate_for_you(log, **OWNER, timezone=None, now=NOW, generator=generator)
+    call = generator.calls[0]
+    assert call["source"] == "memory_pages" and "Formula 1" in call["page"]
+    assert "Salary" not in call["page"]
+
+    await _memory(log, CORE + "\n" + INTEREST_PAGES + "\n" + FEED_PAGE)
+    await feed.generate_for_you(log, **OWNER, timezone=None, now=NOW, generator=generator)
+    assert generator.calls[1]["source"] == "feed_page"
+
+
+@pytest.mark.asyncio
+async def test_private_pages_alone_make_no_cards(log):
+    private_only = (
+        "<!-- PAGE: money"
+        + INTEREST_PAGES.split("<!-- PAGE: money")[1].split("<!-- PAGE: sports")[0]
+    )
+    assert "career" not in private_only and "lifestyle" not in private_only
+    await _memory(log, CORE + "\n" + private_only)
+    generator = _cards("Never")
+    status = await feed.generate_for_you(log, **OWNER, timezone=None, now=NOW, generator=generator)
+    assert status == "no_feed_page" and generator.calls == []
+
+
+# --- The morning wake ----------------------------------------------------------------------
+
+
+def test_next_morning_is_the_owner_morning_spread_per_sandbox():
+    india = "Asia/Kolkata"
+    # 00:30 UTC is 06:00 in India: this morning is still ahead.
+    early = datetime(2026, 12, 28, 0, 30, tzinfo=UTC)
+    due = datetime.fromtimestamp(feed.next_morning_wake(early, india, "hid-1"), UTC)
+    local = due.astimezone(feed._zone(india))
+    assert local.date().isoformat() == "2026-12-28" and local.hour == feed.MORNING_HOUR
+    assert local.minute < 30
+    later = datetime.fromtimestamp(feed.next_morning_wake(NOW, india, "hid-1"), UTC)
+    assert later.astimezone(feed._zone(india)).date().isoformat() == "2026-12-29"
+    made_today = feed.next_morning_wake(early, india, "hid-1", made_day="2026-12-28")
+    assert datetime.fromtimestamp(made_today, UTC) == due + timedelta(days=1)
+    assert feed.next_morning_wake(NOW, None, "hid-1") is None
+    assert feed.next_morning_wake(NOW, "Mars/Base", "hid-1") is None
+
+
+@pytest.fixture
+def offers(monkeypatch):
+    sent: list[int] = []
+
+    async def offer(due_at):
+        sent.append(due_at)
+        return offer.accept
+
+    offer.accept = True
+    monkeypatch.setattr(feed, "_wake_supported", lambda: True)
+    monkeypatch.setattr(feed, "_offer_wake", offer)
+    return sent, offer
+
+
+@pytest.mark.asyncio
+async def test_booking_offers_one_due_time_and_remembers_it(log, offers):
+    sent, offer = offers
+    await _memory(log, CORE + "\n" + FEED_PAGE)
+    assert await feed.book_morning_wake(log, **OWNER, now=NOW) == "no_timezone"
+    await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("A"))
+    offer.accept = False
+    assert await feed.book_morning_wake(log, **OWNER, now=NOW) == "unavailable"
+    assert "wake_due_at" not in await feed.read_for_you(log, **OWNER)
+    offer.accept = True
+    assert await feed.book_morning_wake(log, **OWNER, now=NOW) == "booked"
+    assert await feed.book_morning_wake(log, **OWNER, now=NOW) == "booked"
+    # The first offer was refused, so the same time is offered again, then remembered.
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert (await feed.read_for_you(log, **OWNER))["wake_due_at"] == sent[1]
+
+
+@pytest.mark.asyncio
+async def test_booking_needs_a_sandbox_with_signed_delivery(log, monkeypatch):
+    monkeypatch.setattr(feed, "_offer_wake", None)
+    assert feed._wake_supported() is False
+    assert await feed.book_morning_wake(log, **OWNER, now=NOW) == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_wake_books_tomorrow_then_waits_for_todays_cards(log, offers):
+    sent, _ = offers
+    await _memory(log, CORE + "\n" + FEED_PAGE)
+    await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("Old"))
+    tomorrow = datetime(2026, 12, 29, 7, 45, tzinfo=UTC)
+    generator = _cards("Today")
+    assert await feed.wake_for_you(log, **OWNER, now=tomorrow, generator=generator) == "ready"
+    stored = await feed.read_for_you(log, **OWNER)
+    assert [card["title"] for card in stored["cards"]] == ["Today"]
+    # Booked once, for the next morning, before and after the run alike.
+    assert len(sent) == 1 and sent[0] > tomorrow.timestamp() + 12 * 3600
+    assert await feed.wake_for_you(log, **OWNER, now=tomorrow, generator=generator) == "fresh"
+    assert len(generator.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_background_off_stops_the_chain(log, offers):
+    sent, _ = offers
+    await _memory(log, CORE + "\n" + FEED_PAGE)
+    await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("A"))
+    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": False})
+    status = await feed._generate_then_book(
+        log, **OWNER, timezone=None, now=NOW, generator=_cards("B")
+    )
+    assert status == "background_off" and sent == []
+
+
+def test_hub_builds_one_signed_task_to_the_owners_wake(monkeypatch):
+    import base64
+    import json
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+        SANDBOX_WORKER_PATHS,
+        FeedWakeOffer,
+        feed_wake_cloud_task,
+    )
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    edge = "https://sandbox-edge.example.test"
+    worker = "sandbox-schedule@hushh-pda-dev.iam.gserviceaccount.com"
+    queue = "projects/hushh-pda-dev/locations/us-central1/queues/sandbox-test"
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", edge)
+    monkeypatch.setenv("HUSSH_SANDBOX_TASK_WORKER_EMAIL", worker)
+    monkeypatch.setenv("HUSSH_SANDBOX_TASK_QUEUE", queue)
+    placement = SimpleNamespace(hushh_id="owner-a", environment="dev", url=edge + "/u/owner-a")
+    now = 2_000_000_000
+    offer = FeedWakeOffer(due_at=now + 3600)
+    name, task = feed_wake_cloud_task(offer, placement=placement, now=now)
+    assert name == queue
+    assert task == feed_wake_cloud_task(offer, placement=placement, now=now + 5)[1]
+    assert task["name"].startswith(f"{queue}/tasks/feed-") and task["name"].endswith(
+        str(now + 3600)
+    )
+    request = task["httpRequest"]
+    assert request["url"] == placement.url + "/api/one/pod/feed/for-you/wake"
+    assert request["oidcToken"] == {"serviceAccountEmail": worker, "audience": placement.url}
+    assert json.loads(base64.b64decode(request["body"])) == {}
+    assert "/api/one/pod/feed/for-you/wake" in SANDBOX_WORKER_PATHS
+    for refused in (FeedWakeOffer(due_at=now), FeedWakeOffer(due_at=now + 37 * 3600)):
+        with pytest.raises(ScheduleRefused, match="SCHEDULE_DELIVERY_REFUSED"):
+            feed_wake_cloud_task(refused, placement=placement, now=now)
+    other = SimpleNamespace(hushh_id="owner-a", environment="dev", url=edge + "/u/owner-b")
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_DELIVERY_REFUSED"):
+        feed_wake_cloud_task(offer, placement=other, now=now)
+
+
+def test_hub_wake_offer_needs_the_current_sandbox_signature(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import pod_schedule_delivery as route
+    from hushh_mcp.services.pod_request_signing import VerifiedPod
+
+    registry = SimpleNamespace(
+        get_by_hushh_id=AsyncMock(
+            return_value={"status": "provisioned", "pod_signing_key_id": "current-key"}
+        )
+    )
+    verify = AsyncMock(return_value=VerifiedPod("owner-a", key_id="rotated-key"))
+    placement = SimpleNamespace(hushh_id="owner-a")
+    enqueue = Mock()
+    monkeypatch.setattr(route, "sandbox_worker_email", lambda: "worker")
+    monkeypatch.setattr(route, "PersonalAgentRegistryRepo", lambda: registry)
+    monkeypatch.setattr(route, "verify_pod_request", verify)
+    monkeypatch.setattr(route, "retained_hosted_ace_placement", lambda _row: placement)
+    monkeypatch.setattr(route, "enqueue_feed_wake", enqueue)
+    app = FastAPI()
+    app.include_router(route.router)
+    with TestClient(app) as client:
+        path = route.FEED_WAKE_OFFER_PATH
+        assert client.post(path, json={"due_at": 2_000_000_000}).status_code == 403
+        verify.return_value = VerifiedPod("owner-a", key_id="current-key")
+        assert client.post(path, json={"due_at": 1, "page": "Formula 1"}).status_code == 422
+        enqueue.assert_not_called()
+        assert client.post(path, json={"due_at": 2_000_000_000}).status_code == 204
+        assert verify.await_args.kwargs["owner_bound"] is True
+        assert enqueue.call_args.kwargs["placement"] is placement
+
+
+@pytest.mark.asyncio
+async def test_wake_route_refuses_anything_but_the_task_worker(monkeypatch):
+    from fastapi import HTTPException, Response
+
+    from api.routes.one import pod_feed_for_you as route
+    from hushh_mcp.services import pod_owner_cloud, scheduler_identity
+    from hushh_mcp.services import pod_sandbox_scheduled_delivery as delivery
+    from hushh_mcp.services.pod_files import jobs
+
+    monkeypatch.setattr(pod_owner_cloud, "hosted_ace_runtime", lambda: False)
+    with pytest.raises(HTTPException) as off:
+        await route.wake_for_you(Response(), authorization="Bearer x")
+    assert off.value.status_code == 404
+
+    monkeypatch.setattr(pod_owner_cloud, "hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr(jobs, "worker_origin", lambda: "https://edge.example.test/u/hid-1")
+    monkeypatch.setattr(delivery, "sandbox_worker_email", lambda: "worker@x.iam")
+    checked = {}
+
+    def refuse(**kwargs):
+        checked.update(kwargs)
+        raise scheduler_identity.SchedulerIdentityError("no")
+
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", refuse)
+    with pytest.raises(HTTPException) as refused:
+        await route.wake_for_you(Response(), authorization="Bearer someone-else")
+    assert refused.value.status_code == 403
+    assert checked["audience"] == "https://edge.example.test/u/hid-1"
+    assert checked["allowed_emails"] == ("worker@x.iam",)

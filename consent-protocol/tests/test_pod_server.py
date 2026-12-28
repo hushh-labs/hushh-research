@@ -592,6 +592,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/memory/document",
         "/api/one/pod/feed/for-you",
         "/api/one/pod/feed/for-you/refresh",
+        "/api/one/pod/feed/for-you/wake",
         "/api/one/pod/conversation/{conversation_id}/close",
         "/api/one/pod/memory/status",
         "/api/one/pod/memory/rewrite",

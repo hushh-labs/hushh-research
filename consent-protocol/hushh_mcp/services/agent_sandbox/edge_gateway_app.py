@@ -1940,11 +1940,11 @@ def create_sandbox_edge_gateway_app(
 
         from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
             DISPATCH_DEADLINE_SECONDS,
-            WORKER_PATH,
+            SANDBOX_WORKER_PATHS,
             sandbox_scheduled_delivery_enabled,
         )
 
-        scheduled_worker = clean_sub.rstrip("/") == WORKER_PATH.lstrip("/")
+        scheduled_worker = clean_sub.rstrip("/") in {p.lstrip("/") for p in SANDBOX_WORKER_PATHS}
         if scheduled_worker:
             from hushh_mcp.services.scheduler_identity import (
                 SchedulerIdentityError,

@@ -81,6 +81,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/tasks/review",
         "/api/one/pod/tasks/continue",
         "/api/one/pod/tasks/worker",
+        "/api/one/pod/feed/for-you/wake",
         "/api/one/pod/files/jobs",
         "/api/one/pod/files/repair-index",
         "/api/one/pod/files/usage",

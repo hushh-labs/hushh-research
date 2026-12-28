@@ -22,6 +22,7 @@ _ROUTES = {
     "api/one/pod/goals-plan": "goals",
     "api/one/pod/feed/for-you": "feed_for_you",
     "api/one/pod/feed/for-you/refresh": "feed_for_you_refresh",
+    "api/one/pod/feed/for-you/wake": "feed_for_you_wake",
     "api/one/pod/memory/rewrite": "memory",
     "api/one/pod/puppy/probe": "puppy_probe",
     "api/one/pod/live/readiness": "live",

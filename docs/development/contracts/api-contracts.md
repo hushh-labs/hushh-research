@@ -564,13 +564,25 @@ Ask before saving pauses this exchange when the preference reaches the Pod.
 `GET /api/one/pod/feed/for-you` and `POST /api/one/pod/feed/for-you/refresh` open
 strictly through the owner-local app-role Pod session with `pkm.read` (held for the
 refresh). The refresh returns `fresh`, `started` or `running` at once; one generation runs
-at a time. It reads only the `feed` page of the sealed `memory.md` copy, under the same
+at a time. It reads the `feed` page of the sealed `memory.md` copy, under the same
 background gate as scheduled tasks (no text when `session_only_lockdown` is on or
-`background_prep_enabled` is off), and writes cards to one sealed object
-(`feed/for-you-cards.sealed`, erased with the Pod). Cards are made on the owner's chosen
-AI; a news card links only a URL its own Search returned. The app refreshes when the
-cards are older than six hours, and a sandbox that is awake makes the day's cards after
-7:00 owner time.
+`background_prep_enabled` is off). Until a `feed` page exists it reads instead the pages
+in the career, education, projects, preferences, lifestyle and notes folders, never the
+core, identity, financial, health or relationship pages. It writes cards to one sealed
+object (`feed/for-you-cards.sealed`, erased with the Pod). Cards are made on the owner's
+chosen AI; a news card links only a URL its own Search returned. The app refreshes when
+the cards are older than six hours.
+
+After a run that made or tried to make cards, a Private Sandbox books its next morning
+(07:00 to 07:30 owner time) with `POST /api/one/pod/feed/for-you/wake-offer` on the Hub.
+That route admits only a current-key, owner-bound sandbox signature on a provisioned
+hosted placement, accepts only `{"due_at"}` within 36 hours, and creates one Cloud Task
+per owner and due time on the sandbox schedule queue. The task calls
+`POST /api/one/pod/feed/for-you/wake` through the edge with the sandbox task worker's
+OIDC identity, which the edge and the Pod both verify as they verify
+`/api/one/pod/tasks/worker`. The wake has no body and grants nothing else: it books the
+following morning first, then makes the day's cards and waits for them. Lockdown,
+background work off or no memory ends the chain until the app opens again.
 
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
