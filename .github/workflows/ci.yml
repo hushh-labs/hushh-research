@@ -864,6 +864,9 @@ jobs:
       - id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # deploy-uat accepts only a green scope=all run on the exact uat commit, so
+          # a release train's product lanes run there once instead of here as well.
+          STAGING_TRAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'uat' && startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.auth_health }}
           NON_AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.non_auth_health }}
@@ -896,6 +899,12 @@ jobs:
             echo "editor=true" >> "$GITHUB_OUTPUT"
             echo "document=true" >> "$GITHUB_OUTPUT"
             echo "auth_health_only=false" >> "$GITHUB_OUTPUT"
+          elif [ "$STAGING_TRAIN" = true ]; then
+            # The authority checks and Governance still run on this pull request.
+            for lane in frontend backend ios android editor document auth_health_only; do
+              echo "$lane=false" >> "$GITHUB_OUTPUT"
+            done
+            echo "::notice::Product lanes run once, in the scope=all run on the uat commit that deploy-uat requires."
           else
             if [ "$CI_VALIDATION_LEVEL" = release ]; then
               echo 'frontend=true' >> "$GITHUB_OUTPUT"
@@ -1038,9 +1047,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
+          package-manager-cache: false
       - id: ui-tools-install
         run: npm ci --ignore-scripts --no-audit --progress=false
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
@@ -1473,9 +1480,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/scripts/architecture/ui-contract-tools/package-lock.json
+          package-manager-cache: false
 
       - name: Install UI contract parser for governance
         working-directory: hushh-webapp/scripts/architecture/ui-contract-tools
@@ -1542,9 +1547,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # Restore-only; Main Post-Merge Smoke is the one saver. A cache saved by
       # a pull_request run is scoped to that PR's merge ref, so no other PR can
@@ -1624,9 +1627,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -1671,9 +1672,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       # The CapabilityGraphV1 compiler behind verify:one-voice is Python; it only
       # runs on shard 1 (RUN_VERIFIERS=1 in web-full-suite-check.sh).
@@ -1789,9 +1788,7 @@ jobs:
         with:
           # Keep native preparation on the same Node major as TestFlight.
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Verify native proof build contract
         run: |
@@ -2077,9 +2074,7 @@ jobs:
         with:
           # Same Node major as iOS Native and TestFlight.
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Install web dependencies
         run: npm ci --prefix hushh-webapp --prefer-offline --no-audit --progress=false
@@ -2138,7 +2133,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: ${{ inputs.production_recovery_sha == '' && 'gradle' || '' }}
 
       # ubuntu-latest no longer guarantees command-line tools on PATH. Install
       # them explicitly before the compile-only lane invokes sdkmanager.
@@ -2156,9 +2150,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Install web and Capacitor dependencies
         run: npm ci --prefix hushh-webapp
@@ -2543,9 +2535,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: packages/hushh-mcp/package-lock.json
+          package-manager-cache: false
 
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:
@@ -2580,9 +2570,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
-          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
-          cache-dependency-path: hushh-webapp/package-lock.json
+          package-manager-cache: false
 
       - uses: ./consent-protocol/.github/actions/setup-python-uv
         with:

@@ -176,7 +176,11 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   skip_import_collection=0
   if [ "${PROTOCOL_TEST_PARTITION:-all}" != "database" ] && [ -d tests ]; then
     skip_import_collection=1
-    run_bg_check "collect" "Backend import collection" env PYTHONPATH=. uv run python -m pytest --collect-only -q tests/
+    # Pull requests import every test they run. Listing the local-only files too
+    # belongs to the release run, once per candidate.
+    if [ "${CI_VALIDATION_LEVEL:-diagnostic}" != focused ]; then
+      run_bg_check "collect" "Backend import collection" env PYTHONPATH=. uv run python -m pytest --collect-only -q tests/
+    fi
   fi
 
   # Run pytest in the foreground so test progress streams live while static

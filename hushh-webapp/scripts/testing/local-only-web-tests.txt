@@ -1,0 +1,424 @@
+# Vitest files that stay in the repository but leave the pipeline: evaluation, wording,
+# layout, source text and finished one-time checks. Run one with: npx vitest run <path>
+# Format: exact path, tab, reason. Anything guarding consent, sign-in, vault, encryption,
+# account deletion, money, data access or emergencies belongs in the pipeline.
+__tests__/agent/drive-search-draft.test.ts	Draft prompt cleanup detail
+__tests__/agent/location-command-runtime-azure.test.ts	Error wording when agent model cannot run commands
+__tests__/agent/puppy-chat-layout.contract.test.ts	Greps layout classes only
+__tests__/agent/puppy-machine-sheet-reported-lists.test.tsx	Machine sheet job list ordering and display
+__tests__/api/ria-status-cache-invalidation.test.ts	Greps advisor status cache invalidation code
+__tests__/app/circle-join-shell-layout.contract.test.ts	Greps invite page layout
+__tests__/app/connect/page-client.contract.test.ts	Greps Connect page layout and wiring
+__tests__/app/finance-gmail-nudges-timeout.contract.test.ts	Greps a timeout budget
+__tests__/app/layout.test.tsx	Page metadata and analytics script setup
+__tests__/app/marketplace/page-card-layout.contract.test.ts	Greps marketplace card layout
+__tests__/app/not-found.test.tsx	Not-found page recovery links
+__tests__/app/one-profile-route-export.contract.test.ts	Greps static export branch
+__tests__/app/one/email/email-agent-page-client.test.tsx	Mail page empty states
+__tests__/app/one/gmail/gmail-page-client.test.tsx	Gmail page tab routing
+__tests__/app/one/kyc/identity-cta-priority.test.tsx	Single primary button on verification screen
+__tests__/app/one/one-onboarding-capability-client.test.tsx	Legacy setup URL redirect
+__tests__/app/one/setup/calendar/calendar-onboarding-setup-client.test.tsx	Calendar setup opening behavior
+__tests__/app/one/setup/connected-systems-onboarding-setup.test.tsx	CRM setup finish button rules
+__tests__/app/one/setup/gmail/gmail-onboarding-setup-client.test.tsx	Gmail setup first screen
+__tests__/app/people/public-person-profile-page.test.tsx	Public profile static shell
+__tests__/app/profile/page.test.ts	Mail sync status wording and states
+__tests__/app/profile/profile-loading-contract.test.ts	Greps loading skeleton choice
+__tests__/app/ria-claim-dossier-line.test.tsx	Advisor claim receipt line
+__tests__/app/ria/clients-page-switch-to-nearby.test.tsx	Voice action switches client view
+__tests__/app/ria/clients-page.test.tsx	Advisor client list cache and tabs
+__tests__/benchmarks/pkm-crypto-benchmark.test.ts	Encryption speed benchmark
+__tests__/capacitor/native-control-appearance.test.tsx	Native control colors
+__tests__/components/a11y-uppercase-shortcut.test.tsx	Keyboard shortcut case handling
+__tests__/components/agent-attachment-composer.test.tsx	Attachment composer limits and intents
+__tests__/components/agent-attachment-undo-and-preview.test.tsx	Attachment undo and preview
+__tests__/components/agent-queued-stack-warming.test.tsx	Queued message warming status
+__tests__/components/agent-response-report.test.tsx	Answer report dialog
+__tests__/components/agent-section-dropdown.test.tsx	Agent section dropdown
+__tests__/components/agent-section-icon.test.tsx	Section icons and colors
+__tests__/components/agent-voice-edge-glow.test.tsx	Voice glow animation
+__tests__/components/agent-voice-waveform.test.tsx	Voice waveform rendering
+__tests__/components/app-edge-back-gesture.test.tsx	Edge back gesture
+__tests__/components/azure-free-trial-note.test.tsx	Free trial note wording
+__tests__/components/azure-subscription-picker.test.tsx	Subscription picker messaging
+__tests__/components/boot-surface-brand-mark.contract.test.ts	Splash mark size
+__tests__/components/bottom-sheet-drag-dismiss.contract.test.tsx	Sheet handle layering
+__tests__/components/calendar-connect-illustration.test.tsx	Illustration animation
+__tests__/components/calendar-date-navigation.test.tsx	Today button placement
+__tests__/components/calendar-dialog-type-scale.contract.test.ts	Greps dialog class names
+__tests__/components/calendar-invitation-profile.test.tsx	Invitation profile opening
+__tests__/components/calendar-meeting-workspace.test.ts	Meeting recurrence and file wording
+__tests__/components/calendar-mobile-header-chip.contract.test.ts	Greps header chip width
+__tests__/components/card-network-mark.test.tsx	Card network logos
+__tests__/components/chat-header-scroll-cushion.contract.test.ts	Greps header scroll styling
+__tests__/components/circle-member-admin-actions.test.tsx	Admin menu labels
+__tests__/components/command-picker-field.test.tsx	Picker highlight color
+__tests__/components/composer-expansion.test.tsx	Composer expansion layout
+__tests__/components/connect-sticky-header.contract.test.ts	Greps sticky header styling
+__tests__/components/connected-sharing-profiles.test.tsx	Profile opening from share rows
+__tests__/components/connected-system-detail-client.test.tsx	Connected system header layout
+__tests__/components/connection-person-avatar.test.tsx	Avatar badges and initials
+__tests__/components/craft-elevation-sandbox-plaid-chat.test.tsx	Chat finance card formatting
+__tests__/components/craft-reset-storybook-and-cards.test.tsx	Button and card styling
+__tests__/components/crm-mutation-result.test.ts	CRM result classification
+__tests__/components/dashboard-data-mapper.test.ts	Portfolio display calculations
+__tests__/components/data-table.test.tsx	Data table pagination
+__tests__/components/day-brief-attribution.test.ts	Day brief attribution
+__tests__/components/duration-wheel-snap.test.ts	Duration wheel snapping
+__tests__/components/edit-holding-modal-acquisition-date.test.tsx	Holding editor validation
+__tests__/components/feed-drive-progress-row.test.tsx	Drive progress row
+__tests__/components/feed-sticky-header.contract.test.ts	Greps sticky header
+__tests__/components/files-content-search.test.tsx	File content search display
+__tests__/components/files-entry-row.test.tsx	File row rendering
+__tests__/components/files-markdown-document-sheet.test.tsx	Markdown document editor modes
+__tests__/components/finance-200x-logos-filters-colors.test.tsx	Finance logos, colors and labels
+__tests__/components/finance-chat-plain-wording.test.tsx	Finance plain wording
+__tests__/components/finance-decision-card-compact.test.tsx	Decision card layout
+__tests__/components/finance-market-hub-tab-switch.contract.test.tsx	Market tab switching
+__tests__/components/finance-market-preview-movers.test.ts	Market preview display
+__tests__/components/finance-stream-presentation.test.tsx	Analysis stream display
+__tests__/components/flow-actions.test.tsx	Button ordering
+__tests__/components/gmail-nudges-section-loading.contract.test.ts	Greps loading placeholder
+__tests__/components/goal-detail-extensions.test.tsx	Goal detail log
+__tests__/components/import-holding-artwork.test.tsx	holding symbol artwork display
+__tests__/components/india-movers-balanced.test.ts	gainer and loser list layout
+__tests__/components/keyboard-inset-manager-mobile-web.test.tsx	on-screen keyboard layout insets
+__tests__/components/keyboard-inset-manager.test.tsx	on-screen keyboard layout insets
+__tests__/components/live-map-disposal.test.tsx	map marker and listener cleanup
+__tests__/components/live-market-streaming.test.tsx	market hours and live quote display
+__tests__/components/live-mirror-parity.test.tsx	memory preview matches profile view
+__tests__/components/location-chat-composer.test.tsx	Enter key and busy controls
+__tests__/components/location-chat-overlay.test.tsx	overlay open and closed rendering
+__tests__/components/location-chat-suggestions.test.tsx	suggestion chip prompts
+__tests__/components/location-command-live.contract.test.ts	greps which component reads voice level context
+__tests__/components/location-connect-modal-isolation.contract.test.ts	greps modal and scrim markup
+__tests__/components/mail-attention-stack.test.tsx	mail reminder stack dismiss and focus
+__tests__/components/mail-brief-menu.test.ts	menu time options never duplicate
+__tests__/components/mail-draft-wait.test.tsx	draft progress wording
+__tests__/components/mail-followups-attention.test.tsx	follow-up counts and rows
+__tests__/components/mail-inbox-panel.test.tsx	reply and compose open correct window
+__tests__/components/mail-search-phone.test.tsx	phone search focus scrolling
+__tests__/components/mail-snooze.test.tsx	email snooze and undo
+__tests__/components/mail-unread-notice.test.tsx	unread count notice
+__tests__/components/map-self-avatar-marker.test.tsx	map avatar marker rendering
+__tests__/components/market-currency-bridge.test.tsx	display currency switching
+__tests__/components/market-polish.test.tsx	sector bars and news placeholders
+__tests__/components/mentor-onboarding.test.tsx	story animation and completion buttons
+__tests__/components/message-info-dialog.test.tsx	sent and read receipt display
+__tests__/components/messages-circle-management.test.tsx	sheet stacking z-layer
+__tests__/components/mobile-document-date-range.test.tsx	date range picker interaction
+__tests__/components/nearby-check-in-duration-mapping.test.ts	check-in duration and venue formatting
+__tests__/components/net-worth-score-card.test.tsx	net worth card display
+__tests__/components/onboarding-stepper.test.tsx	stepper accessibility labels
+__tests__/components/one-agent-roster-retention.test.tsx	icon retention across views
+__tests__/components/one-header-pill-geometry.test.ts	header pill geometry
+__tests__/components/one-header-tap-guard.test.tsx	hidden header button tap guard
+__tests__/components/one-location-copy-pass.contract.test.ts	greps location copy and layout
+__tests__/components/one-location-grant-view-status-wiring.contract.test.ts	greps status prop wiring in location page
+__tests__/components/one-location-hub-hierarchy.contract.test.ts	greps location hub structure
+__tests__/components/one-location-onboarding-finale.contract.test.tsx	onboarding final screen wording and layout
+__tests__/components/one-location-people-empty-connect-bridge.contract.test.ts	greps empty state copy and links
+__tests__/components/one-location-people-search-keyboard.contract.test.ts	greps keyboard sizing attributes
+__tests__/components/one-location-settings-placement.contract.test.ts	greps settings entry placement
+__tests__/components/one-presence-avatar.test.tsx	avatar video animation states
+__tests__/components/one-thinking-indicator.test.tsx	thinking dots indicator
+__tests__/components/page-sections.test.tsx	section stacking layout
+__tests__/components/part-b-ux-regressions.test.tsx	ghost click and layout polish
+__tests__/components/performance-cards.test.tsx	performance gain and loss cards
+__tests__/components/person-access-href.test.ts	prefilled search link for access list
+__tests__/components/person-avatar.test.tsx	cartoon avatar fallback
+__tests__/components/pkm-memory-level.test.tsx	memory tree drill-down navigation
+__tests__/components/pkm-section-preview.test.tsx	saved entry preview layout
+__tests__/components/popup-text-editor-field.test.tsx	character counter limit
+__tests__/components/portfolio-briefing.test.tsx	portfolio briefing cards
+__tests__/components/portfolio-import-view.test.tsx	import source choice screen
+__tests__/components/portfolio-workspace.contract.test.ts	portfolio labels and detail routes
+__tests__/components/profile-connectors-switch.contract.test.tsx	greps switch styling
+__tests__/components/profile-consent-entry.test.ts	profile menu order and badge
+__tests__/components/profile-identity-voice-refresh.test.tsx	name refresh after voice change
+__tests__/components/profile-pane-background.test.tsx	pane animation subscription cleanup
+__tests__/components/profile-pane-contract.test.ts	greps pane slide styling
+__tests__/components/profile-pane-navigation.test.tsx	swipe gesture behaviour
+__tests__/components/profile-stack-navigator.test.tsx	stack slide and scroll behaviour
+__tests__/components/profile/chat-help-guide.test.tsx	greps help guide wording and sections
+__tests__/components/providers-theme-contract.test.ts	greps theme pin settings
+__tests__/components/public-knowledge-shell.contract.test.ts	greps public page chrome
+__tests__/components/renaissance-market-detail.test.tsx	stock detail news and quote loading
+__tests__/components/render-perf-probe-inert.contract.test.tsx	mostly greps that perf probe stays lazily loaded
+__tests__/components/request-recipient-status.test.ts	location ask status line logic
+__tests__/components/ria-nearby-around-you-shortlist-sync.test.tsx	shortlist list refresh
+__tests__/components/ria-nearby-around-you.test.tsx	nearby advisor pane filtering
+__tests__/components/ria-nearby-score-explainer.test.tsx	score breakdown display
+__tests__/components/ria-primary-workspace-shell.test.tsx	workspace header layout
+__tests__/components/ria-route-selector.test.tsx	advisor tab selector
+__tests__/components/ria-swipe-pager.test.tsx	swipe gesture ownership
+__tests__/components/ria/onboarding-step-license-details.test.tsx	form field layout
+__tests__/components/ria/onboarding-step-license.test.tsx	license step buttons
+__tests__/components/ria/onboarding-step-review.test.tsx	review step grid layout
+__tests__/components/ria/onboarding-step-services.test.tsx	services selection step
+__tests__/components/ria/ria-dossier-card.test.tsx	advisor dossier status card
+__tests__/components/scheduled-run-information.test.tsx	reminder time zone display
+__tests__/components/searchable-combobox.test.tsx	select search box behaviour
+__tests__/components/settings-group-title-action.contract.test.tsx	section heading layout
+__tests__/components/settings-row-surface.contract.test.tsx	settings row tap surface
+__tests__/components/setup-completion-footer-blocked-state.test.tsx	footer button disabled styling
+__tests__/components/side-pane-and-top-extension.test.tsx	drawer and header extension layout
+__tests__/components/skeleton.test.tsx	skeleton layout box
+__tests__/components/status-bar-manager.test.ts	status bar colour
+__tests__/components/tab-route-transition.test.tsx	tab transition timing
+__tests__/components/theme-provider-session.test.tsx	theme persistence
+__tests__/components/theme-toggle.test.tsx	theme toggle
+__tests__/components/voice-error-card.test.tsx	error card rendering
+__tests__/components/voice-walkthrough-panel.test.tsx	voice step history panel
+__tests__/components/wallet-live-card-capture.test.tsx	camera stream capture fallback
+__tests__/connections/relationship-label.test.ts	connect button labels
+__tests__/consent/connection-request-entry.test.ts	entry kind predicate
+__tests__/finance/finance-dev-100pct-qa-polish.test.tsx	finance labels, logos and quote skips
+__tests__/finance/finance-jhumma-retest-9-items.test.tsx	finance display regression sweep
+__tests__/finance/finance-money-summary-card.test.tsx	summary card loading timeout
+__tests__/finance/finance-uat-23-bug-sweep.test.tsx	finance display regression sweep
+__tests__/finance/finance-wave3-2-muse-polish.test.tsx	greps proxy timeout exemption and CSS classes
+__tests__/hooks/use-debounced-value.test.tsx	debounce hook
+__tests__/hooks/use-held-value.test.tsx	value hold hook
+__tests__/hooks/use-hostname.test.tsx	hostname hook caching
+__tests__/hooks/use-mobile.test.tsx	viewport size hook
+__tests__/hooks/use-session-chrome-suppression.test.tsx	bottom chrome hidden during guard checks
+__tests__/lib/agent-metrics-policy.test.ts	dashboard metric recompute timing
+__tests__/lib/agent-navigation.test.ts	chat handoff route
+__tests__/lib/agent-voice-settings.test.ts	voice command default setting
+__tests__/lib/agent-voice-state.test.ts	voice status labels
+__tests__/lib/agent/agent-welcome-prompts.test.ts	welcome prompt wording
+__tests__/lib/agent/chat-time-separators.test.ts	message time grouping
+__tests__/lib/agent/code-highlight.test.ts	code syntax highlighting
+__tests__/lib/agent/markdown-extensions.test.ts	math and details markdown parsing
+__tests__/lib/agent/one-name-answer.test.ts	preferred name validation
+__tests__/lib/agent/streaming-markdown.test.ts	partial markdown rendering
+__tests__/lib/agent/use-one-presence-moments.test.ts	Presence animation timing only
+__tests__/lib/ambient-chrome.test.ts	Chrome colour sampling only
+__tests__/lib/avatar/cartoon-avatar.test.ts	Generated avatar appearance
+__tests__/lib/calendar-time-zone.test.ts	Time zone conversion detail
+__tests__/lib/calendar-week.test.ts	Week header date rendering
+__tests__/lib/calendar/calendar-board-event.test.ts	Meeting counting rules
+__tests__/lib/calendar/calendar-booking-time.test.ts	Time zone labels for booking
+__tests__/lib/calendar/calendar-connection.test.ts	Account label choice
+__tests__/lib/calendar/calendar-event-status.test.ts	Event ended status display
+__tests__/lib/calendar/calendar-insights-resource.test.ts	Shared request coalescing
+__tests__/lib/calendar/calendar-schedule-model.test.ts	Booked time arithmetic
+__tests__/lib/calendar/calendar-timeline-model.test.ts	Timeline layout
+__tests__/lib/clipboard.test.ts	Clipboard fallback for dismissed drafts
+__tests__/lib/crm-logo-registry.test.ts	Customer logo lookup
+__tests__/lib/direct-messages-inbox-organization.test.ts	Pinned and archived ordering
+__tests__/lib/direct-messages/use-swipe-to-reply.test.ts	Swipe gesture feel
+__tests__/lib/email-quoted.test.ts	Quoted text folding
+__tests__/lib/feed/feed-action-resolved-events.test.ts	Badge refresh after an action
+__tests__/lib/feed/feed-location-viewed-lines.test.ts	Hides repeated view rows
+__tests__/lib/feed/feed-sms-contact-lines.test.ts	Row wording
+__tests__/lib/feed/feed-timestamp.test.ts	Timestamp formatting
+__tests__/lib/files/wiki/word-search.test.ts	File search matching
+__tests__/lib/finance-bottom-chrome-visibility.test.ts	Scroll chrome animation
+__tests__/lib/finance/market-news-diversity.test.ts	News ordering
+__tests__/lib/finance/market-snapshot.test.ts	Quote display for current ticker
+__tests__/lib/foreground-chat-priority.test.ts	Chat priority lease
+__tests__/lib/infinity-scroll-edge.test.ts	Scroll edge fade
+__tests__/lib/invitation-avatar.test.tsx	Avatar placeholder
+__tests__/lib/local-date-time.test.ts	Date formatting
+__tests__/lib/mail-inbox-list.test.ts	Inbox paging
+__tests__/lib/mail-terminology.test.ts	Mail wording
+__tests__/lib/market-region.test.ts	Market region preference
+__tests__/lib/market-value-format.test.ts	Currency formatting
+__tests__/lib/marketplace/display-name.test.ts	Name capitalisation
+__tests__/lib/marketplace/investor-evidence-links.test.ts	Filing link selection
+__tests__/lib/marketplace/primary-card-label.test.ts	Button labels
+__tests__/lib/marketplace/saved-investor-leads.test.ts	Saved lead list
+__tests__/lib/motion/drawer-spring.test.ts	Drawer animation
+__tests__/lib/motion/use-swipe-to-dismiss.test.tsx	Swipe gesture
+__tests__/lib/navigation/finance-bottom-chrome-visibility-ios-bounce.test.ts	Scroll bounce handling
+__tests__/lib/navigation/root-shell-mirror.test.ts	Layout geometry mirroring
+__tests__/lib/observability/client-version.test.ts	Analytics version stamp
+__tests__/lib/observability/ria-verification-status.test.ts	Analytics status mapping
+__tests__/lib/one-location/contact-picker-controls.test.ts	Search box visibility
+__tests__/lib/one-location/contact-sync-outcome.test.ts	Sync result messages
+__tests__/lib/one-location/location-workspace-point-equality.test.ts	Redundant map update check
+__tests__/lib/one-location/map-name-labels.test.ts	Map label layout
+__tests__/lib/one-location/recipient-sections.test.ts	Recipient list ordering
+__tests__/lib/one-location/request-message.test.ts	Request message composition
+__tests__/lib/one-location/saved-location-address-prefill.test.ts	Address text parsing
+__tests__/lib/one-location/web-person-avatar-markers.test.ts	Map avatar markers
+__tests__/lib/one-location/web-self-avatar-overlay.test.ts	Map self avatar
+__tests__/lib/one/cloud-setup-stages.test.ts	Setup progress stage rows
+__tests__/lib/ooxml-preview-parser.test.ts	Office file preview parsing
+__tests__/lib/open-ended-timeline.test.ts	Timeline ordering
+__tests__/lib/perf/frame-pacing-experiment.test.ts	Frame pacing experiment
+__tests__/lib/perf/frame-stats.test.ts	Frame statistics maths
+__tests__/lib/perf/idle-scheduler.test.ts	Periodic task scheduling efficiency
+__tests__/lib/pkm/live-activity/live-activity-event-map.test.ts	Event name mapping
+__tests__/lib/pkm/live-activity/live-activity-ring.test.ts	Ring buffer behaviour
+__tests__/lib/portfolio-performance.test.ts	Portfolio gain summaries
+__tests__/lib/price-history.test.ts	Price chart data handling
+__tests__/lib/profile/profile-ria-regulatory-row.test.ts	Profile row state
+__tests__/lib/referral-circle-wars-clock.test.ts	Countdown clock
+__tests__/lib/referral-weekly-prize-clock.test.ts	Countdown clock
+__tests__/lib/ria/ria-onboarding-flow.test.ts	Onboarding step labels
+__tests__/lib/ria/ria-onboarding-prefill.test.ts	Form prefill
+__tests__/lib/ria/ria-profile-view-model.test.ts	Profile view mapping
+__tests__/lib/setup-capability-ids.test.ts	Setup step ordering
+__tests__/lib/setup-capability-order.test.ts	Completed rows sorting
+__tests__/lib/structured-data.test.ts	Search structured data
+__tests__/lib/wallet/wallet-profile-username.test.ts	Username formatting
+__tests__/mail/mail-brief-stage-line.test.ts	Progress wording
+__tests__/mail/mail-card-badge.test.ts	Badge priority
+__tests__/mail/mail-draft-layout.test.ts	Lays out greeting and sign-off of draft text
+__tests__/mail/mail-time.test.ts	Time label formatting in Mail overview
+__tests__/mail/readable-email-text.test.ts	Tidies email text for reading
+__tests__/morphy-ax/pdf-page-layout.test.ts	PDF report page layout script
+__tests__/morphy-ax/pdf-theme-canon.test.ts	PDF report theme colours
+__tests__/morphy-ux/blur-promotion.contract.test.ts	Greps CSS for blur layer rules
+__tests__/navigation/agent-sections.test.ts	Agent switcher ordering and visibility
+__tests__/navigation/app-bottom-nav.test.ts	Bottom navigation tab selection
+__tests__/navigation/back-target-keeps-a-query.test.ts	Back targets keep query string
+__tests__/navigation/connect-circle-back.test.ts	Connect circle back behaviour
+__tests__/navigation/connect-circle-breadcrumbs.test.ts	Connect circle breadcrumb labels
+__tests__/navigation/connect-nav.test.ts	Connect tab destination per scope
+__tests__/navigation/finance-canonical-route.contract.test.ts	Legacy Finance URL redirect keeps tab
+__tests__/navigation/location-map-route-layout.test.ts	Map route chrome and tabs layout
+__tests__/navigation/onboarding-hosting-nav-lock.test.ts	Legacy setup alias redirects and Profile back path
+__tests__/navigation/profile-pane-route-motion.test.tsx	Profile pane route animation
+__tests__/navigation/referrals-route-layout.test.ts	Referrals page chrome layout
+__tests__/navigation/tasks-compatibility.test.tsx	Old Tasks link redirect
+__tests__/navigation/top-chrome-scroll-progress.test.ts	Header collapse on scroll
+__tests__/navigation/workspace-top-tabs.test.ts	Workspace tab placement
+__tests__/onboarding/finance-setup-admission.test.ts	Finance setup route stays open after skip
+__tests__/one-location/circle-join-url.test.ts	Circle join link building
+__tests__/one-location/circle-types.test.ts	Circle type label grouping
+__tests__/one-location/map-world-view.test.ts	Map camera arithmetic for blank strip
+__tests__/one-location/share-circle-code.test.ts	Share sheet fallbacks for circle code
+__tests__/one-voice/audio/pcm.test.ts	Audio resampling and frame sizing
+__tests__/one-voice/audio/playback.test.ts	Voice playback scheduling detail
+__tests__/one-voice/clear-chat-view.test.ts	Clear chat view display filtering
+__tests__/one-voice/people-voice-refresh.test.ts	Refreshes people list after voice change
+__tests__/one-voice/performance.test.ts	Voice latency measurement helper
+__tests__/one-voice/profile-open.test.ts	Voice opens Profile pane or route
+__tests__/one-voice/profile-voice-refresh.test.ts	Refreshes profile name after voice change
+__tests__/scripts/ios-audit-build-profile.test.ts	UI-audit test build preparation profile
+__tests__/scripts/service-layer-boundary.test.ts	Tests the source scanner banning UI fetch calls
+__tests__/scripts/summarize-probe-runs.test.ts	Performance probe run summariser
+__tests__/scripts/xcresult-metrics.test.ts	Xcode metrics summariser
+__tests__/services/agent-chat-feedback-identity.test.ts	Picks message to attach feedback to
+__tests__/services/finance-india-market-home.test.tsx	India market home refresh
+__tests__/services/finance-operation-timeout.test.ts	Step timeout helper
+__tests__/services/identity-verification-service.test.ts	Caches 404 from identity status endpoint
+__tests__/services/native-attachment-picker.test.ts	Unreadable attachment reporting
+__tests__/services/one-setup-intent.test.ts	In-memory flag for deliberate setup open
+__tests__/services/pkm-natural-language-fallback.test.ts	Fallback summary sentence wording
+__tests__/services/request-timestamp.test.ts	Request timestamp drift metadata
+__tests__/services/retry-delay.test.ts	Retry delay clamping helper
+__tests__/services/ria-claim-admission.test.ts	Setup guard admits adviser claim screen
+__tests__/services/ria-claim-entry.test.ts	Routes recognised advisers to claim screen
+__tests__/services/ria-onboarding-draft-local-service.test.ts	Local adviser onboarding draft persistence
+__tests__/services/ria-onboarding-flow.test.ts	Adviser onboarding step flow
+__tests__/services/ria-service-verify-license.test.ts	Caching of licence verification result
+__tests__/services/us-tel-href.test.ts	Telephone link formatting
+__tests__/services/use-stale-resource.test.tsx	Warm-cache single render behaviour of stale resource hook
+__tests__/ui/alert-dialog.test.tsx	Dialog layering only
+__tests__/ui/command.test.tsx	Close button visibility only
+__tests__/ui/dialog.test.tsx	Dialog close button and layering only
+__tests__/ui/popover.test.tsx	Popover scrim and focus behaviour only
+__tests__/ui/retained-main-landmark.test.tsx	Page landmark and draft retention styling
+__tests__/ui/switch.test.tsx	Switch on and off appearance
+__tests__/utils/top-shell-memory-breadcrumbs.test.ts	Breadcrumb title only
+__tests__/voice/analysis-route-intent.test.ts	Finance view query parsing
+__tests__/voice/capability-guard-coverage.test.ts	Checks generated projection fixtures, not behaviour
+__tests__/voice/command-executor.test.ts	Voice analysis navigation details
+__tests__/voice/connect-send-request-action.test.ts	Voice alias wording for one action
+__tests__/voice/control-path-actions.test.ts	Two actions resolve and are wired
+__tests__/voice/generate-kai-action-gateway-alias-collisions.test.ts	Tests the action gateway generator alias check
+__tests__/voice/location-published-actions.test.ts	Voice action list per Location screen
+__tests__/voice/onboarding-journey-phase.test.ts	One onboarding phase return detail
+__tests__/voice/screen-inventory-cap-gate.test.ts	Voice context ranking headroom check
+__tests__/voice/voice-feature-flags.test.ts	Default of one animation flag
+__tests__/voice/voice-surface-panel-activity.test.tsx	Voice action publishing across pager panels
+__tests__/voice/voice-ui-state-machine.test.ts	Voice visual state transitions
+app/one/location/__tests__/drive-eta-text.test.ts	ETA text formatting
+components/a2ui/__tests__/a2ui-live-preview-frame.test.tsx	Card heading duplication
+components/agent/__tests__/agent-attachment-composer-uniform.test.tsx	Attachment menu layout per platform
+components/agent/__tests__/agent-bar-and-workspace-regressions.test.tsx	Banner, spacing and stale anchor UI regressions
+components/agent/__tests__/agent-dock.test.tsx	Dock visibility styling
+components/agent/__tests__/agent-get-app-prompt.test.tsx	App Store link prompt
+components/agent/__tests__/agent-message-reaction.test.tsx	Emoji reaction display
+components/agent/__tests__/email-rich-text.test.tsx	Email preview formatting
+components/agent/__tests__/model-runtime-actions.test.ts	Voice model switching details
+components/agent/__tests__/model-runtime-combobox.test.tsx	Model picker menu behaviour
+components/agent/__tests__/opportunity-nudge-card.test.tsx	Marketplace nudge accordion
+components/agent/__tests__/production-visitor-posture.test.tsx	Footer and voice bar visibility
+components/app-ui/__tests__/sheet-parts.test.tsx	Row tap targets
+components/connect/__tests__/advisors-nearby.test.tsx	Advisor directory search screen
+components/connect/__tests__/connect-person-row.test.tsx	Person row layout
+components/connect/__tests__/insurance-agents-nearby.test.tsx	Insurance directory search screen
+components/connect/__tests__/nearby-directories.test.tsx	Keeps a directory mounted
+components/gmail/__tests__/gmail-chat-panel.test.tsx	Touch target sizing
+components/gmail/__tests__/gmail-email-agent-handoff.contract.test.ts	Greps Mail to chat handoff source
+components/gmail/__tests__/gmail-nudges-section.test.tsx	Stops background retries
+components/gmail/__tests__/receipt-sync-status.test.ts	Plural wording
+components/icons/ui/__tests__/weave-geometry.test.ts	Icon geometry
+components/location/__tests__/location-area.test.tsx	Location view switching
+components/location/__tests__/location-circles.test.tsx	Circle list screen details
+components/location/__tests__/location-home.test.tsx	Location home summaries and navigation
+components/one-location/__tests__/live-map.test.tsx	Map fallback and zoom behaviour
+components/one-location/nearby-check-in/__tests__/nearby-place-categories.test.ts	Category chips and layout spec
+components/one-location/nearby-check-in/__tests__/star-rating-input.test.tsx	Star control display
+components/one-location/redesign/__tests__/duration-wheel-picker.test.tsx	Duration wheel control
+components/one-location/redesign/__tests__/flow-history.test.ts	Flow history navigation detail
+components/one-location/redesign/__tests__/live-share-status-card.test.tsx	Countdown card display
+components/one-location/redesign/__tests__/location-chat-selection.test.tsx	Bubble colour and chip rendering
+components/one-location/redesign/__tests__/people-hub.test.tsx	People list rows and actions
+components/one-location/redesign/__tests__/primitives.test.tsx	Header spacing
+components/one-location/redesign/__tests__/sharing-status-card.test.tsx	Badge toggle and dark theme styling
+components/one-location/redesign/circles/__tests__/circle-grow-actions.test.tsx	Circle invite sheet behaviour
+components/one-location/redesign/contact-picker/__tests__/virtual-list.test.tsx	List windowing and scroll
+components/one-voice/__tests__/candidate-picker.test.tsx	Voice candidate picker rows
+components/one-voice/__tests__/entity-card.test.tsx	Voice entity card display
+components/one-voice/__tests__/voice-state-pill.test.tsx	Phase labels and waveform
+components/one-voice/__tests__/voice-transcript.test.tsx	Transcript display
+components/wallet-card/__tests__/qr-code.test.ts	QR symbol encoding detail
+components/wallet-card/__tests__/wallet-card-manage.test.tsx	One lifecycle action layout check
+components/wallet-card/__tests__/wallet-card-setup.test.tsx	Wallet profile form layout
+lib/agent/__tests__/agent-chat-email-delivery-timeline.test.ts	Email card ordering in chat
+lib/agent/__tests__/agent-chat-slow-notice.test.ts	Slow connection toast copy and timing
+lib/agent/__tests__/agent-edge-state.test.ts	Agent status ring display
+lib/agent/__tests__/empty-reply-copy.test.ts	One line of copy
+lib/agent/__tests__/feed-dismiss-outcome.test.ts	Feed dismiss undo detail
+lib/agent/__tests__/large-text-attachment.test.ts	Large paste handling
+lib/agent/__tests__/one-chat-wave3-4-location-request-targets.test.ts	Request list ordering
+lib/agent/__tests__/starting-agent-only-when-starting.test.ts	Starting indicator wording state
+lib/agent/__tests__/trace-window-plain-words.test.ts	Date wording
+lib/agent/__tests__/use-rotating-wake-line.test.tsx	Rotating loading copy
+lib/capacitor/plugins/__tests__/contacts-web.test.ts	Web contact picker reporting
+lib/contacts/__tests__/contact-phone-region.test.ts	Phone region selection heuristic
+lib/contacts/__tests__/contact-source-availability.test.ts	Contact button availability
+lib/contacts/__tests__/invitation-picker.test.ts	Contact picker field request
+lib/files/__tests__/file-details.test.ts	File size and date formatting
+lib/mail/__tests__/mail-avatar-identity.test.ts	Avatar colour and initials
+lib/mail/__tests__/mail-grouped-check.test.ts	Polling backoff and card order
+lib/navigation/__tests__/top-shell-breadcrumbs-setup-cloud.test.ts	Breadcrumb visibility
+lib/one-location/__tests__/check-in-navigation.test.ts	Check-in route navigation
+lib/one-location/__tests__/circle-recipient-selection-avatar.test.ts	Avatar URL preservation
+lib/one-location/__tests__/default-saved-location-category.test.ts	Default category choice
+lib/one-location/__tests__/drive-session-store.test.ts	Drive session restore
+lib/one-location/__tests__/duration-copy.test.ts	Duration wording
+lib/one-location/__tests__/eta-recompute.test.ts	ETA recompute throttle
+lib/one-location/__tests__/freshness.test.ts	Live versus paused label
+lib/one-location/__tests__/infer-address-details.test.ts	Address parsing
+lib/one-location/__tests__/location-permission-recovery.test.ts	Browser-specific permission instructions
+lib/one-location/__tests__/maps-config.test.ts	Maps browser key selection
+lib/one-location/__tests__/maps-urls.test.ts	Map link formatting
+lib/one-location/__tests__/marker-interpolation.test.ts	Marker animation maths
+lib/one-location/__tests__/notification-sound.test.ts	Alert sound repetition
+lib/one-location/__tests__/people-order.test.ts	People sorting
+lib/one-location/__tests__/people-search.test.ts	People search matching
+lib/one-location/__tests__/request-expiry.test.ts	Expiry display source
+lib/one-location/__tests__/saved-location-address-round-trip.test.ts	Address line composition
+lib/one-location/__tests__/share-countdown.test.ts	Countdown formatting
+lib/one-location/__tests__/share-recipient-selection.test.ts	Recipient id resolution helper
+lib/one-location/__tests__/use-unseen-location-share-count.test.tsx	Badge refresh
+lib/todos/__tests__/chat-task-sync.test.ts	Chat task to to-do sync detail
+packages/morphy/__tests__/physics.test.ts	Animation spring physics

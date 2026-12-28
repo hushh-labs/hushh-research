@@ -139,8 +139,8 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
-    # Keep the three long, independently provisioned PostgreSQL runs apart.
-    # Count both files in the rotation so unrelated assignments stay stable.
+    # Renewal, notification and accepted-dev-972 dominated the same lane.
+    # Count each file in the rotation so unrelated assignments stay stable.
     case "$test_file" in
       tests/test_migrations_are_replay_safe.py)
         # Move just one parameter. Shard 1 retains canonical-417 and future cases.
@@ -152,7 +152,8 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
           SHARDED_PARALLEL_TESTS+=("$moved_case")
         fi
         ;;
-      tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
+      tests/test_personal_agent_notification_checkpoint.py) target_shard=1 ;;
+      tests/test_personal_agent_renewal_authority.py|tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
     esac
     if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
       SHARDED_PARALLEL_TESTS+=("$test_file")
@@ -180,7 +181,8 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
     exit 2
   fi
   SHARDED_POSTGRES_TESTS=()
-  position=0
+  db_slots=()
+  rotating=()
   # Nine files take over half of the measured time (25 December 2026), so each has
   # a fixed shard. Test counts do not predict time. All other files, new ones
   # included, rotate. Preserve the legacy placement when replaying two or four shards.
@@ -200,10 +202,36 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
       tests/test_hosted_pilot_admission_postgres.py) slot=$pilot_slot ;;
       tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=6 ;;
       tests/test_legacy_cloud_removal_postgres.py) slot=7 ;;
-      *) slot=$position; position=$((position + 1)) ;;
+      *)
+        slot=${#rotating[@]}
+        rotating+=("${#db_slots[@]}")
+        ;;
     esac
-    if [ "$((slot % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
-      SHARDED_POSTGRES_TESTS+=("$test_file")
+    db_slots+=("$((slot % PROTOCOL_DATABASE_SHARD_COUNT + 1))")
+  done
+
+  # Keep ledger and key pull away from adoption. Swap only rotating slots
+  # to preserve fixed pins, lane sizes and the order within each lane.
+  if [ "$PROTOCOL_DATABASE_SHARD_COUNT" = 8 ]; then
+    for index in ${rotating[@]+"${rotating[@]}"}; do
+      case "${POSTGRES_TESTS[index]}" in
+        tests/test_migration_ledger_atomicity_postgres.py) wanted=6 ;;
+        tests/test_pod_key_pull_during_attach_postgres.py) wanted=4 ;;
+        *) continue ;;
+      esac
+      if [ "${db_slots[index]}" = "$wanted" ]; then continue; fi
+      for peer in "${rotating[@]}"; do
+        if [ "${db_slots[peer]}" = "$wanted" ]; then
+          db_slots[peer]=${db_slots[index]}
+          db_slots[index]=$wanted
+          break
+        fi
+      done
+    done
+  fi
+  for index in "${!POSTGRES_TESTS[@]}"; do
+    if [ "${db_slots[index]}" = "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
+      SHARDED_POSTGRES_TESTS+=("${POSTGRES_TESTS[index]}")
     fi
   done
   if [ "${#SHARDED_POSTGRES_TESTS[@]}" -eq 0 ]; then
