@@ -4045,11 +4045,7 @@ export default function ConnectPageClient() {
                                 (() => {
                                   const closeMatches = isAdvisorTab
                                     ? []
-                                    : findClosePeopleMatches(
-                                        trimmedQuery,
-                                        knownDirectoryPeopleRef.current,
-                                        "all",
-                                      );
+                                    : findClosePeopleMatches(trimmedQuery, knownDirectoryPeopleRef.current);
                                   return (
                                     <div className="space-y-3">
                                       {closeMatches.length > 0 ? (
