@@ -23,6 +23,7 @@ export type ActivePodRunSummary = {
 
 export type PodChatRunEvent =
   | { type: "snapshot"; active: ActivePodRunSummary[] }
+  | { type: "conversation_title_changed"; conversationId: string }
   | {
       type: "run_started";
       conversationId: string;
@@ -159,6 +160,11 @@ export async function subscribePodChatRunEvents(input: {
                 .map(parseActiveSummary)
                 .filter((item): item is ActivePodRunSummary => item !== null);
               onEvent({ type: "snapshot", active });
+            } else if (block.event === "conversation_title_changed") {
+              const conversationId = payload.conversationId;
+              if (typeof conversationId === "string" && conversationId.trim() && conversationId.length <= 256) {
+                onEvent({ type: "conversation_title_changed", conversationId });
+              }
             } else if (block.event === "run_started") {
               const summary = parseActiveSummary(payload);
               if (summary) {

@@ -34,7 +34,7 @@ describe("pod-chat-live-mirror", () => {
     vi.restoreAllMocks();
   });
 
-  it("delivers snapshot, run_started, and run_finished events and exits cleanly on 404", async () => {
+  it("delivers lifecycle and title invalidation events and exits cleanly on 404", async () => {
     const events: PodChatRunEvent[] = [];
     const abort = new AbortController();
     const spy = vi
@@ -44,6 +44,8 @@ describe("pod-chat-live-mirror", () => {
           'event: snapshot\ndata: {"active":[{"conversationId":"conv-1","transport":"native-adk-v1","startedAt":123}]}\n\n',
           'event: run_started\ndata: {"conversationId":"conv-2","transport":"ag-ui","startedAt":456}\n\n',
           'event: run_finished\ndata: {"conversationId":"conv-2","transport":"ag-ui"}\n\n',
+          'event: conversation_title_changed\ndata: {"conversationId":"conv-2","title":"ignored"}\n\n',
+          'event: conversation_title_changed\ndata: {"conversationId":""}\n\n',
         ]),
       )
       .mockResolvedValueOnce(new Response(null, { status: 404 }));
@@ -68,6 +70,7 @@ describe("pod-chat-live-mirror", () => {
       },
       { type: "run_started", conversationId: "conv-2", transport: "ag-ui", startedAt: 456 },
       { type: "run_finished", conversationId: "conv-2", transport: "ag-ui" },
+      { type: "conversation_title_changed", conversationId: "conv-2" },
     ]);
   });
 

@@ -45,6 +45,7 @@ from hushh_mcp.one_adk.conversation_identity import (
     canonical_main_chat_id,
     main_chat_role,
 )
+from hushh_mcp.one_adk.conversation_titles import GENERATED_TITLE, TITLE_ATTEMPTS
 from hushh_mcp.one_adk.drive_result_privacy import redact_drive_session_json
 from hushh_mcp.one_adk.encrypted_checkpoint_store import (
     EncryptedSessionCheckpointStore as EncryptedSessionCheckpointStore,
@@ -321,6 +322,8 @@ def _change_title(session: Session, title: str | None, undo_revision: str | None
             "title": clean,
         }
         session.state[_TITLE] = clean
+    if attempt := session.state.get(TITLE_ATTEMPTS):
+        session.state[TITLE_ATTEMPTS] = {**attempt, "active": None}
     session.last_update_time = time.time()
     return True
 
@@ -1662,6 +1665,27 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._set_revision(session, int(result.data[0]["revision"]))
         return session
 
+    async def write_automatic_title(
+        self, session: Session, *, attempt: dict, title: str | None = None
+    ) -> bool:
+        """Compare-and-swap encrypted title state without moving the chat."""
+        if session.state.get(_TITLE) or main_chat_role(session) is not False:
+            return False
+        self._end_turn_reuse(session.app_name, session.user_id, session.id)
+        state = {**session.state, TITLE_ATTEMPTS: attempt}
+        if title is not None:
+            state[GENERATED_TITLE] = title
+        result = await self._repository.replace(
+            app=session.app_name,
+            user=session.user_id,
+            session=session.id,
+            revision=self._revision(session),
+            generated=True,
+            chat_marker=CHAT_CIPHERTEXT_LIKE,
+            **self._encode(session.model_copy(update={"state": state})),
+        )
+        return bool(result.data)
+
     async def update_conversation_metadata(
         self,
         *,
@@ -1685,6 +1709,9 @@ class EncryptedAdkSessionService(BaseSessionService):
         if undo_title_revision is not None and (not pod or update_category):
             raise ConversationTitleConflict()
         change = title is not None or undo_title_revision is not None
+        # Background title writes can advance the session revision during a rename.
+        # Retry only while the same manual title, Undo authority and category remain.
+        manual_baseline = None
         for _attempt in range(3):
             session = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session_id
@@ -1694,6 +1721,14 @@ class EncryptedAdkSessionService(BaseSessionService):
             revision = self._revision(session)
             title_changed = False
             if pod and change:
+                manual_fields = (
+                    session.state.get(_TITLE),
+                    session.state.get(_RENAME),
+                    session.state.get(STATE_THREAD_CATEGORY) if update_category else None,
+                )
+                if manual_baseline is not None and manual_fields != manual_baseline:
+                    raise ConversationTitleConflict()
+                manual_baseline = manual_fields
                 title_changed = _change_title(session, title, undo_title_revision)
                 if not title_changed and not update_category:
                     return _unchanged_title_result(session)
@@ -1724,7 +1759,7 @@ class EncryptedAdkSessionService(BaseSessionService):
                 self._record_phase("persistence", persistence_started_at)
             if pod and change:
                 if not result.data:
-                    raise ConversationTitleConflict()
+                    continue
                 verified = await self.get_session(
                     app_name=app_name, user_id=user_id, session_id=session_id
                 )
@@ -1739,6 +1774,8 @@ class EncryptedAdkSessionService(BaseSessionService):
             if result.data:
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return session
+        if pod and change:
+            raise ConversationTitleConflict()
         raise RuntimeError("Conversation changed while its metadata was being updated.")
 
     async def append_event(self, session: Session, event: Event) -> Event:
@@ -1762,7 +1799,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
-            for protected in (MAIN_CHAT, _TITLE, _RENAME):
+            for protected in (MAIN_CHAT, _TITLE, _RENAME, GENERATED_TITLE, TITLE_ATTEMPTS):
                 event.actions.state_delta.pop(protected, None)
         if getattr(session, "_hushh_partial_history", False):
             latest = await self.get_session(
