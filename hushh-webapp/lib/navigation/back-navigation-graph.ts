@@ -875,6 +875,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
           };
         }
 
+        if (action === "places-visited" && smsContactsSource === "settings") {
+          return {
+            backHref: `${ROUTES.ONE_LOCATION}?action=settings`,
+            width: "agent",
+            align: "center",
+            items: [
+              fromProfile
+                ? { label: "Profile", href: ROUTES.PROFILE }
+                : { label: "Dashboard", href: ROUTES.ONE_HOME },
+              {
+                label: "Location",
+                href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+              },
+              {
+                label: "Settings",
+                href: `${ROUTES.ONE_LOCATION}?action=settings`,
+              },
+              { label: "Place ratings" },
+            ],
+          };
+        }
+
         const parentCircleId = searchParams?.get("circleId");
         const circleParentSource = searchParams?.get("parentSource");
         const circleParentSourceQuery =
