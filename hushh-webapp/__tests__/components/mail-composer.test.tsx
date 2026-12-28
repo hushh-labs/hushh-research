@@ -1213,6 +1213,16 @@ describe("a draft", () => {
     expect(onDrafts).toHaveBeenCalled();
   });
 
+  it("does not schedule a draft when the vault was locked while it was kept", async () => {
+    pod.later = true;
+    drafts.saveMailDraft.mockImplementation(async () => { advanceVaultSessionEpoch(); return savedAs; });
+    await open({ attachments: [] });
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await screen.findByText(/nothing was scheduled/);
+    expect(mail.scheduleReply).not.toHaveBeenCalled();
+  });
+
   it("does not schedule a draft that changed in Gmail", async () => {
     pod.later = true;
     drafts.saveMailDraft.mockRejectedValue(new DraftRefused("This draft changed in Gmail after you opened it. Nothing was saved.", "GMAIL_DRAFT_CHANGED"));

@@ -494,6 +494,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           }, signal);
           if (!ready) throw new Error("Your private agent needs an update to schedule this draft.");
           setKept(ready.kept);
+          if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was scheduled. This email is in your Gmail Drafts.");
           await MailFollowupsService.scheduleReply(box, { owner: userId!, source: ready.kept.source, draft: ready.draft, sendAt: when }, signal);
           if (held) reopened.close(held);
           refresh.current?.();

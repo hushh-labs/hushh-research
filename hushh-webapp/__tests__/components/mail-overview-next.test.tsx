@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { AttentionItem, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
 import { zoneName } from "@/components/gmail/mail-brief-menu";
 import { reminderRows, type ReminderRow } from "@/lib/mail/mail-reminder-model";
@@ -295,7 +296,7 @@ describe("the cards", () => {
     expect([text, options.action.label]).toEqual(["Dismissed: Task a", "Undo"]);
     options.action.onClick();
     await waitFor(() => expect(screen.getAllByTestId("attention-card")).toHaveLength(2));
-    expect(spies.card.restore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }));
+    expect(spies.card.restore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }), expect.any(Function));
   });
 
   it("does not save while the vault is locked, and says how to carry on", async () => {
@@ -453,7 +454,19 @@ describe("Reminders", () => {
     const [, options] = toasts.show.mock.lastCall as unknown as [string, { action: { label: string; onClick: () => void } }];
     expect(options.action.label).toBe("Undo");
     options.action.onClick();
-    await waitFor(() => expect(spies.reminder.restore).toHaveBeenLastCalledWith(expect.objectContaining({ key: "rem_b", remindAt: at })));
+    await waitFor(() => expect(spies.reminder.restore).toHaveBeenLastCalledWith(expect.objectContaining({ key: "rem_b", remindAt: at }), expect.any(Function)));
+  });
+
+  it("takes no reminder back once the vault was locked", async () => {
+    const { spies } = mount({}, briefOf({ reminders: [reminders[1]!] }));
+    fireEvent.click(screen.getByTestId("reminder-remind"));
+    fireEvent.click(await screen.findByTestId("when-tomorrow"));
+    await waitFor(() => expect(toasts.show.mock.lastCall?.[0]).toMatch(/^Reminder set for /));
+    const [, options] = toasts.show.mock.lastCall as unknown as [string, { action: { onClick: () => void } }];
+    advanceVaultSessionEpoch();
+    options.action.onClick();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("Couldn’t undo that. Your session changed in between.", expect.anything()));
+    expect(spies.reminder.restore).not.toHaveBeenCalled();
   });
 
   it("starts a change at the time that is set, ticks it, and can take it off again", async () => {
@@ -473,7 +486,7 @@ describe("Reminders", () => {
     const [text, options] = toasts.show.mock.lastCall as unknown as [string, { action: { onClick: () => void } }];
     expect(text).toBe("Reminder removed: Offer reply due");
     options.action.onClick();
-    await waitFor(() => expect(spies.reminder.restore).toHaveBeenLastCalledWith(expect.objectContaining({ key: "rem_b", remindAt: at })));
+    await waitFor(() => expect(spies.reminder.restore).toHaveBeenLastCalledWith(expect.objectContaining({ key: "rem_b", remindAt: at }), expect.any(Function)));
   });
 
   it("dismisses in one tap, offers Undo, and puts it back when the save fails", async () => {
@@ -486,7 +499,7 @@ describe("Reminders", () => {
     expect([text, options.action.label]).toEqual(["Reminder dismissed: Offer reply due", "Undo"]);
     options.action.onClick();
     expect(await screen.findByTestId("reminder-row")).toBeVisible();
-    expect(spies.reminder.restore).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }));
+    expect(spies.reminder.restore).toHaveBeenCalledWith(expect.objectContaining({ key: "rem_b" }), expect.any(Function));
     spies.reminder.dismiss.mockRejectedValueOnce(new Error("That did not save. Try again."));
     dismiss();
     expect(await screen.findByTestId("reminder-row")).toBeVisible();

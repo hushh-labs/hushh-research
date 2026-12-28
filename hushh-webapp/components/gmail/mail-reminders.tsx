@@ -12,7 +12,7 @@ import { BriefDialog, WhenChoices, remindChoices, whenLabel, ZoneNote, type When
 import menuStyles from "./mail-brief-menu.module.css";
 import styles from "./mail-reminders.module.css";
 import { MailOriginTag } from "./mail-origin-tag";
-import { MAIL_NOTICE, UNDO_MS, dismissWithUndo, failedNotice, startTurn, undoNotice } from "./mail-undo";
+import { MAIL_NOTICE, UNDO_MS, NOT_UNDONE, dismissWithUndo, failedNotice, sessionGuard, startTurn, undoNotice } from "./mail-undo";
 import { LIST_FIRST, MailListLine, useSpots } from "./mail-list";
 import rowStyles from "./mail-list.module.css";
 
@@ -25,7 +25,7 @@ export type ReminderActions = {
   /** Hide a suggestion or delete one the owner wrote. Never touches the email. */
   dismiss: (row: ReminderRow) => Promise<void>;
   /** Undo a dismissal, with the time it had. */
-  restore: (row: ReminderRow) => Promise<void>;
+  restore: (row: ReminderRow, isCurrent?: () => boolean) => Promise<void>;
   /** A reminder the owner writes themselves. */
   add: (input: { title: string; day: string; time: string }) => Promise<void>;
   openEmail: (row: ReminderRow) => void;
@@ -244,7 +244,7 @@ export function MailReminders({
       hide: () => hide(true),
       show: () => hide(false),
       remove: () => actions.dismiss(item),
-      restore: () => actions.restore(item),
+      restore: (isCurrent) => actions.restore(item, isCurrent),
     });
     heading.current?.focus({ preventScroll: true });
   };
@@ -258,16 +258,19 @@ export function MailReminders({
       hide: () => undefined,
       show: () => undefined,
       remove: () => actions.restore({ ...item, remindAt: null }),
-      restore: () => actions.restore(item),
+      restore: (isCurrent) => actions.restore(item, isCurrent),
     });
   };
   const said = (title: string, when: Date) => `Reminder set for ${whenLabel(when, now)}: ${title}`;
   const remind = async (item: ReminderRow, when: Date) => {
     const turn = startTurn(`reminder ${rowId(item)}`);
+    const isCurrent = sessionGuard();
     await actions.set(item, when);
     // Undo gives back the time it had, or none.
     const notice = undoNotice(said(item.title, when), () => {
-      if (turn.current()) void actions.restore(item).catch((failure: unknown) =>
+      if (!turn.current()) return;
+      if (!isCurrent()) return failedNotice(NOT_UNDONE);
+      void actions.restore(item, isCurrent).catch((failure: unknown) =>
         failedNotice(failure instanceof Error && failure.message ? failure.message : "That did not save. Try again."));
     });
     turn.offers(notice);

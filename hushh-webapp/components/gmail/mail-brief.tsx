@@ -648,7 +648,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
       hide: () => hide(true),
       show: () => hide(false),
       remove: () => cardActions!.dismiss(card),
-      restore: () => cardActions!.restore(card),
+      restore: (isCurrent) => cardActions!.restore(card, isCurrent),
     });
     dismissedFrom.current = (ownerActs(card) ? attentionHeading : followupsHeading).current;
   };
