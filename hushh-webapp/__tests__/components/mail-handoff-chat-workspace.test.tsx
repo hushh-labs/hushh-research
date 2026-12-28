@@ -237,6 +237,22 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     expect(kept.mock.lastCall![1].fromMail).toBe(true);
   });
 
+  it.each([true, false])("offers the way back to Mail for a draft only when it was asked for there (%s)", async (fromMail) => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      return new Response(frame("start", { sessionId: threadId }) + draftOpened + frame("done", {}),
+        { headers: { "Content-Type": "text/event-stream" } });
+    });
+    useOneConversationSession.getState().createHandoff({ reason: "user_requested", transcript: "Email Maya about dinner", fromMail });
+    workspace();
+
+    expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Friday at 7?");
+    expect(screen.queryAllByRole("button", { name: "Back to Mail" })).toHaveLength(fromMail ? 1 : 0);
+  });
+
   async function openThenType(result: unknown) {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
     const answers = [draftOpened, toolResult("gmail_manage_drafts", result)];

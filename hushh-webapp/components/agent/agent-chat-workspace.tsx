@@ -2770,6 +2770,8 @@ export function AgentChatWorkspace({
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [emailDrafts, setEmailDrafts] = useState<OpenEmailDraft[]>([]);
   const emailDraftsRef = useRef(emailDrafts);
+  /** The request in progress was typed in Mail. The first draft it opens leads back there. */
+  const askedInMailRef = useRef(false);
   /** The only way the open emails change, so a send or a new answer never reads an older list. */
   const updateEmailDrafts = useCallback((change: (drafts: OpenEmailDraft[]) => OpenEmailDraft[]) => {
     emailDraftsRef.current = change(emailDraftsRef.current);
@@ -5530,8 +5532,9 @@ export function AgentChatWorkspace({
     }
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
-    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? false, from: reply ? replyIds(reply) : [], ...opened,
+    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
       slot, openedAt: openedNow(drafts) });
+    askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
     updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
     return true;
@@ -6335,6 +6338,7 @@ export function AgentChatWorkspace({
     }
     if (handoff.reason === "user_requested" && transcript) {
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: transcript });
       consumeHandoff(handoff.id);
       return;
@@ -16981,7 +16985,7 @@ export function AgentChatWorkspace({
         </StructuredExperienceErrorBoundary>
       </div>
     ));
-  // Offered only while a draft that Mail's Overview opened is on screen.
+  // Offered only while a draft that was asked for in Mail is on screen.
   const renderMailReturn = () =>
     mailReturnDraft ? (
       <div className="pt-2">
