@@ -21,7 +21,13 @@ from hushh_mcp.services.personal_agent_direct_admission import (
     record_endpoint,
 )
 from tests.pkm_conformance.postgres_harness import TempPostgres, find_pg_bin
-from tests.test_byoc_setup_job_azure_admission_postgres import HUSHH_ID, OWNER, _Client, _server
+from tests.test_byoc_setup_job_azure_admission_postgres import (
+    HUSHH_ID,
+    OWNER,
+    ROOT,
+    _Client,
+    _server,
+)
 from tests.test_personal_agent_provision_after_detach_postgres import (
     _fresh_azure_home,
     _row,
@@ -107,3 +113,51 @@ def test_the_live_state_is_republished_above_the_pinned_version(pg: TempPostgres
     )  # fmt: skip
     assert published == {"version": 2, "url": AZURE, "podKeyId": "k1"}
     assert _row(pg)["backend_metadata"]["endpoint"]["version"] == 2
+
+
+@pg_only
+@pytest.mark.asyncio
+async def test_leaving_a_replaced_stage_gateway_publishes_a_newer_address(
+    pg: TempPostgres, monkeypatch: pytest.MonkeyPatch
+):
+    """The guarded registry accepts the move, and apps pinned to the old address follow it."""
+    from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
+    from hushh_mcp.services.pooled_sandbox_cutover import ensure_pooled_sandbox_placement
+    from tests.test_pooled_sandbox_cutover import (
+        _NEW_DARK_EDGE,
+        _OLD_DARK_EDGE,
+        _enable_cutover,
+        _FakeGrants,
+        _FakeJobs,
+        _RefusingGrants,
+    )
+
+    pg.apply_file(ROOT / "db/migrations/462_hosted_ace_deployment_target.sql")
+    repo = PersonalAgentRegistryRepo(client=_Client(pg))
+    db = SimpleNamespace(engine=_Client(pg)._engine)
+    _enable_cutover(monkeypatch)
+
+    async def read_then_publish(edge: str, grants: object) -> dict:
+        monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", edge)
+        row = await ensure_pooled_sandbox_placement(
+            user_id=OWNER, registry=repo, job_repo=_FakeJobs(), grant_service=grants
+        )
+        assert row is not None
+        published = await record_endpoint(
+            db,
+            user_id=OWNER,
+            hushh_id=row["hushh_id"],
+            pod_key_id=row["pod_key_id"],
+            pod_public_key=row["pod_pubkey"],
+            service_uid=row["backend_metadata"]["serviceUid"],
+            url=row["a2a_route"],
+        )
+        assert published is not None
+        return published
+
+    first = await read_then_publish(_OLD_DARK_EDGE, _FakeGrants())
+    second = await read_then_publish(_NEW_DARK_EDGE, _RefusingGrants())
+
+    assert first["url"].startswith(_OLD_DARK_EDGE) and first["version"] == 1
+    assert second["url"].startswith(_NEW_DARK_EDGE) and second["version"] == 2
+    assert _row(pg)["a2a_route"] == second["url"]
