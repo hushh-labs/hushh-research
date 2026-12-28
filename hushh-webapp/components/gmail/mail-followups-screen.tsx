@@ -561,7 +561,7 @@ function MailboxFollowups({
           if (saved) setItems(saved.tasks);
           return Boolean(saved);
         },
-        schedule: canSend ? { at: sendTime, send: (draft, when, signal) => scheduleSend(box, task, draft, when, signal) } : false,
+        schedule: canSend ? { at: sendTime, files: schedules?.mail_send_later_files, send: (draft, when, signal) => scheduleSend(box, task, draft, when, signal) } : false,
       } } : {}),
     });
   }

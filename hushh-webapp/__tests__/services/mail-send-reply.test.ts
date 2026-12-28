@@ -54,9 +54,46 @@ describe("sending a reply later", () => {
     schedule.mockRestore();
   });
 
-  it("refuses files before anything is prepared", async () => {
-    await expect(later({ attachments: [{ id: "att_1" }] })).rejects.toThrow("A scheduled send cannot carry files.");
-    expect(pod).not.toHaveBeenCalled();
+  const attached = { id: `att_${"a".repeat(24)}`, name: "Terms.pdf", mime: "application/pdf", size: 5, sha256: "" };
+  const chosen = () => {
+    const original = new File(["terms"], attached.name, { type: attached.mime });
+    // jsdom's File cannot read itself.
+    Object.defineProperty(original, "arrayBuffer", { value: async () => new TextEncoder().encode("terms").buffer });
+    return original;
+  };
+
+  it("schedules a reply with its files, and says so first, so an agent that cannot keep them prepares nothing", async () => {
+    const file = { ...attached, sha256: createHash("sha256").update("terms").digest("hex") };
+    pod.mockResolvedValueOnce(prepared({ attachments: [file] }));
+    const schedule = vi.spyOn(EmailDeliveryService, "schedulePrepared").mockImplementation(async ({ prepare, files, sendAt, recipient, subject }) => {
+      expect(files).toBe(true);
+      expect(await prepare()).toEqual({ proposalId: PROPOSAL, reviewHash: hash({ attachments: [file] }) });
+      return { actionId: "schedule-1", state: "scheduled", sendAt, recipientDisplay: recipient, subject };
+    });
+    await later({ attachments: [file] });
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body)).draft.attachments).toEqual([{ id: file.id, sha256: file.sha256, size: 5 }]);
+    schedule.mockRestore();
+  });
+
+  it("puts files a restarted agent lost back before it schedules, then lets the copies go", async () => {
+    const file = { ...attached, sha256: createHash("sha256").update("terms").digest("hex") };
+    const fresh = { ...file, id: `att_${"b".repeat(24)}` };
+    chosenFiles.keep(file.id, chosen());
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_ATTACHMENT_EXPIRED" } }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ attachment: fresh }))
+      .mockResolvedValueOnce(prepared({ attachments: [fresh] }))
+      .mockResolvedValue(Response.json({ discarded: 1 }));
+    const schedule = vi.spyOn(EmailDeliveryService, "schedulePrepared").mockImplementation(async ({ prepare, sendAt, recipient, subject }) => {
+      await prepare();
+      return { actionId: "schedule-1", state: "scheduled", sendAt, recipientDisplay: recipient, subject };
+    });
+    await later({ attachments: [file] });
+    expect(pod.mock.calls.map(([path]) => path)).toEqual([
+      "actions/gmail/proposals", "actions/gmail/attachments", "actions/gmail/proposals", "actions/gmail/attachments/discard",
+    ]);
+    expect(JSON.parse(String(pod.mock.calls[3]![1]!.body)).ids).toEqual([fresh.id]);
+    chosenFiles.forget([file.id]);
+    schedule.mockRestore();
   });
 });
 
