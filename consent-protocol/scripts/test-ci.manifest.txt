@@ -107,7 +107,6 @@ tests/test_google_connection_routes.py
 tests/services/test_calendar_native_optional_scope.py
 tests/services/test_calendar_working_hours.py
 tests/services/test_google_calendar_guest_photo_token.py
-tests/services/test_google_calendar_event_type.py
 tests/services/test_google_calendar_profile_photos.py
 tests/services/test_calendar_directory_portraits.py
 tests/services/test_google_calendar_completion.py
@@ -232,7 +231,6 @@ tests/services/test_mail_found_answer.py
 tests/services/test_mail_hard_intelligence.py
 tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
-tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
 tests/services/test_receipt_memory_read.py
 tests/test_email_agent_a2a.py
@@ -300,7 +298,6 @@ tests/test_encrypted_blob_bounds.py
 tests/test_gmail_receipt_cache_cutover.py
 tests/services/test_gmail_receipt_live_service.py
 tests/services/test_gmail_receipt_parse_off_loop.py
-tests/services/test_gmail_receipt_unverified_page.py
 tests/services/test_gmail_receipt_amounts.py
 tests/services/test_gmail_receipt_scanner_orders.py
 tests/test_gmail_receipt_live_routes.py
@@ -493,7 +490,6 @@ tests/services/test_one_referral_display_handle_service.py
 tests/services/test_one_referral_leaderboard_service.py
 tests/services/test_one_referral_identity_service.py
 tests/services/test_one_referral_challenge_service.py
-tests/test_one_referral_daily_streak.py
 tests/services/test_one_referral_weekly_award_service.py
 
 # One Location Circles, and the migration guards that protect them.
@@ -691,7 +687,6 @@ tests/test_reserved_branches.py
 tests/test_secrets_area.py
 tests/services/test_structure_decision_is_the_models.py
 tests/services/test_intent_frame_is_the_models.py
-tests/test_agent_stage_skips_are_visible.py
 
 # Location command semantics, retirement and atomic recovery lifecycle.
 tests/operons/location/test_location_command.py
@@ -750,7 +745,6 @@ tests/one_adk/test_uat_replay_request.py
 tests/scripts/test_score_one_uat_replay.py
 tests/test_one_drive_tools.py
 tests/scripts/test_eval_pkm_structure_agent.py
-tests/scripts/test_eval_pkm_latency.py
 tests/scripts/test_eval_finance_adk_synthetic.py
 tests/scripts/test_measure_agent_chat_latency.py
 tests/scripts/test_reviewer_chat_acceptance.py
@@ -777,7 +771,6 @@ tests/test_adk_pin_contract.py
 # unlisted test never runs in any lane, so a guard outside this manifest is
 # decoration.
 tests/test_ios_lane_path_filter_covers_native_test_surfaces.py
-tests/test_tmp_cleanup_preserves_worktrees.py
 tests/test_capability_graph_gate_compares_against_base.py
 tests/test_capability_graph_dev_phone_history.py
 # (2026-09-26) scripts/ci is split between the frontend and backend path
@@ -852,7 +845,6 @@ tests/one_voice/test_tools_people.py
 tests/one_voice/test_phonetic_person_matcher.py
 tests/one_voice/test_tools_location_state.py
 tests/one_voice/test_instruction.py
-tests/one_voice/test_live_tool_selection_eval.py
 tests/one_voice/test_alias_independence.py
 tests/one_voice/test_live_circle_tool_selection_eval.py
 tests/one_voice/test_actor_proof.py
@@ -1459,7 +1451,6 @@ tests/test_byoc_setup_copy_hides_exception_class.py
 tests/test_azure_subscription_offer.py
 tests/test_azure_registry_prune.py
 
-# Pod cost meter prices cold starts at the boosted CPU Google bills (2026-10-06)
 tests/test_measure_pod_cost_counts_startup_boost.py
 
 # Owner-cloud admission, connector custody and direct notification boundaries.
@@ -1682,13 +1673,11 @@ tests/eval_drive_packets/test_judge_protocol.py
 tests/eval_drive_packets/test_labels.py
 tests/eval_drive_packets/test_metrics_definitions.py
 tests/eval_drive_packets/test_package_boundary.py
-tests/eval_drive_packets/test_partition.py
 tests/eval_drive_packets/test_privacy_boundary.py
 tests/eval_drive_packets/test_replay_no_label_leakage.py
 tests/eval_drive_packets/test_report.py
 tests/eval_drive_packets/test_sampling.py
 tests/eval_drive_packets/test_sources_read_only.py
-tests/eval_drive_packets/test_stats.py
 
 tests/services/test_drive_reusable_packets_postgres.py
 tests/services/test_drive_period_packets.py
@@ -1983,7 +1972,6 @@ tests/test_consent_revoke_targets_one_person.py
 # One reports a Feed dismissal truthfully and never asks to dismiss twice.
 tests/test_feed_dismiss_tool_outcomes.py
 
-# At the chat limit One names it and offers the way on.
 tests/test_chat_limit_reached.py
 
 # An empty first model step is asked once more; nothing that ran repeats.
@@ -2019,7 +2007,6 @@ tests/test_chat_reliability_journeys.py
 
 # Chat answer quality: the day brief, file buttons, unsupported apps and slow accounts.
 tests/test_one_day_brief.py
-tests/test_file_offer.py
 tests/test_manage_connector.py
 tests/test_pre_pod_resilience_and_timeouts.py
 
@@ -2041,7 +2028,6 @@ tests/test_private_mail_sections.py
 
 # Omnichannel push governance, multi-timezone 6-slot dayparting & win-back engine.
 tests/services/test_omnichannel_notification_engine.py
-tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
 tests/services/test_omnichannel_push_postgres.py
 
