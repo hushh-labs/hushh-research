@@ -74,7 +74,6 @@ logger = logging.getLogger(__name__)
 
 _GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
-_GOOGLE_OAUTH_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 _GMAIL_PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 _GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 _GMAIL_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
@@ -163,7 +162,6 @@ _MERCHANT_HINTS = {
 }
 _RUN_CANCELED_MESSAGE = "Gmail sync canceled because the connection was disconnected."
 _RUN_STALE_MESSAGE = "Gmail sync expired before completion. Please start a new sync."
-_RUN_ORPHANED_MESSAGE = "Gmail sync worker stopped before reporting a final status."
 _RUN_INTERRUPTED_MESSAGE = "Gmail sync stopped before completion. You can start another sync."
 _RUN_PREEMPTED_MESSAGE = "Older Gmail backfill was paused so a newer sync could run."
 _RUN_HISTORY_GAP_MESSAGE = (
@@ -211,10 +209,6 @@ class ReceiptCandidate:
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _utcnow_iso() -> str:
-    return _utcnow().isoformat().replace("+00:00", "Z")
 
 
 def _int_history_id(value: Any) -> int | None:
@@ -645,23 +639,6 @@ class GmailReceiptsService:
     async def _execute_raw_async(self, sql: str, params: dict[str, Any] | None = None):
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
 
-    async def _refresh_receipt_total_cache(self, *, user_id: str) -> int:
-        result = await self._execute_raw_async(
-            "SELECT COUNT(*) AS total FROM kai_gmail_receipts WHERE user_id = :user_id",
-            {"user_id": user_id},
-        )
-        total = int(result.data[0].get("total") or 0) if result.data else 0
-        await self._execute_raw_async(
-            """
-            UPDATE kai_gmail_connections
-            SET receipt_total = :receipt_total,
-                updated_at = NOW()
-            WHERE user_id = :user_id
-            """,
-            {"user_id": user_id, "receipt_total": total},
-        )
-        return total
-
     def _sync_run_activity_at(self, row: dict[str, Any] | None) -> datetime | None:
         if not row:
             return None
@@ -732,28 +709,6 @@ class GmailReceiptsService:
             """,
             {
                 "run_id": run_id,
-                "status": status,
-                "error_message": error_message,
-            },
-        )
-
-    def _update_connection_sync_status(
-        self,
-        *,
-        user_id: str,
-        status: str,
-        error_message: str | None,
-    ) -> None:
-        self.db.execute_raw(
-            """
-            UPDATE kai_gmail_connections
-            SET last_sync_status = :status,
-                last_sync_error = :error_message,
-                updated_at = NOW()
-            WHERE user_id = :user_id
-            """,
-            {
-                "user_id": user_id,
                 "status": status,
                 "error_message": error_message,
             },

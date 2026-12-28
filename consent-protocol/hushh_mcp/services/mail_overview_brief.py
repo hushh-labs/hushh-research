@@ -51,8 +51,6 @@ from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_followup_qualification import direct_recipient, qualifies, source_quote
 from hushh_mcp.services.mail_overview import (
     BRIEF_MAX_MESSAGES,
-    BRIEF_WINDOW_CHOICES,
-    BRIEF_WINDOW_DAYS,
     MailOverviewError,
     OverviewMailReader,
     ReaderFactory,
@@ -2057,11 +2055,6 @@ def reset_brief_state() -> None:
     _cache.clear()
     _history_cache.clear()
     _active.clear()
-
-
-def window_days_of(chosen: Any) -> int:
-    """The look-back to read: a window a mailbox can hold, else the long-standing brief window."""
-    return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
 
 
 StageReporter = Callable[[str, dict[str, Any]], Awaitable[None]]

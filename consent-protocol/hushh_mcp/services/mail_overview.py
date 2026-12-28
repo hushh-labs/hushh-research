@@ -387,13 +387,6 @@ class OverviewMailReader(GmailMetadataReader):
 
         return await self._session(body, reads_bodies=True)
 
-    async def brief_listing(self, days: int, limit: int) -> dict[str, str]:
-        """Freeze the ordered, bounded list before any batch is assessed."""
-        return await self._session(
-            lambda client, token: self._brief_listing(client, token, days, limit),
-            reads_bodies=False,
-        )
-
     api_calls: int = 0
 
     async def _get(self, *args: Any, **kwargs: Any) -> dict[str, Any]:

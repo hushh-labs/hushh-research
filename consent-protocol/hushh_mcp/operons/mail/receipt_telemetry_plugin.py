@@ -191,26 +191,6 @@ class ReceiptTelemetryPlugin(BasePlugin):
             self._runs[run_key] = record
         return record
 
-    def record_external_counters(
-        self,
-        run_key: str,
-        *,
-        fallback_count: int = 0,
-        injection_quarantine_count: int = 0,
-        grounding_rejected_count: int = 0,
-        reconciler_skipped: bool = False,
-        resolver_tools_used: Iterable[str] = (),
-    ) -> None:
-        record = self._ensure_record(run_key)
-        record.fallback_count += _safe_int(fallback_count)
-        record.injection_quarantine_count += _safe_int(injection_quarantine_count)
-        record.grounding_rejected_count += _safe_int(grounding_rejected_count)
-        if reconciler_skipped:
-            record.reconciler_skipped = True
-        for tool_name in _safe_tools(resolver_tools_used):
-            if tool_name not in record.resolver_tools_used:
-                record.resolver_tools_used.append(tool_name)
-
     async def before_run_callback(self, *, invocation_context: Any):
         session = getattr(invocation_context, "session", None)
         state = getattr(session, "state", None)

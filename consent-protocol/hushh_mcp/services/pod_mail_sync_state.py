@@ -53,7 +53,6 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 # is told it could not be verified. This was (10 minutes, 1 hour, 6 hours): the mails whose
 # first reading was rejected (the ones with several people or several requests) took 12+ minutes.
 UNVERIFIED_RETRY_STEPS = (45, 3 * 60, 6 * 3600)
-UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
 _RETRY_OVERDUE_SECONDS = 10 * 60
 # A conversation that the model could not settle without messages that could not be shown to it is not
 # going to read differently soon: it waits the longest pause at once.

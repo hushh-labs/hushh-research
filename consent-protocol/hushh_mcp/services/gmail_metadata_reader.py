@@ -19,7 +19,7 @@ import json
 import re
 import ssl
 from collections import Counter
-from collections.abc import Awaitable, Callable, Container, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
 from itertools import zip_longest
@@ -75,7 +75,6 @@ _HEADERS = ["From", "Subject", "Date"]
 _MACHINE_HEADERS = ["List-Unsubscribe", "List-Post", "Precedence"]
 _CHRONOLOGY_HEADERS = ["Message-ID", "In-Reply-To", "References"]
 _HYBRID_HEADERS = ["From", "Subject", "Date", "To"]
-_SCAN_HEADERS = ["From", "Subject", "Date", "To", "Reply-To", "List-Unsubscribe"]
 # What a reply in the original thread is routed by. Never a body: the reply's
 # recipient, subject and RFC thread headers come from these and nothing else.
 _REPLY_HEADERS = ["From", "Reply-To", "To", "Subject", "Message-ID", "References"]
@@ -87,9 +86,6 @@ _BUDGET = 256 * 1024
 _BODY_BUDGET = 4 * 1024 * 1024
 _MULTIPAGE_SCAN_BUDGET = 14 * 1024 * 1024
 _MULTIPAGE_SCAN_DEADLINE = 42.0
-# A search read whole: up to this many list pages of 100, inside the route's 45 seconds.
-_WHOLE_PAGES = 3
-_WHOLE_DEADLINE = 38.0
 _MAX_ATTACHMENT_DOWNLOAD_BYTES = 4 * 1024 * 1024
 _DEADLINE = 20.0
 # Gmail documents rate-limit reasons inside a 403 JSON body. Only this small
@@ -1503,74 +1499,6 @@ class GmailMetadataReader:
 
         page: dict[str, Any] = await self._session(body, reads_bodies=False)
         return page
-
-    async def whole_messages(
-        self, query: str, *, skip: Container[str], limit: int
-    ) -> tuple[list[dict[str, Any]], list[str], int, bool]:
-        """The newest messages a search finds that the caller has not read yet, whole, for rules only.
-
-        Returns the messages, every id the search listed, how many are still to be read, and whether
-        the list is complete. A message that could not be read now is still to be read.
-        """
-
-        async def body(
-            client: httpx.AsyncClient, token: str
-        ) -> tuple[list[dict[str, Any]], list[str], int, bool]:
-            listed: list[str] = []
-            params: dict[str, Any] = {
-                "q": query,
-                "maxResults": 100,
-                "includeSpamTrash": "false",
-                "fields": "messages(id),nextPageToken",
-            }
-            for _ in range(_WHOLE_PAGES):
-                listing = await self._get(client, token, "/messages", params, recheck=False)
-                entries = listing.get("messages", [])
-                ids = [e.get("id") for e in entries if isinstance(e, dict)]
-                known = [i for i in ids if isinstance(i, str) and _ID.fullmatch(i)]
-                if len(known) != len(entries):
-                    raise GmailMetadataError("invalid_response")
-                listed.extend(known)
-                following = listing.get("nextPageToken")
-                if not isinstance(following, str) or not following:
-                    params = {}
-                    break
-                params["pageToken"] = following
-            wanted = [identity for identity in dict.fromkeys(listed) if identity not in skip]
-            failed = 0
-
-            async def fetch(identity: str) -> dict[str, Any]:
-                nonlocal failed
-                try:
-                    message = await self._get(
-                        client,
-                        token,
-                        f"/messages/{identity}",
-                        {"format": "full", "fields": _FULL_FIELDS},
-                        recheck=False,
-                    )
-                    _validate_message(message, max_headers=400)
-                    return message if message.get("id") == identity else {}
-                except GmailMetadataError as exc:
-                    if exc.code in _CONNECTION_ERROR_CODES:
-                        raise
-                    failed += exc.code != "source_changed"  # Gone since it was listed.
-                except httpx.HTTPError:
-                    failed += 1
-                return {}
-
-            found = await in_listing_order(
-                wanted[:limit], fetch, concurrency=_CONVERSATION_FETCH_CONCURRENCY
-            )
-            messages = [message for message in found if message]
-            if failed and not messages:
-                raise GmailMetadataError("retryable")
-            return messages, listed, len(wanted[limit:]) + failed, not params
-
-        whole: tuple[list[dict[str, Any]], list[str], int, bool] = await self._session(
-            body, reads_bodies=False, budget=_MULTIPAGE_SCAN_BUDGET, deadline=_WHOLE_DEADLINE
-        )
-        return whole
 
     async def mailbox_counts(self) -> dict[str, Any]:
         """Exact unread counts (total, inbox, and today in the owner's timezone)."""

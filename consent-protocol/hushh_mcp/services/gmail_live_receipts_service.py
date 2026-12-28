@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parseaddr, parsedate_to_datetime
 from functools import partial
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -266,7 +266,6 @@ _SCAN_STALE_SECONDS = _DEADLINE_SECONDS + _CANCEL_DRAIN_SECONDS + 4.0
 _SCAN_CONNECTIONS_PER_WORKER = 2
 _RESPONSE_BUDGET = 12 * 1024 * 1024
 _BODY_EVIDENCE_BYTES = 12_000
-_DETAIL_EXCERPT_BYTES = 4_000
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,snippet,payload"
 
 _TOTAL_PRIORITY = {
@@ -290,7 +289,6 @@ _TOTAL_PRIORITY = {
     "total": 1,
 }
 
-ReceiptEventType = Literal["purchase", "fulfillment", "refund", "cancellation", "unknown"]
 RequireAccess = Callable[[], Awaitable[None]]
 Extractor = Callable[[dict[str, Any], str, str], Awaitable[dict[str, Any]]]
 BatchExtractor = Callable[
