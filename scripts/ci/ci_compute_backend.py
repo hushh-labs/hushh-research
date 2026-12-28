@@ -558,12 +558,15 @@ class CloudBuildApi:
         self.base = (
             f"https://cloudbuild.googleapis.com/v1/projects/{project}/locations/{region}/builds"
         )
+        self._region_clients: dict[str, CloudBuildApi] = {region: self}
 
     def for_region(self, region: str) -> "CloudBuildApi":
-        if region == self.region:
-            return self
+        if region in self._region_clients:
+            return self._region_clients[region]
         clone = CloudBuildApi(self.project, region, self._token, self._open)
         clone._open_result = self._open_result
+        clone._region_clients = self._region_clients
+        self._region_clients[region] = clone
         return clone
 
     def _call(self, method: str, url: str, body: Any = None) -> Any:
@@ -944,6 +947,9 @@ def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
 # ---------------------------------------------------------------------------
 # Lane execution shared by the GitHub coordinator and the developer command
 # ---------------------------------------------------------------------------
+_UNSET: Any = object()
+
+
 @dataclass
 class LaneRun:
     lane: Lane
@@ -958,6 +964,8 @@ class LaneRun:
     attempts: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
     machine: str | None = None
     region: str = ""
+    poll_region: str = ""
+    regional_machine: Any = _UNSET
 
 
 def _global_api(
@@ -978,12 +986,58 @@ def _global_api(
     return candidate
 
 
-def _api_for_run(run: LaneRun, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
-    if run.region and run.region != policy.region:
+def _api_for_region(region: str, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
+    if region and region != policy.region:
         global_client = _global_api(api, policy, require_enabled=False)
         if global_client is not None:
             return global_client
     return api
+
+
+def _api_for_run(run: LaneRun, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
+    return _api_for_region(run.poll_region or run.region, api, policy)
+
+
+def _resolve_submit_target(
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    *,
+    regional_machine: Any = _UNSET,
+    global_client: CloudBuildApi | None = None,
+    global_slots: int | None = None,
+) -> tuple[CloudBuildApi, str, str | None, bool]:
+    """Recompute (api, region, machine, use_global) atomically from current policy and free slots."""
+    use_global = False
+    if (
+        policy.global_pool_enabled
+        and run.lane.job in policy.global_pool_lanes
+        and policy.global_pool_max_ongoing_builds > 0
+    ):
+        client = global_client if global_client is not None else _global_api(api, policy, require_enabled=True)
+        if client is not None:
+            if global_slots is None:
+                try:
+                    ongoing = client.ongoing()
+                except Exception:
+                    ongoing = None
+                slots = (
+                    max(0, policy.global_pool_max_ongoing_builds - ongoing)
+                    if type(ongoing) is int and ongoing >= 0
+                    else 0
+                )
+            else:
+                slots = global_slots
+            if slots > 0:
+                use_global = True
+                return client, policy.global_pool_region, policy.global_pool_machine_type, True
+    if regional_machine is _UNSET and not use_global:
+        regional_machine = (
+            api.pool_machine(policy.worker_pool)
+            if policy.worker_pool
+            else policy.fallback_machine_type
+        )
+    return api, policy.region, regional_machine, False
 
 
 def prepare(
@@ -1008,22 +1062,45 @@ def prepare(
 
 
 def submit_attempt(
-    run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    target_region: str | None = None,
+    target_machine: str | None = None,
+    use_global: bool | None = None,
 ) -> None:
-    use_global = bool(run.region and run.region != policy.region)
-    target_api = _api_for_run(run, api, policy) if use_global else api
+    region = target_region if target_region is not None else (run.region or policy.region)
+    is_global = bool(region and region != policy.region) if use_global is None else use_global
+    if is_global:
+        machine: str | None = policy.global_pool_machine_type
+        target_api = _api_for_region(region, api, policy)
+    else:
+        machine = target_machine if target_machine is not None else run.machine
+        # Never stamp a default-pool-only SKU (like E2_HIGHCPU_8) onto a regional private pool build.
+        if policy.worker_pool and machine in cloudbuild_spend.DEFAULT_POOL_RATES:
+            machine = None if run.regional_machine is _UNSET else run.regional_machine
+        target_api = api
+    run.region = region
+    run.poll_region = region
+    run.machine = machine
     body = build_body(
         policy,
         config,
         run.payload,
         lane_tags(run.lane, run.payload, run.key),
         run.timeout_minutes,
-        use_global_pool=use_global,
+        use_global_pool=is_global,
     )
     # Always distinguish a failed lookup from an unsupported, unpriced SKU.
-    known_skus = set(telemetry.RATES) | set(cloudbuild_spend.DEFAULT_POOL_RATES)
-    sku = run.machine if run.machine in known_skus else "unknown"
-    body["tags"].append(f"machine-{sku if run.machine else 'unresolved'}")
+    known_skus = (
+        set(cloudbuild_spend.DEFAULT_POOL_RATES)
+        if is_global or not policy.worker_pool
+        else set(telemetry.RATES)
+    )
+    sku = machine if machine in known_skus else "unknown"
+    body["tags"].append(f"machine-{sku if machine else 'unresolved'}")
     run.build_id = target_api.create(body)
     run.status = "QUEUED"
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
@@ -1036,37 +1113,49 @@ def start_lanes(
     machine = (
         api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
     )
-    # Always inspect global builds when a global client exists so toggled-off drain
-    # or full-slot overflow still adopts/attaches existing builds across both regions.
-    global_lookup_client = _global_api(api, policy, require_enabled=False)
-    global_submit_client = _global_api(api, policy, require_enabled=True)
+    # Reuse one single global client instance across inventory, adoption, submission, and retries.
+    global_client = _global_api(api, policy, require_enabled=False)
     global_slots = 0
     if (
-        global_submit_client is not None
+        policy.global_pool_enabled
+        and global_client is not None
         and policy.global_pool_lanes
         and policy.global_pool_max_ongoing_builds > 0
     ):
         try:
-            global_ongoing = global_submit_client.ongoing()
+            global_ongoing = global_client.ongoing()
         except Exception:
             global_ongoing = None
         if type(global_ongoing) is int and global_ongoing >= 0:
             global_slots = max(0, policy.global_pool_max_ongoing_builds - global_ongoing)
-    global_lane_set = frozenset(policy.global_pool_lanes)
     search_apis: list[tuple[str, CloudBuildApi]] = [(policy.region, api)]
-    if global_lookup_client is not None:
-        search_apis.append((policy.global_pool_region, global_lookup_client))
+    if global_client is not None:
+        search_apis.append((policy.global_pool_region, global_client))
     for run in runs:
-        if global_submit_client is not None and run.lane.job in global_lane_set and global_slots > 0:
-            run.region = policy.global_pool_region
-            run.machine = policy.global_pool_machine_type
-            start(run, global_submit_client, policy, config, search_apis=search_apis)
-            if run.action == "submit":
-                global_slots -= 1
-        else:
-            run.region = policy.region
-            run.machine = machine
-            start(run, api, policy, config, search_apis=search_apis)
+        run.regional_machine = machine
+        target_api, target_region, target_machine, use_global = _resolve_submit_target(
+            run,
+            api,
+            policy,
+            regional_machine=machine,
+            global_client=global_client,
+            global_slots=global_slots,
+        )
+        run.region = target_region
+        run.poll_region = target_region
+        run.machine = target_machine
+        start(
+            run,
+            target_api,
+            policy,
+            config,
+            search_apis=search_apis,
+            submit_region=target_region,
+            submit_machine=target_machine,
+            submit_use_global=use_global,
+        )
+        if run.action == "submit" and use_global:
+            global_slots -= 1
     return machine
 
 
@@ -1077,6 +1166,9 @@ def start(
     config: Mapping[str, Any],
     *,
     search_apis: Sequence[tuple[str, CloudBuildApi]] | None = None,
+    submit_region: str | None = None,
+    submit_machine: str | None = None,
+    submit_use_global: bool | None = None,
 ) -> None:
     target_api = api
     if search_apis is None:
@@ -1086,14 +1178,13 @@ def start(
     candidates_by_id: dict[str, tuple[str, Mapping[str, Any]]] = {}
     existing: list[BuildRecord] = []
     seen_record_ids: set[str] = set()
+    # Require complete, error-free inventories across every searched region before
+    # deciding to submit a new build (never swallow a lookup failure and duplicate).
     for region_name, client in lookup_pairs:
-        try:
-            rows = client.list_builds(f'tags="{run.key}"')
-        except Exception:
-            if client is target_api:
-                raise
-            continue
+        rows = client.list_builds(f'tags="{run.key}"')
         if not isinstance(rows, list):
+            if (isinstance(CloudBuildApi, type) and isinstance(client, CloudBuildApi)) or client is target_api:
+                raise ValueError(f"invalid Cloud Build list response for region {region_name}")
             continue
         records = trusted_records(
             rows,
@@ -1117,11 +1208,21 @@ def start(
     run.notes.append(action.reason)
     run.infra_attempts = infra_failures(existing)
     if action.kind == "submit":
-        submit_attempt(run, target_api, policy, config)
+        submit_attempt(
+            run,
+            target_api,
+            policy,
+            config,
+            target_region=submit_region,
+            target_machine=submit_machine,
+            use_global=submit_use_global,
+        )
     else:
         run.build_id = action.build_id
         source_region, selected = candidates_by_id[run.build_id]
+        run.poll_region = source_region
         run.region = source_region
+        run.machine = None
         run.status = selected.get("status", "")
         run.attempts.append((action.kind, selected))
 
@@ -1134,6 +1235,7 @@ def wait_all(
     deadline: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    global_client = _global_api(api, policy, require_enabled=False)
     while True:
         pending = [r for r in runs if r.status in ACTIVE or not r.status]
         if not pending:
@@ -1145,21 +1247,37 @@ def wait_all(
             return
         sleep(policy.poll_seconds)
         for run in pending:
-            target_api = _api_for_run(run, api, policy)
-            build = target_api.get(run.build_id)
+            poll_api = _api_for_run(run, api, policy)
+            build = poll_api.get(run.build_id)
             run.status = build.get("status", "")
             run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
                 run.infra_attempts += 1
                 run.notes.append(f"retrying after infrastructure {run.status}")
-                submit_attempt(run, target_api, policy, config)
+                retry_api, retry_region, retry_machine, use_global = _resolve_submit_target(
+                    run,
+                    api,
+                    policy,
+                    regional_machine=run.regional_machine,
+                    global_client=global_client,
+                    global_slots=None,
+                )
+                submit_attempt(
+                    run,
+                    retry_api,
+                    policy,
+                    config,
+                    target_region=retry_region,
+                    target_machine=retry_machine,
+                    use_global=use_global,
+                )
 
 
 def summary_rows(runs: Sequence[LaneRun], policy: Policy) -> list[str]:
     rows = ["| Lane | Result | Action | Build |", "| --- | --- | --- | --- |"]
     for run in runs:
         link = (
-            f"[{run.build_id[:8]}]({console_url(policy, run.build_id, run.region)})"
+            f"[{run.build_id[:8]}]({console_url(policy, run.build_id, run.poll_region or run.region)})"
             if run.build_id
             else "-"
         )
@@ -1450,18 +1568,84 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if (mode == "cloudbuild" and failed) else 0
 
 
+def _other_active_github_shas(
+    repository: str, token: str, current_run_id: str
+) -> set[str] | None:
+    """Return SHAs actively tested by other non-cancelled workflow runs, or None on API error."""
+    if not repository or not token:
+        return set()
+    active_shas: set[str] = set()
+    try:
+        for status in ("in_progress", "queued"):
+            payload = github_get(
+                f"repos/{repository}/actions/runs?status={status}&per_page=100",
+                token,
+            )
+            runs = payload.get("workflow_runs")
+            if not isinstance(runs, list):
+                return None
+            for row in runs:
+                if not isinstance(row, Mapping):
+                    continue
+                if str(row.get("id", "")) == str(current_run_id):
+                    continue
+                sha = row.get("head_sha")
+                if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
+                    active_shas.add(sha)
+    except Exception:
+        return None
+    return active_shas
+
+
+def _build_exclusively_owned_for_cancel(
+    build: Mapping[str, Any], *, expected_tag: str, other_active_shas: set[str]
+) -> bool:
+    tags = build.get("tags")
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        return False
+    if "hussh-ci" not in tags or expected_tag not in tags:
+        return False
+    run_tags = [t for t in tags if t.startswith("run-")]
+    if run_tags != [expected_tag]:
+        return False
+    sha_tags = [t.removeprefix("sha-") for t in tags if t.startswith("sha-")]
+    if len(sha_tags) != 1 or not re.fullmatch(r"[0-9a-f]{40}", sha_tags[0]):
+        return False
+    build_sha = sha_tags[0]
+    if build_sha in other_active_shas:
+        return False
+    subs = build.get("substitutions")
+    if isinstance(subs, Mapping) and "_SHA" in subs:
+        if subs.get("_SHA") != build_sha:
+            return False
+    return True
+
+
 def cmd_cancel(_: argparse.Namespace) -> int:
-    """Cancellation parity: a cancelled GitHub run cancels the builds it started."""
+    """Cancellation parity: cancel only builds exclusively owned by this cancelled run."""
     env = os.environ
     policy = load_policy()
+    run_id = env["GITHUB_RUN_ID"]
+    attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
+    tag = f"run-{run_id}-a{attempt}"
+    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or ""
+    repository = env.get("GITHUB_REPOSITORY") or policy.repository
+    other_active_shas = _other_active_github_shas(repository, token, run_id) if token else set()
+    if other_active_shas is None:
+        print("Skipping Cloud Build cancel: could not verify active consumer runs.", file=sys.stderr)
+        return 0
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
-    tag = f"run-{env['GITHUB_RUN_ID']}-a{env.get('GITHUB_RUN_ATTEMPT', '1')}"
     apis = [api]
     global_client = _global_api(api, policy, require_enabled=False)
     if global_client is not None:
         apis.append(global_client)
     for client in apis:
         for build in client.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
+            if not _build_exclusively_owned_for_cancel(
+                build, expected_tag=tag, other_active_shas=other_active_shas
+            ):
+                print(f"Preserved build {build.get('id', '?')} (shared or unverified ownership)")
+                continue
             client.cancel(build["id"])
             print(f"Cancelled {build['id']}")
     return 0

@@ -1877,6 +1877,202 @@ class LaneRunnerParity(unittest.TestCase):
             env = runner.default_env(gh, Path(tmp))
             self.assertEqual(env["CI_GOVERNANCE_BASE_REF"], "refs/heads/uat")
 
+    def test_cross_region_retry_recomputes_target_and_prices_cleanly(self):
+        import time
+        import cloudbuild_spend as spend
+
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+        now = dt.datetime(2026, 12, 28, 1, 0, tzinfo=dt.UTC)
+        timed_start = "2026-12-28T00:58:00Z"
+        timed_finish = "2026-12-28T00:59:00Z"
+
+        # Direction A: attached to global build -> TIMEOUT while global is full (10/10)
+        # -> retry recomputes regional pool + e2-standard-16 and prices cleanly in cloudbuild_spend.
+        runs_a = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="1", run_attempt="1"
+        )
+        g_existing = as_google_returns(
+            cb.build_body(
+                POLICY, config, runs_a[0].payload,
+                cb.lane_tags(runs_a[0].lane, runs_a[0].payload, runs_a[0].key) + ["machine-E2_HIGHCPU_8"],
+                runs_a[0].timeout_minutes, use_global_pool=True,
+            ),
+            "g-attach", "WORKING",
+        )
+        g_api_a = Mock()
+        g_api_a.region = "global"
+        g_api_a.ongoing.return_value = 10
+        g_api_a.list_builds.return_value = [g_existing]
+        g_api_a.get.return_value = {**g_existing, "status": "TIMEOUT"}
+        g_api_a.for_region.side_effect = lambda r: g_api_a if r == "global" else None
+        r_api_a = Mock()
+        r_api_a.region = "us-central1"
+        r_api_a.pool_machine.return_value = "e2-standard-16"
+        r_api_a.list_builds.return_value = []
+        r_api_a.create.return_value = "r-retry"
+        r_api_a.get.return_value = {"id": "r-retry", "status": "SUCCESS"}
+        r_api_a.for_region.side_effect = lambda r: g_api_a if r == "global" else r_api_a
+
+        cb.start_lanes(runs_a, r_api_a, POLICY, config)
+        self.assertEqual(runs_a[0].poll_region, "global")
+        cb.wait_all(runs_a, r_api_a, replace(POLICY, poll_seconds=0), config, deadline=time.time() + 60, sleep=lambda _: None)
+        self.assertEqual(runs_a[0].status, "SUCCESS")
+        self.assertEqual(runs_a[0].region, "us-central1")
+        self.assertEqual(runs_a[0].machine, "e2-standard-16")
+        retried_a = r_api_a.create.call_args.args[0]
+        self.assertEqual(retried_a["options"]["pool"]["name"], POLICY.worker_pool)
+        self.assertIn("machine-e2-standard-16", retried_a["tags"])
+        self.assertNotIn("machine-E2_HIGHCPU_8", retried_a["tags"])
+        spend_api_a = Mock()
+        spend_api_a.region = "us-central1"
+        spend_api_a._build_page.return_value = {
+            "builds": [{**retried_a, "id": "r-retry", "status": "SUCCESS", "startTime": timed_start, "finishTime": timed_finish}]
+        }
+        spend_g_empty = Mock()
+        spend_g_empty.region = "global"
+        spend_g_empty._build_page.return_value = {"builds": []}
+        spend_api_a.for_region.side_effect = lambda r: spend_g_empty if r == "global" else spend_api_a
+        report_a = spend.snapshot(spend_api_a, POLICY, now=now)
+        self.assertAlmostEqual(report_a["estimated_usd"], 0.048, places=6)
+        self.assertIsNone(report_a["uncertainty"])
+
+        # Direction B: attached to regional build -> TIMEOUT while global has free slots (2/10)
+        # -> retry recomputes global + E2_HIGHCPU_8 and prices cleanly at $0.0156/min.
+        runs_b = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="2", run_attempt="1"
+        )
+        r_existing = as_google_returns(
+            cb.build_body(
+                POLICY, config, runs_b[0].payload,
+                cb.lane_tags(runs_b[0].lane, runs_b[0].payload, runs_b[0].key) + ["machine-e2-standard-16"],
+                runs_b[0].timeout_minutes, use_global_pool=False,
+            ),
+            "r-attach", "WORKING",
+        )
+        g_api_b = Mock()
+        g_api_b.region = "global"
+        g_api_b.ongoing.return_value = 2
+        g_api_b.list_builds.return_value = []
+        g_api_b.create.return_value = "g-retry"
+        g_api_b.get.return_value = {"id": "g-retry", "status": "SUCCESS"}
+        g_api_b.for_region.side_effect = lambda r: g_api_b if r == "global" else None
+        r_api_b = Mock()
+        r_api_b.region = "us-central1"
+        r_api_b.pool_machine.return_value = "e2-standard-16"
+        r_api_b.list_builds.return_value = [r_existing]
+        r_api_b.get.return_value = {**r_existing, "status": "TIMEOUT"}
+        r_api_b.for_region.side_effect = lambda r: g_api_b if r == "global" else r_api_b
+
+        cb.start_lanes(runs_b, r_api_b, POLICY, config)
+        self.assertEqual(runs_b[0].poll_region, "us-central1")
+        cb.wait_all(runs_b, r_api_b, replace(POLICY, poll_seconds=0), config, deadline=time.time() + 60, sleep=lambda _: None)
+        self.assertEqual(runs_b[0].status, "SUCCESS")
+        self.assertEqual(runs_b[0].region, "global")
+        self.assertEqual(runs_b[0].machine, "E2_HIGHCPU_8")
+        retried_b = g_api_b.create.call_args.args[0]
+        self.assertEqual(retried_b["options"]["machineType"], "E2_HIGHCPU_8")
+        self.assertNotIn("pool", retried_b["options"])
+        self.assertIn("machine-E2_HIGHCPU_8", retried_b["tags"])
+        self.assertNotIn("machine-e2-standard-16", retried_b["tags"])
+        spend_api_b = Mock()
+        spend_api_b.region = "us-central1"
+        spend_api_b._build_page.return_value = {"builds": []}
+        spend_g_b = Mock()
+        spend_g_b.region = "global"
+        spend_g_b._build_page.return_value = {
+            "builds": [{**retried_b, "id": "g-retry", "status": "SUCCESS", "startTime": timed_start, "finishTime": timed_finish}]
+        }
+        spend_api_b.for_region.side_effect = lambda r: spend_g_b if r == "global" else spend_api_b
+        report_b = spend.snapshot(spend_api_b, POLICY, now=now)
+        self.assertAlmostEqual(report_b["estimated_usd"], 0.0156, places=6)
+        self.assertIsNone(report_b["uncertainty"])
+
+    def test_single_global_client_and_failed_lookup_blocks_duplicate_submit(self):
+        real_api = cb.CloudBuildApi(POLICY.project, POLICY.region, lambda: "token")
+        first_global = real_api.for_region("global")
+        second_global = real_api.for_region("global")
+        self.assertIs(first_global, second_global)
+        self.assertIs(first_global.for_region(POLICY.region), real_api)
+
+        # Failed global lookup + empty regional lookup must NOT submit blindly.
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        facts = cb.Facts("pull_request", "a" * 40, "b" * 40, "dev", "42", "c" * 40, POLICY.repository, {})
+        runs = cb.prepare(
+            [cb.Lane("repo-governance")], facts, WORKFLOW, POLICY, "cfg", origin="github", run_id="3", run_attempt="1"
+        )
+        g_api = Mock()
+        g_api.region = "global"
+        g_api.ongoing.return_value = 0
+        g_api.list_builds.side_effect = TimeoutError("global list down")
+        r_api = Mock()
+        r_api.region = "us-central1"
+        r_api.pool_machine.return_value = "e2-standard-16"
+        r_api.list_builds.return_value = []
+        r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
+        with self.assertRaises(TimeoutError):
+            cb.start_lanes(runs, r_api, POLICY, config)
+        g_api.create.assert_not_called()
+        r_api.create.assert_not_called()
+
+    def test_cmd_cancel_preserves_builds_shared_by_other_active_github_runs(self):
+        sha_owned = "a" * 40
+        sha_shared = "b" * 40
+        owned_build = {
+            "id": "b-owned",
+            "tags": ["hussh-ci", "run-10-a1", f"sha-{sha_owned}"],
+            "substitutions": {"_SHA": sha_owned},
+        }
+        shared_build = {
+            "id": "b-shared",
+            "tags": ["hussh-ci", "run-10-a1", f"sha-{sha_shared}"],
+            "substitutions": {"_SHA": sha_shared},
+        }
+        g_api = Mock()
+        g_api.region = "global"
+        g_api.list_builds.return_value = [shared_build]
+        r_api = Mock()
+        r_api.region = "us-central1"
+        r_api.list_builds.return_value = [owned_build]
+        r_api.for_region.side_effect = lambda r: g_api if r == "global" else r_api
+
+        def fake_gh(path, token):
+            if "status=in_progress" in path:
+                return {"workflow_runs": [{"id": 10, "head_sha": sha_owned}, {"id": 11, "head_sha": sha_shared}]}
+            return {"workflow_runs": []}
+
+        env = {
+            "GITHUB_RUN_ID": "10",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_REPOSITORY": POLICY.repository,
+            "GH_TOKEN": "gh-test-token",
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(cb, "load_policy", return_value=POLICY),
+            patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
+            patch.object(cb, "CloudBuildApi", return_value=r_api),
+            patch.object(cb, "github_get", side_effect=fake_gh),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cb.cmd_cancel(None), 0)
+        r_api.cancel.assert_called_once_with("b-owned")
+        g_api.cancel.assert_not_called()
+
+        # If active-run lookup fails when GH_TOKEN is set, fail safe and cancel nothing.
+        r_api.cancel.reset_mock()
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(cb, "load_policy", return_value=POLICY),
+            patch.object(cb, "gcloud_token", return_value=lambda: "gcp"),
+            patch.object(cb, "CloudBuildApi", return_value=r_api),
+            patch.object(cb, "github_get", side_effect=TimeoutError("gh api down")),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(cb.cmd_cancel(None), 0)
+        r_api.cancel.assert_not_called()
+        g_api.cancel.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

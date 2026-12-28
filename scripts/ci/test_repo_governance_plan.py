@@ -336,6 +336,7 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert {"protected-behavior-tests", "live-memory-source"} <= set(dev_mg.check_ids)
     for mg_env in (
         {"GITHUB_EVENT_NAME": "merge_group", "CI_GOVERNANCE_BASE_REF": "refs/heads/uat"},
+        {"GITHUB_EVENT_NAME": "merge_group", "CI_GOVERNANCE_BASE_REF": "refs/heads/release/27.1"},
         {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_BASE_REF": ""},
     ):
         train_mg = build_selection(

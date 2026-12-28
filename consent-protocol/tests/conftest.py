@@ -71,6 +71,39 @@ def _parse_pg_port(value: object) -> int | None:
         return -1
 
 
+def _hosts_all_local(value: object) -> bool:
+    if value in (None, ""):
+        return True
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        return bool(parts) and all(part in _PG_LOCAL_HOSTS for part in parts)
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return True
+        return all(isinstance(part, str) and part in _PG_LOCAL_HOSTS for part in value)
+    return False
+
+
+def _ports_all_match(value: object, base_port: int) -> bool:
+    if value in (None, ""):
+        return True
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return True
+        items = list(value)
+    elif isinstance(value, str) and "," in value:
+        items = [part.strip() for part in value.split(",")]
+    else:
+        items = [value]
+    for item in items:
+        if item in (None, ""):
+            continue
+        parsed = _parse_pg_port(item)
+        if parsed != base_port:
+            return False
+    return True
+
+
 def _rewrite_psycopg2_connect_args(
     args: tuple,
     kwargs: dict,
@@ -81,17 +114,23 @@ def _rewrite_psycopg2_connect_args(
 ) -> tuple[tuple, dict]:
     from psycopg2.extensions import make_dsn, parse_dsn
 
-    raw_dsn = None
+    raw_dsn: str | None = None
     extra_args = args
     if args:
-        if not isinstance(args[0], str):
+        if args[0] is None:
+            extra_args = args[1:]
+        elif isinstance(args[0], str):
+            raw_dsn = args[0]
+            extra_args = args[1:]
+        else:
             return args, kwargs
-        raw_dsn = args[0]
-        extra_args = args[1:]
     elif "dsn" in kwargs:
-        if not isinstance(kwargs["dsn"], str):
+        if kwargs["dsn"] is None:
+            raw_dsn = None
+        elif isinstance(kwargs["dsn"], str):
+            raw_dsn = kwargs["dsn"]
+        else:
             return args, kwargs
-        raw_dsn = kwargs["dsn"]
 
     py_kwargs = {k: v for k, v in kwargs.items() if k in _PSYCOPG2_PY_KWARGS}
     dsn_kwargs = {
@@ -108,11 +147,9 @@ def _rewrite_psycopg2_connect_args(
         return args, kwargs
 
     eff_host = parsed.get("host")
-    eff_port = _parse_pg_port(parsed.get("port"))
+    eff_port = parsed.get("port")
     eff_db = parsed.get("dbname")
-    host_ok = eff_host in (None, "") or eff_host in _PG_LOCAL_HOSTS
-    port_ok = eff_port is None or eff_port == base_port
-    if host_ok and port_ok and eff_db == base_db:
+    if _hosts_all_local(eff_host) and _ports_all_match(eff_port, base_port) and eff_db == base_db:
         rewritten_dsn = make_dsn(effective_dsn, dbname=worker_db)
         return (rewritten_dsn, *extra_args), py_kwargs
     return args, kwargs
@@ -128,52 +165,81 @@ def _rewrite_asyncpg_connect_args(
 ) -> tuple[tuple, dict]:
     from sqlalchemy.engine import make_url
 
-    raw_dsn = None
+    raw_dsn: str | None = None
     dsn_in_args = False
-    if args and isinstance(args[0], str):
-        raw_dsn = args[0]
-        dsn_in_args = True
-    elif isinstance(kwargs.get("dsn"), str):
-        raw_dsn = kwargs["dsn"]
+    if args:
+        if args[0] is None:
+            raw_dsn = None
+        elif isinstance(args[0], str):
+            raw_dsn = args[0]
+            dsn_in_args = True
+        else:
+            return args, kwargs
+    elif "dsn" in kwargs:
+        if kwargs["dsn"] is None:
+            raw_dsn = None
+        elif isinstance(kwargs["dsn"], str):
+            raw_dsn = kwargs["dsn"]
+        else:
+            return args, kwargs
 
     dsn_host: object = None
     dsn_port: object = None
     dsn_db: object = None
-    dsn_is_uri = False
+    simple_uri_db_matches = False
     if raw_dsn is not None:
-        if raw_dsn.startswith(("postgresql://", "postgres://", "postgresql+psycopg2://")):
+        normalized_dsn = (
+            raw_dsn.replace("postgresql+psycopg2://", "postgresql://", 1)
+            if raw_dsn.startswith("postgresql+psycopg2://")
+            else raw_dsn
+        )
+        parsed_dsn: dict[str, str] | None = None
+        try:
+            from psycopg2.extensions import parse_dsn
+
+            parsed_dsn = parse_dsn(normalized_dsn)
+        except Exception:  # noqa: BLE001 -- fall back to SQLAlchemy URI parser if needed.
+            parsed_dsn = None
+
+        if parsed_dsn is not None:
+            dsn_host = parsed_dsn.get("host")
+            dsn_port = parsed_dsn.get("port")
+            dsn_db = parsed_dsn.get("dbname")
+            if normalized_dsn.startswith(("postgresql://", "postgres://")):
+                try:
+                    parsed_url = make_url(normalized_dsn)
+                    simple_uri_db_matches = (
+                        parsed_url.database == base_db and "dbname" not in parsed_url.query
+                    )
+                except Exception:  # noqa: BLE001 -- multi-host or libpq URI handled via database kwarg.
+                    simple_uri_db_matches = False
+        elif normalized_dsn.startswith(("postgresql://", "postgres://")):
             try:
-                parsed_url = make_url(raw_dsn)
+                parsed_url = make_url(normalized_dsn)
                 dsn_host = parsed_url.host
                 dsn_port = parsed_url.port
-                dsn_db = parsed_url.database
-                dsn_is_uri = True
+                dsn_db = parsed_url.database or parsed_url.query.get("dbname")
+                simple_uri_db_matches = (
+                    parsed_url.database == base_db and "dbname" not in parsed_url.query
+                )
             except Exception:  # noqa: BLE001 -- fall back cleanly on unparseable DSN.
                 return args, kwargs
         else:
-            try:
-                from psycopg2.extensions import parse_dsn
-
-                parsed = parse_dsn(raw_dsn)
-                dsn_host = parsed.get("host")
-                dsn_port = parsed.get("port")
-                dsn_db = parsed.get("dbname")
-            except Exception:  # noqa: BLE001 -- leave non-libpq DSNs untouched.
-                return args, kwargs
+            return args, kwargs
 
     eff_host = kwargs["host"] if kwargs.get("host") not in (None, "") else dsn_host
-    eff_port = _parse_pg_port(kwargs["port"] if kwargs.get("port") not in (None, "") else dsn_port)
+    eff_port = kwargs["port"] if kwargs.get("port") not in (None, "") else dsn_port
     eff_db = kwargs["database"] if kwargs.get("database") not in (None, "") else dsn_db
-    host_ok = eff_host in (None, "") or (isinstance(eff_host, str) and eff_host in _PG_LOCAL_HOSTS)
-    port_ok = eff_port is None or eff_port == base_port
-    if not (host_ok and port_ok and eff_db == base_db):
+    if not (
+        _hosts_all_local(eff_host) and _ports_all_match(eff_port, base_port) and eff_db == base_db
+    ):
         return args, kwargs
 
     updated = dict(kwargs)
     if kwargs.get("database") not in (None, ""):
         updated["database"] = worker_db
         return args, updated
-    if raw_dsn is not None and dsn_is_uri:
+    if raw_dsn is not None and simple_uri_db_matches:
         rewritten = make_url(raw_dsn).set(database=worker_db).render_as_string(hide_password=False)
         if dsn_in_args:
             return (rewritten, *args[1:]), updated

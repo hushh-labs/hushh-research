@@ -296,6 +296,7 @@ PY
 }
 
 cleanup_offline_db() {
+  local exit_status=$?
   local pg_rc=0
   cleanup_worker_postgres_dbs || pg_rc=$?
   rm -f "$CI_PYTEST_ARGS_FILE"
@@ -304,6 +305,9 @@ cleanup_offline_db() {
   fi
   if [ "$pg_rc" -ne 0 ]; then
     echo "ERROR: worker PostgreSQL database cleanup exited $pg_rc on shell exit." >&2
+    if [ "$exit_status" -eq 0 ]; then
+      exit "$pg_rc"
+    fi
   fi
 }
 trap cleanup_offline_db EXIT
@@ -454,6 +458,10 @@ if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt
   else
     DB_WORKERS=1
   fi
+  # Enforce the host RAM ceiling even when PROTOCOL_DB_PARALLEL_WORKERS is set.
+  if [ "$DB_HOST_MEM_GIB" -le 10 ] && [ "$DB_WORKERS" -gt 2 ]; then
+    DB_WORKERS=2
+  fi
   if [ "$DB_WORKERS" -gt "${#POSTGRES_TESTS[@]}" ]; then
     DB_WORKERS="${#POSTGRES_TESTS[@]}"
   fi
@@ -476,6 +484,7 @@ if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] && [ "${#POSTGRES_TESTS[@]}" -gt
         cleanup_worker_postgres_dbs || unwind_rc=$?
         if [ "$unwind_rc" -ne 0 ]; then
           echo "ERROR: failed to unwind partially created worker PostgreSQL databases (exit $unwind_rc)." >&2
+          validation_record "Worker PostgreSQL unwind cleanup" "$unwind_rc"
         fi
         echo "== Shared-database tests (serial) =="
         run_pytest "${POSTGRES_TESTS[@]}"

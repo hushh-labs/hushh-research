@@ -28,6 +28,7 @@ def _run_row(
     status: str = "queued",
     event: str = "merge_group",
     path: str = reaper.QUEUE_WORKFLOW_PATH,
+    run_attempt: int = 1,
 ):
     return {
         "id": run_id,
@@ -36,6 +37,7 @@ def _run_row(
         "status": status,
         "head_branch": branch,
         "head_sha": sha,
+        "run_attempt": run_attempt,
     }
 
 
@@ -249,6 +251,57 @@ def test_paginates_beyond_100_runs_and_skips_ambiguous_refetch():
     assert summary["skipped_unproven"] == [2002]
     assert len(summary["skipped_live"]) == 100
     assert cancelled == [f"repos/{reaper.REPOSITORY}/actions/runs/2001/cancel"]
+
+
+def test_refetch_attempt_mismatch_or_missing_ownership_skips_cancel(monkeypatch):
+    import io
+
+    listed = _run_row(3001, BRANCH_DEAD, SHA_A, status="in_progress", run_attempt=1)
+    bad_attempt = {**_run_row(3002, BRANCH_DEAD, SHA_A, status="queued"), "run_attempt": 0}
+    owned_for_cb = _run_row(3003, BRANCH_DEAD, SHA_A, status="in_progress", run_attempt=1)
+    cancelled: list[str] = []
+
+    def fake_cmd(cmd, **kwargs):
+        if cmd[:2] == ["gh", "api"] and "--method" not in cmd:
+            if cmd[2].endswith("/actions/runs/3001"):
+                # Fresh run moved to attempt 2 while attempt 1 was listed -> refuse cancel.
+                return _cp(0, json.dumps({**listed, "run_attempt": 2}))
+            if cmd[2].endswith("/actions/runs/3003"):
+                return _cp(0, json.dumps(owned_for_cb))
+            if "status=in_progress" in cmd[2]:
+                return _cp(0, json.dumps({"workflow_runs": [listed, owned_for_cb]}))
+            if "status=queued" in cmd[2]:
+                return _cp(0, json.dumps({"workflow_runs": [bad_attempt]}))
+            return _cp(0, json.dumps({"workflow_runs": []}))
+        if "--heads" in cmd:
+            return _cp(0, "")
+        if "--exit-code" in cmd:
+            return _cp(2, "")
+        if cmd[:4] == ["gh", "api", "--method", "POST"]:
+            cancelled.append(cmd[4])
+            return _cp(0, "{}")
+        pytest.fail(f"Unexpected command: {cmd}")
+
+    cb_posts: list[str] = []
+
+    def untrusted_cb_opener(req):
+        if req.method == "GET":
+            # Build is missing ownership tags/sha -> must not be cancelled.
+            return io.BytesIO(json.dumps({"builds": [{"id": "cb-untagged"}]}).encode())
+        cb_posts.append(req.full_url)
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setenv("CLOUDSDK_AUTH_ACCESS_TOKEN", "test-token")
+    summary = reaper.reap_orphaned_runs(
+        reaper.REPOSITORY,
+        apply=True,
+        run_cmd=fake_cmd,
+        cloudbuild_opener=untrusted_cb_opener,
+    )
+    assert summary["cancelled"] == [3003]
+    assert summary["skipped_unproven"] == [3001]
+    assert cancelled == [f"repos/{reaper.REPOSITORY}/actions/runs/3003/cancel"]
+    assert cb_posts == []
 
 
 def test_fails_safe_when_ls_remote_fails_or_ref_reappears():

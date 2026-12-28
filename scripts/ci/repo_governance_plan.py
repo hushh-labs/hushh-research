@@ -733,10 +733,10 @@ def build_selection(env: dict[str, str]) -> Selection:
     base_ref = (
         env.get("CI_GOVERNANCE_BASE_REF") or env.get("GITHUB_BASE_REF") or ""
     ).strip().removeprefix("refs/heads/")
-    # On merge_group, widen fail-closed whenever the target base ref is unknown/blank
-    # or targets a release train (only a confirmed dev merge_group narrows operations).
-    merge_group_requires_operations = env.get("GITHUB_EVENT_NAME") == "merge_group" and (
-        not base_ref or base_ref in RELEASE_TRAIN_BASE_REFS
+    # On merge_group, widen fail-closed whenever the target base ref is anything
+    # other than a confirmed `dev` queue (blank, release trains, or future branches).
+    merge_group_requires_operations = (
+        env.get("GITHUB_EVENT_NAME") == "merge_group" and base_ref != "dev"
     )
     include_operations = (
         level == "release"

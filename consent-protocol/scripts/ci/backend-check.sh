@@ -208,18 +208,45 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
     fi
     if [ "$slug" = "generators" ]; then
       seen_labels=()
+      row_count=0
       if [ -f "$status_file" ]; then
-        while IFS=$'\t' read -r label rc; do
-          [ -n "$label" ] || continue
-          if ! [[ "$rc" =~ ^[0-9]+$ ]]; then
-            rc=1
+        while IFS=$'\t' read -r label rc extra_col; do
+          row_count=$((row_count + 1))
+          if [ -z "$label" ] || [ -n "${extra_col:-}" ] || ! [[ "$rc" =~ ^[0-9]+$ ]]; then
+            validation_record "Static generators malformed status row $row_count" 1
+            continue
           fi
-          seen_labels+=("$label")
+          expected_match=0
+          for expected_label in "${EXPECTED_GENERATOR_LABELS[@]}"; do
+            if [ "$label" = "$expected_label" ]; then
+              expected_match=1
+              break
+            fi
+          done
+          if [ "$expected_match" -ne 1 ]; then
+            validation_record "Static generators unexpected label: $label" 1
+            continue
+          fi
+          duplicate=0
+          for seen in ${seen_labels[@]+"${seen_labels[@]}"}; do
+            if [ "$seen" = "$label" ]; then
+              duplicate=1
+              break
+            fi
+          done
+          if [ "$duplicate" -eq 1 ]; then
+            validation_record "$label (duplicate status)" 1
+          else
+            seen_labels+=("$label")
+          fi
           validation_record "$label" "$rc"
         done < "$status_file"
       fi
       if [ "$wrc" -ne 0 ]; then
         validation_record "Static generators wrapper" "$wrc"
+      fi
+      if [ "$row_count" -ne "${#EXPECTED_GENERATOR_LABELS[@]}" ]; then
+        validation_record "Static generators row count ($row_count != ${#EXPECTED_GENERATOR_LABELS[@]})" 1
       fi
       for expected_label in "${EXPECTED_GENERATOR_LABELS[@]}"; do
         found=0

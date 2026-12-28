@@ -387,8 +387,9 @@ esac
 
             # Truncated/incomplete generators.status (missing remaining 7 labels when wrapper exits 1)
             # MUST also fail hard and report missing labels.
+            original_backend_script = (root / "consent-protocol/scripts/ci/backend-check.sh").read_text()
             (root / "consent-protocol/scripts/sync_runtime_requirements.sh").write_text("exit 0\n")
-            patched_script = (root / "consent-protocol/scripts/ci/backend-check.sh").read_text().replace(
+            patched_script = original_backend_script.replace(
                 'run_one_gen "PLG observations"',
                 'exit 1; run_one_gen "PLG observations"',
             )
@@ -411,6 +412,32 @@ esac
             self.assertEqual(partial_res.returncode, 1, partial_res.stdout + partial_res.stderr)
             self.assertIn("Static generators wrapper (exit 1)", partial_res.stderr)
             self.assertIn("PLG observations (missing status) (exit 1)", partial_res.stderr)
+
+            # A 10-row generators.status with a duplicate or extra row MUST fail hard even when all exit 0.
+            dup_script = original_backend_script.replace(
+                'run_one_gen "Location action catalog" node ../hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check',
+                'run_one_gen "Location action catalog" node ../hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check\n'
+                '      printf "%s\\t0\\n" "Location action catalog" >> "$status_file"',
+            )
+            (root / "consent-protocol/scripts/ci/backend-check.sh").write_text(dup_script)
+            sync_dup = root / "sync_dup"
+            sync_dup.mkdir()
+            dup_res = subprocess.run(
+                [_bash(), "scripts/ci/backend-check.sh"],
+                cwd=root / "consent-protocol",
+                env={
+                    **os.environ,
+                    "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                    "CHECK_LOG": str(root / "checks_dup.log"),
+                    "SYNC_DIR": str(sync_dup),
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(dup_res.returncode, 1, dup_res.stdout + dup_res.stderr)
+            self.assertIn("Location action catalog (duplicate status) (exit 1)", dup_res.stderr)
+            self.assertIn("Static generators row count (10 != 9) (exit 1)", dup_res.stderr)
 
     def test_run_test_ci_skip_import_collection_flag(self):
         result, calls = self._run_manifest(
@@ -509,7 +536,7 @@ esac
                 )
             self.assertEqual(list(scratch.iterdir()), [], "Clean run must remove worker DB manifest")
 
-            # Low RAM (<=10 GiB) even with 8 CPUs & 4 files -> capped to 2 workers!
+            # Low RAM (<=10 GiB) even with 8 CPUs, 4 files, AND explicit PROTOCOL_DB_PARALLEL_WORKERS=4 -> clamped to 2!
             call_log.unlink()
             sql_log.unlink()
             low_ram = subprocess.run(
@@ -519,6 +546,18 @@ esac
             self.assertEqual(low_ram.returncode, 0, low_ram.stdout + low_ram.stderr)
             low_calls = [json.loads(line) for line in call_log.read_text().splitlines()]
             self.assertEqual(low_calls[0]["args"], ["-q", "-n", "2", "--dist", "loadfile", *manifest])
+
+            call_log.unlink()
+            sql_log.unlink()
+            low_ram_override = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root,
+                env={**base_env, "HUSHH_HOST_MEM_GIB": "8", "PROTOCOL_DB_PARALLEL_WORKERS": "4"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(low_ram_override.returncode, 0, low_ram_override.stdout + low_ram_override.stderr)
+            low_override_calls = [json.loads(line) for line in call_log.read_text().splitlines()]
+            self.assertEqual(low_override_calls[0]["args"], ["-q", "-n", "2", "--dist", "loadfile", *manifest])
 
             # Partial setup failure on gw2 -> unwinds ONLY gw0 and gw1, then falls back cleanly to serial
             call_log.unlink()
@@ -536,6 +575,23 @@ esac
             self.assertNotRegex(partial_sql, r"DROP DATABASE IF EXISTS command_test_w_[0-9a-f]{8}_gw2")
             self.assertEqual([json.loads(line) for line in call_log.read_text().splitlines()],
                              [{"args": ["-q", *manifest], "prefix": ""}])
+
+            # Partial setup unwind failure (gw2 create fails AND gw0 drop fails) -> MUST fail hard,
+            # retain unresolved gw0 in manifest, and NEVER allow a green serial fallback exit!
+            call_log.unlink()
+            sql_log.unlink()
+            bad_unwind = subprocess.run(
+                [_bash(), str(ROOT / "consent-protocol/scripts/run-test-ci.sh"), "manifest.txt"],
+                cwd=root,
+                env={**base_env, "FAIL_CREATE_SUFFIX": "gw2", "FAIL_DROP_SUFFIX": "gw0"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(bad_unwind.returncode, 1, bad_unwind.stdout + bad_unwind.stderr)
+            self.assertIn("Worker PostgreSQL unwind cleanup (exit 1)", bad_unwind.stderr)
+            retained_unwind = list(scratch.glob("hushh-worker-pg-dbs.*"))
+            self.assertEqual(len(retained_unwind), 1)
+            self.assertRegex(retained_unwind[0].read_text().strip(), r"^command_test_w_[0-9a-f]{8}_gw0$")
+            retained_unwind[0].unlink()
 
             # Cleanup drop failure on gw1 -> STILL drops gw0, gw2, gw3, retains manifest, and fails loudly!
             call_log.unlink()
@@ -612,11 +668,57 @@ a_port, k_port = cf._rewrite_psycopg2_connect_args(
 )
 assert a_port == () and k_port['dbname'] == 'command_test'
 
-# 2. asyncpg: URI DSN, DSN + database override TO command_test, DSN + database override AWAY, unrelated host
+# Explicit positional None and dsn=None MUST still normalize effective kwargs!
+a_pos_none, _ = cf._rewrite_psycopg2_connect_args(
+    (None,), {'host': '127.0.0.1', 'port': 5432, 'dbname': 'command_test'}, **base_args
+)
+assert parse_dsn(a_pos_none[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_pos_none
+a_kw_none, _ = cf._rewrite_psycopg2_connect_args(
+    (), {'dsn': None, 'host': 'localhost', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert parse_dsn(a_kw_none[0])['dbname'] == 'command_test_w_deadbeef_gw2', a_kw_none
+
+# 2. asyncpg: URI DSN, positional None / dsn=None, query-only ?dbname, multi-host URI, overrides, remote passthrough
 aa1, ak1 = cf._rewrite_asyncpg_connect_args(
     ('postgresql://command_test:pw@127.0.0.1:5432/command_test',), {'min_size': 1}, **base_args
 )
 assert aa1[0].endswith('/command_test_w_deadbeef_gw2') and ak1 == {'min_size': 1}, (aa1, ak1)
+
+aa_pos_none, ak_pos_none = cf._rewrite_asyncpg_connect_args(
+    (None,), {'host': '127.0.0.1', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert aa_pos_none == (None,) and ak_pos_none['database'] == 'command_test_w_deadbeef_gw2', (aa_pos_none, ak_pos_none)
+
+aa_kw_none, ak_kw_none = cf._rewrite_asyncpg_connect_args(
+    (), {'dsn': None, 'host': 'localhost', 'port': 5432, 'database': 'command_test'}, **base_args
+)
+assert ak_kw_none['database'] == 'command_test_w_deadbeef_gw2', (aa_kw_none, ak_kw_none)
+
+aa_q1, ak_q1 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432?dbname=command_test',), {}, **base_args
+)
+assert ak_q1['database'] == 'command_test_w_deadbeef_gw2', (aa_q1, ak_q1)
+
+aa_q2, ak_q2 = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://?host=127.0.0.1&port=5432&dbname=command_test',), {}, **base_args
+)
+assert ak_q2['database'] == 'command_test_w_deadbeef_gw2', (aa_q2, ak_q2)
+
+aa_mh, ak_mh = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,localhost:5432/command_test',), {}, **base_args
+)
+assert ak_mh['database'] == 'command_test_w_deadbeef_gw2', (aa_mh, ak_mh)
+
+# Multi-host containing a remote host or non-matching port MUST NOT rewrite
+aa_mh_remote, ak_mh_remote = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,prod.example:5432/command_test',), {}, **base_args
+)
+assert 'database' not in ak_mh_remote and aa_mh_remote[0].endswith('/command_test'), (aa_mh_remote, ak_mh_remote)
+
+aa_mh_port, ak_mh_port = cf._rewrite_asyncpg_connect_args(
+    ('postgresql://127.0.0.1:5432,localhost:25432/command_test',), {}, **base_args
+)
+assert 'database' not in ak_mh_port and aa_mh_port[0].endswith('/command_test'), (aa_mh_port, ak_mh_port)
 
 aa2, ak2 = cf._rewrite_asyncpg_connect_args(
     ('postgresql://command_test:pw@127.0.0.1:5432/other_db',), {'database': 'command_test', 'max_size': 3}, **base_args

@@ -120,6 +120,13 @@ def _gh_api(
     return run_cmd(cmd, capture_output=True, text=True, timeout=30)
 
 
+def _positive_attempt(run: Any) -> int | None:
+    if not isinstance(run, dict):
+        return None
+    attempt = run.get("run_attempt")
+    return attempt if type(attempt) is int and attempt > 0 else None
+
+
 def _is_candidate_run(run: Any) -> bool:
     if not isinstance(run, dict):
         return False
@@ -130,6 +137,7 @@ def _is_candidate_run(run: Any) -> bool:
     return (
         type(run_id) is int
         and run_id > 0
+        and _positive_attempt(run) is not None
         and run_path == QUEUE_WORKFLOW_PATH
         and run.get("event") == "merge_group"
         and run.get("status") in REAPABLE_STATUSES
@@ -180,9 +188,12 @@ def _refetch_run(
     *,
     expected_branch: str,
     expected_sha: str,
+    expected_attempt: int,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any] | None:
     """Re-fetch exact run metadata immediately before cancelling; return None on any ambiguity."""
+    if type(expected_attempt) is not int or expected_attempt <= 0:
+        return None
     try:
         result = _gh_api(f"repos/{repository}/actions/runs/{run_id}", run_cmd=run_cmd)
     except (OSError, subprocess.SubprocessError):
@@ -195,10 +206,12 @@ def _refetch_run(
         return None
     if not _is_candidate_run(fresh):
         return None
+    fresh_attempt = _positive_attempt(fresh)
     if (
         fresh.get("id") != run_id
         or fresh.get("head_branch") != expected_branch
         or fresh.get("head_sha") != expected_sha
+        or fresh_attempt != expected_attempt
     ):
         return None
     return fresh
@@ -249,12 +262,16 @@ def _cancel_cloudbuild_for_run(
             if not isinstance(build_id, str) or not re.fullmatch(r"[a-zA-Z0-9-]+", build_id):
                 continue
             tags = build.get("tags")
-            if isinstance(tags, list):
-                if tag not in tags or "hussh-ci" not in tags or "ev-merge_group" not in tags:
-                    continue
-                sha_tags = [t.removeprefix("sha-") for t in tags if isinstance(t, str) and t.startswith("sha-")]
-                if sha_tags and (sha_tags != [head_sha] or any(s in active_shas for s in sha_tags)):
-                    continue
+            if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+                continue
+            if tag not in tags or "hussh-ci" not in tags or "ev-merge_group" not in tags:
+                continue
+            run_tags = [t for t in tags if t.startswith("run-")]
+            if run_tags != [tag]:
+                continue
+            sha_tags = [t.removeprefix("sha-") for t in tags if t.startswith("sha-")]
+            if sha_tags != [head_sha] or any(s in active_shas for s in sha_tags):
+                continue
             subs = build.get("substitutions")
             if isinstance(subs, dict) and "_SHA" in subs:
                 if subs.get("_SHA") != head_sha or subs.get("_SHA") in active_shas:
@@ -327,14 +344,22 @@ def reap_orphaned_runs(
         if not apply:
             summary["would_cancel"].append(run_id)
             continue
+        listed_attempt = _positive_attempt(run)
+        if listed_attempt is None:
+            summary["skipped_unproven"].append(run_id)
+            continue
         fresh = _refetch_run(
             repository,
             run_id,
             expected_branch=run["head_branch"],
             expected_sha=head_sha,
+            expected_attempt=listed_attempt,
             run_cmd=run_cmd,
         )
         if fresh is None:
+            summary["skipped_unproven"].append(run_id)
+            continue
+        if not ref_is_positively_superseded(remote, head_ref, head_sha, run_cmd=run_cmd):
             summary["skipped_unproven"].append(run_id)
             continue
         try:
@@ -349,15 +374,15 @@ def reap_orphaned_runs(
         if response.returncode == 0:
             summary["cancelled"].append(run_id)
             if fresh.get("status") == "in_progress":
-                raw_attempt = fresh.get("run_attempt", 1)
-                attempt = raw_attempt if type(raw_attempt) is int and raw_attempt > 0 else 1
-                _cancel_cloudbuild_for_run(
-                    run_id,
-                    attempt,
-                    head_sha=head_sha,
-                    active_shas=active_shas,
-                    opener=cloudbuild_opener,
-                )
+                fresh_attempt = _positive_attempt(fresh)
+                if fresh_attempt is not None:
+                    _cancel_cloudbuild_for_run(
+                        run_id,
+                        fresh_attempt,
+                        head_sha=head_sha,
+                        active_shas=active_shas,
+                        opener=cloudbuild_opener,
+                    )
         else:
             summary["cancel_failed"].append(run_id)
     return summary
