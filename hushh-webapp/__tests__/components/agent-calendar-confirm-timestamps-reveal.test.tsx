@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
+import { afterCalendarCard } from "@/lib/agent/calendar-card-queue";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
@@ -13,7 +14,6 @@ import {
   resolveConfirmedCalendarProposalFromToolEvent,
   settleCalendarProposalSurfacesInMessages,
   settledChatText,
-  shouldClearPendingCalendarProposalDirective,
 } from "@/components/agent/agent-chat-workspace";
 import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
 import type { AgentMessage } from "@/components/agent/workspace/agent-message-transforms";
@@ -367,8 +367,8 @@ describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiri
         },
       },
     };
-    expect(shouldClearPendingCalendarProposalDirective(dentistDirective, designId)).toBe(false);
-    expect(shouldClearPendingCalendarProposalDirective(designDirective, designId)).toBe(true);
+    expect(afterCalendarCard(dentistDirective, designId)).toBe(dentistDirective);
+    expect(afterCalendarCard(designDirective, designId)).toBeNull();
   });
 
   it("settles ZERO cards and synthesizes zero fallback text when proposal_id is missing or invalid", () => {

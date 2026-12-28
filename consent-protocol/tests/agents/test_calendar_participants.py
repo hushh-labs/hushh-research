@@ -164,6 +164,96 @@ async def test_two_meetings_in_one_message_are_two_cards(chat):
     assert chat.invited() == ["jhumma@example.com"] and len(chat.reader.requests) == 1
 
 
+@pytest.fixture
+async def two_cards(chat):
+    """Ari at 5 on screen, and Jhumma at 6 waiting behind it."""
+    text = "Book Ari at 5 and Jhumma at 6"
+    chat.reader.people[text] = [
+        {"phrase": "Ari", "meeting": 1},
+        {"phrase": "Jhumma", "meeting": 2},
+    ]
+    context = chat.context(text)
+    await chat.call(context, attendee_names=["Ari"])
+    await chat.call(context, hour=18, attendee_names=["Jhumma"], new_meeting=True)
+    return chat
+
+
+def cards(chat):
+    payload = chat.state[CARD]["payload"]
+    return [(one["attendees"], one["startAt"][11:13]) for one in (payload, *payload["also"])]
+
+
+ARI, JHUMMA = ["ari@example.com"], ["jhumma@example.com"]
+
+
+async def test_two_guest_cards_from_one_message_both_reach_the_app(two_cards):
+    assert cards(two_cards) == [(ARI, "17"), (JHUMMA, "18")]
+    assert len(tools._waiting_cards(two_cards.state)) == 2
+
+
+@pytest.mark.parametrize(
+    ("said", "call", "changed", "kept"),
+    [
+        ("make Ari's 4", {"attendee_names": ["Ari"]}, ARI, 1),
+        ("make Jhumma's 4", {"attendee_names": ["Jhumma"]}, JHUMMA, 0),
+        # Nobody named: the card the owner is looking at, which is the first one.
+        ("make it 4", {}, ARI, 1),
+    ],
+)
+async def test_an_edit_changes_the_right_card_and_keeps_the_other(
+    two_cards, said, call, changed, kept
+):
+    before = [one["proposal_id"] for one in tools._waiting_cards(two_cards.state)]
+    done = await two_cards.say(said, hour=16, **call)
+    assert done["status"] == "confirmation_required"
+    assert cards(two_cards) == [(changed, "16")]
+    assert two_cards.state[CARD]["payload"]["stillOpen"] == [before[kept]]
+    # The old version of the edited card can no longer be confirmed.
+    ended = [
+        one.kwargs["proposal_id"]
+        for one in two_cards.supersede.await_args_list
+        if one.kwargs.get("expire", True)
+    ]
+    assert ended == [before[1 - kept]]
+
+
+async def test_a_second_try_at_one_meeting_is_not_a_second_card(chat):
+    context = chat.context("Book Ari at 5")
+    await chat.call(context, attendee_names=["Ari"])
+    await chat.call(context, hour=18, attendee_names=["Ari"])
+    assert cards(chat) == [(ARI, "18")]
+
+
+async def test_asking_about_the_second_meeting_keeps_the_first_card(chat):
+    text = "Book Ari at 5 and Bo at 6"
+    chat.reader.people[text] = [{"phrase": "Ari", "meeting": 1}, {"phrase": "Bo", "meeting": 2}]
+    context = chat.context(text)
+    first = await chat.call(context, attendee_names=["Ari"])
+    asked = await chat.call(context, hour=18, attendee_names=["Bo"], new_meeting=True)
+    assert asked["status"] == "input_required" and len(asked["next_steps"]) == 2
+    assert asked["open_reviews"] == [first["proposal_id"]]
+    assert cards(chat) == [(ARI, "17")]
+    # Answering for Bo prepares Bo's meeting beside Ari's.
+    tapped = asked["next_steps"][1]["label"]
+    done = await chat.say(tapped, hour=18, attendee_names=["Bo"])
+    assert done["status"] == "confirmation_required"
+    assert cards(chat) == [(["bo@studio.example"], "18")]
+    assert chat.state[CARD]["payload"]["stillOpen"] == [first["proposal_id"]]
+
+
+async def test_calling_it_off_ends_every_card_and_one_answered_card_ends_alone(two_cards):
+    [ari, jhumma] = [one["proposal_id"] for one in tools._waiting_cards(two_cards.state)]
+
+    async def supersede(*, proposal_id, expire=True, **_ids):
+        return "executed" if proposal_id == ari else "expired" if expire else "pending"
+
+    two_cards.supersede.side_effect = supersede
+    await tools.withdraw_rejected_review(two_cards.context("thanks"))
+    assert [one["proposal_id"] for one in tools._waiting_cards(two_cards.state)] == [jhumma]
+    await tools.withdraw_rejected_review(two_cards.context("forget it"))
+    assert tools._waiting_cards(two_cards.state) == []
+
+
 TWO_MEETINGS = "the first one works for Ari. now set up 30 min with Jhumma the same evening"
 
 

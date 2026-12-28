@@ -424,10 +424,74 @@ def open_review_by_id(context: Any, proposal_id: str) -> dict[str, Any] | None:
     return next((review for review in held if review["proposal_id"] == proposal_id), None)
 
 
+def reviews_of_others(context: Any, action: str, target: str) -> set[str]:
+    """The cards that are surely about something else than this new meeting or this event."""
+    if action != "create" and not target:
+        return set()
+    about = (
+        {"create"} if action == "create" else {_key(a, target) for a in ("reschedule", "cancel")}
+    )
+    return {v["proposal_id"] for k, v in _open_reviews(context).items() if k not in about}
+
+
 def forget_open_review(context: Any, proposal_id: str) -> None:
     kept = {k: v for k, v in _open_reviews(context).items() if v["proposal_id"] != proposal_id}
     write_private(context.state, _OPEN_REVIEWS, kept or None)
     release(context, proposal_id)
+
+
+def _retarget(context: Any, roster: GuestRoster, target: str) -> None:
+    """Keep a new meeting's list and its card under another name."""
+    old, new = _key("create", roster.target), _key("create", target)
+    held = stored_rosters(context.state.get).get(old)
+    _store(context, old, None)
+    _store(context, new, {**held, "target": target} if isinstance(held, dict) else None)
+    kept = _open_reviews(context)
+    if (review := kept.pop(old, None)) is not None:
+        kept[new] = review
+    write_private(context.state, _OPEN_REVIEWS, kept or None)
+
+
+def set_meeting_aside(context: Any) -> None:
+    """Before another new meeting starts, keep the prepared one and its card beside it."""
+    roster = load_roster(context, "create")
+    review = open_review(context, "create")
+    if roster and review and roster.guests and roster.proposal_id == review["proposal_id"]:
+        _retarget(context, roster, roster.proposal_id)
+
+
+def return_to_meeting(context: Any, people: list[str], shown: str) -> None:
+    """With several new meetings waiting, work on the one this call is about.
+
+    That is the one its people are on. With nobody named it is ``shown``, the card the owner
+    is looking at.
+    """
+    lists = [
+        one for one in (_load(context, key) for key in stored_rosters(context.state.get)) if one
+    ]
+    aside = [one for one in lists if one.action == "create" and one.target]
+    if not aside:
+        return
+    current = load_roster(context, "create")
+    waiting = [*([current] if current else []), *aside]
+
+    def has(roster: GuestRoster, said: str) -> bool:
+        both = _NAMED_ADDRESS.match(said)
+        address = (both["address"] if both else said).casefold()
+        return any(
+            guest.email.casefold() == address if "@" in address else _covers(said, [guest.name])
+            for guest in roster.guests
+        )
+
+    named = [one for one in people if one.strip()]
+    if named:
+        about = [one for one in waiting if any(has(one, said) for said in named)]
+    else:
+        about = [one for one in waiting if one.proposal_id == shown]
+    if len(about) != 1 or about[0] is current:
+        return
+    set_meeting_aside(context)
+    _retarget(context, about[0], "")
 
 
 def confirmation_block(context: Any, proposal_id: str) -> dict[str, Any] | None:
@@ -1401,6 +1465,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                     waiting=subjects,
                 ),
             )
+        set_meeting_aside(context)
         roster.guests, roster.removed_history, roster.unplaced = [], [], []
         roster.proposal_id, roster.read, roster.needs_guest = "", "", False
 

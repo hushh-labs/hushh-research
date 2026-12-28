@@ -115,6 +115,9 @@ class Turn:
         self.result = await tools.propose_calendar_cancellation(self.context, event_id=event_id)
         return self.runs()
 
+    async def cancel_only(self, event_id):
+        self.result = await tools.propose_calendar_cancellation(self.context, event_id=event_id)
+
     def runs(self):
         return (self.context.state[CARD] or {"payload": {}})["payload"].get("autoExecute", False)
 
@@ -263,15 +266,71 @@ async def test_a_card_and_a_change_that_runs_share_one_message(monkeypatch, card
         assert merged["pending"]["proposal_id"] == payload["proposalId"]
 
 
-async def test_a_second_card_says_the_first_one_is_not_open(monkeypatch):
-    turn = Turn(monkeypatch, "move the team meeting to 5 and cancel the review")
-    turn.current = event(title="Team meeting", attendees=[ME, {"email": "ari@example.com"}])
+async def with_guests(turn, title, event_id):
+    turn.current = event(title=title, attendees=[ME, {"email": "ari@example.com"}])
+    assert await turn.cancel(event_id) is False
+
+
+def titles(turn):
+    payload = turn.context.state[CARD]["payload"]
+    return [payload["title"], *(one["title"] for one in payload["also"])]
+
+
+async def test_every_card_of_one_message_waits_its_turn(monkeypatch):
+    turn = Turn(monkeypatch, "cancel the team meeting and the review, and drop gym")
+    await with_guests(turn, "Team meeting", "team")
+    assert "cards wait" not in turn.result["message"]
+    await with_guests(turn, "Review", "review")
+    assert "2 cards wait now" in turn.result["message"] and "not_open" not in turn.result
+    turn.current = event()
+    assert await turn.cancel("gym") is False  # The first card is the one on screen.
+    assert titles(turn) == ["Team meeting", "Gym", "Review"]
+    assert [
+        one["title"] for one in turn.context.state[CARD]["payload"]["also"] if "autoExecute" in one
+    ] == ["Gym"]
+    # Both cards wait for the owner, and the one that runs does not.
+    waiting = tools._waiting_cards(turn.context.state)
+    first = turn.context.state[CARD]["payload"]["proposalId"]
+    assert waiting[0]["proposal_id"] == first and len(waiting) == 2
+
+
+async def test_only_so_many_cards_fit_and_one_is_told(monkeypatch):
+    turn = Turn(monkeypatch, "cancel them all")
+    for number in range(5):
+        await with_guests(turn, f"Sync {number}", f"sync-{number}")
+    assert titles(turn) == ["Sync 0", "Sync 1", "Sync 2", "Sync 4"]
+    assert turn.result["not_open"] == ["Sync 3"]
+
+
+async def test_a_question_about_one_change_leaves_the_other_card_open(monkeypatch):
+    turn = Turn(monkeypatch, "cancel the team meeting and move gym to 5")
+    await with_guests(turn, "Team meeting", "team")
+    open_card = turn.context.state[CARD]["payload"]["proposalId"]
+    refused = GoogleConnectionError("Pick another time.", status_code=422)
+    monkeypatch.setattr(tools, "_resolve_event", AsyncMock(side_effect=refused))
     await turn.move()
-    assert "not_open" not in turn.result
-    turn.current = event(title="Review", attendees=[ME, {"email": "ari@example.com"}])
-    await turn.cancel("review")
-    assert turn.context.state[CARD]["payload"]["title"] == "Review"
-    assert turn.result["not_open"] == ["Team meeting"]
+    assert turn.result["status"] != "confirmation_required"
+    assert turn.result["open_reviews"] == [open_card]
+    assert titles(turn) == ["Team meeting"]
+
+
+async def test_a_card_from_an_earlier_message_stays_behind_the_new_one(monkeypatch):
+    turn = Turn(monkeypatch, "cancel the team meeting and the review")
+    await with_guests(turn, "Team meeting", "team")
+    await with_guests(turn, "Review", "review")
+    [team, review] = [one["proposal_id"] for one in tools._waiting_cards(turn.context.state)]
+    turn.context.invocation_id = "turn-2"
+    turn.context.state.pop(CARD)
+    await with_guests(turn, "Standup", "standup")
+    assert titles(turn) == ["Standup"]
+    assert turn.context.state[CARD]["payload"]["stillOpen"] == [team, review]
+    assert "3 cards wait now" in turn.result["message"]
+    # A new try at one of them that fails takes that one away, and only that one.
+    refused = GoogleConnectionError("No longer there.", status_code=422)
+    turn.context.invocation_id = "turn-3"
+    monkeypatch.setattr(tools, "_resolve_event", AsyncMock(side_effect=refused))
+    await turn.cancel_only("review")
+    assert team in turn.result["open_reviews"] and review not in turn.result["open_reviews"]
 
 
 async def test_a_refused_change_never_takes_the_others_with_it(monkeypatch):

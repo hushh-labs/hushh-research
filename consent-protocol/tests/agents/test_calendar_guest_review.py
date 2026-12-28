@@ -50,6 +50,7 @@ class Chat:
             "temp:one_calendar_review_contract": True,
         }
         self.turn = 0
+        self.proposed: list[dict] = []
         # Where the last card stands before this chat changes it.
         self.card_status = "pending"
 
@@ -63,8 +64,11 @@ class Chat:
 
         async def propose(*, user_id, action, payload, **_kwargs):
             plan = validator._validate_plan(action=action, payload=payload)
+            earlier = [one["turn"] for one in self.proposed]
+            self.proposed.append({"turn": self.turn, **payload})
+            nth = earlier.count(self.turn)
             return {
-                "proposal_id": f"gcal_{self.turn:024d}",
+                "proposal_id": f"gcal_{nth:012d}{self.turn:012d}",
                 "expires_at": "2099-11-06T00:00:00Z",
                 "plan": plan,
                 "undoable": True,
