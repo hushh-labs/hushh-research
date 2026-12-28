@@ -5,7 +5,7 @@ import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
-import { forgetConversations, heldConversation, readConversationAhead } from "@/lib/mail/prepared-conversation";
+import { forgetConversations, heldConversation, readConversationAhead, readConversationInTurn } from "@/lib/mail/prepared-conversation";
 import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { chosenFiles, fileToBase64, recipientsOf, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
@@ -900,9 +900,9 @@ function mailFollowupsClient() {
       }
       return untilAborted(entry.work, signal);
     },
-    /** The owner is reaching for this email. Reading never marks it read, and a failure is silent. */
-    conversationAhead: (box: FollowupMailbox, source: string) =>
-      readConversationAhead(conversationKey(box, source), () => readConversation(box, source)),
+    /** The owner is reaching for this email, or it is in turn on screen. Reading never marks it read, and a failure is silent. */
+    conversationAhead: (box: FollowupMailbox, source: string, inTurn = false) =>
+      (inTurn ? readConversationInTurn : readConversationAhead)(conversationKey(box, source), () => readConversation(box, source)),
     /**
      * The pictures of an email that is open, fetched by the owner's agent so the sender never sees the
      * owner's device. A few at a time, one request after another, shown as they arrive. One that cannot be fetched keeps its description.

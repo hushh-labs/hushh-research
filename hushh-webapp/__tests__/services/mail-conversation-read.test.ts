@@ -54,6 +54,25 @@ it("reads ahead for at most two at once, and says nothing when that fails", asyn
   expect(threads()).toBe(2);
 });
 
+it("reads the emails on screen one after another, and not after a lock", async () => {
+  const finish: (() => void)[] = [];
+  pod.mockImplementation((_path, init) => new Promise((resolve) => { finish.push(() => resolve(Response.json(page(JSON.parse(String(init!.body)).source)))); }));
+  for (const name of ["a", "b", "c"]) MailFollowupsService.conversationAhead(box, sid(name), true);
+  await later();
+  expect(threads()).toBe(1);
+  // The one the owner reaches for does not wait for its turn.
+  MailFollowupsService.conversationAhead(box, sid("c"));
+  await later();
+  expect(threads()).toBe(2);
+  finish[0]!();
+  await later();
+  expect(threads()).toBe(3);
+  advanceVaultSessionEpoch();
+  finish[2]!();
+  await later();
+  expect(threads()).toBe(3);
+});
+
 it.each([
   ["a lock or another account", () => advanceVaultSessionEpoch()],
   ["a changed connection", () => notifyMailGrantsChanged()],
@@ -70,7 +89,7 @@ it("forgets what it read after a while", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   pod.mockImplementation(answer);
   await read();
-  vi.setSystemTime(Date.now() + 46_000);
+  vi.setSystemTime(Date.now() + 121_000);
   await read();
   expect(threads()).toBe(2);
 });

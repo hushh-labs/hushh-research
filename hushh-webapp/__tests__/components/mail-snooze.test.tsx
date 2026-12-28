@@ -17,7 +17,7 @@ const mail = vi.hoisted(() => ({ page: vi.fn(), conversation: vi.fn(), toast: Ob
 vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: vi.fn() },
 }));
-vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
+vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: () => undefined, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: Object.assign(mail.toast, {
   noticeText: (text: string, options: object, tone?: string) => (tone === "error" ? mail.toast.error : mail.toast)(text, options),
 }) }));
@@ -46,7 +46,7 @@ beforeEach(() => {
   mail.conversation.mockResolvedValue({ truncated: false, items: [{ source: "ms1.opened", subject: "Opened", sender: "Maya Rao", body: "Hello.", body_truncated: false, files: [], received_at: null }] });
   save.mockResolvedValue();
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); advanceVaultSessionEpoch(); vi.clearAllMocks(); window.localStorage.clear(); });
 
 it("leads from the list menu to the emails that are scheduled", async () => {
   show();
@@ -210,6 +210,20 @@ it("stays snoozed in a part of the Inbox that shows an older message of it", asy
   show([taskOf(mailOf("lunch", 2), later())]);
   expect(await screen.findByText("lease subject")).toBeVisible();
   expect(listed()).toEqual(["lease subject"]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("never ends a snooze for a row it only remembers from the last visit", async () => {
+  show();
+  await screen.findByText("lunch subject");
+  cleanup();
+  let answer!: () => void;
+  mail.page.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ items: [mailOf("lunch", 2), mailOf("lease")], next_cursor: null, total: 2 }); }));
+  // A newer message came and was snoozed somewhere else since.
+  show([taskOf(mailOf("lunch", 2), later())]);
+  expect(screen.getByText("lunch subject")).toBeVisible();
+  await waitFor(() => expect(answer).toBeDefined());
+  await act(async () => answer());
   expect(save).not.toHaveBeenCalled();
 });
 

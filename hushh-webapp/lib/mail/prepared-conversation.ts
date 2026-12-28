@@ -1,9 +1,9 @@
 /**
  * Conversations read a moment ago, or while the owner was reaching for one, so opening it finds it here.
  *
- * They are kept in memory only, for under a minute, and are dropped when the vault session or the
- * mailbox connection changes, when mail is sent or changed, and when a check finishes. A failure is
- * never kept: opening asks again.
+ * They are kept in memory only, for two minutes like the list they were opened from, and are dropped
+ * when the vault session or the mailbox connection changes, when mail is sent, deleted or restored,
+ * and when a check finishes. A failure is never kept: opening asks again.
  */
 import type { MailConversationPage } from "@/lib/services/mail-followups-service";
 import { PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
@@ -11,17 +11,22 @@ import { subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 type Held = { work: Promise<MailConversationPage>; here: boolean; until: number };
 
-const REUSE_MS = 45_000;
-const MAX_HELD = 8;
+const REUSE_MS = 2 * 60_000;
+const MAX_HELD = 16;
 /** Reading ahead is a convenience: never more than this many reads at once. */
 const MAX_AHEAD = 2;
 
 const held = new Map<string, Held>();
 const ahead = new Set<Held>();
+/** The reads nobody reached for yet, one after another. */
+let line: Promise<unknown> = Promise.resolve();
+let kept = 0;
 
 export function forgetConversations(): void {
   held.clear();
   ahead.clear();
+  line = Promise.resolve();
+  kept += 1;
 }
 subscribeVaultSessionEpoch(forgetConversations);
 if (typeof window !== "undefined") window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, forgetConversations);
@@ -46,4 +51,10 @@ export function readConversationAhead(key: string, read: () => Promise<MailConve
   ahead.add(entry);
   const done = () => { ahead.delete(entry); };
   entry.work.then(done, done);
+}
+
+/** Reads it once the ones before it are done, so it never holds up the one the owner reaches for. */
+export function readConversationInTurn(key: string, read: () => Promise<MailConversationPage>): void {
+  const since = kept;
+  line = line.then(() => (since === kept ? heldConversation(key, read).work : undefined)).catch(() => undefined);
 }

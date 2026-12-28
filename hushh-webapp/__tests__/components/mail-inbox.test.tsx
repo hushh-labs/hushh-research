@@ -13,6 +13,7 @@ import { EMPTY_NOTES, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mai
 import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnknownError, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { notifyMailGrantsChanged } from "@/lib/services/private-google-connections";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), choose: vi.fn(), menu: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
@@ -71,7 +72,7 @@ beforeEach(() => {
     { source, subject: "work subject 1", sender: "Sender 1", body: "The whole letter.", body_truncated: false, files: [], received_at: "2026-12-20T12:00:00Z" },
   ] }));
 });
-afterEach(() => { cleanup(); for (const mock of [mail.page, mail.receiptsSince, mail.act, mail.choose, mail.menu, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); advanceVaultSessionEpoch(); for (const mock of [mail.page, mail.receiptsSince, mail.act, mail.choose, mail.menu, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 it("reads an email ahead when the owner reaches for its row", async () => {
   show();
@@ -79,6 +80,42 @@ it("reads an email ahead when the owner reaches for its row", async () => {
   expect(mail.conversationAhead).not.toHaveBeenCalled();
   fireEvent.pointerDown(first);
   expect(mail.conversationAhead).toHaveBeenCalledExactlyOnceWith(work, expect.stringContaining("ms1.work-"));
+  // Without being reached for, the first six are read once the list is still.
+  mail.conversationAhead.mockClear();
+  await waitFor(() => expect(mail.conversationAhead.mock.calls).toEqual(rowsOf("work", 6).map(({ source }) => [work, source, true])));
+});
+
+describe("Coming back to Mail", () => {
+  it("shows the Inbox as it was left, with what was archived gone, and then looks for newer mail", async () => {
+    show();
+    await screen.findByText("work subject 50");
+    fireEvent.click(tool("work subject 2", "Archive"));
+    await waitFor(() => expect(mail.act).toHaveBeenCalled());
+    cleanup();
+    mail.page.mockClear();
+    let answer!: () => void;
+    const rows = rowsOf("work", 120).filter((_, index) => index !== 1 && index !== 2);
+    mail.page.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ items: rows.slice(0, 50), next_cursor: null, total: 118 }); }));
+    show();
+    expect(subjects().slice(0, 3)).toEqual(["work subject 1", "work subject 3", "work subject 4"]);
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(1));
+    // Archived somewhere else since.
+    await act(async () => answer());
+    await waitFor(() => expect(subjects().slice(0, 3)).toEqual(["work subject 1", "work subject 4", "work subject 5"]));
+  });
+
+  it.each([
+    ["a lock", () => advanceVaultSessionEpoch()],
+    ["a changed connection", () => notifyMailGrantsChanged()],
+  ])("shows nothing of it after %s", async (_why, change) => {
+    show();
+    await screen.findByText("work subject 1");
+    cleanup();
+    change();
+    mail.page.mockImplementation(() => new Promise(() => undefined));
+    show();
+    expect(screen.queryByText("work subject 1")).toBeNull();
+  });
 });
 
 describe("Compose from the Inbox", () => {
@@ -996,6 +1033,7 @@ describe("Inbox pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     await screen.findByText("51 to 100 of 120");
     cleanup();
+    advanceVaultSessionEpoch();
     serve({ [work.account]: rowsOf("work", 120) });
     const answer = mail.page.getMockImplementation()!;
     let broken = true;
