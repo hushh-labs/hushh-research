@@ -788,6 +788,7 @@ tests/test_testflight_backend_provenance_runs_before_macos.py
 # when an in-scope lane or authority check can pass unrun, or a dispatched run
 # can stand in for a pull request's checks.
 tests/test_ci_status_gate_fails_closed.py
+tests/test_ci_test_loading.py
 
 # Consent and information sharing, proven end to end: the lifecycle proof
 # (request, approve with duration, export, decrypt, deny, revoke, cancel,

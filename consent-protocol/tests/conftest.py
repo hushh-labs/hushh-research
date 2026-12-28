@@ -18,6 +18,7 @@ Usage:
         assert decrypt_data(encrypted, test_vault_key) == data
 """
 
+import functools
 import os
 import sys
 
@@ -42,6 +43,29 @@ if _XDIST_WORKER and os.environ.get("OFFLINE_DB_PATH"):
     _offline_root, _offline_ext = os.path.splitext(os.environ["OFFLINE_DB_PATH"])
     if not _offline_root.endswith(f".{_XDIST_WORKER}"):
         os.environ["OFFLINE_DB_PATH"] = f"{_offline_root}.{_XDIST_WORKER}{_offline_ext}"
+
+
+class _ReadEachTestFolderOnce:
+    """Remember a test folder's contents for the rest of the run.
+
+    CI names every file it runs. pytest 9 lists the whole folder again for each
+    named file, so naming hundreds of files cost most of the loading time. The
+    collected tests and their order do not change.
+    """
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_collect_directory(self):
+        folder = yield
+        if folder is not None:
+            read = folder.collect
+            folder.collect = functools.cache(lambda: list(read()))
+        return folder
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Registered rather than defined here: a hook in this file is not asked
+    # about the tests folder itself, only about the folders inside it.
+    config.pluginmanager.register(_ReadEachTestFolderOnce())
 
 
 @pytest.fixture(autouse=True)
