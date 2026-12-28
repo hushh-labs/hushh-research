@@ -1,13 +1,29 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ConnectPersonRow, DirectoryMutualLine } from "../connect-person-row";
+import { ConnectDirectoryPersonRow, ConnectPersonRow, DirectoryMutualLine } from "../connect-person-row";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { DirectoryPerson } from "@/lib/services/connections-service";
 
 const person: DirectoryPerson = { userId: "test-person", displayName: "Test Person", photoUrl: null, email: null, maskedEmail: "t***@example.com", relationship: "none" };
 
 describe("compact person row", () => {
+  it("distinguishes namesakes visually and in profile controls without exposing contacts", () => {
+    const open = vi.fn();
+    const { container } = render(<>
+      <ConnectDirectoryPersonRow leading={null} person={{ ...person, profileHint: "Profile · AAA111" }}
+        openLabel="Open Test Person" onOpen={() => open("first")} />
+      <ConnectDirectoryPersonRow leading={null} person={{ ...person, profileHint: "Profile · BBB222", relationship: "pending_outgoing" }}
+        openLabel="Open Test Person" onOpen={() => open("second")} />
+    </>);
+    expect(screen.getByText("Profile · AAA111")).toBeVisible();
+    expect(screen.getByText("Request sent · Profile · BBB222")).toBeVisible();
+    expect(container).not.toHaveTextContent("example.com");
+    expect(container).not.toHaveTextContent(person.userId);
+    fireEvent.click(screen.getByRole("button", { name: "Open Test Person, Profile · BBB222" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith("second");
+  });
+
   it("keeps the profile control and the trailing action apart", () => {
     const open = vi.fn();
     const connect = vi.fn();

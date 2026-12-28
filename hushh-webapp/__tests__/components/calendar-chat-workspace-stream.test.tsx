@@ -1346,7 +1346,7 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
       payload: { type: "calendar.invitations", filter: "pending" } } }, event({ autoExecute: true }));
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(await screen.findByRole("region", { name: "Invitations" })).toBeInTheDocument();
-    expect(invitations).toHaveBeenCalled();
+    await waitFor(() => expect(invitations).toHaveBeenCalled());
   });
 
   it.each([

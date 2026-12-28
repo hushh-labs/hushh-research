@@ -2329,3 +2329,40 @@ async def test_what_was_left_out_is_named_for_a_thread_and_for_a_search(operatio
     reader = _Reader()
     reader.metadata["coverage"] |= {"operation": operation, "items_omitted": True}
     assert said in (await _run(reader, gene))["response"]
+
+
+@pytest.mark.parametrize(
+    ("query", "also_find", "marked"),
+    [
+        ("has:attachment newer_than:7d", [], True),
+        ("invoice newer_than:7d", [], False),
+        ("has:attachment from:sam", ["invoice from:sam"], False),
+    ],
+)
+async def test_a_search_for_files_tells_the_answer_that_each_email_has_one(
+    query, also_find, marked
+):
+    seen = {}
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {
+                "operation": "search_inbox",
+                "mailbox": "inbox",
+                "query": query,
+                "also_find": also_find,
+            }
+        seen.update(json.loads(kwargs["prompt"])["retrieved_metadata"])
+        return {"answer": "One email.", "source_refs": ["mail:1"]}
+
+    result = await _run(_Reader(), gene, message="which emails have files")
+
+    assert result["structured"]["status"] == "ok"
+    [row] = seen["untrusted_external_content"]
+    assert row.get("has_attachment", False) is marked
+
+
+def test_the_planner_is_always_asked_how_many_emails():
+    # An optional field may be left out of the answer, and "my 3 newest" then read one email.
+    assert "limit" in MailReadPlan.model_json_schema()["required"]
+    assert MailReadPlan.model_validate({"operation": "list_recent"}).limit is None

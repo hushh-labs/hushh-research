@@ -9,7 +9,7 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import * as history from "@/lib/agent/agent-chat-history-cache";
 import * as drive from "@/lib/agent/drive-oauth-chat-recovery";
-import { rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
+import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import * as keptDraft from "@/lib/chat/kept-email-draft";
@@ -191,6 +191,26 @@ function setLocked(locked: boolean) {
   if (locked) keptDraft.lockKeptEmailDrafts();
   advanceVaultSessionEpoch();
 }
+
+it("waits for vault unlock before restoring the tab's selected thread over Main", async () => {
+  const id = "13230b09-0345-453a-b126-b5a5cb2d57dd";
+  rememberInAppChat("owner", id);
+  // Simulate a fresh page with only the tab pointer, no selection in memory.
+  const key = Object.keys(window.sessionStorage).find(key => window.sessionStorage.getItem(key) === id)!;
+  expect(key).toBeTruthy();
+  clearInAppChatSelection();
+  window.sessionStorage.setItem(key, id);
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () =>
+    Response.json({ conversations: [main, { ...side, id }] }));
+  setLocked(true);
+  const view = render(workspace());
+  expect(ApiService.getAgentChatHistory).not.toHaveBeenCalled();
+  expect(screen.queryByText(`Saved answer from ${id}`)).toBeNull();
+  act(() => setLocked(false));
+  view.rerender(workspace());
+  await screen.findByText(`Saved answer from ${id}`);
+  expect(screen.queryByText("Saved answer from main")).toBeNull();
+});
 
 /** The chat's first draft waits for the test. Its places for more drafts are empty. */
 const holdReads = (finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[]) =>

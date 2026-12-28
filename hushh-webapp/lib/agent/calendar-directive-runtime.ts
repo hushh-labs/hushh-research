@@ -103,9 +103,16 @@ export async function runCalendarDirective(
 
   notifyCalendarChanged(userId);
 
+  const { conference_status: status, conference_url: url } = result.event;
+  const hasMeetLink =
+    (status == null || status === "success") &&
+    typeof url === "string" &&
+    /^https:\/\/meet\.google\.com(?::443)?\/(?:[a-z]{3}-[a-z]{4}-[a-z]{3}|lookup\/[A-Za-z0-9_-]+)\/?(?:[?#][^\s]*)?$/.test(url);
   let addedToTodoList = false;
   if (result.action === "create" && vaultKey) {
-    const todo = calendarTodoInput(result.event);
+    const todo = calendarTodoInput(
+      hasMeetLink ? result.event : { ...result.event, conference_url: null, conferenceUrl: null },
+    );
     if (todo) {
       try {
         const saved = await createTodo(todo, {
@@ -129,9 +136,9 @@ export async function runCalendarDirective(
       : result.action === "create"
         ? result.event.conference_status === "failure"
           ? `Scheduled ${eventTitle}, but Google Meet could not be added. Check Calendar permissions before trying again.`
-          : result.event.conference_url
+          : hasMeetLink
             ? `Scheduled ${eventTitle} with a Google Meet link. It is ready in the Calendar invite.`
-            : `Scheduled ${eventTitle}. Google Meet is being added to the Calendar invite.`
+            : `Scheduled ${eventTitle}.`
         : payload.metadataOnly === true ? `Updated ${eventTitle}.` : `Rescheduled ${eventTitle}.`;
 
   const calendarUndo = readCalendarUndo(result.undo, {

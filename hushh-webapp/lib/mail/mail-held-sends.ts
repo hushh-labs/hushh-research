@@ -1,3 +1,5 @@
+import { Capacitor } from "@capacitor/core";
+
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -32,11 +34,15 @@ export type HeldSend = {
   answering?: string;
   /** The reviewed words before they were a draft. The same words sent again find this send by it. */
   reviewed: string;
+  /** Opened from Drafts, so sending it settles a notice about an email that stayed there. */
+  fromDrafts?: boolean;
   /** Said once Gmail confirmed the email. */
   said: string;
   onSent?: (draft: Draft, source: string | null) => Promise<boolean>;
   /** The drafts in Gmail are not what a list may still show. */
   onDrafts?: () => void;
+  /** It was scheduled before the owner sent it now, and is not any more. */
+  unscheduled?: boolean;
   /** Why it was not sent, for the window it opens in again. */
   error?: string;
 };
@@ -135,17 +141,40 @@ const waits = {
     return { lost, again };
   },
 };
-/** Says that an email stays in Gmail Drafts, until the owner has read it. */
-export const stayedInDrafts = (message: string, id: string) => afterUndo(() => toast.noticeText(message, {
-  id, duration: Infinity,
+/** Why an email did not go out has to be readable to its end, so these notices are not cut at two lines. */
+const WHOLE = { title: "line-clamp-none!" };
+type StayedScope = { owner: string; connection?: string };
+/** How many emails the notices below still speak of, by notice, scoped to the owner (and mailbox when known). */
+const inDrafts = new Map<string, { emails: number; scope?: StayedScope }>();
+/** An email went out from Drafts. When it was the last matching one a notice spoke of, that notice is no longer true. */
+function sentFromDrafts(owner: string, connection: string) {
+  const match = [...inDrafts.entries()].find(([, entry]) =>
+    !entry.scope || (entry.scope.owner === owner && (!entry.scope.connection || entry.scope.connection === connection)),
+  );
+  if (!match) return;
+  const [id, entry] = match;
+  if (entry.emails > 1) return void inDrafts.set(id, { ...entry, emails: entry.emails - 1 });
+  inDrafts.delete(id);
+  toast.dismiss(id);
+}
+/** Says that emails stay in Gmail Drafts, until the owner has read it or sent them from there. */
+export const stayedInDrafts = (message: string, id: string, emails = 1, scope?: StayedScope) => afterUndo(() => {
+  const previous = inDrafts.get(id);
+  const sameScope = previous?.scope?.owner === scope?.owner && previous?.scope?.connection === scope?.connection;
+  inDrafts.set(id, { emails: (sameScope ? previous?.emails ?? 0 : 0) + emails, scope });
+  showStayed(message, id);
+});
+const showStayed = (message: string, id: string) => toast.noticeText(message, {
+  id, duration: Infinity, classNames: WHOLE,
+  onDismiss: () => { inDrafts.delete(id); },
   action: { token: "open-conversation", label: "Open Drafts", onClick: () => requestInternalAppNavigation({ href: buildGmailWorkspaceRoute("drafts"), source: "tap" }) },
-}, "error"));
+}, "error");
 /** Says once which emails were still waiting when the app was closed. Returns what stops looking. */
 export function tellUnsent(owner: string): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = () => {
     const { lost, again } = waits.left(owner);
-    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent");
+    if (lost) stayedInDrafts(lost === 1 ? `An email was not sent, because the app was closed first. ${IN_DRAFTS}` : `${lost} emails were not sent, because the app was closed first. They are in your Gmail Drafts.`, "mail-unsent", lost, { owner });
     if (again !== null) timer = setTimeout(look, again + 1000);
   };
   look();
@@ -154,7 +183,7 @@ export function tellUnsent(owner: string): () => void {
 
 const held = new Map<string, HeldSend>();
 /** The emails that can still be taken back, first one first. */
-const waiting = new Map<string, { due: number; takeBack: () => void }>();
+const waiting = new Map<string, { due: number; takeBack: () => void; send: () => void }>();
 const NOTICE = "mail-send-waiting";
 let showing: ReturnType<typeof setInterval> | undefined;
 let unsaid: (() => void)[] = [];
@@ -170,13 +199,43 @@ function showWaiting() {
     return;
   }
   const seconds = Math.max(1, Math.round((rows[0]!.due - Date.now()) / 1000));
-  toast.noticeText(rows.length === 1 ? `Sending in ${seconds} seconds. Keep the app open.` : `Sending ${rows.length} emails. Keep the app open.`, {
+  // The iPhone and Android apps send at once when the owner leaves, so only a browser has to stay open.
+  const stay = Capacitor.isNativePlatform() ? "" : " Keep the app open.";
+  toast.noticeText(rows.length === 1 ? `Sending in ${seconds} seconds.${stay}` : `Sending ${rows.length} emails.${stay}`, {
     id: NOTICE, duration: Infinity, dismissible: false, closeButton: false,
     // The one Undo the native notice knows. It only names the kind of button. The email sent last opens first.
     action: { token: "undo-feed-removal", label: rows.length === 1 ? "Undo" : "Undo all", onClick: () => { for (const row of [...rows].reverse()) row.takeBack(); } },
+    ...(writing && wide() ? ABOVE : { position: "bottom-center" as const }),
   });
   // Any other notice takes this one away. Undo comes back when that one ends.
   showing = setInterval(() => { if (!toast.getToasts().length) showWaiting(); }, 1000);
+}
+let writing = 0;
+const wide = () => Boolean(globalThis.matchMedia?.("(min-width: 768px)").matches);
+/** At the very top: the window covers the app's top bar, so the notice does not have to stay below it. */
+const ABOVE = { position: "top-center" as const, className: "mt-[calc(-1*var(--notice-top,0px))]" };
+/** On a wide screen an open mail window has its buttons where this notice is, so the notice goes above them. Call the result when the window closes. */
+export function noticeAbove() {
+  const move = (by: number) => { writing += by; if (waiting.size && wide()) showWaiting(); };
+  move(1);
+  return () => move(-1);
+}
+let watching = false;
+/** A phone may pause the app soon after the owner leaves it, so what waits is sent then instead of after the wait. */
+function sendOnLeaving() {
+  if (watching || !Capacitor.isNativePlatform()) return;
+  watching = true;
+  // "pause" is the app going to the background. Control Center or a call banner over it does not count.
+  void import("@capacitor/app").then(({ App }) => App.addListener("pause", () => {
+    for (const row of [...waiting.values()]) row.send();
+  })).catch(() => { watching = false; });
+}
+/** The iPhone app reads this when the owner leaves, and keeps the page awake while it is above zero: see SceneDelegate.swift. */
+const page = globalThis as { mailOnItsWay?: number };
+/** Marks an email on its way, from Send until Gmail has it. Call the result when it is done. */
+export function onItsWay() {
+  page.mailOnItsWay = (page.mailOnItsWay ?? 0) + 1;
+  return () => { page.mailOnItsWay! -= 1; };
 }
 let count = 0;
 let stillWaiting = 0;
@@ -198,8 +257,10 @@ export function holdSend(email: HeldSend): void {
   held.set(id, email);
   waits.note(mark, email.owner, due);
   stillWaiting += 1;
+  const arrived = onItsWay();
   window.addEventListener("beforeunload", leaving);
   const left = () => {
+    arrived();
     stillWaiting -= 1;
     if (!stillWaiting) window.removeEventListener("beforeunload", leaving);
   };
@@ -214,7 +275,7 @@ export function holdSend(email: HeldSend): void {
   };
   const notSent = (now: HeldSend, message: string) => afterUndo(() => {
     toast.noticeText(message, {
-      id: `${id}-not-sent`, duration: Infinity,
+      id: `${id}-not-sent`, duration: Infinity, classNames: WHOLE,
       action: { token: "open-conversation", label: "Open", onClick: () => reopen({ ...now, error: message }, allowed) },
     }, "error");
   });
@@ -224,7 +285,7 @@ export function holdSend(email: HeldSend): void {
     held.delete(id);
     toast(`Your email was not sent. ${IN_DRAFTS}`);
   });
-  const timer = setTimeout(async () => {
+  const send = async () => {
     if (!end()) return;
     let now = email;
     try {
@@ -235,6 +296,7 @@ export function holdSend(email: HeldSend): void {
         onRestaged: (attachments: MailAttachment[]) => { now = { ...now, draft: { ...now.draft, attachments }, kept: { ...now.kept, attachments } as SavedDraft }; },
         onSent: email.onSent && ((source) => email.onSent!(email.draft, source)),
       }, new AbortController().signal);
+      if (email.fromDrafts) sentFromDrafts(email.owner, email.box.connection);
       toast(email.said);
     } catch (cause) {
       notSent(now, sendFailure(cause));
@@ -244,9 +306,13 @@ export function holdSend(email: HeldSend): void {
       held.delete(id);
       email.onDrafts?.();
     }
-  }, HOLD_MS);
-  waiting.set(id, { due, takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
+  };
+  const timer = setTimeout(send, HOLD_MS);
+  sendOnLeaving();
+  waiting.set(id, { due, send: () => void send(), takeBack: () => { if (end()) { left(); held.delete(id); reopen(email, allowed); } } });
   showWaiting();
+  // The owner left while this email was made ready, so "pause" has already passed.
+  if (Capacitor.isNativePlatform() && document.hidden) void send();
 }
 
 /** Emails to open again, first one first, and the mail windows on screen that can show one. */

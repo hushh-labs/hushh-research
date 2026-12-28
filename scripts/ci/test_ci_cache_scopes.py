@@ -167,6 +167,21 @@ def test_build_caches_are_saved_on_main_and_only_restored_by_prs() -> None:
     assert "ms-playwright" not in _read(CI)
 
 
+def test_pull_requests_never_save_npm_or_gradle_caches() -> None:
+    """setup-node and setup-java save under the PR's own ref, 393MB of npm a time.
+
+    On 2026-12-28 npm ci took a median 22s with a restored cache (128 Linux
+    jobs) plus about 5s to restore it, against 18-33s with none (11 jobs).
+    """
+    for path in (CI, SMOKE, SPM_SAVER):
+        for step in _steps(_read(path)):
+            if step.get("uses", "").startswith(("actions/setup-node@", "actions/setup-java@")):
+                assert not re.search(r"^ +cache: ", step["text"], re.M), (path, step["text"])
+            if step.get("uses", "").startswith("actions/setup-node@"):
+                # v6 caches npm by itself unless this is false.
+                assert "package-manager-cache: false" in step["text"], (path, step["text"])
+
+
 def test_guard_rejects_a_pr_save_and_a_drifted_key() -> None:
     """Negative control: each mutation is a regression the guard must catch."""
 

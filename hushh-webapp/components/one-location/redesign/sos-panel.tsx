@@ -45,7 +45,7 @@ import { formatSosRecipientSummary } from "@/lib/one-location/sos-recipient-summ
 
 const AlertDialogContent = withLocationTypography(UnscopedAlertDialogContent);
 
-const PREVIEW_COPY = "Safe preview. No alert will be sent. Add emergency contacts to your SMS Circle to set up alerts.";
+const PREVIEW_COPY = "Safe preview. No alert will be sent. Add emergency contacts to your Save My Soul (SMS) Circle to set up SMS alerts.";
 
 export function EmergencyCallLink({ emergency }: { emergency?: EmergencyInfo | null }) {
   const number = emergency?.number || "112";
@@ -493,7 +493,7 @@ export function SosPanel({
     >
       <header className="space-y-2">
         <h1 className="ui-text-page-title">
-          SMS
+          SMS alert (Save My Soul)
         </h1>
         {recipientsLoading && noContacts ? (
           <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
@@ -501,7 +501,7 @@ export function SosPanel({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                Send an alert to your SMS Circle
+                Your Save My Soul (SMS) circle will receive an alert
               </RowDescription>
               {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
@@ -763,9 +763,15 @@ export function SosPanel({
         </>
       )}
 
-      {emergencyNumber || canCancel ? (
+      {emergencyNumber || canCancel || (!active && noContacts && !recipientsLoading) ? (
         <div className="mt-4 space-y-2 text-center">
-          {emergencyNumber ? <EmergencyCallLink emergency={emergency} /> : null}
+          {emergencyNumber ? (
+            <EmergencyCallLink emergency={emergency} />
+          ) : !active && noContacts && !recipientsLoading ? (
+            <HelperText as="p" data-testid="sms-local-emergency-guidance">
+              In an emergency, call your local emergency number.
+            </HelperText>
+          ) : null}
           {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}
           {canCancel ? <Button type="button" variant="outline" onClick={closePanel}>Cancel</Button> : null}
         </div>

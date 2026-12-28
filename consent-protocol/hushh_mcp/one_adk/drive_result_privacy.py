@@ -293,6 +293,14 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
             return "blocked"
         if raw == "input_required":
             return "input_required"
+        if raw in {
+            "proposal_ready",
+            "staged",
+            "pending_confirmation",
+            "review_required",
+            "confirmation_required",
+        }:
+            return "proposal_ready"
         return "failed"
     if raw in {
         "input_required",

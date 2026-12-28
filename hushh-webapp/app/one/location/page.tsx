@@ -7871,6 +7871,66 @@ export function OneLocationAgentPageContent({
     vaultOwnerToken,
   ]);
 
+  const handleUndoStoppedShare = useCallback(
+    async (stopped: {
+      recipientUserId: string;
+      recipientLabel: string;
+      durationMode: "timed" | "until_stopped";
+      durationHours: number;
+      shareMessage?: string | null;
+      sourceCircleId?: string | null;
+    }) => {
+      if (!vaultOwnerToken) return;
+      const recipient = recipients.find((item) => item.userId === stopped.recipientUserId);
+      if (!recipient?.keyId || !recipient.publicKeyJwk) {
+        toast.error(`Couldn't restore sharing with ${stopped.recipientLabel}. Start a new share from Location.`);
+        return;
+      }
+      try {
+        const readiness = await ensureForegroundLocationReady({
+          capturePoint: true,
+          autoOpenSettings: false,
+          fastNetworkFallback: true,
+          getMaxAgeMs: () => 5 * 60_000,
+          announce: false,
+        });
+        if (!readiness.ready || !readiness.point) {
+          toast.error("Couldn't read your current location to restore sharing.");
+          return;
+        }
+        const durationPayload =
+          stopped.durationMode === "until_stopped"
+            ? { durationMode: "until_stopped" as const }
+            : { durationHours: stopped.durationHours, durationMode: "timed" as const };
+        const createdGrant = await OneLocationService.createGrant({
+          vaultOwnerToken,
+          recipientUserId: recipient.userId,
+          recipientKeyId: recipient.keyId,
+          ...durationPayload,
+          reason: stopped.shareMessage?.trim() || undefined,
+          shareKind: "share",
+          sourceCircleId: stopped.sourceCircleId ?? undefined,
+        });
+        await publishEnvelopeWithRetry(createdGrant, recipient, "manual", readiness.point);
+        toast.success(`Sharing restored with ${stopped.recipientLabel}.`);
+        scheduleOneLocationStateRefresh("location_share_created");
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : `Couldn't restore sharing with ${stopped.recipientLabel}.`,
+        );
+      }
+    },
+    [
+      ensureForegroundLocationReady,
+      publishEnvelopeWithRetry,
+      recipients,
+      scheduleOneLocationStateRefresh,
+      vaultOwnerToken,
+    ],
+  );
+
   const handleRevoke = useCallback(
     async (grantId: string) => {
       if (!vaultOwnerToken) return false;
@@ -7878,6 +7938,26 @@ export function OneLocationAgentPageContent({
       const receivedGrant = !ownerGrant
         ? activeReceivedGrants.find((grant) => grant.id === grantId)
         : undefined;
+      const undoCandidate =
+        ownerGrant && !isSmsTriggeredGrant(ownerGrant) && ownerGrant.shareKind !== "pin"
+          ? (() => {
+              const expiresMs = ownerGrant.expiresAt ? Date.parse(ownerGrant.expiresAt) : Number.NaN;
+              const remainingHours = Number.isFinite(expiresMs)
+                ? Math.min(24, Math.max(0.25, Math.ceil(((expiresMs - Date.now()) / 3_600_000) * 4) / 4))
+                : 1;
+              return {
+                recipientUserId: ownerGrant.recipientUserId,
+                recipientLabel: grantCounterpartyLabel(ownerGrant),
+                durationMode:
+                  ownerGrant.durationMode === "until_stopped"
+                    ? ("until_stopped" as const)
+                    : ("timed" as const),
+                durationHours: remainingHours,
+                shareMessage: ownerGrant.shareMessage ?? null,
+                sourceCircleId: ownerGrant.sourceCircleId ?? null,
+              };
+            })()
+          : null;
       // Track the specific grant being revoked so only its "Stop sharing" card
       // shows the loading state, not every active share at once.
       setRevokingGrantId(grantId);
@@ -7888,7 +7968,17 @@ export function OneLocationAgentPageContent({
           : receivedGrant
             ? `Stopped viewing ${receivedGrantOwnerLabel(receivedGrant)}’s location.`
             : "Sharing stopped.";
-        toast.success(stopMessage);
+        if (undoCandidate) {
+          toast.success(stopMessage, {
+            duration: 8_000,
+            action: {
+              label: "Undo",
+              onClick: () => void handleUndoStoppedShare(undoCandidate),
+            },
+          });
+        } else {
+          toast.success(stopMessage);
+        }
         scheduleOneLocationStateRefresh("location_share_revoked");
         return true;
       } catch (error) {
@@ -7903,6 +7993,7 @@ export function OneLocationAgentPageContent({
     [
       activeOwnerGrants,
       activeReceivedGrants,
+      handleUndoStoppedShare,
       scheduleOneLocationStateRefresh,
       vaultOwnerToken,
     ],

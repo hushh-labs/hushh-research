@@ -1,3 +1,5 @@
+import { firebaseUidForOwner, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { connectPersonName } from "@/lib/connections/person-label";
 import { recordLiveActivity, snapshotLiveActivityOwner } from "@/lib/pkm/live-activity/live-activity-journal";
 import { ApiService } from "@/lib/services/api-service";
 
@@ -29,6 +31,8 @@ export type ConnectionReportReason =
   | "other";
 
 export interface DirectoryPerson extends MutualConnectionMetadata {
+  /** Local presentation only. Never use this hint to address a request. */
+  profileHint?: string;
   userId: string;
   publicPersonRef?: string | null;
   displayName: string | null;
@@ -297,6 +301,44 @@ async function jsonOrThrow<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
+function viewerIds(): Set<string> {
+  const owner = snapshotValidatedAuthSessionOwner()?.userId;
+  return new Set(owner ? [owner, firebaseUidForOwner(owner)] : []);
+}
+
+function directoryRows(rows: DirectoryPerson[]): DirectoryPerson[] {
+  const seen = viewerIds();
+  const items: DirectoryPerson[] = [];
+  const names = new Map<string, DirectoryPerson[]>();
+  for (const row of rows) {
+    const userId = row?.userId;
+    if (typeof userId !== "string" || !userId || userId !== userId.trim() || seen.has(userId)) continue;
+    seen.add(userId);
+    const person = { ...row };
+    delete person.profileHint;
+    items.push(person);
+    const name = connectPersonName(person).normalize("NFKC").toLowerCase().replace(/[\s._'/-]/gu, "");
+    const group = names.get(name) ?? [];
+    group.push(person);
+    names.set(name, group);
+  }
+  for (const group of names.values()) {
+    if (group.length < 2) continue;
+    // Only a public profile URL may supply the hint. Never expose an account
+    // ID or contact, or claim a verified identity from a matching name.
+    const codes = group.map(({ publicPersonRef: ref }) =>
+      ref && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(ref) ? ref.slice(-6).toUpperCase() : null,
+    );
+    group.forEach((person, index) => {
+      const code = codes[index];
+      person.profileHint = code && codes.indexOf(code) === codes.lastIndexOf(code)
+        ? `Profile · ${code}`
+        : `Match ${index + 1} of ${group.length}`;
+    });
+  }
+  return items;
+}
+
 export class ConnectionsService {
   static async getNetworkSummary(opts: { idToken: string; personRef: string; signal?: AbortSignal }): Promise<NetworkSummary> {
     const params = new URLSearchParams({ person_ref: opts.personRef });
@@ -445,7 +487,7 @@ export class ConnectionsService {
       },
     );
     const payload = await jsonOrThrow<Partial<DirectoryPage>>(response);
-    const items = Array.isArray(payload.items) ? payload.items : [];
+    const items = directoryRows(Array.isArray(payload.items) ? payload.items : []);
     const page = Math.max(1, Number(payload.page) || opts.page || 1);
     const limit = Math.max(1, Number(opts.limit) || items.length || 1);
     const visibleUpperBound = (page - 1) * limit + items.length;
@@ -618,6 +660,9 @@ export class ConnectionsService {
     /** A chat card's sealed person, good for this owner, chat and a few minutes. */
     | { personRef: string; conversationId: string }
   )): Promise<ConnectionRequest> {
+    if ("addresseeUserId" in opts && viewerIds().has(opts.addresseeUserId.trim())) {
+      throw new ConnectionsServiceRequestError(422, "You cannot connect with yourself.");
+    }
     const activityOwner = snapshotLiveActivityOwner();
     const response = await ApiService.apiFetch(
       "/api/one/connections/requests",

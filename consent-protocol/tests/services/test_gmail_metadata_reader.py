@@ -1043,6 +1043,33 @@ async def test_a_read_email_names_its_files_and_gives_them_up_before_the_email(m
     assert result["coverage"]["content_shortened"] is True
 
 
+async def test_long_tracking_links_are_dropped_before_an_email_is():
+    ids = ["m-1", "m-2", "m-3"]
+    links = "".join(
+        f'<a href="https://track.example/{index}/{"x" * 450}">Open {index}</a>'
+        for index in range(8)
+    )
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": identity} for identity in ids]})
+        identity = request.url.path.rsplit("/", 1)[-1]
+        return _response(
+            _full_message(
+                identity, [_part("text/html", f"<p>News {identity} {'words ' * 700}</p>{links}")]
+            )
+        )
+
+    result = await _reader(_Gmail(), respond, expose_message_links=True).read(
+        "read_message", {"limit": 3}
+    )
+    items = result["untrusted_external_content"]
+    assert [item["body"][:8] for item in items] == ["News m-1", "News m-2", "News m-3"]
+    assert "extracted_links" not in items[-1]
+    assert result["coverage"]["items_omitted"] is False
+    assert result["coverage"]["content_shortened"] is True
+
+
 async def test_thread_read_returns_each_message_body_in_thread_order():
     def respond(request):
         if request.url.path.endswith("/messages"):

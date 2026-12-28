@@ -1266,8 +1266,8 @@ describe("LocationImmersiveMap demo experience", () => {
     // two different audiences stacked as though they were one.
     expect(screen.getByText("No one sharing with you")).toBeInTheDocument();
     expect(
-      screen.getByText("Pins appear when someone shares."),
-    ).toBeInTheDocument();
+      screen.queryByText("Pins appear when someone shares."),
+    ).not.toBeInTheDocument();
     // Redundant empty row removed per Report 3 (F19/T7/U6).
     expect(
       screen.queryByText("No one is sharing their location"),
@@ -3431,8 +3431,8 @@ describe("LocationImmersiveMap reported map defects", () => {
 
     expect(screen.getByText("No one sharing with you")).toBeInTheDocument();
     expect(
-      screen.getByText("Pins appear when someone shares."),
-    ).toBeInTheDocument();
+      screen.queryByText("Pins appear when someone shares."),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("one-location-map-show-everyone"),
     ).not.toBeInTheDocument();

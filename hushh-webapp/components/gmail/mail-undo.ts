@@ -1,4 +1,12 @@
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
+/** Whether the vault session of this moment still lasts: not locked, renewed or handed to another account. */
+export function sessionGuard() {
+  const epoch = snapshotVaultSessionEpoch();
+  return () => isVaultSessionEpochCurrent(epoch);
+}
+export const NOT_UNDONE = "Couldn’t undo that. Your session changed in between.";
 
 /** Long enough to read what changed and press Undo. */
 export const UNDO_MS = 10_000;
@@ -21,16 +29,19 @@ export function failedNotice(text: string, instead?: string) {
 /**
  * Puts something out of sight at once, saves that, and offers Undo. A save that fails brings it back and
  * says so. Only the newest notice shows. Each is its own: one that replaced another would take over the
- * time that one had left, and could close before it is read.
+ * time that one had left, and could close before it is read. Undo keeps the credentials of the session that
+ * offered it, so it ends with that session. `restore` gets the check, to stop a save that has begun too.
  */
-export function dismissWithUndo(text: string, act: { hide: () => void; show: () => void; remove: () => Promise<void>; restore: () => Promise<void> }) {
+export function dismissWithUndo(text: string, act: { hide: () => void; show: () => void; remove: () => Promise<void>; restore: (isCurrent: () => boolean) => Promise<void> }) {
   const failed = (error: unknown, instead?: string) =>
     failedNotice(error instanceof Error && error.message ? error.message : "That did not save. Try again.", instead);
+  const isCurrent = sessionGuard();
   act.hide();
   const saved = act.remove().then(() => true, (error: unknown) => { act.show(); failed(error, id); return false; });
   const id = undoNotice(text, () => void saved.then(async (done) => {
     if (!done) return;
-    try { await act.restore(); act.show(); } catch (error) { failed(error); }
+    if (!isCurrent()) return failedNotice(NOT_UNDONE);
+    try { await act.restore(isCurrent); act.show(); } catch (error) { failed(error); }
   }));
 }
 

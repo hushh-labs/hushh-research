@@ -70,6 +70,7 @@ describe("a file that is another kind of document than the subject", () => {
     ["My résumé", ["invoice-2024.pdf"]],
     ["Re: Employment contract", ["JaneDoePassport.jpg"]],
     ["Invoice 42", ["resume.pdf", "contract.docx"]],
+    ["Onboarding for Monday", ["Finance_Q3.xlsx"]],
   ])("%s with %s", (subject, names) => expect(documentDoubt({ subject, attachments: named(...names) })).toMatch(/^The subject is about .+ but the files? looks? like /));
   it.each([
     ["Invoice for December", ["Invoice.pdf"]],
@@ -80,6 +81,10 @@ describe("a file that is another kind of document than the subject", () => {
     ["Invoice", ["receipt.pdf"]],
     ["Resume the project on Monday", ["invoice.pdf"]],
     ["Hello", ["resume.pdf"]],
+    ["Onboarding for Monday", ["contract.pdf"]],
+    ["Onboarding for Monday", ["passport.jpg", "finance.xlsx"]],
+    ["Finance team onboarding", ["finance.xlsx"]],
+    ["Onboarding for Monday", ["Onboarding budget.xlsx"]],
     ["Invoice", []],
   ])("says nothing for %s with %s", (subject, names) => expect(documentDoubt({ subject, attachments: named(...names) })).toBe(""));
 });
