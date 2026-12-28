@@ -4,6 +4,8 @@ import {
   rememberPrivateConnectorCustody,
 } from '@/lib/one/connector-custody';
 import { notifyMailGrantsChanged, privateGoogleStatus, disconnectPrivateGoogle, PrivateGoogleUnsupportedError } from './private-google-connections';
+import { privateMailTasks, PrivateMailConnectionRequiredError } from './private-google-task-sources';
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { trackEvent } from "@/lib/observability/client";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -1831,8 +1833,53 @@ export class GmailReceiptsService {
     vaultOwnerToken: string;
     userId: string;
     limit?: number;
+    isCurrent?: () => boolean;
+    signal?: AbortSignal;
   }): Promise<GmailNudgesResponse> {
-    if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('Mail receipt sync');
+    if (await ownerUsesPrivateConnectorCustody(params.userId)) {
+      const epoch = snapshotVaultSessionEpoch();
+      const isCurrent = () => (params.isCurrent?.() ?? true) && isVaultSessionEpochCurrent(epoch);
+      try {
+        const result = await privateMailTasks({ signal: params.signal, isCurrent });
+        const cap = Math.max(0, Math.trunc(params.limit ?? 10));
+        return {
+          user_id: params.userId,
+          account_email: null,
+          nudges: result.items.slice(0, cap).map((item): GmailNudge => {
+            let sender = "";
+            let title = item.title.trim();
+            if (title.startsWith("Reply to ")) {
+              const rest = title.slice("Reply to ".length);
+              const split = rest.indexOf(": ");
+              if (split > 0) {
+                sender = rest.slice(0, split).trim();
+                title = rest.slice(split + 2).trim() || "(no subject)";
+              }
+            } else if (title.startsWith("Reply: ")) {
+              title = title.slice("Reply: ".length).trim() || "(no subject)";
+            }
+            return {
+              type: "needs_reply",
+              thread_id: item.key,
+              message_id: item.key,
+              title: title || "(no subject)",
+              sender,
+              sender_email: "",
+              received_at: null,
+            };
+          }),
+        };
+      } catch (error) {
+        if (
+          error instanceof PrivateMailConnectionRequiredError ||
+          (typeof (error as { code?: unknown })?.code === "string" &&
+            (error as { code: string }).code === "MAIL_CONNECTION_REQUIRED")
+        ) {
+          return { user_id: params.userId, account_email: null, nudges: [] };
+        }
+        throw error;
+      }
+    }
     const query = new URLSearchParams({
       limit: String(params.limit ?? 10),
     }).toString();

@@ -48,6 +48,7 @@ export type FeedForYouViewProps = {
   onOpenCalendar: () => void;
   onConnectCalendar: () => void;
   onOpenMail?: () => void;
+  onRetryPicks?: () => void;
 };
 
 const card = "rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]";
@@ -69,6 +70,7 @@ export function FeedForYouView(props: FeedForYouViewProps) {
   const earlier = suggestions.length > 0 && madeBeforeToday(props.picks?.generatedAt, props.now);
   const preparing = Boolean(props.picks?.preparing) && (!suggestions.length || earlier) && !empty;
   const todaysPicks = earlier ? [] : suggestions;
+  const picksFailed = props.picks?.status === "failed" && !preparing && !todaysPicks.length && !empty;
   const anything = cards.length + comingUp.length + suggestions.length + (inbox ? 1 : 0) + (weekClear ? 1 : 0) > 0;
   return (
     <div className="space-y-4 pb-2" data-testid="feed-for-you">
@@ -93,13 +95,14 @@ export function FeedForYouView(props: FeedForYouViewProps) {
           {weekClear ? <WeekClearCard onAsk={props.onAsk} onOpenCalendar={props.onOpenCalendar} /> : null}
         </section>
       ) : null}
-      {todaysPicks.length || preparing ? (
+      {todaysPicks.length || preparing || picksFailed ? (
         <section aria-label="Picked for you" className="space-y-3" data-testid="feed-for-you-picks">
           <SectionTitle>Picked for you</SectionTitle>
           {todaysPicks.map((item) => (
             <PickCard key={item.id} card={item} onAsk={props.onAsk} onHide={props.onHide} />
           ))}
           {preparing ? <PicksPreparing /> : null}
+          {picksFailed ? <PicksFailed onRetry={props.onRetryPicks} /> : null}
         </section>
       ) : null}
       {earlier ? (
@@ -110,7 +113,7 @@ export function FeedForYouView(props: FeedForYouViewProps) {
           ))}
         </section>
       ) : null}
-      {!loading && !anything && !preparing && !empty ? <CaughtUp onAsk={props.onAsk} /> : null}
+      {!loading && !anything && !preparing && !picksFailed && !empty ? <CaughtUp onAsk={props.onAsk} /> : null}
       {props.picks?.status === "background_off" && !empty ? <BackgroundOff /> : null}
       {!loading && calendar === "not-connected" ? <ConnectCalendar onConnect={props.onConnectCalendar} /> : null}
       <p className={cn("px-4 pt-1 text-center text-xs", secondaryText)}>
@@ -388,6 +391,23 @@ function PicksPreparing() {
       <p className={cn("text-sm", secondaryText)}>One is picking news and ideas for you…</p>
       <div className="h-5 w-3/4 animate-pulse rounded bg-[color:var(--app-separator)]" />
       <div className="h-4 w-1/2 animate-pulse rounded bg-[color:var(--app-separator)]" />
+    </div>
+  );
+}
+
+function PicksFailed({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <div role="status" className={cn(card, "flex items-center justify-between gap-3 p-4")} data-testid="feed-for-you-picks-failed">
+      <p className={cn("min-w-0 flex-1 text-sm", secondaryText)}>
+        {onRetry
+          ? "Couldn’t load today’s news and ideas right now."
+          : "Couldn’t load today’s news and ideas. One will try again later."}
+      </p>
+      {onRetry ? (
+        <Button type="button" variant="secondary" size="action" className="shrink-0 rounded-full" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
     </div>
   );
 }

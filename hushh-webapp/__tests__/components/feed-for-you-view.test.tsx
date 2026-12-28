@@ -175,6 +175,18 @@ describe("FeedForYouView", () => {
     fireEvent.click(within(screen.getByTestId("feed-for-you-connect-calendar")).getByRole("button", { name: "Connect" }));
     expect(props.onConnectCalendar).toHaveBeenCalled();
   });
+
+  // Guards that failed picks show a retryable failed state instead of claiming the owner is all caught up.
+  it("shows a failed state with retry when today's picks fail to load", () => {
+    const onRetryPicks = vi.fn();
+    renderView({ picks: { preparing: false, status: "failed" }, onRetryPicks });
+    const failed = screen.getByTestId("feed-for-you-picks-failed");
+    expect(failed).toBeInTheDocument();
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+    expect(screen.queryByTestId("feed-for-you-picks-preparing")).toBeNull();
+    fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    expect(onRetryPicks).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("FeedSections", () => {

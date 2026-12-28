@@ -121,8 +121,13 @@ export function FeedForYou({ active }: { active: boolean }) {
       inbox={inbox}
       suggestions={suggestions}
       picks={format === "v2"
-        ? { preparing: picks.preparing, status: picks.data?.status ?? null, generatedAt: picks.data?.generatedAt ?? null }
+        ? {
+            preparing: picks.preparing,
+            status: picks.failed ? "failed" : (picks.data?.status ?? null),
+            generatedAt: picks.data?.generatedAt ?? null,
+          }
         : null}
+      onRetryPicks={format === "v2" ? picks.retry ?? undefined : undefined}
       calendar={calendar}
       now={now}
       onAsk={ask}
