@@ -120,7 +120,9 @@ export function FeedForYou({ active }: { active: boolean }) {
       weekClear={calendar === "connected" && upcoming.loaded && !upcoming.error && !cards.length && !comingUp.length}
       inbox={inbox}
       suggestions={suggestions}
-      picks={format === "v2" ? { preparing: picks.preparing, status: picks.data?.status ?? null } : null}
+      picks={format === "v2"
+        ? { preparing: picks.preparing, status: picks.data?.status ?? null, generatedAt: picks.data?.generatedAt ?? null }
+        : null}
       calendar={calendar}
       now={now}
       onAsk={ask}

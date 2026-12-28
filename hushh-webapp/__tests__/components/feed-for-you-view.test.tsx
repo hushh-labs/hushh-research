@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { FeedForYouView, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
+import { FeedForYouView, madeBeforeToday, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
 import { FeedSections } from "@/components/feed/feed-sections";
 import { FeedTopBarContent } from "@/components/feed/feed-top-bar-slot";
 import { TopBarRouteExtensionHost } from "@/components/app-ui/top-bar-route-extension";
@@ -149,6 +149,25 @@ describe("FeedForYouView", () => {
     cleanup();
     renderView({ picks: { preparing: false, status: "background_off" } });
     expect(screen.getByTestId("feed-for-you-background-off")).toBeInTheDocument();
+  });
+
+  it("keeps yesterday's picks under Earlier until today's arrive", () => {
+    const pick = { id: "n1", kind: "news" as const, title: "Yesterday's race", summary: "", why: "", topic: "F1",
+      url: "https://news.example/a", source: "news.example" };
+    const yesterday = new Date(now - 20 * 3_600_000).toISOString();
+    renderView({ suggestions: [pick], picks: { preparing: true, status: "ready", generatedAt: yesterday } });
+    const earlier = screen.getByTestId("feed-for-you-earlier");
+    expect(within(earlier).getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(within(earlier).getByText("Yesterday's race")).toBeInTheDocument();
+    const today = screen.getByTestId("feed-for-you-picks");
+    expect(within(today).getByTestId("feed-for-you-picks-preparing")).toBeInTheDocument();
+    expect(within(today).queryByText("Yesterday's race")).toBeNull();
+    cleanup();
+    renderView({ suggestions: [pick], picks: { preparing: false, status: "ready", generatedAt: new Date(now - 3_600_000).toISOString() } });
+    expect(screen.queryByTestId("feed-for-you-earlier")).toBeNull();
+    expect(within(screen.getByTestId("feed-for-you-picks")).getByText("Yesterday's race")).toBeInTheDocument();
+    expect(madeBeforeToday(null, now)).toBe(false);
+    expect(madeBeforeToday("not a date", now)).toBe(false);
   });
 
   it("offers to connect Calendar when it is not connected", () => {
