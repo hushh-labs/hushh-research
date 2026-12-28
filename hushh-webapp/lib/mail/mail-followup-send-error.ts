@@ -9,6 +9,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
   SCHEDULE_MAIL_ENVELOPE_CHANGED: "This email changed. Open the follow-up again.",
   SCHEDULE_DRAFT_ALREADY_SCHEDULED: "This email is already scheduled. Cancel the scheduled email first to choose another time.",
   SCHEDULE_DRAFT_ALREADY_SENT: "This email was already sent, so it was not scheduled.",
+  SCHEDULE_MAIL_FILES_EXPIRED: "An attachment is no longer available, so nothing was scheduled. Remove it, attach it again and try again.",
+  SCHEDULE_MAIL_FILES_NOT_KEPT: "Your files could not be stored until that time, so nothing was scheduled. Try again, or send it now.",
   SCHEDULE_LIMIT_REACHED: "Too many sends are waiting. Try again when one has gone.",
   SCHEDULE_OUTCOME_UNCERTAIN: "The last send could not be confirmed. Check your Sent mail first.",
   SCHEDULE_OWNER_POD_REQUIRED: "Sending is not available right now. Try again soon.",
