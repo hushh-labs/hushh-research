@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing
 
 import pytest
 
@@ -19,11 +18,30 @@ from db.migration_authority import MigrationMode, build_manifest_entries
 from db.private_agent_adoption import execution_sql
 from db.private_agent_adoption_successors import _WORKER_EVENT_SUCCESSOR_SHA256
 from tests.helpers.private_agent_adoption import (
-    canonical_database,
     execute_mode,
     install_legacy_guards,
 )
-from tests.test_byoc_setup_job_azure_admission_postgres import ROOT, _Client, _server
+from tests.test_byoc_setup_job_azure_admission_postgres import (
+    ROOT,
+    _canonical_pre420_recipe_key,
+    _Client,
+    _populate_canonical_pre420,
+    _populate_server,
+    _server_recipe_key,
+    apply_canonical_env,
+    lease_template_database,
+)
+
+_HOSTED_973 = ROOT / "db/migrations/parked/973_hosted_pod_pilot_admission.sql"
+
+
+def _hosted_pilot_recipe_key() -> str:
+    return _server_recipe_key(last=954, extra_files=(_HOSTED_973,))
+
+
+def _populate_hosted_pilot(cluster) -> None:
+    _populate_server(cluster, last=954)
+    cluster.apply_file(_HOSTED_973)
 
 
 def _pg_sql():
@@ -36,12 +54,11 @@ def _pg_sql():
 @pytest.fixture
 def pg(monkeypatch):
     """Use the provision journal's exact 954 predecessor for custody replay."""
-    server = _server(monkeypatch, last=954)
+    db = lease_template_database(_hosted_pilot_recipe_key(), _populate_hosted_pilot)
     try:
-        server.apply_file(ROOT / "db/migrations/parked/973_hosted_pod_pilot_admission.sql")
-        yield server
+        yield db
     finally:
-        server.stop()
+        db.stop()
 
 
 def _create_runtime_roles(pg):
@@ -198,37 +215,42 @@ def _target_execute(target, statement, params=None):
         return cursor.fetchall() if cursor.description is not None else []
 
 
-class _ExistingRoleServer:
-    def __init__(self, pg):
-        self.dir = pg.dir
-        self.port = pg.port
-        self._pg = pg
-
-    def execute(self, statement, params=None):
-        if statement.startswith("CREATE ROLE service_role"):
-            return []
-        return self._pg.execute(statement, params)
-
-
 def _assert_adoption_preserves_family(pg, family, monkeypatch):
-    target, database = canonical_database(_ExistingRoleServer(pg), monkeypatch)
-    with closing(target):
+    worker_signature = "valid_byoc_azure_worker_event(text,text,jsonb,jsonb,text,text)"
+    custody_functions = _read_custody_family(pg, family)
+    rollback_snapshot = _read_rollback_marker_and_trigger(pg)
+    original_worker_definition = pg.execute(
+        "SELECT pg_get_functiondef(%s::regprocedure)", ("public." + worker_signature,)
+    )[0][0]
+    # Release the source fixture cleanly before leasing the canonical template
+    # cluster so standalone callers outside module_template_pool_scope never
+    # hold two disposable Postgres clusters simultaneously.
+    pg.stop()
+    canonical_db = lease_template_database(
+        _canonical_pre420_recipe_key(), _populate_canonical_pre420
+    )
+    try:
+        database = getattr(canonical_db, "dbname", "postgres")
+        apply_canonical_env(monkeypatch, canonical_db, database)
+        target = canonical_db._conn
         install_legacy_guards(target)
         _target_execute(target, "SET check_function_bodies=off")
-        _copy_custody_family(_read_custody_family(pg, family), target)
+        _copy_custody_family(custody_functions, target)
         _target_execute(target, "SET check_function_bodies=on")
         _copy_rollback_marker_and_trigger(
-            _read_rollback_marker_and_trigger(pg), target, _target_execute_wrapper(target)
+            rollback_snapshot, target, _target_execute_wrapper(target)
         )
         _target_execute(target, _successor_qualification())
-        _replay_420_421(pg, target, database, family)
+        _replay_420_421(canonical_db, target, database, family, original_worker_definition)
+    finally:
+        canonical_db.stop()
 
 
 def _target_execute_wrapper(target):
     return lambda statement, params=None: _target_execute(target, statement, params)
 
 
-def _replay_420_421(pg, target, database, family):
+def _replay_420_421(target_server, target, database, family, original_worker_definition):
     psycopg2 = pytest.importorskip("psycopg2")
     before = _custody_family_catalog(target, family)
     entries = build_manifest_entries(
@@ -288,14 +310,11 @@ def _replay_420_421(pg, target, database, family):
     _target_execute(target, "SELECT set_config(%s,'true',false)", (QUALIFIED_FAMILY_SETTING,))
     _target_execute(target, gated_test_guard)
 
-    original_definition = pg.execute(
-        "SELECT pg_get_functiondef(%s::regprocedure)", ("public." + worker_signature,)
-    )[0][0]
-    _target_execute(target, original_definition)
-    assert asyncio.run(execute_mode(pg, database, entries[0], MigrationMode.REPLAY)) == (
+    _target_execute(target, original_worker_definition)
+    assert asyncio.run(execute_mode(target_server, database, entries[0], MigrationMode.REPLAY)) == (
         entries[0].filename,
     )
-    assert asyncio.run(execute_mode(pg, database, entries[1], MigrationMode.REPLAY)) == (
+    assert asyncio.run(execute_mode(target_server, database, entries[1], MigrationMode.REPLAY)) == (
         entries[1].filename,
     )
     _target_execute(target, _successor_qualification())

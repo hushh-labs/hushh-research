@@ -235,7 +235,8 @@ class UiGateTests(unittest.TestCase):
             root = Path(directory)
             env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
             env.update(PATH=f"{root}{os.pathsep}{env['PATH']}", WEB_CI_DEPS_INSTALLED="0",
-                       WEB_CI_CLEAN_INSTALL="0", UI_CONTRACT_BASE_SHA="fixture")
+                       WEB_CI_CLEAN_INSTALL="0", UI_CONTRACT_BASE_SHA="fixture",
+                       HUSHH_HOST_MEM_GIB="32")
             subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
             (root / "scripts/ci").mkdir(parents=True)
             shutil.copy(ROOT / "scripts/ci/web-common.sh", root / "scripts/ci")
@@ -356,6 +357,185 @@ esac
             )
             self.assertEqual(bad.returncode, 2)
             self.assertIn("Invalid WEB_CORE_ESLINT_CONCURRENCY", bad.stderr)
+
+    def test_web_core_auto_sizes_eslint_serializes_low_ram_and_supports_fast_dev_pr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+            env.pop("NODE_OPTIONS", None)
+            env.update(
+                PATH=f"{root}{os.pathsep}{env['PATH']}",
+                WEB_CI_DEPS_INSTALLED="0",
+                WEB_CI_CLEAN_INSTALL="0",
+                UI_CONTRACT_BASE_SHA="fixture",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+            (root / "scripts/ci").mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/web-common.sh", root / "scripts/ci")
+            (root / "scripts/ci/resolve-ui-contract-base.py").write_text("print('fixture')\n")
+            (root / "deploy/mail-api").mkdir(parents=True)
+            web = root / "hushh-webapp"
+            (web / "node_modules/.bin").mkdir(parents=True)
+            (web / "components/ui").mkdir(parents=True)
+            (web / "components/ui/card item.tsx").write_text("export const x = 1;\n")
+            (web / "components/ui/other.tsx").write_text("export const y = 2;\n")
+            (web / "package-lock.json").touch()
+            (web / "next.config.ts").touch()
+            (web / "tsconfig.json").write_text(json.dumps({
+                "include": ["app/**/*.ts", "components/**/*.tsx", ".next/types/**/*.ts"],
+                "exclude": ["node_modules", ".next"],
+            }))
+            (root / "node").write_text("#!/bin/sh\nexit 0\n")
+            (web / "node_modules/.bin/next").write_text(
+                '#!/usr/bin/env bash\n'
+                'printf "next %s\\n" "$*" >> "$CALL_LOG"\n'
+                'if [ "${1:-}" = "typegen" ] && [ "${SKIP_VALIDATOR_EMIT:-0}" != "1" ] && [ "${NEXT_EXIT:-0}" = "0" ]; then\n'
+                '  mkdir -p "${NEXT_DIST_DIR:-.next}/types"\n'
+                '  printf "export {};\\n" > "${NEXT_DIST_DIR:-.next}/types/validator.ts"\n'
+                'fi\n'
+                'exit "${NEXT_EXIT:-0}"\n'
+            )
+            (web / "node_modules/.bin/eslint").write_text(
+                '#!/usr/bin/env bash\n'
+                'printf "eslint-start\\n" >> "$ORDER_LOG"\n'
+                'printf "eslint-env NODE_OPTIONS=%s\\n" "${NODE_OPTIONS:-<unset>}" >> "$CALL_LOG"\n'
+                'printf "eslint %s\\n" "$*" >> "$CALL_LOG"\n'
+                'for arg in "$@"; do printf "arg:%s\\n" "$arg" >> "$ARGS_LOG"; done\n'
+                'exit 0\n'
+            )
+            (root / "npm").write_text(
+                '#!/usr/bin/env bash\n'
+                'if [ "${2:-}" = "typecheck" ]; then\n'
+                '  printf "tsc-start\\n" >> "$ORDER_LOG"\n'
+                '  sleep 0.05\n'
+                '  printf "tsc-end\\n" >> "$ORDER_LOG"\n'
+                'elif [ "${2:-}" = "lint" ]; then\n'
+                '  printf "lint-start\\n" >> "$ORDER_LOG"\n'
+                'fi\n'
+                'printf "npm-env NODE_OPTIONS=%s\\n" "${NODE_OPTIONS:-<unset>}" >> "$CALL_LOG"\n'
+                'printf "npm %s\\n" "$*" >> "$CALL_LOG"\n'
+                'exit 0\n'
+            )
+            for tool in (root / "node", root / "npm", web / "node_modules/.bin/next", web / "node_modules/.bin/eslint"):
+                tool.chmod(0o755)
+
+            log = root / "calls.log"
+            order = root / "order.log"
+            args_log = root / "args.log"
+
+            def run_core(extra_env):
+                for p in (log, order, args_log):
+                    p.unlink(missing_ok=True)
+                    p.touch()
+                return subprocess.run(
+                    ["bash", str(ROOT / "scripts/ci/web-core-check.sh")],
+                    cwd=root,
+                    env=dict(env, CALL_LOG=str(log), ORDER_LOG=str(order), ARGS_LOG=str(args_log), **extra_env),
+                    timeout=15,
+                    capture_output=True,
+                    text=True,
+                )
+
+            # 16 vCPU / 62 GiB CI runner -> --concurrency 8, full build, no forced NODE_OPTIONS
+            high = run_core({"GITHUB_ACTIONS": "true", "HUSHH_HOST_CPUS": "16", "HUSHH_HOST_MEM_GIB": "62"})
+            self.assertEqual(high.returncode, 0, high.stderr)
+            high_calls = log.read_text().splitlines()
+            self.assertIn("npm run lint -- --concurrency 8", high_calls)
+            self.assertIn("npm run build", high_calls)
+            self.assertIn("npm-env NODE_OPTIONS=<unset>", high_calls)
+
+            # 4 vCPU / 15 GiB GitHub runner -> --concurrency 3
+            mid = run_core({"GITHUB_ACTIONS": "true", "HUSHH_HOST_CPUS": "4", "HUSHH_HOST_MEM_GIB": "15"})
+            self.assertEqual(mid.returncode, 0, mid.stderr)
+            self.assertIn("npm run lint -- --concurrency 3", log.read_text().splitlines())
+
+            # <=10 GiB runner -> --concurrency 2, NODE_OPTIONS=--max-old-space-size=4096, serialized tsc before lint
+            low = run_core({"GITHUB_ACTIONS": "true", "HUSHH_HOST_CPUS": "4", "HUSHH_HOST_MEM_GIB": "8"})
+            self.assertEqual(low.returncode, 0, low.stderr)
+            low_calls = log.read_text().splitlines()
+            low_order = order.read_text().splitlines()
+            self.assertIn("npm run lint -- --concurrency 2", low_calls)
+            self.assertIn("npm-env NODE_OPTIONS=--max-old-space-size=4096", low_calls)
+            self.assertLess(low_order.index("tsc-end"), low_order.index("lint-start"))
+
+            # Fast dev PR mode with safe non-boundary changed files (including spaces!):
+            # runs next typegen, full tsc writing .tsbuildinfo, changed-file eslint, AND retains full next build!
+            changed = root / "changed.json"
+            changed.write_text(json.dumps([
+                "hushh-webapp/components/ui/card item.tsx",
+                "hushh-webapp/components/ui/other.tsx",
+            ]))
+            fast = run_core({
+                "GITHUB_ACTIONS": "true",
+                "HUSHH_HOST_CPUS": "16",
+                "HUSHH_HOST_MEM_GIB": "62",
+                "WEB_CORE_FAST_DEV_PR": "1",
+                "WEB_CORE_CHANGED_FILES_FILE": str(changed),
+            })
+            self.assertEqual(fast.returncode, 0, fast.stderr)
+            fast_calls = log.read_text().splitlines()
+            fast_args = args_log.read_text().splitlines()
+            self.assertIn("next typegen", fast_calls)
+            self.assertIn(
+                "npm run typecheck -- --declarationMap false --emitDeclarationOnly false "
+                "--tsBuildInfoFile .next/cache/.tsbuildinfo",
+                fast_calls,
+            )
+            self.assertIn("npm run build", fast_calls)
+            self.assertLess(fast_calls.index("next typegen"), fast_calls.index("npm run build"))
+            self.assertNotIn("npm run lint -- --concurrency 8", fast_calls)
+            self.assertIn("arg:--max-warnings=0", fast_args)
+            self.assertIn("arg:--", fast_args)
+            self.assertIn("arg:components/ui/card item.tsx", fast_args)
+            self.assertIn("arg:components/ui/other.tsx", fast_args)
+
+            # Fast dev PR mode with WEB_CORE_BASE_SHA MUST use --no-renames so renamed boundary files
+            # fall back to full repo-wide ESLint (and still run full next build).
+            git_env = {**env, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+            (web / "app").mkdir(parents=True, exist_ok=True)
+            (web / "app/layout.tsx").write_text("export default function Layout() { return null; }\n")
+            subprocess.run(["git", "add", "."], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=root, env=git_env, check=True)
+            base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, env=git_env, capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "mv", "hushh-webapp/app/layout.tsx", "hushh-webapp/components/ui/moved-layout.tsx"], cwd=root, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "rename boundary"], cwd=root, env=git_env, check=True)
+            renamed = run_core({
+                "GITHUB_ACTIONS": "true",
+                "HUSHH_HOST_CPUS": "16",
+                "HUSHH_HOST_MEM_GIB": "62",
+                "WEB_CORE_FAST_DEV_PR": "1",
+                "WEB_CORE_BASE_SHA": base_sha,
+            })
+            self.assertEqual(renamed.returncode, 0, renamed.stderr)
+            renamed_calls = log.read_text().splitlines()
+            self.assertIn("npm run build", renamed_calls)
+            self.assertIn("npm run lint -- --concurrency 8", renamed_calls)
+            self.assertIn("boundary or config file changed: hushh-webapp/app/layout.tsx", renamed.stdout)
+
+            # Fast dev PR mode MUST fail closed to full ESLint + full build on boundary/config/unsafe/truncated changes
+            for risky in (
+                ["hushh-webapp/next.config.ts"],
+                ["hushh-webapp/package.json"],
+                ["hushh-webapp/tsconfig.json"],
+                ["hushh-webapp/app/layout.tsx"],
+                ["hushh-webapp/app/api/foo/route.ts"],
+                ["hushh-webapp/packages/morphy/src/index.ts"],
+                ["-evil.tsx"],
+                [],
+                [f"hushh-webapp/components/ui/f{i}.tsx" for i in range(3000)],
+            ):
+                changed.write_text(json.dumps(risky))
+                fb = run_core({
+                    "GITHUB_ACTIONS": "true",
+                    "HUSHH_HOST_CPUS": "16",
+                    "HUSHH_HOST_MEM_GIB": "62",
+                    "WEB_CORE_FAST_DEV_PR": "1",
+                    "WEB_CORE_CHANGED_FILES_FILE": str(changed),
+                })
+                self.assertEqual(fb.returncode, 0, (risky[:2], fb.stderr))
+                fb_calls = log.read_text().splitlines()
+                self.assertIn("npm run build", fb_calls, risky[:2])
+                self.assertIn("npm run lint -- --concurrency 8", fb_calls, risky[:2])
 
     def test_core_scanner_keeps_architecture_and_accessibility_not_appearance(self):
         with tempfile.TemporaryDirectory() as directory:

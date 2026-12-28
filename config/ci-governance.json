@@ -304,6 +304,17 @@
     "dependency_cache_bucket": "hussh-ci-dependency-cache",
     "worker_pool_machine_type": "e2-standard-16",
     "fallback_machine_type": "E2_HIGHCPU_32",
+    "global_pool": {
+      "enabled": true,
+      "region": "global",
+      "machine_type": "E2_HIGHCPU_8",
+      "max_ongoing_builds": 10,
+      "lanes": [
+        "repo-governance",
+        "mcp-package-check",
+        "integration-check"
+      ]
+    },
     "worker_service_account": "hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com",
     "cache_seeder_service_account": "hussh-ci-cache-seeder@hussh-ci-compute.iam.gserviceaccount.com",
     "submitter_service_account": "hussh-ci-cloudbuild-submitter@hussh-ci-compute.iam.gserviceaccount.com",
@@ -342,7 +353,7 @@
     },
     "quota": {
       "max_ongoing_builds": 96,
-      "daily_spend_cap_usd": 200.00
+      "daily_spend_cap_usd": 350.00
     },
     "retry": {
       "max_infra_retries": 1

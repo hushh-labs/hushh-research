@@ -96,6 +96,11 @@ class Policy:
     bootstrap_slack_minutes: int
     developer_needs: Mapping[str, Mapping[str, str]]
     developer_unit_shards: tuple[str, ...]
+    global_pool_enabled: bool = False
+    global_pool_region: str = "global"
+    global_pool_machine_type: str = "E2_HIGHCPU_8"
+    global_pool_max_ongoing_builds: int = 10
+    global_pool_lanes: tuple[str, ...] = ()
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "Policy":
@@ -109,6 +114,16 @@ class Policy:
         merge_group_lanes_threshold = int(auto.get("merge_group_lanes_threshold", 4))
         if merge_group_lanes_threshold < 1:
             raise ValueError("Invalid merge_group_lanes_threshold")
+        global_pool = raw.get("global_pool") or {}
+        global_enabled = bool(global_pool.get("enabled", False))
+        global_region = str(global_pool.get("region", "global"))
+        global_machine = str(global_pool.get("machine_type", "E2_HIGHCPU_8"))
+        global_max = int(global_pool.get("max_ongoing_builds", 10))
+        global_lanes = tuple(global_pool.get("lanes") or ())
+        if global_max < 0:
+            raise ValueError("Invalid global_pool.max_ongoing_builds")
+        if any(lane not in lanes for lane in global_lanes):
+            raise ValueError("global_pool.lanes must be a subset of ci_compute_backend.lanes")
         return cls(
             raw=raw,
             project=raw["project"],
@@ -139,6 +154,11 @@ class Policy:
             bootstrap_slack_minutes=int(raw["bootstrap_slack_minutes"]),
             developer_needs=raw["developer_defaults"]["needs"],
             developer_unit_shards=tuple(raw["developer_defaults"]["unit_shards"]),
+            global_pool_enabled=global_enabled,
+            global_pool_region=global_region,
+            global_pool_machine_type=global_machine,
+            global_pool_max_ongoing_builds=global_max,
+            global_pool_lanes=global_lanes,
         )
 
 
@@ -420,6 +440,7 @@ class BuildRecord:
     create_time: str
     attempt: str = ""
     origin: str = ""
+    run_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -434,33 +455,46 @@ def infra_failures(builds: Iterable[BuildRecord]) -> int:
 
 
 def decide_adoption(
-    builds: Sequence[BuildRecord], *, run_attempt: str, max_infra_retries: int
+    builds: Sequence[BuildRecord],
+    *,
+    run_attempt: str,
+    max_infra_retries: int,
+    current_run_id: str = "",
 ) -> Action:
-    """Same key builds: reuse success, join running, retry infra failures once.
+    """Same key builds: reuse any success, attach only same-run active, retry infra failures once.
 
     A cancelled build says nothing about the code: CI cancels its own builds
     whenever a pull request is reopened or changes draft state. It is run again
     and never counted as an infrastructure failure. An explicit GitHub re-run
-    always gets one fresh build unless a success can be reused.
+    always gets one fresh build unless a success can be reused. Active builds
+    owned by a different run are never attached so every active build has a
+    single cancellation and retry owner.
     """
     ordered = sorted(builds, key=lambda b: b.create_time, reverse=True)
     for build in ordered:
         if build.status == "SUCCESS":
             return Action("adopt", build.id, "a matching build already succeeded")
     for build in ordered:
-        if build.status in ACTIVE:
+        if build.status in ACTIVE and (not current_run_id or build.run_id == current_run_id):
             return Action("attach", build.id, "a matching build is running")
-    if not ordered:
-        return Action("submit", reason="no matching build")
-    newest = ordered[0]
-    already = any(b.origin == "github" and b.attempt == run_attempt for b in ordered)
+    # Exclude foreign ACTIVE builds before evaluating terminal history so another
+    # run's in-flight build never falls through to fail.
+    relevant = [
+        build
+        for build in ordered
+        if not (build.status in ACTIVE and current_run_id and build.run_id != current_run_id)
+    ]
+    if not relevant:
+        return Action("submit", reason="no matching completed or same-run build")
+    newest = relevant[0]
+    already = any(b.origin == "github" and b.attempt == run_attempt for b in relevant)
     if run_attempt not in ("", "1") and not already:
         return Action("submit", reason=f"explicit GitHub re-run attempt {run_attempt}")
     if newest.status == "CANCELLED":
         return Action("submit", reason="the matching build was cancelled")
     if newest.status == "FAILURE":
         return Action("fail", newest.id, "a matching build failed its checks")
-    infra = infra_failures(ordered)
+    infra = infra_failures(relevant)
     if newest.status in INFRA_FAILURE and infra <= max_infra_retries:
         return Action("submit", reason=f"infrastructure {newest.status}; retry {infra}")
     return Action("fail", newest.id, f"{newest.status} after {infra} infrastructure attempts")
@@ -538,6 +572,16 @@ class CloudBuildApi:
         self.base = (
             f"https://cloudbuild.googleapis.com/v1/projects/{project}/locations/{region}/builds"
         )
+        self._region_clients: dict[str, CloudBuildApi] = {region: self}
+
+    def for_region(self, region: str) -> "CloudBuildApi":
+        if region in self._region_clients:
+            return self._region_clients[region]
+        clone = CloudBuildApi(self.project, region, self._token, self._open)
+        clone._open_result = self._open_result
+        clone._region_clients = self._region_clients
+        self._region_clients[region] = clone
+        return clone
 
     def _call(self, method: str, url: str, body: Any = None) -> Any:
         token = self._token()
@@ -577,8 +621,39 @@ class CloudBuildApi:
         query = urllib.parse.urlencode(params)
         return self._call("GET", f"{self.base}?{query}")
 
-    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
-        return self._build_page(filter_expr, page_size).get("builds", [])
+    def list_builds(
+        self, filter_expr: str, page_size: int = 50, *, max_pages: int = 20
+    ) -> list[dict[str, Any]]:
+        builds: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_tokens: set[str] = set()
+        page_token = ""
+        for _ in range(max_pages):
+            page = self._build_page(filter_expr, page_size, page_token)
+            if not isinstance(page, Mapping):
+                raise ValueError("Invalid Cloud Build list page response")
+            rows = page.get("builds", [])
+            if not isinstance(rows, list):
+                raise ValueError("Invalid Cloud Build builds list")
+            for row in rows:
+                build_id = row.get("id") if isinstance(row, Mapping) else None
+                if isinstance(build_id, str) and build_id:
+                    if build_id in seen_ids:
+                        continue
+                    seen_ids.add(build_id)
+                builds.append(row)
+            next_token = str(page.get("nextPageToken") or "")
+            if not next_token:
+                return builds
+            if next_token in seen_tokens:
+                raise RuntimeError(
+                    f"Cloud Build list_builds repeated nextPageToken for region {self.region}"
+                )
+            seen_tokens.add(next_token)
+            page_token = next_token
+        raise RuntimeError(
+            f"Cloud Build list_builds truncated after {max_pages} pages for region {self.region}"
+        )
 
     def get(self, build_id: str) -> dict[str, Any]:
         return self._call("GET", f"{self.base}/{build_id}")
@@ -643,12 +718,23 @@ class CloudBuildApi:
             return None
 
 
+def _run_id_from_tags(tags: Sequence[str]) -> str:
+    for tag in tags:
+        if not isinstance(tag, str) or not tag.startswith("run-"):
+            continue
+        rest = tag[4:]
+        run_id, sep, _attempt = rest.partition("-a")
+        return run_id if sep else rest
+    return ""
+
+
 def record_of(build: Mapping[str, Any]) -> BuildRecord:
     tags = build.get("tags", [])
     attempt = next((t[4:] for t in tags if t.startswith("att-")), "")
     origin = next((t[7:] for t in tags if t.startswith("origin-")), "")
+    run_id = _run_id_from_tags(tags)
     return BuildRecord(
-        build["id"], build.get("status", ""), build.get("createTime", ""), attempt, origin
+        build["id"], build.get("status", ""), build.get("createTime", ""), attempt, origin, run_id
     )
 
 
@@ -811,11 +897,16 @@ def build_body(
     payload: Mapping[str, Any],
     tags: Sequence[str],
     timeout_minutes: int,
+    *,
+    use_global_pool: bool = False,
 ) -> dict[str, Any]:
     """One lane build. Always the dedicated worker identity, never the default SA."""
     options: dict[str, Any] = dict(config.get("options") or {})
     options["logging"] = "GCS_ONLY"
-    if policy.worker_pool:
+    if use_global_pool:
+        options.pop("pool", None)
+        options["machineType"] = policy.global_pool_machine_type
+    elif policy.worker_pool:
         options["pool"] = {"name": policy.worker_pool}
         options.pop("machineType", None)
     else:
@@ -840,9 +931,10 @@ def build_body(
     }
 
 
-def console_url(policy: Policy, build_id: str) -> str:
+def console_url(policy: Policy, build_id: str, region: str = "") -> str:
+    location = region or policy.region
     return (
-        f"https://console.cloud.google.com/cloud-build/builds;region={policy.region}/"
+        f"https://console.cloud.google.com/cloud-build/builds;region={location}/"
         f"{build_id}?project={policy.project}"
     )
 
@@ -911,6 +1003,9 @@ def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
 # ---------------------------------------------------------------------------
 # Lane execution shared by the GitHub coordinator and the developer command
 # ---------------------------------------------------------------------------
+_UNSET: Any = object()
+
+
 @dataclass
 class LaneRun:
     lane: Lane
@@ -923,7 +1018,105 @@ class LaneRun:
     infra_attempts: int = 0
     notes: list[str] = field(default_factory=list)
     attempts: list[tuple[str, Mapping[str, Any]]] = field(default_factory=list)
+    attempt_targets: list[tuple[str, str | None]] = field(default_factory=list)
     machine: str | None = None
+    region: str = ""
+    poll_region: str = ""
+    regional_machine: Any = _UNSET
+    owner_run_id: str = ""
+
+
+def _current_run_owner(run: LaneRun) -> str:
+    origin = str(run.payload.get("origin") or "")
+    run_id = str(run.payload.get("run_id") or "")
+    if origin == "github":
+        return run_id
+    if origin == "dev":
+        return run_id or f"dev-{os.getpid()}"
+    return run_id
+
+
+def _is_not_older(candidate_time: str, reference_time: str) -> bool:
+    if not reference_time:
+        return True
+    if not candidate_time:
+        return False
+    try:
+        return _parse_time(candidate_time) >= _parse_time(reference_time)
+    except ValueError:
+        return candidate_time >= reference_time
+
+
+def _global_api(
+    api: CloudBuildApi, policy: Policy, *, require_enabled: bool = True
+) -> CloudBuildApi | None:
+    if (
+        (require_enabled and not policy.global_pool_enabled)
+        or not policy.global_pool_region
+        or policy.global_pool_region == policy.region
+    ):
+        return None
+    for_region = getattr(api, "for_region", None)
+    if not callable(for_region):
+        return None
+    candidate = for_region(policy.global_pool_region)
+    if candidate is None or candidate is api:
+        return None
+    return candidate
+
+
+def _api_for_region(region: str, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
+    if region and region != policy.region:
+        global_client = _global_api(api, policy, require_enabled=False)
+        if global_client is not None:
+            return global_client
+    return api
+
+
+def _api_for_run(run: LaneRun, api: CloudBuildApi, policy: Policy) -> CloudBuildApi:
+    return _api_for_region(run.poll_region or run.region, api, policy)
+
+
+def _resolve_submit_target(
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    *,
+    regional_machine: Any = _UNSET,
+    global_client: CloudBuildApi | None = None,
+    global_slots: int | None = None,
+) -> tuple[CloudBuildApi, str, str | None, bool]:
+    """Recompute (api, region, machine, use_global) atomically from current policy and free slots."""
+    use_global = False
+    if (
+        policy.global_pool_enabled
+        and run.lane.job in policy.global_pool_lanes
+        and policy.global_pool_max_ongoing_builds > 0
+    ):
+        client = global_client if global_client is not None else _global_api(api, policy, require_enabled=True)
+        if client is not None:
+            if global_slots is None:
+                try:
+                    ongoing = client.ongoing()
+                except Exception:
+                    ongoing = None
+                slots = (
+                    max(0, policy.global_pool_max_ongoing_builds - ongoing)
+                    if type(ongoing) is int and ongoing >= 0
+                    else 0
+                )
+            else:
+                slots = global_slots
+            if slots > 0:
+                use_global = True
+                return client, policy.global_pool_region, policy.global_pool_machine_type, True
+    if regional_machine is _UNSET and not use_global:
+        regional_machine = (
+            api.pool_machine(policy.worker_pool)
+            if policy.worker_pool
+            else policy.fallback_machine_type
+        )
+    return api, policy.region, regional_machine, False
 
 
 def prepare(
@@ -948,21 +1141,50 @@ def prepare(
 
 
 def submit_attempt(
-    run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    target_region: str | None = None,
+    target_machine: str | None = None,
+    use_global: bool | None = None,
 ) -> None:
+    region = target_region if target_region is not None else (run.region or policy.region)
+    is_global = bool(region and region != policy.region) if use_global is None else use_global
+    if is_global:
+        machine: str | None = policy.global_pool_machine_type
+        target_api = _api_for_region(region, api, policy)
+    else:
+        machine = target_machine if target_machine is not None else run.machine
+        # Never stamp a default-pool-only SKU (like E2_HIGHCPU_8) onto a regional private pool build.
+        if policy.worker_pool and machine in cloudbuild_spend.DEFAULT_POOL_RATES:
+            machine = None if run.regional_machine is _UNSET else run.regional_machine
+        target_api = api
+    run.region = region
+    run.poll_region = region
+    run.machine = machine
     body = build_body(
         policy,
         config,
         run.payload,
         lane_tags(run.lane, run.payload, run.key),
         run.timeout_minutes,
+        use_global_pool=is_global,
     )
     # Always distinguish a failed lookup from an unsupported, unpriced SKU.
-    sku = run.machine if run.machine in telemetry.RATES else "unknown"
-    body["tags"].append(f"machine-{sku if run.machine else 'unresolved'}")
-    run.build_id = api.create(body)
+    known_skus = (
+        set(cloudbuild_spend.DEFAULT_POOL_RATES)
+        if is_global or not policy.worker_pool
+        else set(telemetry.RATES)
+    )
+    sku = machine if machine in known_skus else "unknown"
+    body["tags"].append(f"machine-{sku if machine else 'unresolved'}")
+    run.build_id = target_api.create(body)
     run.status = "QUEUED"
+    run.owner_run_id = _current_run_owner(run)
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
+    run.attempt_targets.append((region, machine))
 
 
 def start_lanes(
@@ -972,34 +1194,209 @@ def start_lanes(
     machine = (
         api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
     )
+    # Reuse one single global client instance across inventory, adoption, submission, and retries.
+    global_client = _global_api(api, policy, require_enabled=False)
+    global_slots = 0
+    if (
+        policy.global_pool_enabled
+        and global_client is not None
+        and policy.global_pool_lanes
+        and policy.global_pool_max_ongoing_builds > 0
+    ):
+        try:
+            global_ongoing = global_client.ongoing()
+        except Exception:
+            global_ongoing = None
+        if type(global_ongoing) is int and global_ongoing >= 0:
+            global_slots = max(0, policy.global_pool_max_ongoing_builds - global_ongoing)
+    search_apis: list[tuple[str, CloudBuildApi]] = [(policy.region, api)]
+    if global_client is not None:
+        search_apis.append((policy.global_pool_region, global_client))
     for run in runs:
-        run.machine = machine
-        start(run, api, policy, config)
+        run.regional_machine = machine
+        target_api, target_region, target_machine, use_global = _resolve_submit_target(
+            run,
+            api,
+            policy,
+            regional_machine=machine,
+            global_client=global_client,
+            global_slots=global_slots,
+        )
+        run.region = target_region
+        run.poll_region = target_region
+        run.machine = target_machine
+        start(
+            run,
+            target_api,
+            policy,
+            config,
+            search_apis=search_apis,
+            submit_region=target_region,
+            submit_machine=target_machine,
+            submit_use_global=use_global,
+        )
+        if run.action == "submit" and use_global:
+            global_slots -= 1
     return machine
 
 
-def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]) -> None:
-    candidates = api.list_builds(f'tags="{run.key}"')
-    existing = trusted_records(
-        candidates,
-        policy=policy,
-        config=config,
-        payload=run.payload,
-        notes=run.notes,
+def _search_trusted_builds(
+    run: LaneRun,
+    lookup_pairs: Sequence[tuple[str, CloudBuildApi]],
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    primary_api: CloudBuildApi,
+) -> tuple[list[BuildRecord], dict[str, tuple[str, Mapping[str, Any]]]]:
+    candidates_by_id: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    existing: list[BuildRecord] = []
+    seen_record_ids: set[str] = set()
+    # Require complete, error-free inventories across every searched region before
+    # deciding to submit a new build (never swallow a lookup failure and duplicate).
+    for region_name, client in lookup_pairs:
+        rows = client.list_builds(f'tags="{run.key}"')
+        if not isinstance(rows, list):
+            if (
+                isinstance(CloudBuildApi, type) and isinstance(client, CloudBuildApi)
+            ) or client is primary_api:
+                raise ValueError(f"invalid Cloud Build list response for region {region_name}")
+            continue
+        records = trusted_records(
+            rows,
+            policy=policy,
+            config=config,
+            payload=run.payload,
+            notes=run.notes,
+        )
+        rows_by_id = {b.get("id"): b for b in rows if isinstance(b, Mapping) and b.get("id")}
+        for record in records:
+            if record.id in seen_record_ids:
+                continue
+            seen_record_ids.add(record.id)
+            existing.append(record)
+            if record.id in rows_by_id:
+                candidates_by_id[record.id] = (region_name, rows_by_id[record.id])
+    return existing, candidates_by_id
+
+
+def start(
+    run: LaneRun,
+    api: CloudBuildApi,
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    search_apis: Sequence[tuple[str, CloudBuildApi]] | None = None,
+    submit_region: str | None = None,
+    submit_machine: str | None = None,
+    submit_use_global: bool | None = None,
+) -> None:
+    target_api = api
+    if search_apis is None:
+        lookup_pairs: list[tuple[str, CloudBuildApi]] = [(run.region or policy.region, target_api)]
+    else:
+        lookup_pairs = list(search_apis)
+    existing, candidates_by_id = _search_trusted_builds(
+        run, lookup_pairs, policy, config, primary_api=target_api
     )
+    current_run_id = _current_run_owner(run)
     action = decide_adoption(
-        existing, run_attempt=run.payload["run_attempt"], max_infra_retries=policy.max_infra_retries
+        existing,
+        run_attempt=run.payload["run_attempt"],
+        max_infra_retries=policy.max_infra_retries,
+        current_run_id=current_run_id,
     )
     run.action = action.kind
     run.notes.append(action.reason)
     run.infra_attempts = infra_failures(existing)
     if action.kind == "submit":
-        submit_attempt(run, api, policy, config)
+        submit_attempt(
+            run,
+            target_api,
+            policy,
+            config,
+            target_region=submit_region,
+            target_machine=submit_machine,
+            use_global=submit_use_global,
+        )
     else:
         run.build_id = action.build_id
-        selected = next(b for b in candidates if b.get("id") == run.build_id)
+        source_region, selected = candidates_by_id[run.build_id]
+        run.poll_region = source_region
+        run.region = source_region
+        run.machine = None
         run.status = selected.get("status", "")
+        run.owner_run_id = record_of(selected).run_id
         run.attempts.append((action.kind, selected))
+        run.attempt_targets.append((source_region, None))
+
+
+def _find_replacement_build(
+    run: LaneRun,
+    api: CloudBuildApi,
+    global_client: CloudBuildApi | None,
+    policy: Policy,
+    config: Mapping[str, Any],
+    *,
+    attach_owner_id: str = "",
+    failed_create_time: str = "",
+) -> tuple[str, str, Mapping[str, Any]] | None:
+    """Re-query both regions for a succeeded, owner-active, or newer failed replacement."""
+    lookup_pairs: list[tuple[str, CloudBuildApi]] = [(policy.region, api)]
+    if global_client is not None:
+        lookup_pairs.append((policy.global_pool_region, global_client))
+    existing, candidates_by_id = _search_trusted_builds(
+        run, lookup_pairs, policy, config, primary_api=api
+    )
+    prior_ids = {
+        str(build.get("id"))
+        for _, build in run.attempts
+        if isinstance(build, Mapping) and build.get("id")
+    }
+    if run.build_id:
+        prior_ids.add(run.build_id)
+    ordered = sorted(
+        (rec for rec in existing if rec.id not in prior_ids and rec.id in candidates_by_id),
+        key=lambda rec: rec.create_time,
+        reverse=True,
+    )
+    for rec in ordered:
+        if rec.status == "SUCCESS":
+            source_region, selected = candidates_by_id[rec.id]
+            return "adopt", source_region, selected
+    for rec in ordered:
+        if rec.status in ACTIVE and (not attach_owner_id or rec.run_id == attach_owner_id):
+            source_region, selected = candidates_by_id[rec.id]
+            return "attach", source_region, selected
+    for rec in ordered:
+        if rec.status == "FAILURE" and _is_not_older(rec.create_time, failed_create_time):
+            source_region, selected = candidates_by_id[rec.id]
+            return "fail", source_region, selected
+    return None
+
+
+def _apply_replacement_build(
+    run: LaneRun,
+    replacement: tuple[str, str, Mapping[str, Any]],
+    failed_status: str,
+) -> None:
+    action_kind, source_region, selected = replacement
+    run.build_id = str(selected["id"])
+    run.poll_region = source_region
+    run.region = source_region
+    run.machine = None
+    run.status = str(selected.get("status", ""))
+    run.action = action_kind
+    run.owner_run_id = record_of(selected).run_id
+    verb = {
+        "adopt": "adopted",
+        "attach": "attached to",
+        "fail": "honored failed",
+    }.get(action_kind, action_kind)
+    run.notes.append(
+        f"{verb} replacement build {run.build_id[:8]} after infrastructure {failed_status}"
+    )
+    run.attempts.append((action_kind, selected))
+    run.attempt_targets.append((source_region, None))
 
 
 def wait_all(
@@ -1010,30 +1407,101 @@ def wait_all(
     deadline: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    global_client = _global_api(api, policy, require_enabled=False)
+    awaiting_owner_retry: dict[int, tuple[str, str]] = {}
     while True:
-        pending = [r for r in runs if r.status in ACTIVE or not r.status]
+        pending = [
+            r
+            for r in runs
+            if r.status in ACTIVE or not r.status or id(r) in awaiting_owner_retry
+        ]
         if not pending:
             return
         if time.time() > deadline:
             for run in pending:
+                awaiting_owner_retry.pop(id(run), None)
                 run.status = "TIMEOUT"
                 run.notes.append("coordinator deadline reached")
             return
         sleep(policy.poll_seconds)
         for run in pending:
-            build = api.get(run.build_id)
+            current_run_id = _current_run_owner(run)
+            if id(run) in awaiting_owner_retry:
+                failed_status, failed_create_time = awaiting_owner_retry[id(run)]
+                replacement = _find_replacement_build(
+                    run,
+                    api,
+                    global_client,
+                    policy,
+                    config,
+                    attach_owner_id=run.owner_run_id,
+                    failed_create_time=failed_create_time,
+                )
+                if replacement is not None:
+                    awaiting_owner_retry.pop(id(run), None)
+                    _apply_replacement_build(run, replacement, failed_status)
+                continue
+            poll_api = _api_for_run(run, api, policy)
+            build = poll_api.get(run.build_id)
             run.status = build.get("status", "")
             run.attempts[-1] = (run.attempts[-1][0], build)
             if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
+                failed_status = run.status
+                failed_create_time = str(build.get("createTime") or "")
+                is_owner = (
+                    not current_run_id
+                    or not run.owner_run_id
+                    or run.owner_run_id == current_run_id
+                )
+                attach_owner_id = current_run_id if is_owner else run.owner_run_id
+                replacement = _find_replacement_build(
+                    run,
+                    api,
+                    global_client,
+                    policy,
+                    config,
+                    attach_owner_id=attach_owner_id,
+                    failed_create_time=failed_create_time,
+                )
                 run.infra_attempts += 1
-                run.notes.append(f"retrying after infrastructure {run.status}")
-                submit_attempt(run, api, policy, config)
+                if replacement is not None:
+                    _apply_replacement_build(run, replacement, failed_status)
+                    continue
+                if not is_owner:
+                    run.notes.append(
+                        f"waiting for owner {run.owner_run_id} replacement after "
+                        f"infrastructure {failed_status}"
+                    )
+                    awaiting_owner_retry[id(run)] = (failed_status, failed_create_time)
+                    continue
+                run.notes.append(f"retrying after infrastructure {failed_status}")
+                retry_api, retry_region, retry_machine, use_global = _resolve_submit_target(
+                    run,
+                    api,
+                    policy,
+                    regional_machine=run.regional_machine,
+                    global_client=global_client,
+                    global_slots=None,
+                )
+                submit_attempt(
+                    run,
+                    retry_api,
+                    policy,
+                    config,
+                    target_region=retry_region,
+                    target_machine=retry_machine,
+                    use_global=use_global,
+                )
 
 
 def summary_rows(runs: Sequence[LaneRun], policy: Policy) -> list[str]:
     rows = ["| Lane | Result | Action | Build |", "| --- | --- | --- | --- |"]
     for run in runs:
-        link = f"[{run.build_id[:8]}]({console_url(policy, run.build_id)})" if run.build_id else "-"
+        link = (
+            f"[{run.build_id[:8]}]({console_url(policy, run.build_id, run.poll_region or run.region)})"
+            if run.build_id
+            else "-"
+        )
         rows.append(
             f"| {run.lane.id} | {conclusion_for(run.status)} ({run.status}) | "
             f"{run.action}: {'; '.join(run.notes)} | {link} |"
@@ -1321,14 +1789,84 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if (mode == "cloudbuild" and failed) else 0
 
 
+def _build_exclusively_owned_for_cancel(
+    build: Mapping[str, Any],
+    *,
+    expected_tag: str,
+    expected_attempt: str = "",
+) -> bool:
+    """Verify exact single-run GitHub ownership before cancelling an active build."""
+    status = build.get("status")
+    if status is not None and status not in ACTIVE:
+        return False
+    tags = build.get("tags")
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        return False
+    if "hussh-ci" not in tags or expected_tag not in tags:
+        return False
+    origin_tags = [t for t in tags if t.startswith("origin-")]
+    if origin_tags != ["origin-github"]:
+        return False
+    run_tags = [t for t in tags if t.startswith("run-")]
+    if run_tags != [expected_tag]:
+        return False
+    if expected_attempt:
+        expected_att_tag = f"att-{expected_attempt}"
+        att_tags = [t for t in tags if t.startswith("att-")]
+        if att_tags != [expected_att_tag]:
+            return False
+    sha_tags = [t.removeprefix("sha-") for t in tags if t.startswith("sha-")]
+    if len(sha_tags) != 1 or not re.fullmatch(r"[0-9a-fA-F]{40}", sha_tags[0]):
+        return False
+    build_sha = sha_tags[0].lower()
+    pr_tags = [t.removeprefix("pr-") for t in tags if t.startswith("pr-")]
+    if len(pr_tags) > 1 or any(not pr.isdigit() or int(pr) <= 0 for pr in pr_tags):
+        return False
+    build_pr = pr_tags[0] if pr_tags else ""
+    subs = build.get("substitutions")
+    if isinstance(subs, Mapping):
+        if "_SHA" in subs:
+            sub_sha = subs.get("_SHA")
+            if not isinstance(sub_sha, str) or sub_sha.lower() != build_sha:
+                return False
+        sub_pr = subs.get("_PR")
+        if sub_pr not in (None, ""):
+            if str(sub_pr) != build_pr:
+                return False
+    return True
+
+
 def cmd_cancel(_: argparse.Namespace) -> int:
-    """Cancellation parity: a cancelled GitHub run cancels the builds it started."""
+    """Cancellation parity: cancel only active builds owned by this cancelled run."""
     env = os.environ
     policy = load_policy()
+    run_id = (env.get("GITHUB_RUN_ID") or "").strip()
+    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "1").strip()
+    if not run_id or not re.fullmatch(r"[0-9A-Za-z_-]+", run_id) or not re.fullmatch(r"[0-9]+", attempt):
+        print("Skipping Cloud Build cancel: invalid GitHub run identity.", file=sys.stderr)
+        return 0
+    tag = f"run-{run_id}-a{attempt}"
+    att_tag = f"att-{attempt}"
     api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
-    tag = f"run-{env['GITHUB_RUN_ID']}-a{env.get('GITHUB_RUN_ATTEMPT', '1')}"
-    for build in api.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
-        api.cancel(build["id"])
+    apis = [api]
+    global_client = _global_api(api, policy, require_enabled=False)
+    if global_client is not None:
+        apis.append(global_client)
+    active_filter = " OR ".join(f'status="{status}"' for status in sorted(ACTIVE))
+    query = f'tags="{tag}" AND tags="{att_tag}" AND tags="origin-github" AND ({active_filter})'
+    candidates: list[tuple[CloudBuildApi, dict[str, Any]]] = []
+    for client in apis:
+        for build in client.list_builds(query):
+            candidates.append((client, build))
+    for client, build in candidates:
+        if not _build_exclusively_owned_for_cancel(
+            build,
+            expected_tag=tag,
+            expected_attempt=attempt,
+        ):
+            print(f"Preserved build {build.get('id', '?')} (unverified ownership)")
+            continue
+        client.cancel(build["id"])
         print(f"Cancelled {build['id']}")
     return 0
 
@@ -1409,7 +1947,10 @@ def cmd_submit(args: argparse.Namespace) -> int:
     runs = prepare(lanes, facts, workflow, policy, cfg, origin="dev")
     start_lanes(runs, api, policy, config)
     for run in runs:
-        print(f"{run.lane.id}: {run.action} {run.build_id} {console_url(policy, run.build_id)}")
+        print(
+            f"{run.lane.id}: {run.action} {run.build_id} "
+            f"{console_url(policy, run.build_id, run.region)}"
+        )
     if args.wait:
         longest = max(r.timeout_minutes for r in runs)
         wait_all(

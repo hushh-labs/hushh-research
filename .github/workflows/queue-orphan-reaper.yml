@@ -1,7 +1,8 @@
 name: Queue Orphan Reaper
 
-# Cancels queued Queue Validation runs whose gh-readonly-queue/* ref GitHub
-# has already removed or replaced after a pull request leaves the merge queue.
+# Cancels orphaned queued or in-progress Queue Validation runs whose
+# gh-readonly-queue/* ref GitHub has already removed or replaced after a pull
+# request leaves the merge queue.
 # Uses only the officially supported pull_request `dequeued` activity type,
 # runs with zero checkout, never executes PR code, and cancels nothing unless
 # git ls-remote positively proves the ref is absent or points to a new SHA.

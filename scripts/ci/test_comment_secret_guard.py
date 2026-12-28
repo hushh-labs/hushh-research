@@ -84,6 +84,9 @@ def test_workflow_is_single_source_zero_checkout_and_public_repo_safe() -> None:
 
     job = workflow["jobs"]["guard"]
     assert job["timeout-minutes"] <= 5
+    job_if = " ".join(str(job.get("if", "")).split())
+    assert "github.event.action != 'edited' || github.event.changes.body != null" in job_if
+    assert "(github.event.comment.body || github.event.pull_request.body || github.event.issue.body) != ''" in job_if
     for step in job["steps"]:
         # Zero checkout guarantees no untrusted fork code runs.
         assert "checkout" not in str(step.get("uses", ""))
@@ -385,3 +388,34 @@ def test_false_positive_resistance_and_bot_loop_prevention() -> None:
     )
     assert bot_res["action"] == "skip"
     assert bot_calls == []
+
+    # Empty-body and title-only (body unchanged) edits skip without API calls.
+    skip_calls: list[Any] = []
+    title_only = guard.process_event(
+        "pull_request",
+        {
+            "action": "edited",
+            "changes": {"title": {"from": "Old title"}},
+            "pull_request": {
+                "number": 10996,
+                "user": {"login": "teammate-dev"},
+                "body": "Existing unchanged PR body",
+            },
+        },
+        "hushh-labs/hushh-research",
+        "test-token",
+        api_call=lambda *args: skip_calls.append(args),
+    )
+    assert title_only == {"action": "skip", "reason": "body_unchanged"}
+    empty_comment = guard.process_event(
+        "issue_comment",
+        {
+            "comment": {"id": 2, "user": {"login": "teammate-dev"}, "body": "   "},
+            "issue": {"number": 10996},
+        },
+        "hushh-labs/hushh-research",
+        "test-token",
+        api_call=lambda *args: skip_calls.append(args),
+    )
+    assert empty_comment == {"action": "skip", "reason": "empty_body"}
+    assert skip_calls == []
