@@ -93,7 +93,6 @@ export function draftCategoryForLabel(label?: string): { category: SavedLocation
   const trimmed = (label ?? "").trim();
   const normalized = trimmed.toLowerCase();
   if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
-  if (normalized === "office" || normalized === "my office") return { category: "work", label: "Office" };
   if (normalized === "work" || normalized === "my work") return { category: "work", label: "Work" };
   return { category: "other", label: trimmed };
 }
@@ -1275,13 +1274,17 @@ export function SavedLocationsSection({
             {group.key === "favorite" && hasVaultAccess && !locationControl.paused ? (() => {
               const favoritePlaces = locations.filter((location) => location.savedFrom !== "check_in");
               const hasHome = favoritePlaces.some((location) => location.category === "home");
-              const hasWork = favoritePlaces.some((location) => location.category === "work");
+              const hasOffice = favoritePlaces.some(
+                (location) =>
+                  location.category === "work" ||
+                  (location.placeName || location.label).trim().toLowerCase() === "office",
+              );
               const hasPalace = favoritePlaces.some(
                 (location) => (location.placeName || location.label).trim().toLowerCase() === "palace",
               );
               const presets: Array<{ key: string; label: string; category: SavedLocationCategory; prefillLabel: string }> = [
                 ...(!hasHome ? [{ key: "home", label: "+ Home", category: "home" as const, prefillLabel: "Home" }] : []),
-                ...(!hasWork ? [{ key: "office", label: "+ Office", category: "work" as const, prefillLabel: "Office" }] : []),
+                ...(!hasOffice ? [{ key: "office", label: "+ Office", category: "other" as const, prefillLabel: "Office" }] : []),
                 ...(!hasPalace ? [{ key: "palace", label: "+ Palace", category: "other" as const, prefillLabel: "Palace" }] : []),
                 { key: "custom", label: "+ Custom place", category: "other" as const, prefillLabel: "" },
               ];

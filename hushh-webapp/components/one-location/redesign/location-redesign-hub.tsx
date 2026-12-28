@@ -5071,7 +5071,7 @@ export function CircleSummaryGroup({
   const { personal, created, joined } = personalCircleSummary(circles);
   const summary = personalCircleCountLabel({ created, joined });
   const formatCirclePreview = (circle: OneLocationCircleSummary) =>
-    `${circle.name} (${circle.memberCount})`;
+    `${circle.name} (${circleMemberCountLabel(circle.memberCount)})`;
   const circleNamesPreview = personal.length
     ? personal.length <= 3
       ? personal.map(formatCirclePreview).join(", ")

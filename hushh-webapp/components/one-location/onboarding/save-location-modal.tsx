@@ -1548,7 +1548,7 @@ export function SaveLocationModal({
             </span>
             {([
               { key: "home", display: "Home", category: "home" as const, label: "Home" },
-              { key: "office", display: "Office", category: "work" as const, label: "Office" },
+              { key: "office", display: "Office", category: "other" as const, label: "Office" },
               { key: "palace", display: "Palace", category: "other" as const, label: "Palace" },
               { key: "other", display: "Other", category: "other" as const, label: "" },
             ] as const).map((preset) => {
@@ -1557,10 +1557,10 @@ export function SaveLocationModal({
                 preset.key === "home"
                   ? category === "home"
                   : preset.key === "office"
-                    ? category === "work"
+                    ? category === "work" || (category === "other" && normalizedLabel === "office")
                     : preset.key === "palace"
                       ? category === "other" && normalizedLabel === "palace"
-                      : category === "other" && normalizedLabel !== "palace";
+                      : category === "other" && normalizedLabel !== "palace" && normalizedLabel !== "office";
               return (
                 <button
                   key={preset.key}
@@ -1570,7 +1570,7 @@ export function SaveLocationModal({
                   onClick={() => {
                     clearSaveError();
                     setCategory(preset.category);
-                    customLabelEditedRef.current = preset.key === "palace";
+                    customLabelEditedRef.current = preset.key === "palace" || preset.key === "office";
                     setCustomLabel(preset.label);
                   }}
                   className={cn(
