@@ -84,7 +84,7 @@ export function useNativeVoiceProfile({ enabled, userId, vaultOwnerToken, getIdT
         checked => location.setNearby({ nearbyCheckInVisible: checked }), "Show up to people nearby when you check in.", true, location.pending.has("nearby")),
       binary("voice-nearby-connect", "Allow connection requests", value.nearbyCheckInAllowConnectionRequests,
         checked => location.setNearby({ nearbyCheckInAllowConnectionRequests: checked }), "Let people who see you checked in ask to connect.", true, location.pending.has("nearby")),
-      { id: "voice-emergency", label: "In an emergency", detail: "A bare “save me” or “SOS” uses this choice. Still confirmed before anything sends.",
+      { id: "voice-emergency", label: "In an emergency", detail: "A bare “save me” or “Save My Soul” uses this choice. Still confirmed before anything sends.",
         enabled: !location.pending.has("sos"), pending: location.pending.has("sos"), options: [
           { id: "voice-sos-open", label: "Open the screen", selected: value.sosDefaultAction === "open" },
           { id: "voice-sos-trigger", label: "Send the alert", selected: value.sosDefaultAction === "trigger" },

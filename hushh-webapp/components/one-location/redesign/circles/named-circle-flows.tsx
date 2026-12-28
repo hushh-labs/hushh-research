@@ -1875,7 +1875,11 @@ export function CircleDetailFlow({
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef(0);
   const memberRequestRef = useRef(0);
-  const lastMemberSearchRef = useRef({ circleId, currentUserId, sessionScope, query: memberSearch, loader: onLoadMembersPage });
+  const onLoadMembersPageRef = useRef(onLoadMembersPage);
+  useEffect(() => {
+    onLoadMembersPageRef.current = onLoadMembersPage;
+  }, [onLoadMembersPage]);
+  const lastMemberSearchRef = useRef({ circleId, currentUserId, sessionScope, query: memberSearch });
   const peopleRequestRef = useRef(0);
   const peopleSubmitInFlightRef = useRef(false);
   const peopleMutationScopeRef = useRef({});
@@ -1936,6 +1940,17 @@ export function CircleDetailFlow({
               page: 1,
               limit: 50,
               query: memberQuery.trim() || undefined,
+            }).then((pageResult) => {
+              if (memberRequestId === memberRequestRef.current) {
+                setMemberRows(pageResult.items);
+                if (!memberQuery.trim()) setOrbitMembers(pageResult.items);
+                setMemberPage(pageResult.page);
+                setMemberHasMore(pageResult.hasMore);
+                setMemberTotalCount(pageResult.totalCount);
+                setMembersLoaded(true);
+                setMembersLoading(false);
+              }
+              return pageResult;
             }),
           ])
         : [await onLoad(circleId), null];
@@ -1946,13 +1961,7 @@ export function CircleDetailFlow({
       if (memberRequestId !== memberRequestRef.current) return nextCircle;
       setMembersLoading(false);
       setMembersLoaded(true);
-      if (nextMembersPage) {
-        setMemberRows(nextMembersPage.items);
-        if (!memberQuery.trim()) setOrbitMembers(nextMembersPage.items);
-        setMemberPage(nextMembersPage.page);
-        setMemberHasMore(nextMembersPage.hasMore);
-        setMemberTotalCount(nextMembersPage.totalCount);
-      } else {
+      if (!nextMembersPage) {
         const completeMembers = (nextCircle as OneLocationCircleDetail).members;
         setMemberRows(completeMembers);
         if (!memberQuery.trim()) setOrbitMembers(completeMembers);
@@ -2135,19 +2144,29 @@ export function CircleDetailFlow({
       : members.length) >= 8 || memberSearch.trim().length > 0;
 
   useEffect(() => {
-    if (!usesPagedMembers || !circleId || !onLoadMembersPage) return;
+    const loadMembersPage = onLoadMembersPageRef.current;
+    if (!usesPagedMembers || !circleId || !loadMembersPage) return;
     const previous = lastMemberSearchRef.current;
     const scopeChanged = previous.circleId !== circleId || previous.currentUserId !== currentUserId || previous.sessionScope !== sessionScope;
-    lastMemberSearchRef.current = { circleId, currentUserId, sessionScope, query: scopeChanged ? "" : memberSearch, loader: onLoadMembersPage };
+    lastMemberSearchRef.current = { circleId, currentUserId, sessionScope, query: scopeChanged ? "" : memberSearch };
     // reload owns the initial roster and scope resets; search only reads a
-    // changed query. All roster reads share one generation with pagination.
-    if (scopeChanged || (previous.query === memberSearch && previous.loader === onLoadMembersPage)) return;
+    // changed query. Ignore callback identity churn while a reload is in flight
+    // so a transient parent re-render cannot cancel Retry and leave the roster
+    // stuck on "Loading circle members…".
+    if (scopeChanged || previous.query === memberSearch) return;
     const requestId = ++memberRequestRef.current;
     setMembersLoading(true);
     setMemberLoadingMore(false);
     setLoadError(null);
+    let fired = false;
     const timer = window.setTimeout(() => {
-      void onLoadMembersPage(circleId, {
+      fired = true;
+      const activeLoader = onLoadMembersPageRef.current;
+      if (!activeLoader) {
+        if (requestId === memberRequestRef.current) setMembersLoading(false);
+        return;
+      }
+      void activeLoader(circleId, {
         page: 1,
         limit: 50,
         query: memberSearch.trim() || undefined,
@@ -2172,9 +2191,12 @@ export function CircleDetailFlow({
     }, 250);
     return () => {
       window.clearTimeout(timer);
-      if (requestId === memberRequestRef.current) memberRequestRef.current += 1;
+      if (requestId === memberRequestRef.current) {
+        memberRequestRef.current += 1;
+        if (!fired) setMembersLoading(false);
+      }
     };
-  }, [circleId, currentUserId, sessionScope, memberSearch, onLoadMembersPage, usesPagedMembers]);
+  }, [circleId, currentUserId, sessionScope, memberSearch, usesPagedMembers]);
 
   const loadMoreMembers = async () => {
     if (!onLoadMembersPage || !memberHasMore || membersLoading || memberLoadingMore) return;

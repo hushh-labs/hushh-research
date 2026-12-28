@@ -78,12 +78,18 @@ export function primaryRequest(entry: Pick<FollowupConversation, "preview_reques
   })[0];
 }
 
+const SOS_ALERT_TITLE_RE = /\bsos\s+alert\b/gi;
+
+export function normalizeFollowupDisplayTitle(title: string): string {
+  return title.replace(SOS_ALERT_TITLE_RE, "SMS (Save My Soul) alert");
+}
+
 export function rowSummary(entry: FollowupConversation, zone = "UTC"): { title: string; detail: string } {
   const request = primaryRequest(entry);
   if (!request) return { title: "Follow-up", detail: "" };
   const more = Math.max(0, entry.active_count - 1);
   return {
-    title: request.title,
+    title: normalizeFollowupDisplayTitle(request.title),
     detail: [dueText(request, zone), more ? `+${more} more` : null].filter(Boolean).join(" · "),
   };
 }

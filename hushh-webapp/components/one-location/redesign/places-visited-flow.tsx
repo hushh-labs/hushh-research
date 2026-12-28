@@ -128,7 +128,10 @@ export function PlacesVisitedFlow() {
   const notesReadable = canWriteVisitNotes(vaultContext);
 
   const load = useCallback(async () => {
-    if (!vaultOwnerToken) return;
+    if (!vaultOwnerToken) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -235,7 +238,7 @@ export function PlacesVisitedFlow() {
       ) : !places.length ? (
         <EmptyState
           title="Nothing rated yet"
-          description="Check in somewhere, then check out — we'll ask how it went."
+          description="Check in at a nearby place, then check out to rate it."
           action={
             <Button
               asChild

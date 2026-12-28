@@ -74,7 +74,7 @@ export function systemCircleDetails(circle: SmsCircleIdentity, memberCount: numb
   const members = count === 0 ? "No members yet" : owner && count === 1 ? "Only you" :
     `${count} ${count === 1 ? "member" : "members"} including ${owner ? "you" : "the owner"}`;
   const purpose = sms
-    ? (owner ? "Emergency alerts" : "Emergency contacts for the owner")
+    ? (owner ? "Save My Soul emergency alerts" : "Save My Soul emergency contacts for the owner")
     : (owner ? "People you choose" : "People the owner chose");
   const roster = sms && owner
     ? `${members} · ${contacts} ${contacts === 1 ? "contact" : "contacts"}` : members;

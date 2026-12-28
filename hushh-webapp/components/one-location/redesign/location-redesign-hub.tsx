@@ -1588,6 +1588,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         openCircleDetail(parentCircleId, "replace", parentSource === "settings" || parentSource === SOS_FLOW_SOURCE ? parentSource : undefined);
         return;
       }
+      if (flow === "places-visited" && flowSource === "settings") {
+        openFlow("settings", undefined, "replace");
+        return;
+      }
       setFlow("none");
       setSelectedCircleId(null);
       setFlowSource(null);
@@ -1619,7 +1623,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
         scroll: false,
       });
     },
-    [flow, flowSource, openCircleDetail, pathname, router, searchParams, tab, vm],
+    [flow, flowSource, openCircleDetail, openFlow, pathname, router, searchParams, tab, vm],
   );
 
   const dismissFocusedCircleMemberInvite = useCallback(() => {
@@ -2400,9 +2404,15 @@ function NowHub({
   const share = vm.liveShare;
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
+  const [pendingStopSingle, setPendingStopSingle] = useState<{
+    grantId: string;
+    name: string;
+    isSms: boolean;
+  } | null>(null);
   const stoppingAllRef = useRef(false);
   useEffect(() => {
     setStopAllConfirmOpen(false);
+    setPendingStopSingle(null);
   }, [vm.userId]);
   const confirmStopAllFromNow = async () => {
     if (stoppingAllRef.current || !vm.onStopAllShares) return;
@@ -2439,8 +2449,12 @@ function NowHub({
   }, [vm.userId]);
   useBackLayer(
     ROUTES.ONE_LOCATION,
-    stopAllConfirmOpen || Boolean(pendingRevokePublic) ? 3 : 0,
+    stopAllConfirmOpen || Boolean(pendingRevokePublic) || Boolean(pendingStopSingle) ? 3 : 0,
     () => {
+      if (pendingStopSingle) {
+        if (vm.revokingGrantId !== pendingStopSingle.grantId) setPendingStopSingle(null);
+        return true;
+      }
       if (pendingRevokePublic) {
         if (vm.busy !== "publicRevoke") setPendingRevokePublic(null);
         return true;
@@ -2494,7 +2508,7 @@ function NowHub({
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
       { key: "check-in", label: "Check in", symbol: "mappin.and.ellipse", run: onCheckIn },
-      { key: "sos", label: "SMS", detail: "Send your location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
+      { key: "sos", label: "SMS alert (Save My Soul)", detail: "Send your live location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
     ] },
     { key: "more", rows: [
       ...activityRows.filter(row => row.value > 0).map(row => ({ key: row.voiceControlId, label: row.title, detail: String(row.value), run: row.onClick })),
@@ -2544,7 +2558,17 @@ function NowHub({
             onManage={onOpenActiveShares}
             onStop={
               vm.liveShare.grantCount === 1 && vm.liveShare.stoppableGrantId
-                ? () => vm.onStopGrant(vm.liveShare?.stoppableGrantId ?? "")
+                ? () => {
+                    const grantId = vm.liveShare?.stoppableGrantId ?? "";
+                    if (!grantId) return;
+                    const singleName = vm.liveShare?.names?.[0]?.trim() || "this person";
+                    const isSms = Boolean(vm.liveShare?.singleGrantIsSms);
+                    if (!native) {
+                      setPendingStopSingle({ grantId, name: singleName, isSms });
+                      return;
+                    }
+                    vm.onStopGrant(grantId);
+                  }
                 : undefined
             }
             stopBusy={
@@ -2570,6 +2594,55 @@ function NowHub({
             onShareMore={onStartShare}
             onEnded={vm.onLiveShareEnded}
           />
+          <AlertDialog
+            open={Boolean(pendingStopSingle) && !native}
+            onOpenChange={(open) => {
+              if (!open && (!pendingStopSingle || vm.revokingGrantId !== pendingStopSingle.grantId)) {
+                setPendingStopSingle(null);
+              }
+            }}
+          >
+            <StopAllDialogContent size="sm" data-location-type-scale="connect">
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {pendingStopSingle?.isSms
+                    ? `Stop SMS alert with ${pendingStopSingle.name}?`
+                    : pendingStopSingle
+                      ? `Stop sharing with ${pendingStopSingle.name}?`
+                      : "Stop sharing?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {pendingStopSingle
+                    ? `${pendingStopSingle.name} will immediately stop seeing your live location.`
+                    : "Stop your active live location share."}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel
+                  disabled={Boolean(pendingStopSingle && vm.revokingGrantId === pendingStopSingle.grantId)}
+                >
+                  Keep sharing
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  disabled={Boolean(pendingStopSingle && vm.revokingGrantId === pendingStopSingle.grantId)}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (!pendingStopSingle) return;
+                    const targetGrantId = pendingStopSingle.grantId;
+                    setPendingStopSingle(null);
+                    vm.onStopGrant(targetGrantId);
+                  }}
+                >
+                  {pendingStopSingle && vm.revokingGrantId === pendingStopSingle.grantId
+                    ? "Stopping…"
+                    : pendingStopSingle?.isSms
+                      ? "Stop SMS alert"
+                      : "Stop sharing"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </StopAllDialogContent>
+          </AlertDialog>
           <AlertDialog
             open={stopAllConfirmOpen}
             onOpenChange={(open) => {
@@ -2706,7 +2779,7 @@ function NowHub({
                 <AlertDialogDescription>
                   Anyone holding this link will immediately lose access to your live location.
                   {pendingRevokePublic?.expiresAt
-                    ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, vm.nowMs).toLowerCase()}.`
+                    ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, vm.nowMs).replace(/^Expires/, "expires")}.`
                     : ""}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -2763,9 +2836,9 @@ function NowHub({
             actionId: "location.open_check_in",
           },
           {
-            title: "SMS",
-            subtitle: "Send your location to emergency contacts.",
-            ariaLabel: "SMS — Send your location to emergency contacts.",
+            title: "SMS alert (Save My Soul)",
+            subtitle: "Send your live location to emergency contacts.",
+            ariaLabel: "SMS alert (Save My Soul) - Send your live location to emergency contacts.",
             icon: <SmsTextIcon />,
             tone: "red",
             onClick: onSos,
@@ -3341,7 +3414,7 @@ function LocationDetailFlow({
       : `${ownerGrantGroups.length} people can see your location`;
   const copy = {
     "active-shares": {
-      title: "Manage sharing",
+      title: "Active shares",
       description: activePrecisionLabel
         ? `${activeSharesPeopleLine} · ${activePrecisionLabel}.`
         : `${activeSharesPeopleLine}.`,
@@ -3542,7 +3615,7 @@ function LocationDetailFlow({
                         {pendingStopGrant.durationMode === "until_stopped" ||
                         !pendingStopGrant.expiresAt
                           ? "Currently set to Until you stop."
-                          : `Scheduled to end ${vm.formatDateTime(pendingStopGrant.expiresAt)}.`}
+                          : `Scheduled to end ${formatShareEndsAt(parseTimestamp(pendingStopGrant.expiresAt) ?? vm.nowMs, vm.nowMs)}.`}
                       </>
                     ) : null}
                   </AlertDialogDescription>
@@ -4221,12 +4294,12 @@ function LocationSettingsFlow({
         >
           <SettingsRow
             title="Location precision"
-            description="Nearby area shows your neighbourhood, not your exact spot. SMS always sends your exact spot."
+            description="Nearby area shows your neighbourhood, not your exact spot. Save My Soul (SMS) alerts always send your exact spot."
             trailing={
               <div
                 role="group"
                 aria-label="Location precision"
-                className="inline-flex rounded-full bg-[color:var(--app-secondary-surface)] p-0.5"
+                className="inline-flex rounded-full bg-[color:var(--app-secondary-surface)] p-0.5 ring-1 ring-inset ring-[color:var(--app-separator)]"
               >
                 {(["precise", "approximate"] as const).map((option) => {
                   const active = (vm.locationPrecision ?? "precise") === option;
@@ -4260,7 +4333,7 @@ function LocationSettingsFlow({
             title="Timed pause"
             description={
               vm.locationPausedUntil
-                ? `Updates paused until ${formatSettingsEndTime(vm.locationPausedUntil)}. SMS stays ready.`
+                ? `Updates paused until ${formatSettingsEndTime(vm.locationPausedUntil)}. SMS alerts (Save My Soul) stay ready.`
                 : "Stop sharing for a while. Your shares start again after."
             }
             trailing={
@@ -4462,7 +4535,7 @@ function LocationSettingsFlow({
                     className={cn(
                       "min-h-11 rounded-[12px] border px-2.5 text-[13px] font-semibold transition-colors",
                       selected
-                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
                         : "border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
                     )}
                   >
@@ -4997,10 +5070,12 @@ export function CircleSummaryGroup({
 }) {
   const { personal, created, joined } = personalCircleSummary(circles);
   const summary = personalCircleCountLabel({ created, joined });
+  const formatCirclePreview = (circle: OneLocationCircleSummary) =>
+    `${circle.name} (${circleMemberCountLabel(circle.memberCount)})`;
   const circleNamesPreview = personal.length
     ? personal.length <= 3
-      ? personal.map((circle) => circle.name).join(", ")
-      : `${personal.slice(0, 2).map((circle) => circle.name).join(", ")} +${personal.length - 2}`
+      ? personal.map(formatCirclePreview).join(", ")
+      : `${personal.slice(0, 2).map(formatCirclePreview).join(", ")} +${personal.length - 2}`
     : null;
   const invitationTitle =
     invitationCount === 1 ? "Circle invitation" : "Circle invitations";
@@ -5453,7 +5528,28 @@ export function PeopleHub({
   const nativeRecipients = filtered.slice(currentNativePage * 24, (currentNativePage + 1) * 24);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
+  const [pendingStopPerson, setPendingStopPerson] = useState<{
+    grantId: string;
+    name: string;
+    isSms: boolean;
+  } | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setPendingStopPerson(null);
+  }, [vm.userId]);
+  useBackLayer(
+    ROUTES.ONE_LOCATION,
+    pendingStopPerson ? 3 : 0,
+    () => {
+      if (pendingStopPerson) {
+        if (vm.revokingGrantId !== pendingStopPerson.grantId) {
+          setPendingStopPerson(null);
+        }
+        return true;
+      }
+      return false;
+    },
+  );
 
   const ownerGroupsByUserId = useMemo(() => {
     const byUserId = new globalThis.Map<string, OneLocationGrantLaneGroup>();
@@ -5563,14 +5659,36 @@ export function PeopleHub({
   }, [nativePeople, onLoadMoreRecipients, vm.recipientPageHasMore, vm.recipientPageLoading]);
 
   const addPeopleEmptyAction = hasSearch ? (
-    <Button asChild size="standard" className="h-11 min-h-11 rounded-full px-6">
-      <Link
-        href={peopleConnectRecoveryHref(vm.recipientSearch)}
-        data-testid="one-location-people-find-or-invite"
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="standard"
+        onClick={() => vm.setRecipientSearch("")}
+        data-testid="one-location-people-clear-search"
+        className="h-11 min-h-11 rounded-full px-5"
       >
-        Find or invite someone
-      </Link>
-    </Button>
+        Clear search
+      </Button>
+      <Button asChild size="standard" className="h-11 min-h-11 rounded-full px-5">
+        <Link
+          href={peopleConnectRecoveryHref(vm.recipientSearch)}
+          data-testid="one-location-people-find-or-invite"
+        >
+          Find or invite someone
+        </Link>
+      </Button>
+      <Button
+        type="button"
+        variant="secondary"
+        size="standard"
+        onClick={onInvite}
+        data-testid="one-location-people-empty-invite"
+        className="h-11 min-h-11 rounded-full px-5"
+      >
+        Create invite link
+      </Button>
+    </div>
   ) : (
     <Button
       type="button"
@@ -5801,7 +5919,13 @@ export function PeopleHub({
                       isActivelySharing
                         ? () =>
                             singleOutgoingGrant
-                              ? vm.onStopGrant(singleOutgoingGrant.id)
+                              ? setPendingStopPerson({
+                                  grantId: singleOutgoingGrant.id,
+                                  name,
+                                  isSms:
+                                    singleOutgoingGrant.shareKind === "sos" ||
+                                    singleOutgoingGrant.shareKind === "emergency_override",
+                                })
                               : onOpenActiveShares()
                         : undefined
                     }
@@ -5902,6 +6026,56 @@ export function PeopleHub({
           }}
         />
       ) : null}
+
+      <AlertDialog
+        open={Boolean(pendingStopPerson) && !nativePeople}
+        onOpenChange={(open) => {
+          if (!open && (!pendingStopPerson || vm.revokingGrantId !== pendingStopPerson.grantId)) {
+            setPendingStopPerson(null);
+          }
+        }}
+      >
+        <StopAllDialogContent size="sm" data-location-type-scale="connect">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingStopPerson?.isSms
+                ? `Stop SMS alert with ${pendingStopPerson.name}?`
+                : pendingStopPerson
+                  ? `Stop sharing with ${pendingStopPerson.name}?`
+                  : "Stop sharing?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingStopPerson
+                ? `${pendingStopPerson.name} will immediately stop seeing your live location.`
+                : "They will immediately stop seeing your live location."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={Boolean(pendingStopPerson && vm.revokingGrantId === pendingStopPerson.grantId)}
+            >
+              Keep sharing
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={Boolean(pendingStopPerson && vm.revokingGrantId === pendingStopPerson.grantId)}
+              onClick={(event) => {
+                event.preventDefault();
+                if (!pendingStopPerson) return;
+                const targetGrantId = pendingStopPerson.grantId;
+                setPendingStopPerson(null);
+                vm.onStopGrant(targetGrantId);
+              }}
+            >
+              {pendingStopPerson && vm.revokingGrantId === pendingStopPerson.grantId
+                ? "Stopping…"
+                : pendingStopPerson?.isSms
+                  ? "Stop SMS"
+                  : "Stop sharing"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </StopAllDialogContent>
+      </AlertDialog>
     </div>
     </NativeLocationLayer>
   );
@@ -6342,7 +6516,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
         title: "Revoke public location link?",
         description: `Anyone holding this link will immediately lose access to your live location.${
           pendingRevokePublic.expiresAt
-            ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).toLowerCase()}.`
+            ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).replace(/^Expires/, "expires")}.`
             : ""
         }`,
         confirm: {
@@ -6367,7 +6541,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
           title: "Revoke connection invite?",
           description: `Anyone holding this invite link will no longer be able to connect with you using it.${
             pendingRevokeCircle.expiresAt
-              ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).toLowerCase()}.`
+              ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).replace(/^Expires/, "expires")}.`
               : ""
           }`,
           confirm: {
@@ -6485,6 +6659,19 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               className="after:hidden"
             />
             <div className={PUBLIC_LINK_CREATE_FORM_CLASSNAME}>
+              <div
+                data-testid="one-location-links-precreate-details"
+                className="space-y-1 rounded-[12px] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+              >
+                <p>
+                  <strong className="font-medium text-foreground">Who can see:</strong>{" "}
+                  Anyone with this link sees your live location.
+                </p>
+                <p>
+                  <strong className="font-medium text-foreground">Control:</strong>{" "}
+                  Stops automatically when time ends, or revoke it anytime.
+                </p>
+              </div>
               <DurationSelector
                 value={vm.publicLinkDurationHours}
                 onChange={vm.setPublicLinkDurationHours}
@@ -6576,7 +6763,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
             <AlertDialogDescription>
               Anyone holding this link will immediately lose access to your live location.
               {pendingRevokePublic?.expiresAt
-                ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).toLowerCase()}.`
+                ? ` Currently ${formatExpiresAtLabel(pendingRevokePublic.expiresAt, linksNowMs).replace(/^Expires/, "expires")}.`
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -6614,7 +6801,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
             <AlertDialogDescription>
               Anyone holding this invite link will no longer be able to connect with you using it.
               {pendingRevokeCircle?.expiresAt
-                ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).toLowerCase()}.`
+                ? ` Currently ${formatExpiresAtLabel(pendingRevokeCircle.expiresAt, linksNowMs).replace(/^Expires/, "expires")}.`
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -7063,7 +7250,9 @@ function ShareFlow({
     () =>
       vm.circles.filter(
         (circle) =>
-          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
+          circle.systemKind !== "trusted" &&
+          !isForeignSmsSystemCircle(circle) &&
+          circle.memberCount > 1,
       ),
     [vm.circles],
   );
@@ -7222,6 +7411,48 @@ function ShareFlow({
               compact
               stacked
             />
+            {vm.onLocationPrecisionChange ? (
+              <div
+                className="min-w-0 space-y-2 border-t border-[color:var(--app-separator)] pt-4"
+                data-testid="one-location-share-precision-picker"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <FormLabel as="p">Location precision</FormLabel>
+                  <span className="text-[12px] leading-4 text-[color:var(--app-secondary-label)]">
+                    {vm.locationPrecision === "approximate"
+                      ? "Shows your general neighbourhood"
+                      : "Shows your exact spot"}
+                  </span>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Location precision"
+                  className="grid grid-cols-2 gap-1.5 rounded-full bg-[color:var(--app-secondary-surface)] p-1 ring-1 ring-inset ring-[color:var(--app-separator)]"
+                >
+                  {(["precise", "approximate"] as const).map((option) => {
+                    const active = (vm.locationPrecision ?? "precise") === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        role="radio"
+                        disabled={vm.accountSettingsBusy}
+                        aria-checked={active}
+                        onClick={() => vm.onLocationPrecisionChange?.(option)}
+                        className={cn(
+                          "min-h-11 rounded-full px-3 text-[13px] font-semibold transition-colors",
+                          active
+                            ? "bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)] shadow-xs"
+                            : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                        )}
+                      >
+                        {option === "precise" ? "Exact spot" : "Nearby area (~1 km)"}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             <div className="min-w-0 space-y-2">
               <div className="flex items-baseline justify-between gap-2">
                 <FormLabel as="label" htmlFor="one-location-share-note">
@@ -8549,7 +8780,7 @@ function AskFlow({
             data-testid="one-location-ask-continue-hint"
             className="mb-2 text-center text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
           >
-            Choose one person.
+            Choose one person to continue.
           </p>
         ) : null}
         <Button
@@ -8679,8 +8910,8 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
   const targetCircle = ownedCircles.find((circle) => circle.id === selectedCircleId) ?? ownedCircles[0] ?? null;
   const inviteScopeLabel = "Connection invite";
   const inviteDisclosure = targetCircle
-    ? `This link creates a connection first (no location shared). The link doesn't add them to a Circle. After they accept, add them to ${targetCircle.name} from Add people.`
-    : "This link creates a connection first (no location shared). The link doesn't add them to a Circle. After they accept, you can add them to a Circle from Add people.";
+    ? `This link connects you on One. It does not share your location. After they accept, you can add them to ${targetCircle.name}.`
+    : "This link connects you on One. It does not share your location.";
   const inviteExpiryPreview = shareEndsAtLabel(inviteDuration, inviteNowMs).replace(/^Ends\s+/i, "Expires ");
 
   const hasVisibleInviteUrl = Boolean(vm.circleInviteUrl?.trim());
