@@ -51,6 +51,10 @@ jobs:
           else
             echo "Older bases and reruns authorize inline."
           fi
+          reaper=.queue-authority/scripts/ci/reap_orphaned_queue_runs.py
+          if [[ -f "$reaper" ]]; then
+            python3 -I "$reaper" --apply || echo "::notice::Queue orphan reap skipped on transient error."
+          fi
 
   admission:
     needs: request-admission

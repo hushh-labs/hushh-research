@@ -238,8 +238,8 @@ class SpendTest(unittest.TestCase):
         }
         report = spend.snapshot(api, policy, now=NOW)
         # 1m mirror e2-standard-4 (0.012) + 1m untyped default pool (0.064)
-        # + 1m E2_HIGHCPU_8 (0.016) + 1m E2_HIGHCPU_32 (0.064)
-        self.assertAlmostEqual(report["estimated_usd"], 0.156, places=6)
+        # + 1m E2_HIGHCPU_8 (0.0156) + 1m E2_HIGHCPU_32 (0.064)
+        self.assertAlmostEqual(report["estimated_usd"], 0.1556, places=6)
         self.assertEqual(report["builds_examined"], 4)
         self.assertEqual(report["outside_pool_builds"], 3)
         self.assertEqual(report["max_rate_builds"], 1)
@@ -319,3 +319,74 @@ class SpendTest(unittest.TestCase):
         # Conservative ceiling still enforces the daily spend cap (never under-counts).
         tight = SimpleNamespace(**vars(POLICY), daily_spend_cap_usd=0.05)
         self.assertEqual(spend_fallback(report, tight), "daily_spend_cap_exceeded")
+
+    def test_dual_region_us_central1_and_global_sums_without_duplicates(self):
+        policy = SimpleNamespace(
+            region="us-central1",
+            worker_pool="pool",
+            global_pool_enabled=True,
+            global_pool_region="global",
+            daily_spend_cap_usd=200,
+        )
+        global_build = {
+            "id": "global-e2-8",
+            "status": "SUCCESS",
+            "startTime": "2026-12-25T11:58:00Z",
+            "finishTime": "2026-12-25T11:59:00Z",
+            "options": {"machineType": "E2_HIGHCPU_8"},
+            "tags": ["machine-E2_HIGHCPU_8"],
+        }
+        regional_page = {"builds": [BUILD]}
+        global_page = {"builds": [global_build, BUILD]}
+        opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps(global_page).encode()),
+            ]
+        )
+        api = CloudBuildApi("project", "us-central1", lambda: "test", opener)
+        report = spend.snapshot(api, policy, now=NOW)
+        # 1m regional e2-standard-4 (0.012) + 1m global E2_HIGHCPU_8 (0.0156), duplicate BUILD skipped.
+        self.assertAlmostEqual(report["estimated_usd"], 0.0276, places=6)
+        self.assertEqual(report["builds_examined"], 2)
+        self.assertEqual(report["outside_pool_builds"], 1)
+        self.assertIsNone(report["uncertainty"])
+        urls = [urlparse(call.args[0].full_url).path for call in opener.call_args_list]
+        self.assertEqual(
+            urls,
+            [
+                "/v1/projects/project/locations/us-central1/builds",
+                "/v1/projects/project/locations/global/builds",
+            ],
+        )
+
+        # Even when global_pool_enabled is toggled off during drain, global 24h spend stays counted.
+        drain_policy = SimpleNamespace(
+            region="us-central1",
+            worker_pool="pool",
+            global_pool_enabled=False,
+            global_pool_region="global",
+            daily_spend_cap_usd=200,
+        )
+        drain_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [global_build]}).encode()),
+            ]
+        )
+        drain_api = CloudBuildApi("project", "us-central1", lambda: "test", drain_opener)
+        drain_report = spend.snapshot(drain_api, drain_policy, now=NOW)
+        self.assertAlmostEqual(drain_report["estimated_usd"], 0.0276, places=6)
+
+        # Conflicting metadata for the same build ID across regions fails closed.
+        conflicting = dict(BUILD, tags=["machine-e2-standard-16"])
+        conflict_opener = Mock(
+            side_effect=[
+                io.BytesIO(json.dumps(regional_page).encode()),
+                io.BytesIO(json.dumps({"builds": [conflicting]}).encode()),
+            ]
+        )
+        conflict_api = CloudBuildApi("project", "us-central1", lambda: "test", conflict_opener)
+        conflict_report = spend.snapshot(conflict_api, policy, now=NOW)
+        self.assertIsNone(conflict_report["estimated_usd"])
+        self.assertEqual(conflict_report["uncertainty"], "invalid_or_unpriced_build")
