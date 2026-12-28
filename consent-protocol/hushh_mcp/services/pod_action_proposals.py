@@ -361,6 +361,27 @@ class PodActionProposalStore:
         state, _ = await self._snapshot(self._log())
         return _draft_outcome(state, owner_id, draft_key, int(self._clock() * 1000))
 
+    async def scheduled_draft(
+        self, *, owner_id: str, google_sub: str, draft_id: str
+    ) -> tuple[str, int] | None:
+        """The approval and time under which this Gmail draft waits to be sent, if it does."""
+        state, _ = await self._snapshot(self._log())
+        now_ms = int(self._clock() * 1000)
+        for entry in state.values():
+            saved = entry["proposal"]
+            payload = saved.get("payload") or {}
+            if (
+                entry["status"] == STATUS_PENDING
+                and saved.get("ownerId") == owner_id
+                and saved.get("kind") == "gmail_mailbox"
+                and payload.get("scheduled_for")
+                and payload.get("google_sub") == google_sub
+                and (payload.get("saved") or {}).get("draft_id") == draft_id
+                and int(saved.get("expiresAtMs") or 0) > now_ms
+            ):
+                return _draft_key(saved), int(payload["scheduled_for"])
+        return None
+
     async def carried_out(self, *, owner_id: str, proposal_ids: Iterable[str]) -> frozenset[str]:
         """Which of these prepared changes this owner went through with.
 

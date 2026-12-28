@@ -135,7 +135,10 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - A draft opens in the same window with its To, Cc, Bcc, Subject, message and files.
   Saving changes that draft and never makes a second one. Sending sends that draft
   once, and it leaves Drafts. **Send later** sends that same draft at the chosen time;
-  a draft that changed by then is not sent. A reply draft stays in its thread. Everyone
+  a draft that changed by then is not sent. A scheduled draft says so when it is open,
+  with the time, and says that send stops before it is changed, sent or deleted here.
+  Its entry in Scheduled tasks is cancelled first, and nothing else happens if that
+  fails. A reply draft stays in its thread. Everyone
   on it keeps the name they had. A draft that changed in Gmail is not overwritten: the
   window says so and offers both, **Save mine** or **Open the Gmail version**. A change to the words removes
   formatting the window cannot show; it says so before the first save or send. A

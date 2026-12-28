@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { isScheduledTaskId } from "@/lib/navigation/scheduled-run-link";
 import { ApiService } from "@/lib/services/api-service";
 import { attachmentSchema, type FollowupMailbox, type MailFollowup } from "./mail-followup-model";
 
@@ -27,6 +28,8 @@ const savedDraftSchema = z.object({
   reply: z.boolean(),
   /** The email a reply draft answers. */
   answers: sealed.nullable(),
+  /** The schedule this draft waits for, and its time in seconds. Older agents do not say it. */
+  scheduled: z.object({ id: z.string().refine(isScheduledTaskId), at: z.number().int().positive() }).nullish(),
 }).and(z.union([
   z.object({ read_only: z.null(), attachments: z.array(attachmentSchema) }),
   z.object({

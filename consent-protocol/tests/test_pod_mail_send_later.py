@@ -608,3 +608,21 @@ async def test_a_gmail_draft_waits_as_itself_and_goes_out_once(gmail, client, ag
     assert (await agent.due(answer.json()))["state"] == ("needs_review" if changed else "completed")
     assert len(gmail.sent) == (0 if changed else 1)
     assert list(drafts.held) == ([draft_id] if changed else [])
+
+
+async def test_a_scheduled_gmail_draft_says_so_until_its_schedule_is_cancelled(
+    gmail, client, agent
+):
+    """The window needs the schedule to warn about it and to cancel it before a change."""
+    drafts = saved_drafts.Drafts(gmail)
+    drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    assert opened["scheduled"] is None
+    prepared = saved_drafts._propose(client, "send_email", opened).json()
+    task = _schedule(client, agent, prepared).json()
+    waiting = saved_drafts._opened(client, _source("dm1"))["scheduled"]
+    assert waiting == {"id": task["id"], "at": task["next_run_at"]}
+    cancel = {"schedule_id": waiting["id"], "revision": task["revision"], "operation": "cancel"}
+    answer = client.post(f"{TASKS}/control", headers=SESSION, json={**cancel, "confirmed": False})
+    assert (answer.status_code, answer.json()["state"]) == (200, "cancelled")
+    assert saved_drafts._opened(client, _source("dm1"))["scheduled"] is None

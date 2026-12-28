@@ -22,7 +22,7 @@ const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), readSavedDraft: vi.fn() }));
 const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn(), getToasts: vi.fn(() => [{}] as object[]) }));
-const pod = vi.hoisted(() => ({ later: false }));
+const pod = vi.hoisted(() => ({ later: false, tasks: [] as { id: string; state: string }[], control: vi.fn(async () => ({})) }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
 }));
@@ -37,7 +37,7 @@ vi.mock("@/hooks/use-auth", () => {
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "k", vaultOwnerToken: "t" }) }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   areScheduledTasksAvailable: () => true,
-  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, tasks: [], templates: [] }); },
+  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, tasks: pod.tasks, templates: [] }); control = pod.control; },
 }));
 
 const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
@@ -1211,6 +1211,78 @@ describe("a draft", () => {
     expect(mail.scheduleReply.mock.calls[0]![1]).toMatchObject({ source: names.source, draft: { body: "The small one.", saved: { draft: kept.draft, source: names.source } } });
     expect(mail.sendReply).not.toHaveBeenCalled();
     expect(onDrafts).toHaveBeenCalled();
+  });
+
+  describe("that is scheduled", () => {
+    const task = { id: `schedule_${"a".repeat(32)}`, state: "scheduled" };
+    const scheduled = { id: task.id, at: Date.parse("2099-01-05T09:30") / 1000 };
+    const order = () => [pod.control, drafts.saveMailDraft, drafts.deleteMailDraft].map((call) => call.mock.invocationCallOrder[0] ?? 0);
+    beforeEach(() => { pod.tasks = [task]; pod.control.mockReset().mockResolvedValue({}); });
+
+    it("says so, warns before saving, and ends the schedule before the draft changes", async () => {
+      await open({ scheduled });
+      expect(screen.getByText(/^Scheduled for Jan 5, 2099, 9:30.AM\. If you change, send or delete it here, that send stops\.$/)).toBeVisible();
+      type("Message", "The small one.");
+      close();
+      expect(screen.getByRole("group", { name: "Close this email" })).toHaveTextContent(/It will then not be sent on Jan 5, 2099/);
+      expect(pod.control).not.toHaveBeenCalled();
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Saved in Gmail Drafts. It is not scheduled any more."));
+      expect(pod.control).toHaveBeenCalledWith(task, "cancel", expect.anything());
+      const [ended, saved] = order();
+      expect(ended).toBeLessThan(saved!);
+    });
+
+    it("keeps its schedule when the changes are discarded", async () => {
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Discard changes"));
+      expect(onClose).toHaveBeenCalled();
+      expect(pod.control).not.toHaveBeenCalled();
+    });
+
+    it("ends the schedule before it is sent now or deleted", async () => {
+      await open({ scheduled });
+      fireEvent.click(button("Confirm and send"));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+      expect(order()[0]).toBeLessThan(order()[1]!);
+      cleanup();
+      vi.clearAllMocks();
+      const now = vi.spyOn(Date, "now");
+      await open({ scheduled });
+      fireEvent.click(button("Delete draft"));
+      expect(screen.getByRole("group", { name: "Delete this draft" })).toHaveTextContent(/It will not be sent on Jan 5, 2099/);
+      now.mockReturnValue(realNow() + 5000);
+      fireEvent.click(button("Delete draft"));
+      await waitFor(() => expect(drafts.deleteMailDraft).toHaveBeenCalled());
+      expect(order()[0]).toBeLessThan(order()[2]!);
+      now.mockRestore();
+    });
+
+    it.each(["running", "refused"])("changes nothing when the schedule cannot be ended (%s)", async (why) => {
+      if (why === "running") pod.tasks = [{ ...task, state: "running" }];
+      else pod.control.mockRejectedValue(new Error("SCHEDULE_REVISION_CONFLICT"));
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Save draft"));
+      expect(await screen.findByText("The scheduled send could not be stopped, so nothing was changed. Try again.")).toBeVisible();
+      expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+      expect(screen.getByText(/^Scheduled for Jan 5/)).toBeVisible();
+    });
+
+    it("still says the schedule ended when the save then fails", async () => {
+      drafts.saveMailDraft.mockRejectedValue(new Error("This draft could not be saved. Try again."));
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Save draft"));
+      expect(await screen.findByText("This email is not scheduled any more.")).toBeVisible();
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalledTimes(2));
+      expect(pod.control).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("does not schedule a draft when the vault was locked while it was kept", async () => {
