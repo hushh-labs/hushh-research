@@ -3169,6 +3169,54 @@ async def test_narrowing_stops_outstanding_older_pages_without_resetting_history
     assert len(narrowed["attention"]) == 2 and not box.queries
 
 
+async def test_today_starts_at_the_owners_midnight_and_keeps_what_was_found(
+    monkeypatch, shipped_default
+):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    box.add("old", "older-thread", days=5, text="Synthetic question")
+    await sync(box, store, wall=lambda: NOW)
+    # 03:00 UTC on 2 July is still 1 July in New York, where that day began at 04:00 UTC.
+    now = datetime(2027, 7, 2, 3, tzinfo=timezone.utc).timestamp()
+    midnight = datetime(2027, 7, 1, 4, tzinfo=timezone.utc).timestamp()
+    ledger = await store.load("grant", "subject", "x", now)
+    ledger.choose_history(now, days=1, since=None, zone="America/New_York")
+    assert ledger.history_floor(now) == midnight
+    assert ledger.history_floor(now + 3600) == midnight + DAY  # The next day began at 04:00.
+
+    today = {"history_days": 1, "history_zone": "America/New_York"}
+    last = (await sync(box, store, wall=lambda: NOW, **today))[-1]
+    assert last["coverage"]["window_days"] == 1
+    assert last["coverage"]["history_zone"] == "America/New_York"
+    assert {1, 3} <= set(last["coverage"]["history_choices"])
+    assert len(last["attention"]) == 1 and model.messages == 1  # Kept, and not read again.
+    restarted = SealedStore(log, owner="owner", hushh_id="hid")
+    again = (await sync(box, restarted, wall=lambda: NOW))[-1]["coverage"]
+    assert again["window_days"] == 1 and again["history_zone"] == "America/New_York"
+    wider = (await sync(box, restarted, wall=lambda: NOW, history_days=3))[-1]["coverage"]
+    assert wider["window_days"] == 3 and wider["history_zone"] is None
+
+
+@pytest.mark.parametrize(
+    "choice", [{"days": 1}, {"days": 1, "zone": "Not/AZone"}, {"days": 3, "zone": "UTC"}]
+)
+def test_today_needs_a_real_time_zone_and_nothing_else_takes_one(choice):
+    ledger = state.MailboxLedger("mailbox", "subject", "model")
+    with pytest.raises(ValueError):
+        ledger.choose_history(NOW, since=None, **{"zone": None, **choice})
+
+
+def test_what_was_verified_is_shown_when_no_retry_comes():
+    # Mail read in one request is not retried on its own, so its verified cards once stayed hidden.
+    ledger = state.MailboxLedger("mailbox", "subject", "model")
+    card = {"id": "a", "kind": "reply", "title": "Answer Maya", "evidence": []}
+    ledger.put("thread", "signature", NOW, [card], [], unverified=("attention",))
+    assert ledger.view(NOW)[0] == [] and ledger.verification(NOW)["recovering"]
+    later = NOW + 20 * 60
+    assert [item["title"] for item in ledger.view(later)[0]] == ["Answer Maya"]
+    assert not ledger.verification(later)["recovering"]
+
+
 def test_unverified_analysis_is_distinct_from_gaps_and_unfinished_sync():
     ledger = state.MailboxLedger("mailbox", "subject", "model")
     ledger.initial_bootstrap_completed = True

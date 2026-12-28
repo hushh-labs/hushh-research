@@ -228,6 +228,7 @@ async def run_pod_background_prep(
     existing_facts_by_key: Mapping[str, Mapping[str, Any]] | None = None,
     clock: Callable[[], float] = time.time,
     is_private_pod: bool | None = None,
+    require_candidates: bool = False,
 ) -> dict[str, Any]:
     """Execute one bounded, quarantined background preparation pass."""
     if is_private_pod is None:
@@ -304,6 +305,20 @@ async def run_pod_background_prep(
             connector_candidates.append(cand)
 
     active_surfaces = tuple(dict.fromkeys(requested_surfaces))
+    if require_candidates and not connector_candidates and not goal_candidates:
+        logger.info("pod_background_prep outcome=no_candidates")
+        return {
+            "status": "idle",
+            "reason": "NO_CANDIDATES",
+            "enabledSurfaces": list(allowed_surfaces),
+            "quarantineActive": True,
+            "draftsPrepared": 0,
+            "memoryFactsCurated": 0,
+            "wikiUpdatesCurated": 0,
+            "vaultProposalsStaged": 0,
+            "droppedLowSignal": 0,
+            "goalsPrepared": 0,
+        }
     if not active_surfaces and not connector_candidates and not goal_wake_requested:
         return {
             "status": "idle",

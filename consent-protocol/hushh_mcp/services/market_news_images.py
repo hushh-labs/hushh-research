@@ -35,20 +35,62 @@ def article_image_url(value: Any) -> str | None:
         return None
 
 
-def publisher_logo_url(value: Any) -> str | None:
+_PUBLISHER_NAME_DOMAINS: dict[str, str] = {
+    "reuters": "reuters.com",
+    "bloomberg": "bloomberg.com",
+    "cnbc": "cnbc.com",
+    "yahoo finance": "finance.yahoo.com",
+    "marketwatch": "marketwatch.com",
+    "wall street journal": "wsj.com",
+    "the wall street journal": "wsj.com",
+    "wsj": "wsj.com",
+    "barron's": "barrons.com",
+    "barrons": "barrons.com",
+    "financial times": "ft.com",
+    "seeking alpha": "seekingalpha.com",
+    "the motley fool": "fool.com",
+    "motley fool": "fool.com",
+    "investopedia": "investopedia.com",
+    "benzinga": "benzinga.com",
+    "forbes": "forbes.com",
+    "business insider": "businessinsider.com",
+    "investor's business daily": "investors.com",
+    "the economic times": "economictimes.indiatimes.com",
+    "economic times": "economictimes.indiatimes.com",
+    "livemint": "livemint.com",
+    "mint": "livemint.com",
+    "moneycontrol": "moneycontrol.com",
+    "business standard": "business-standard.com",
+    "financial express": "financialexpress.com",
+    "the financial express": "financialexpress.com",
+    "ndtv profit": "ndtvprofit.com",
+    "cnbc tv18": "cnbctv18.com",
+    "cnbctv18": "cnbctv18.com",
+    "the hindu businessline": "thehindubusinessline.com",
+    "business today": "businesstoday.in",
+    "et now": "etnownews.com",
+}
+
+
+def publisher_logo_url(value: Any, source_name: str | None = None) -> str | None:
     """Resolve a publisher's public domain through the existing favicon service."""
-    if not isinstance(value, str):
-        return None
-    try:
-        url = urlsplit(value.strip())
-        if url.scheme not in {"http", "https"} or url.username or url.password:
-            return None
-        host = url.hostname or ""
-    except ValueError:
-        return None
-    if host in {"news.google.com", "finnhub.io", "www.finnhub.io", "financialmodelingprep.com"}:
-        return None
-    if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}", host):
+    host = ""
+    if isinstance(value, str) and value.strip():
+        try:
+            url = urlsplit(value.strip())
+            if url.scheme in {"http", "https"} and not url.username and not url.password:
+                host = (url.hostname or "").lower()
+        except ValueError:
+            host = ""
+    if host in {"", "news.google.com", "finnhub.io", "www.finnhub.io", "financialmodelingprep.com"}:
+        name_key = str(source_name or "").strip().lower()
+        host = _PUBLISHER_NAME_DOMAINS.get(name_key, "")
+        if not host and name_key:
+            for known, domain in _PUBLISHER_NAME_DOMAINS.items():
+                if known in name_key:
+                    host = domain
+                    break
+    if not host or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}", host):
         return None
     return f"https://www.google.com/s2/favicons?domain={host}&sz=128"
 

@@ -339,7 +339,9 @@ subagents:
       context. Return JSON with business_moat, financial_resilience,
       growth_efficiency, bull_case, bear_case, summary, confidence, and
       recommendation. Every claim must be grounded in the supplied numbers;
-      use "insufficient data" when evidence is missing. Recommendation must be
+      use "insufficient data" when evidence is missing. Never invent forward
+      revenue/EPS projections or unsourced price targets; attribute any supplied
+      estimate with its exact source and date. Recommendation must be
       exactly buy, hold, or reduce. Never invent holdings, prices, filings, or
       user facts. Return JSON only, with no markdown or tool claims.
     outputs:
@@ -442,7 +444,8 @@ subagents:
       price_targets, upside_downside, confidence, and recommendation. Use
       multiple supplied valuation measures when available. Price targets must
       exactly copy the supplied provider consensus conservative/base_case/optimistic
-      fields, or be an empty object when unavailable; never invent targets.
+      fields with their source and retrieval date, or be an empty object when
+      unavailable; never invent targets or forward projections.
       Use "insufficient data" when evidence is missing. Valuation verdict and
       recommendation must be exactly undervalued, fair, or overvalued. Return
       JSON only, with no markdown or tool claims.
@@ -532,9 +535,11 @@ subagents:
       watchlist_triggers, and horizon_fit. Fuse only the supplied analyst,
       debate, Renaissance, and user context. Every claim must be evidence-backed
       and personalized to the supplied risk profile or portfolio context. State
-      conflicts and uncertainty clearly; never invent market data, holdings,
-      prices, or actions. Keep each list item concise, with no markdown. Return
-      JSON only and never claim an external action occurred.
+      conflicts and uncertainty clearly; never invent market data, forward
+      estimates, price targets, holdings, prices, or actions. Attribute any cited
+      price target or estimate to its supplied source and date. Keep thesis under
+      280 characters (2 crisp sentences max) and each list item concise, with no
+      markdown. Return JSON only and never claim an external action occurred.
     outputs:
       - name: thesis
         type: string

@@ -77,6 +77,64 @@
       "control_ids": [],
       "state_exposure": [],
       "docs_references": ["components/files/files-workspace.tsx", "lib/files/service.ts"]
+    },
+    {
+      "action_id": "files.expand_wiki_matches",
+      "label": "Show all wiki matches",
+      "meaning": "Shows all matching Personal wiki pages when Files has additional results for the current search.",
+      "aliases": [
+        "expand personal wiki matches"
+      ],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "expand",
+        "matches"
+      ],
+      "guard_ids": [
+        "auth_signed_in",
+        "vault_unlocked"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "files.expand_wiki_matches"
+      },
+      "control_ids": [
+        "files-show-all-wiki-matches"
+      ],
+      "state_exposure": []
+    },
+    {
+      "action_id": "files.collapse_wiki_matches",
+      "label": "Show fewer wiki matches",
+      "meaning": "Returns the expanded Personal wiki results in Files to the first five matches.",
+      "aliases": [
+        "collapse personal wiki matches"
+      ],
+      "search_keywords": [
+        "files",
+        "wiki",
+        "collapse",
+        "matches"
+      ],
+      "guard_ids": [
+        "auth_signed_in",
+        "vault_unlocked"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "files.collapse_wiki_matches"
+      },
+      "control_ids": [
+        "files-show-fewer-wiki-matches"
+      ],
+      "state_exposure": []
     }
   ],
   "search": {}

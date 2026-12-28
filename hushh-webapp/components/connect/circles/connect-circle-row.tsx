@@ -27,6 +27,7 @@ export function ConnectCircleRow({
   onDestructive: () => void;
 }) {
   const [revealed, setRevealed] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{
     x: number;
@@ -42,6 +43,11 @@ export function ConnectCircleRow({
       rowRef.current.style.transform = `translateX(${next ? -92 : 0}px)`;
     }
     setRevealed(next);
+  };
+  const open = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (revealed) settle(false);
+    else onOpen();
   };
   return (
     <div
@@ -70,6 +76,7 @@ export function ConnectCircleRow({
         }
         if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
           start.moved = true;
+          setDragging(true);
           event.currentTarget.setPointerCapture(event.pointerId);
         }
         if (!start.moved) return;
@@ -85,11 +92,13 @@ export function ConnectCircleRow({
           if (event.currentTarget.hasPointerCapture(event.pointerId))
             event.currentTarget.releasePointerCapture(event.pointerId);
         }
+        setDragging(false);
         gesture.current = null;
       }}
       onPointerCancel={() => {
         gesture.current = null;
         ignoreClick.current = false;
+        setDragging(false);
         settle(revealed);
       }}
       onClickCapture={(event) => {
@@ -105,10 +114,11 @@ export function ConnectCircleRow({
           type="button"
           className={styles.swipeAction}
           data-action={action}
+          data-visible={revealed || dragging ? "true" : "false"}
           aria-label={`${label} ${title}`}
           aria-hidden={!revealed}
           tabIndex={revealed ? 0 : -1}
-          onClick={onDestructive}
+          onClick={event => { event.stopPropagation(); onDestructive(); }}
         >
           {action === "delete" ? (
             <Trash2 inheritColor aria-hidden="true" className="size-4" />
@@ -124,7 +134,7 @@ export function ConnectCircleRow({
           className={styles.circleOpen}
           data-testid={testId}
           aria-label={`Open ${title} circle, ${description}`}
-          onClick={() => (revealed ? settle(false) : onOpen())}
+          onClick={open}
         >
           <span>
             <strong>{title}</strong>
@@ -135,8 +145,9 @@ export function ConnectCircleRow({
           type="button"
           variant="plain"
           size="icon-touch"
+          className="min-h-11 min-w-11"
           aria-label={`Open ${title}`}
-          onClick={onOpen}
+          onClick={open}
         >
           <ChevronRight aria-hidden="true" className="size-4" />
         </Button>
@@ -151,11 +162,13 @@ export function ConnectCircleHeading({
   count,
   action,
   onAction,
+  showAction = true,
 }: {
   title: string;
   count?: number;
   action: "create" | "join";
   onAction: () => void;
+  showAction?: boolean;
 }) {
   const create = action === "create";
   return (
@@ -165,26 +178,30 @@ export function ConnectCircleHeading({
         {count !== undefined ? (
           <>
             {" "}
-            <span className={styles.count}>{count}</span>
+            <span className={styles.count}>
+              {count} {count === 1 ? "circle" : "circles"}
+            </span>
           </>
         ) : null}
       </h2>
-      <Button
-        type="button"
-        variant={create ? "blue" : "plain"}
-        size="compact"
-        className={create ? "min-h-11 rounded-full" : `min-h-11 ${styles.utilityAction}`}
-        showRipple={create}
-        onClick={onAction}
-        data-testid={`connect-circle-${action}`}
-      >
-        {create ? (
-          <Plus aria-hidden="true" className="mr-1.5 size-4" />
-        ) : (
-          <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
-        )}
-        <span>{create ? "Create circle" : "Join with code"}</span>
-      </Button>
+      {showAction ? (
+        <Button
+          type="button"
+          variant={create ? "blue" : "plain"}
+          size="compact"
+          className={create ? "min-h-11 rounded-full" : `min-h-11 ${styles.utilityAction}`}
+          showRipple={create}
+          onClick={onAction}
+          data-testid={`connect-circle-${action}`}
+        >
+          {create ? (
+            <Plus aria-hidden="true" className="mr-1.5 size-4" />
+          ) : (
+            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
+          )}
+          <span>{create ? "Create circle" : "Join with code"}</span>
+        </Button>
+      ) : null}
     </div>
   );
 }

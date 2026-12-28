@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.agents.calendar.request_scope import _quote_matches
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
@@ -20,6 +21,8 @@ class Suggestion(BaseModel):
     decision: Literal["accepted", "declined", "tentative"]
     reason: str = Field(min_length=1, max_length=110)
     scope: Literal["series", "instance"]
+    # The owner's own words that ask for this reply to this invitation, or empty.
+    asked_quote: str = Field(max_length=300)
 
 
 class Advice(BaseModel):
@@ -55,7 +58,13 @@ async def recommend(context, facts):
             for i in items
         ):
             return {}
-        return {i.ordinal: i.model_dump(exclude={"ordinal"}) for i in items}
+        return {
+            i.ordinal: {
+                **i.model_dump(exclude={"ordinal", "asked_quote"}),
+                "asked": bool(i.asked_quote) and _quote_matches(i.asked_quote, request),
+            }
+            for i in items
+        }
     except Exception as exc:
         logging.getLogger(__name__).warning("calendar.advice unavailable=%s", type(exc).__name__)
         return {}

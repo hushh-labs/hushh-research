@@ -36,6 +36,8 @@ export type BottomShellModel = {
   retainedChatHeightScoped?: boolean;
   /** Messages reserves the complete centered dock above its lists and transcript. */
   includeComposerHeight?: boolean;
+  /** Rows end at the bar instead of showing behind, beside or below it. */
+  solidFloor?: boolean;
   /** Hides the idle voice launcher while keeping bottom navigation visible. */
   voiceSlotSuppressed?: boolean;
   /** An immersive route owns the full viewport and has no persistent chrome. */
@@ -121,6 +123,12 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== "0px") {
         root.style.setProperty("--app-bottom-shell-height", "0px");
       }
+      if (
+        shellRef.current &&
+        shellRef.current.style.getPropertyValue("--app-bottom-shell-visual-height") !== "0px"
+      ) {
+        shellRef.current.style.setProperty("--app-bottom-shell-visual-height", "0px");
+      }
       if (root.style.getPropertyValue("--bottom-nav-travel") !== "0px") {
         root.style.setProperty("--bottom-nav-travel", "0px");
       }
@@ -143,6 +151,9 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       // creates a feedback loop between transcript padding and shell layout.
       const agentHeight = reservesComposerSeparately(activeModel) ? measuredAgentHeight : 0;
       const height = `${Math.ceil(shellHeight - agentHeight)}px`;
+      // Always publish the full measured stack height (bottom bar + Agent Bar / composer)
+      // so the mirrored bottom dissolve mask tracks the live chrome without altering route padding.
+      const visualHeight = `${Math.ceil(shellHeight)}px`;
       const navCollapsedByKeyboard =
         navigationHeight === 0 && root.classList.contains("kb-open");
       // Keep the hide transform clear of the navigation pill's outer border.
@@ -160,6 +171,9 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       }
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== height) {
         root.style.setProperty("--app-bottom-shell-height", height);
+      }
+      if (shell.style.getPropertyValue("--app-bottom-shell-visual-height") !== visualHeight) {
+        shell.style.setProperty("--app-bottom-shell-visual-height", visualHeight);
       }
       if (
         !navCollapsedByKeyboard &&
@@ -323,6 +337,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         data-agent-dock-chat={(model.agentBarHidden && !model.includeComposerHeight) || undefined}
         data-native-agent-dock={nativeDock?.owned || undefined}
         data-messages-dock={model.includeComposerHeight || undefined}
+        data-solid-floor={model.solidFloor || undefined}
         data-command-active={command?.active || (command && command.view.phase !== "idle") || undefined}
         data-ui-role="bottom-shell"
         data-bottom-shell-navigation-hidden={
@@ -338,7 +353,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
           data-testid="bottom-app-shell-mask-frame"
           className="pointer-events-none absolute inset-x-0 bottom-0 z-0 overflow-visible"
           style={{
-            height: "var(--app-bottom-shell-height, 0px)",
+            height: "var(--app-bottom-shell-visual-height, var(--app-bottom-shell-height, 0px))",
           }}
         >
           <AmbientChromeMask edge="bottom" className="h-full w-full" />
@@ -346,7 +361,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`relative z-10 mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`relative z-10 mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined
@@ -370,7 +385,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
           <div
             ref={navigationSlotRef}
             data-bottom-shell-navigation-slot
-            className='flex w-full justify-center transform-gpu will-change-[transform,opacity] [backface-visibility:hidden] [[data-bottom-chrome-hidden="true"]_&]:invisible [[data-bottom-chrome-hidden="true"]_&]:pointer-events-none [[data-bottom-chrome-settling="true"]_&]:transition-[transform,opacity] [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+            className='flex w-full justify-center transform-gpu will-change-[transform,opacity] [backface-visibility:hidden] [[data-bottom-chrome-hidden="true"]_&]:invisible [[data-bottom-chrome-hidden="true"]_&]:pointer-events-none [[data-bottom-chrome-settling="true"]_&]:transition-[transform,opacity] motion-reduce:transition-none'
             style={
               model.navigationHidden
                 ? undefined

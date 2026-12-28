@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
+from contextlib import suppress
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from hushh_mcp.one_adk.memory_telemetry import record_schedule_event
 from hushh_mcp.services.pod_scheduled_contracts import (
     ExistingSchedule,
     ResumableScheduledCapability,
@@ -28,6 +32,61 @@ from hushh_mcp.services.pod_scheduled_recurrence import (
 
 if TYPE_CHECKING:
     from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
+
+logger = logging.getLogger(__name__)
+_CAPABILITY_LABELS = frozenset(
+    {
+        "agent_one.execute_task.v1",
+        "agent_files.organize_file.v1",
+        "mail.send_followup.v1",
+    }
+)
+_PROVIDER_LABELS = frozenset({"gemini", "vertex", "openai", "azure_openai", "anthropic", "puppy"})
+_OUTCOME_LABELS = frozenset(
+    {"completed", "failed", "needs_review", "cancelled", "outcome_uncertain"}
+)
+
+
+def _record(event: str, row: dict | None) -> None:
+    terms = row.get("terms") if row else None
+    record_schedule_event(event, goal_linked=isinstance(terms, dict) and bool(terms.get("goal_id")))
+
+
+def _safe_model_label(model: object) -> str:
+    raw = str(model or "").strip().lower()
+    if not raw:
+        return "unknown"
+    if raw in {"gemini-helium", "gemini-4-hydrogen"}:
+        return raw
+    return "other"
+
+
+def _log_segment_telemetry(
+    claimed: dict, lease: ScheduledExecutionLease, outcome: str, elapsed_ms: int
+) -> None:
+    raw_cap = str(claimed.get("capability") or "")
+    cap = raw_cap if raw_cap in _CAPABILITY_LABELS else "other"
+    meta = getattr(lease, "last_telemetry", None) or {}
+    terms_binding = (claimed.get("terms") or {}).get("model_binding") or {}
+    raw_provider = str(meta.get("provider") or terms_binding.get("provider") or "").strip().lower()
+    provider = (
+        raw_provider
+        if raw_provider in _PROVIDER_LABELS
+        else ("other" if raw_provider else "unknown")
+    )
+    model = _safe_model_label(meta.get("model") or terms_binding.get("model"))
+    llm_calls = meta.get("llm_calls_used", 0)
+    calls = llm_calls if isinstance(llm_calls, int) and llm_calls >= 0 else 0
+    with suppress(Exception):
+        logger.info(
+            "pod.schedule_segment capability=%s outcome=%s provider=%s model=%s llm_calls_used=%d elapsed_ms=%d",
+            cap,
+            outcome if outcome in _OUTCOME_LABELS else "outcome_uncertain",
+            provider,
+            model,
+            calls,
+            max(0, elapsed_ms),
+        )
 
 
 class ScheduledTaskRunner:
@@ -59,30 +118,32 @@ class ScheduledTaskRunner:
     ) -> dict:
         from hushh_mcp.services.pod_scheduled_reclaim import reclaim_review
 
-        await caller_check()
-        rows, _ = await self.journal.snapshot()
-        row = rows.get(schedule_id)
-        if (
-            row is None
-            or row["revision"] != revision
-            or (row.get("last_run") or {}).get("id") != occurrence
-        ):
-            raise ScheduleRefused("SCHEDULE_CONTINUATION_CHANGED")
-        capability = self.capabilities.get(row["capability"])
-        if not isinstance(capability, ResumableScheduledCapability):
-            raise ScheduleRefused("SCHEDULE_CONTINUATION_UNAVAILABLE")
-
-        async def authorize(current):
-            await caller_check()
-            await self.journal.check_horizon(current)
-            await self.journal.check_grant({**caller_grant, "scopes": current["grant"]["scopes"]})
-            await capability.check_continuation(current)
-            await caller_check()
-
-        await authorize(row)
-        permit = await self.admission.acquire_turn(incarnation=self.access.incarnation)
-        lease = None
+        row = permit = lease = None
         try:
+            await caller_check()
+            rows, _ = await self.journal.snapshot()
+            row = rows.get(schedule_id)
+            if (
+                row is None
+                or row["revision"] != revision
+                or (row.get("last_run") or {}).get("id") != occurrence
+            ):
+                raise ScheduleRefused("SCHEDULE_CONTINUATION_CHANGED")
+            capability = self.capabilities.get(row["capability"])
+            if not isinstance(capability, ResumableScheduledCapability):
+                raise ScheduleRefused("SCHEDULE_CONTINUATION_UNAVAILABLE")
+
+            async def authorize(current):
+                await caller_check()
+                await self.journal.check_horizon(current)
+                await self.journal.check_grant(
+                    {**caller_grant, "scopes": current["grant"]["scopes"]}
+                )
+                await capability.check_continuation(current)
+                await caller_check()
+
+            await authorize(row)
+            permit = await self.admission.acquire_turn(incarnation=self.access.incarnation)
             if self.notices:
                 await self.notices.arm_after_approval(row, occurrence)
             claimed = await reclaim_review(
@@ -94,8 +155,15 @@ class ScheduledTaskRunner:
             )
             lease = ScheduledExecutionLease(self.journal, claimed)
             return await self._execute(claimed, capability, lease, continuation)
+        except Exception:
+            # The owner check and turn admission can also refuse before a lease exists.
+            # After reclaim, only the execution and settlement outcomes apply.
+            if lease is None:
+                _record("approval_refused", row)
+            raise
         finally:
-            await self._finish_permit(lease, permit)
+            if permit is not None:
+                await self._finish_permit(lease, permit)
 
     async def run(self, schedule_id: str, revision: int, occurrence: str) -> dict:
         current = await self._pending(schedule_id, revision, occurrence)
@@ -118,8 +186,9 @@ class ScheduledTaskRunner:
                     raise
                 return await self._pause_locked_occurrence(schedule_id, revision)
             if claimed["state"] != "running":
+                _record("missed", claimed)
                 if claimed["state"] == "pending_delivery":
-                    await self.offer(claimed)
+                    await self._publish(claimed)
                 return await self.journal.get(schedule_id)
             lease = ScheduledExecutionLease(self.journal, claimed, background=True)
             return await self._execute(claimed, capability, lease)
@@ -133,13 +202,7 @@ class ScheduledTaskRunner:
             if lease is not None:
                 await lease.wait_quiescent()
                 if not lease.settled:
-                    await self._settle(
-                        lease.claimed["id"],
-                        lease.claimed["last_run"]["id"],
-                        "outcome_uncertain",
-                        claim_id=lease.claimed["last_run"]["claim_id"],
-                    )
-                    lease.settled = True
+                    await self._settle_lease(lease, "outcome_uncertain")
             await permit.release()
 
         key = lease.claimed["last_run"]["claim_id"] if lease is not None else uuid4().hex
@@ -151,6 +214,7 @@ class ScheduledTaskRunner:
             # Retain repair identity, not finished tasks or private tracebacks.
             if task.cancelled() or task.exception() is not None:
                 self.cleanup_failures[lease.claimed["id"] if lease else "admission"] = key
+                _record("cleanup_failed", lease.claimed if lease else None)
 
         task.add_done_callback(closed)
         if lease is None or lease.quiescent:
@@ -174,7 +238,8 @@ class ScheduledTaskRunner:
                 and current["incarnation"] == self.access.incarnation
                 and current["authorization_expires_at"] > self.clock()
             ):
-                await self.offer(current)
+                _record("delivery_retry", current)
+                await self._publish(current)
             return None
         if occurrence != occurrence_id(schedule_id, revision, current["next_run_at"]):
             raise ScheduleRefused("SCHEDULE_DELIVERY_REFUSED")
@@ -189,7 +254,7 @@ class ScheduledTaskRunner:
             return None
         if current["next_run_at"] > self.clock():
             # Long-horizon delivery is a metadata checkpoint, never an early effect.
-            await self.offer(current)
+            await self._publish(current)
             return None
         return current
 
@@ -249,10 +314,18 @@ class ScheduledTaskRunner:
             return row
 
         try:
-            await self.journal.change(pause)
+            paused = await self.journal.change(pause)
+            _record("paused", paused)
         except ExistingSchedule:
             pass
         return await self.journal.get(schedule_id)
+
+    async def _publish(self, row: dict) -> None:
+        try:
+            await self.offer(row)
+        except Exception:
+            _record("delivery_failed", row)
+            raise
 
     async def _execute(
         self,
@@ -261,8 +334,11 @@ class ScheduledTaskRunner:
         lease: ScheduledExecutionLease,
         continuation: ScheduledContinuation | None = None,
     ) -> dict:
-        schedule_id, occurrence = claimed["id"], claimed["last_run"]["id"]
+        schedule_id = claimed["id"]
+        # Reclaim admits a continuation, never proof that its effect was dispatched.
+        _record("approval_resumed" if continuation is not None else "triggered", claimed)
         outcome = "outcome_uncertain"
+        started = time.perf_counter()
         try:
             outcome = await lease.execute(capability, continuation)
             if outcome not in {"completed", "failed", "needs_review", "cancelled"}:
@@ -271,18 +347,26 @@ class ScheduledTaskRunner:
             # No exception/provider body is recorded; cancellation cannot
             # erase a claimed intent or silently authorize another attempt.
             if lease.quiescent:
-                await self._settle(
-                    schedule_id, occurrence, outcome, claim_id=claimed["last_run"]["claim_id"]
-                )
-                lease.settled = True
+                await self._settle_lease(lease, outcome)
             raise
-        settled = await self._settle(
-            schedule_id, occurrence, outcome, claim_id=claimed["last_run"]["claim_id"]
-        )
-        lease.settled = True
+        finally:
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            _log_segment_telemetry(claimed, lease, outcome, elapsed_ms)
+        settled = await self._settle_lease(lease, outcome)
         if settled["state"] == "pending_delivery":
-            await self.offer(settled)
+            await self._publish(settled)
         return await self.journal.get(schedule_id)
+
+    async def _settle_lease(self, lease: ScheduledExecutionLease, outcome: str) -> dict:
+        claim = lease.claimed
+        run = claim["last_run"]
+        try:
+            settled = await self._settle(claim["id"], run["id"], outcome, claim_id=run["claim_id"])
+        except BaseException:
+            _record("settlement_failed", claim)
+            raise
+        lease.settled = True
+        return settled
 
     async def _settle(
         self, schedule_id: str, occurrence: str, outcome: str, *, claim_id: str | None = None
@@ -332,6 +416,10 @@ class ScheduledTaskRunner:
             return row
 
         try:
-            return await self.journal.change(edit)
+            settled = await self.journal.change(edit)
         except ExistingSchedule as existing:
             return existing.row
+        # The edit can replay on a journal conflict. Count only the committed occurrence,
+        # even when its enclosing series is already waiting for the next delivery.
+        _record(settled["last_run"]["state"], settled)
+        return settled

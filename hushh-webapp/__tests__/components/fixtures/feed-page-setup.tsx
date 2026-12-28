@@ -71,6 +71,8 @@ const mocks = vi.hoisted(() => {
     useActionTestRow: false,
     // Undefined leaves the Feed on its closed default price step.
     documentPricePrompt: undefined as Record<string, unknown> | undefined,
+    // True keeps Feed on the tab it chose itself, for the tab suites.
+    stayOnOpeningTab: false,
   };
 });
 
@@ -199,6 +201,27 @@ vi.mock("@/components/feed/feed-row", async (importOriginal) => {
   };
 });
 
+// These suites cover the Notifications tab. For you and the tab switch have
+// their own suites, so here the owner opens Notifications as they would.
+vi.mock("@/components/feed/feed-for-you", () => ({ FeedForYou: () => <div data-testid="feed-for-you-stub" /> }));
+vi.mock("@/components/feed/feed-sections", async () => {
+  const { useEffect } = await import("react");
+  return {
+    FeedSections: ({ tab, onTabChange, waiting, notifications }: {
+      tab: string; onTabChange: (tab: "for-you" | "notifications") => void; waiting: number; notifications: ReactNode;
+    }) => {
+      useEffect(() => {
+        if (!mocks.stayOnOpeningTab && tab !== "notifications") onTabChange("notifications");
+      }, [tab, onTabChange]);
+      return <>
+        <div data-testid="feed-tab" data-tab={tab} data-waiting={waiting} />
+        <button type="button" onClick={() => onTabChange("notifications")}>Show Notifications</button>
+        <button type="button" onClick={() => onTabChange("for-you")}>Show For you</button>
+        {notifications}
+      </>;
+    },
+  };
+});
 vi.mock("@/components/feed/feed-shared-files-sheet", () => ({
   FeedSharedFilesSheet: ({ requestId, sharedCount }: { requestId: string; sharedCount: number }) => (
     <div data-testid="shared-files-sheet" data-request-id={requestId} data-count={sharedCount} />

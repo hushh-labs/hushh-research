@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   prepareDomainWriteContext: vi.fn(),
   secureWrite: vi.fn(),
   secureInvalidate: vi.fn(),
+  loadQuotes: vi.fn(async (): Promise<Record<string, unknown>> => ({})),
 }));
 
 vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
@@ -15,6 +16,10 @@ vi.mock("@/lib/services/secure-resource-cache-service", () => ({
     write: mocks.secureWrite,
     invalidateResource: mocks.secureInvalidate,
   },
+}));
+vi.mock("@/lib/services/public-stock-quote", async (original) => ({
+  ...(await original<typeof import("@/lib/services/public-stock-quote")>()),
+  loadPublicStockQuotesBatch: mocks.loadQuotes,
 }));
 vi.mock("@/lib/cache/request-audit-log", () => ({ logRequestAudit: vi.fn() }));
 
@@ -121,6 +126,23 @@ describe("a Kai finance read that races a write", () => {
       holdings: { total_count: 3, positions: card?.positions.map(({ facts }) => facts) },
     });
     expect(card?.positions.map(({ facts }) => facts.market_value)).toEqual([100, 25, null]);
+  });
+
+  it("answers a live-priced holdings question with only fields every private agent accepts", async () => {
+    mocks.loadQuotes.mockResolvedValueOnce({
+      AAPL: { symbol: "AAPL", name: "Apple Inc.", price: 250, currency: "USD", changePct: 1.5, quotedAt: new Date().toISOString() },
+    });
+    mocks.prepareDomainWriteContext.mockResolvedValueOnce({ baseFullBlob: {}, domainData: { portfolio: {
+      account_info: { currency: "USD", statement_period_end: "2026-10-31" },
+      holdings: [{ symbol: "AAPL", name: "Apple Inc.", quantity: 10, price: 200, market_value: 2000, asset_type: "equity", identifier_type: "ticker" }],
+    } } });
+    const answer = await readPortfolioContext({ ...PARAMS, threadId: "live-priced" },
+      { section: "holdings", source: "active" }, () => true);
+    if (process.env.ANSWER_OUT) (await import("node:fs")).writeFileSync(process.env.ANSWER_OUT, JSON.stringify(answer));
+    expect(answer).toMatchObject({ status: "ok", holdings: { positions: [{ ticker: "AAPL", market_value: 2500, price_basis: "live" }] } });
+    const [row] = (answer as unknown as { holdings: { positions: object[] } }).holdings.positions;
+    expect(row).not.toHaveProperty("change_percent_today");
+    expect(row).not.toHaveProperty("price_as_of");
   });
 
   it("reads current facts but refuses a changed card or another vault session", async () => {

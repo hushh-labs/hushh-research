@@ -1,12 +1,11 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
+import { ChevronDown, ChevronUp, Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -15,11 +14,16 @@ import {
   compactRange, friendlyName, intervalOf, organizerName,
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
+import { seriesSummary } from "@/lib/calendar/invitation-series";
+import type { Scope } from "@/lib/calendar/invitation-review";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
+import { meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
-import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
+import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
 import styles from "./calendar-invitation-detail-dialog.module.css";
@@ -115,7 +119,7 @@ export function InvitationDetailDialog({
   clashes: InvitationClash[];
   suggestedOpening?: InvitationOpening;
   busy: boolean;
-  /** A profile photo this screen already has; anyone without one gets their generated cartoon. */
+  /** A profile photo this screen already has; anyone without one gets their initials on a colour of their own. */
   photoFor?: (email: string) => string | null;
   onAccept: () => void;
   onDeclineNo: () => void;
@@ -124,11 +128,14 @@ export function InvitationDetailDialog({
   onClose: () => void;
 }) {
   const [briefOpen, setBriefOpen] = useState(false);
+  const [guestsOpen, setGuestsOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
+  const allDay = Boolean(event.start?.date);
   const orgName = organizerName(event.organizer);
-  const conferenceUrl = event.response_status === "accepted" ? event.conference_url || null : null;
+  const conferenceUrl = event.response_status === "accepted" ? safeMeetingUrl(event.conference_url) : null;
+  const provider = conferenceUrl ? meetingProvider(event) : null;
   const htmlLink = safeMeetingUrl(event.html_link);
 
   const guests = useMemo(() => {
@@ -194,7 +201,7 @@ export function InvitationDetailDialog({
             <MeetingHeaderIllustration />
             <div className={meeting.headerActions}>
               {onOfferTime ? (
-                <button type="button" className={meeting.circleBtn} aria-label="Edit invitation time" disabled={busy} onClick={onOfferTime}>
+                <button type="button" className={meeting.circleBtn} aria-label={allDay ? "Offer another day" : "Edit invitation time"} disabled={busy} onClick={onOfferTime}>
                   <Pencil aria-hidden size={15} strokeWidth={1.9} />
                 </button>
               ) : null}
@@ -232,6 +239,7 @@ export function InvitationDetailDialog({
               <div className={meeting.titleBlock}>
                 <DialogTitle className={meeting.title}>{title}</DialogTitle>
                 <p className={meeting.subtitle}>{when}</p>
+                {event.recurring_event_id || event.series_available ? <p className={meeting.subtitle}>{seriesSummary(event)}</p> : null}
               </div>
             </div>
 
@@ -258,12 +266,10 @@ export function InvitationDetailDialog({
             ) : null}
 
             {conferenceUrl ? (
-              <div className={styles.meetRow}>
-                <span className={`${meeting.rowIcon} ${meeting.meetIcon}`} aria-hidden="true"><MeetingVideoIcon /></span>
+              <div className={meeting.meetRow}>
+                <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label={provider ? `Join with ${provider}` : "Join meeting"} />
                 <div className={meeting.meetBlock}>
-                  <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label="Join with Google Meet" className={meeting.joinBtn}>
-                    Join with Google Meet
-                  </CalendarJoinLink>
+                  <span>{provider || "Video meeting"}</span>
                   <p className={meeting.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
                 </div>
                 <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copy(conferenceUrl, "Link copied.")}>
@@ -279,22 +285,26 @@ export function InvitationDetailDialog({
               </div>
             ) : null}
 
+            {/* Guests stay folded until asked for, as in the Schedule's meeting window. */}
             {guests.length ? (
               <div className={meeting.row}>
                 <span className={meeting.rowIcon} aria-hidden="true"><Users size={17} strokeWidth={1.75} /></span>
                 <div>
-                  <p className={meeting.guestsHeader}>{guests.length} {guests.length === 1 ? "guest" : "guests"}</p>
-                  <ul className={meeting.guestList}>
+                  <button type="button" className={meeting.guestsToggle} aria-expanded={guestsOpen} onClick={() => setGuestsOpen(open => !open)}>
+                    <span>{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
+                    {guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
+                  </button>
+                  {guestsOpen ? <ul className={meeting.guestList}>
                     {guests.map(guest => (
                       <li key={guest.key} className={meeting.guestRow}>
-                        <PersonAvatar fallback="initials" className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
+                        <CalendarGuestAvatar className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
                         <span className={meeting.guestCopy}>
                           <span className={meeting.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}
                         </span>
                       </li>
                     ))}
-                  </ul>
+                  </ul> : null}
                 </div>
               </div>
             ) : null}
@@ -309,7 +319,7 @@ export function InvitationDetailDialog({
 
             <div className={meeting.actionPills}>
               {onOfferTime ? (
-                <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>Offer another time</button>
+                <button type="button" className={meeting.pillPrimary} disabled={busy} onClick={onOfferTime}>{allDay ? "Offer another day" : "Offer another time"}</button>
               ) : null}
               <button type="button" className={meeting.pillSoft} aria-expanded={briefOpen} onClick={() => setBriefOpen(open => !open)}>Prep brief</button>
             </div>
@@ -330,36 +340,47 @@ export function InvitationDetailDialog({
 }
 
 /**
- * Screenshot 7: Exact `Decline invitation` Dialog.
- * Triggered automatically when clicking `No` in Screenshot 6 or `Decline` on an invitation card.
+ * Decline an invitation. One tap answers on Calendar; the reason is optional and an email is a
+ * separate choice. A repeating invitation asks whether every date or only the next one is meant,
+ * and an email answers a single date only.
  */
 export function DeclineInvitationDialog({
-  title,
+  event,
   organizer,
   accountEmail,
   initial,
+  series,
+  started = false,
   busy,
   notice,
+  onDecline,
   onDraftEmail,
   onClose,
 }: {
-  title: string;
+  event: CalendarInvitation;
   organizer: string;
   accountEmail?: string | null;
   initial?: string;
+  /** Every date of this repeating invitation can be answered at once. */
+  series: boolean;
+  /** The next date has already begun, so only the whole series is left to answer. */
+  started?: boolean;
   busy: boolean;
   notice: string | null;
+  onDecline: (reason: string, scope: Scope) => void;
   onDraftEmail: (reason: string) => void;
   onClose: () => void;
 }) {
   const inputId = useId();
-  const [reason, setReason] = useState(initial?.trim() || DEFAULT_DECLINE_REASON);
+  const [reason, setReason] = useState(initial?.trim() ?? "");
+  // Coming back from the email means the owner had chosen the single date.
+  const [scope, setScope] = useState<Scope>(series && !initial?.trim() ? "series" : "instance");
   const trimmed = reason.trim();
   const acctLabel = accountKindLabel(accountEmail);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (trimmed) onDraftEmail(trimmed);
+  const submit = (submitted: FormEvent) => {
+    submitted.preventDefault();
+    if (!busy) onDecline(trimmed, scope);
   };
 
   return (
@@ -379,23 +400,24 @@ export function DeclineInvitationDialog({
         </header>
 
         <div className={styles.declineMetaRow}>
-          <p className={styles.declineEventTitle}>{title}</p>
+          <p className={styles.declineEventTitle}>{event.title?.trim() || "Untitled invitation"}</p>
           <span className={styles.declineAccount}>{acctLabel}</span>
         </div>
 
+        {series ? <SeriesScope event={event} scope={scope} started={started} busy={busy} onScope={setScope} /> : null}
+
         <div className={styles.reasonCard}>
           <label htmlFor={inputId} className={styles.reasonLabel}>
-            One-line reason for {organizer}
+            One-line reason for {organizer} (optional)
           </label>
           <input
             id={inputId}
             name="reason"
             className={styles.reasonInput}
             maxLength={Math.min(240, MAX_REASON)}
-            required
             autoComplete="off"
             value={reason}
-            onChange={event => setReason(event.target.value)}
+            onChange={change => setReason(change.target.value)}
           />
         </div>
 
@@ -406,8 +428,9 @@ export function DeclineInvitationDialog({
               type="button"
               className={styles.quickPill}
               data-active={trimmed === option || undefined}
+              aria-pressed={trimmed === option}
               disabled={busy}
-              onClick={() => setReason(option)}
+              onClick={() => setReason(trimmed === option ? "" : option)}
             >
               {option}
             </button>
@@ -416,9 +439,14 @@ export function DeclineInvitationDialog({
 
         {notice ? <p className={styles.notice} role="alert">{notice}</p> : null}
 
-        <button type="submit" className={styles.draftBtn} disabled={busy || !trimmed}>
-          {busy ? "Drafting…" : "Draft email"}
+        <button type="submit" className={styles.draftBtn} disabled={busy}>
+          {busy ? "Declining…" : scope === "series" ? "Decline whole series" : "Decline"}
         </button>
+        {scope === "instance" ? (
+          <button type="button" className={styles.quickPill} disabled={busy} onClick={() => onDraftEmail(trimmed || DEFAULT_DECLINE_REASON)}>
+            Draft email
+          </button>
+        ) : null}
       </form>
     </ModalShell>
   );

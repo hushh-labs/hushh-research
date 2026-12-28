@@ -175,6 +175,7 @@ const OWNER_POD_ROUTES = new Set([
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
+  "gmail/followups/people",
   "gmail/followups/inbox",
   "gmail/followups/overview-search",
   "gmail/followups/thread",
@@ -443,8 +444,52 @@ export async function ownerPodRequest(
       throw new Error("POD_OWNER_CHANGED");
     return response;
   }
-  let body = init.body;
-  let liveConsentToken: string | null = null;
+  const originalBody = init.body;
+  let body = originalBody;
+  const headers = new Headers(init.headers);
+  const admitLiveSession = async (candidate: PodConnection, targetHeaders: Headers) => {
+    if (candidate.session.role !== "app" || !candidate.session.scopes.includes("pkm.read")) {
+      throw new Error("POD_LIVE_SESSION_REFUSED");
+    }
+    const admitted = await liveGrantsFollowingEndpoint(
+      uid,
+      candidate,
+      transport,
+      init.signal,
+    );
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
+    ({ endpoint, session, directVerifiedAt } = admitted);
+    if (!podOwnerIsCurrent(admittedOwner))
+      throw new Error("POD_OWNER_CHANGED");
+    if (session.role !== "app" || !session.scopes.includes("pkm.read")) {
+      throw new Error("POD_LIVE_SESSION_REFUSED");
+    }
+    // Rebuild from caller input so an earlier mint cannot override refreshed grants.
+    let payload: Record<string, unknown> = {};
+    if (typeof originalBody === "string" && originalBody.trim().length > 0) {
+      const parsed = JSON.parse(originalBody) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("POD_LIVE_SESSION_INVALID");
+      }
+      payload = { ...(parsed as Record<string, unknown>) };
+    } else if (originalBody != null) {
+      throw new Error("POD_LIVE_SESSION_INVALID");
+    }
+    const existingGrants =
+      payload.data_door_grants &&
+      typeof payload.data_door_grants === "object" &&
+      !Array.isArray(payload.data_door_grants)
+        ? (payload.data_door_grants as Record<string, unknown>)
+        : {};
+    payload.data_door_grants = {
+      ...admitted.grants,
+      ...existingGrants,
+    };
+    targetHeaders.set("X-Consent-Token", admitted.consentToken);
+    return JSON.stringify(payload);
+  };
   if (chatTurn) {
     if (typeof body !== "string") throw new Error("POD_CHAT_REQUEST_INVALID");
     const turn = JSON.parse(body) as Record<string, unknown>;
@@ -465,49 +510,9 @@ export async function ownerPodRequest(
     };
     body = JSON.stringify(turn);
   } else if (liveSessionMint) {
-    if (session.role !== "app" || !session.scopes.includes("pkm.read")) {
-      throw new Error("POD_LIVE_SESSION_REFUSED");
-    }
-    const admitted = await liveGrantsFollowingEndpoint(
-      uid,
-      connection,
-      transport,
-      init.signal,
-    );
-    ({ endpoint, session, directVerifiedAt } = admitted);
-    if (!podOwnerIsCurrent(admittedOwner))
-      throw new Error("POD_OWNER_CHANGED");
-    if (session.role !== "app" || !session.scopes.includes("pkm.read")) {
-      throw new Error("POD_LIVE_SESSION_REFUSED");
-    }
-    liveConsentToken = admitted.consentToken;
-    let payload: Record<string, unknown> = {};
-    if (typeof body === "string" && body.trim().length > 0) {
-      const parsed = JSON.parse(body) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("POD_LIVE_SESSION_INVALID");
-      }
-      payload = { ...(parsed as Record<string, unknown>) };
-    } else if (body != null) {
-      throw new Error("POD_LIVE_SESSION_INVALID");
-    }
-    const existingGrants =
-      payload.data_door_grants &&
-      typeof payload.data_door_grants === "object" &&
-      !Array.isArray(payload.data_door_grants)
-        ? (payload.data_door_grants as Record<string, unknown>)
-        : {};
-    payload.data_door_grants = {
-      ...admitted.grants,
-      ...existingGrants,
-    };
-    body = JSON.stringify(payload);
+    body = await admitLiveSession(connection, headers);
   }
-  const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${session.session}`);
-  if (liveConsentToken) {
-    headers.set("X-Consent-Token", liveConsentToken);
-  }
   const method = (init.method ?? "GET").toUpperCase();
   if (["calendar/booking/owner-grant", "calendar/booking/owner-review"].includes(route) &&
       (path !== route || method !== "POST" || session.role !== "app" ||
@@ -884,10 +889,15 @@ export async function ownerPodRequest(
         throw new Error("POD_DIRECT_OWNER_MISMATCH");
       validateBrowserSession(next.session);
       ({ endpoint, session, directVerifiedAt } = next);
-      headers.set("Authorization", `Bearer ${session.session}`);
+      const retryHeaders = new Headers(headers);
+      const retryBody = liveSessionMint
+        ? await admitLiveSession(next, retryHeaders)
+        : request.body;
+      retryHeaders.set("Authorization", `Bearer ${session.session}`);
       const retryRequest: RequestInit = {
         ...request,
-        headers,
+        headers: retryHeaders,
+        body: retryBody,
       };
       response = chatTurn
         ? await sendChatTurn(endpoint.url, retryRequest, ports.fetch, directVerifiedAt, session, () => {

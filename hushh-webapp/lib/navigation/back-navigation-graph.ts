@@ -80,10 +80,10 @@ function titleizeSegment(segment: string): string {
 const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   share: "Share location",
   ask: "Ask for location",
-  invite: "Invite to Circle",
+  invite: "Connection invite",
   "temp-link": "Public link",
-  "check-in": "Check-In",
-  "places-visited": "Places you've been",
+  "check-in": "Check in",
+  "places-visited": "Place ratings",
   "private-check-in": "Private Check-In",
   "active-shares": "Active shares",
   "shared-with-me": "Shared with me",
@@ -871,6 +871,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
                 href: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
               },
               { label: "Emergency contacts" },
+            ],
+          };
+        }
+
+        if (action === "places-visited" && smsContactsSource === "settings") {
+          return {
+            backHref: `${ROUTES.ONE_LOCATION}?action=settings`,
+            width: "agent",
+            align: "center",
+            items: [
+              fromProfile
+                ? { label: "Profile", href: ROUTES.PROFILE }
+                : { label: "Dashboard", href: ROUTES.ONE_HOME },
+              {
+                label: "Location",
+                href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+              },
+              {
+                label: "Settings",
+                href: `${ROUTES.ONE_LOCATION}?action=settings`,
+              },
+              { label: "Place ratings" },
             ],
           };
         }

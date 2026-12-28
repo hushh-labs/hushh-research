@@ -2,7 +2,9 @@
 
 import { Capacitor } from "@capacitor/core";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
 import { LocationChatActionCard, type LocationChatActionModel } from "@/components/agent/location-chat-action/location-chat-action-card";
 import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
@@ -136,6 +138,25 @@ const needsTime = (action: MainLocationAction) =>
 
 class LocationReviewChanged extends Error {}
 
+const URGENT_DISTRESS_RE = /\b(i['’]?m not safe|not safe|come get me|in danger|help me|need help|emergency|save my soul|save me)\b/i;
+
+function isUrgentDistressText(value?: string | null): boolean {
+  return Boolean(value && URGENT_DISTRESS_RE.test(value));
+}
+
+function compactChatAreaPreview(rawAddress: string): string {
+  const cleaned = stripPlusCodeSegment(rawAddress)?.trim() || rawAddress.trim();
+  const segments = cleaned
+    .split(",")
+    .map((part) => part.replace(/\b\d{5,6}\b/g, "").trim())
+    .filter((part) => part.length > 0 && !/^(india|united states|usa|uk|united kingdom)$/i.test(part));
+  if (segments.length <= 1) return cleaned;
+  if (segments.length === 2) return `${segments[0]}, ${segments[1]}`;
+  const first = segments[0]!;
+  const city = segments[segments.length - 2] ?? segments[segments.length - 1]!;
+  return first.toLowerCase() === city.toLowerCase() ? first : `${first}, ${city}`;
+}
+
 const previewAddressByCoordKey = new Map<string, string>();
 function previewCoordKey(lat: number, lng: number): string {
   return `${lat.toFixed(4)},${lng.toFixed(4)}`;
@@ -189,7 +210,9 @@ async function capturePoint(
   forPublicLink = false,
 ): Promise<PlainLocationPoint> {
   const [{ point: position, reducedAccuracy }, settings] = await Promise.all([
-    forPublicLink ? captureChatPublicLinkLocation() : captureChatLocation(),
+    forPublicLink
+      ? captureChatPublicLinkLocation()
+      : captureChatLocation({ allowCachedFallback: !forSharing }),
     getLocationAccountSettings(token),
   ]);
   const settingsOwnerId = settings.user_id;
@@ -305,7 +328,34 @@ type PanelProps = {
   persistedSettlement?: { title?: string; status: string } | null;
 };
 
+const locationShortcuts = [
+  ["Share", "share_options"], ["Request", "ask"], ["Circles", "manage_circles"], ["Places", "manage_places"],
+] as const satisfies readonly (readonly [string, MainLocationAction])[];
+
 export function LocationChatActionPanel(props: PanelProps) {
+  if (!props.proposal.showShortcuts) return <LocationReviewPanel {...props} />;
+  if (!props.allowReview || props.paused || props.persistedSettlement || !props.ownerId) return null;
+  return <LocationCapabilityMenu key={JSON.stringify([props.ownerId, props.proposal.id])} {...props} />;
+}
+
+function LocationCapabilityMenu(props: PanelProps) {
+  const [choice, setChoice] = useState<MainLocationProposal | null>(null);
+  if (choice) return <LocationReviewPanel {...props} proposal={choice} isFreshProposal companionProposals={undefined} />;
+  return (
+    <section aria-label="Location shortcuts" className="space-y-2 text-sm">
+      <p>Share your location, request someone’s location, manage Circles or save places.</p>
+      <div className="flex flex-wrap gap-2">
+        {locationShortcuts.map(([label, action]) => (
+          <Button key={action} type="button" variant="outline" onClick={() => {
+            setChoice({ id: props.proposal.id, action, conversation: props.proposal.conversation });
+          }}>{label}</Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function LocationReviewPanel(props: PanelProps) {
   const { onConversationText, onConversationReply, onReviewFinished, ownerId, token, proposal } = props;
   const publish = useCallback((text: string) => onConversationText?.(proposal.id, text), [onConversationText, proposal.id]);
   const register = useCallback((handler: LocationConversationReply | null) => onConversationReply?.(proposal.id, handler), [onConversationReply, proposal.id]);
@@ -780,6 +830,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PlainLocationPoint | null>(null);
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
+  const [showExactReviewAddress, setShowExactReviewAddress] = useState(false);
+  useEffect(() => {
+    setShowExactReviewAddress(false);
+  }, [proposal.id]);
   const [cancelledActiveShares, setCancelledActiveShares] = useState<CancelledActiveShareSummary[]>([]);
   const [stoppingCancelledShares, setStoppingCancelledShares] = useState(false);
   const [points, setPoints] = useState<Record<string, PlainLocationPoint>>({});
@@ -2238,6 +2292,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             : "Which person or circle would you like to share your location with? Choose an option below or type a name.";
       }
     }
+    const urgentDistressDetected =
+      isUrgentDistressText(intent.checkInMessage) ||
+      isUrgentDistressText(proposal.checkInMessage) ||
+      isUrgentDistressText(intent.taskLabel);
+    const urgentSafetyPrefix = urgentDistressDetected
+      ? "If you're in immediate danger, call 112 (or your local emergency number) right now, or open SMS alert (Save My Soul) below to alert your emergency contacts with your live location. "
+      : "";
     if (stage === "choose" && !chosenOrSingle && currentChoice) {
       if (allMissingRecipients.length > 1) {
         const formattedMissing = allMissingRecipients.map(formatPersonDisplayCase);
@@ -2258,13 +2319,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (tier3NotOnHussh.length > 0) {
           tierNotes.push(
-            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link or create a temporary public link below.`,
+            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link, or create a temporary public link below (anyone with the link can see your live location until it ends).`,
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
-        question = tierNotes.length
+        question = urgentSafetyPrefix + (tierNotes.length
           ? `${namesList} aren’t in your connections yet, so ${actionClause}. ${tierNotes.join(" ")}`
-          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can send a temporary public link, pick from your connections below, or share an invite link.`;
+          : `${namesList} aren’t in your connections yet, so ${actionClause}. You can pick from your connections below, share an invite link, or create a temporary public link (anyone with the link can see your live location until it ends).`);
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 =
@@ -2275,7 +2336,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           tier2Matches.length > 0 ? directoryMatchNote(tier2Matches, "") : "",
           uncheckedPeopleNote(uncheckedPeople),
         ].filter(Boolean).join(" ");
-        question = choicePage.text
+        question = urgentSafetyPrefix + (choicePage.text
           ? `${currentChoice.promptQuestion ?? `Which ${displayMissing} did you mean? Reply with the number.`}\n${choicePage.text}`
           : viewCanOfferAsk
             ? `${displayMissing} isn’t sharing their location with you right now. Would you like me to ask ${displayMissing} to share their location? Reply yes to ask or no to cancel.`
@@ -2287,19 +2348,22 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 : openTierNote
                   ? `${displayMissing} isn’t in your connections yet. ${openTierNote}`
                 : intent.action === "share_live" || intent.action === "share_pin"
-                  ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, create a temporary public link, or pick from your connections below.`
+                  ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, pick from your connections below, or create a temporary public link (anyone with the link can see your live location until it ends).`
                   : intent.action === "ask"
                     ? `${displayMissing} isn’t in your connections yet. Pick from your connections below, or copy an invite link to connect with them first.`
-                    : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`);
+                    : `I couldn’t find an eligible match for ${displayMissing}. What name should I look for?`));
       }
     }
     if (stage === "terms") question = intent.action === "ask" ? `How long would you like ${subject} to share their location?`
       : intent.action === "extend" || intent.action === "ask_extension" ? `How much extra time would you like for the location share with ${subject}?`
       : `How long would you like to share your location with ${subject}?`;
     if (stage === "review") {
+      const shortReviewArea = previewAddress ? compactChatAreaPreview(previewAddress) : null;
       const pinNote =
         isPublish(intent.action) && previewAddress
-          ? ` Current pin: ${previewAddress}.`
+          ? showExactReviewAddress
+            ? ` Exact address: ${previewAddress}.`
+            : ` Near ${shortReviewArea || previewAddress}.`
           : "";
       const nextCompanion = remainingCompanionsAfterAsk[0];
       const nextStepNote = nextCompanion
@@ -2325,8 +2389,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         const askClause = !requestsWithShare
           ? ""
           : companionAskHasExplicitAudience && !sameAudienceAsShare
-            ? ` We’ll also request ${companionAskTargets.map((item) => item.label).join(", ")}’s location for ${askDur} right away.`
-            : ` We’ll also request their location for ${askDur} right away.`;
+            ? ` We’ll also request ${companionAskTargets.map((item) => item.label).join(", ")}’s location for ${askDur} right away. The request expires in 24 hours if they don’t respond.`
+            : ` We’ll also request their location for ${askDur} right away. The request expires in 24 hours if they don’t respond.`;
         question = `${cleanBase}${pinNote}${askClause}${unrequestedNote}${nextStepNote} Tap ${
           requestsWithShare ? "Share & request to confirm both" : `${locationConfirmActionLabel(plans?.[0] ?? intent)} to confirm`}, or Cancel.`;
       } else if (reviewedText) {
@@ -2950,15 +3014,43 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     !paused && allowReview && stage === "choose" && !chosenOrSingle && Boolean(currentChoice) && !viewCanOfferAsk;
   const { connect: pendingTier2Matches, choose: unsettledTier2Matches } =
     directoryRequestTargets(tier2Matches, chosenMatchIds);
+  const hasUrgentSafetyNeed =
+    isUrgentDistressText(intent.checkInMessage) ||
+    isUrgentDistressText(proposal.checkInMessage) ||
+    isUrgentDistressText(intent.taskLabel);
   const hasThreeTierActions =
     !paused &&
     allowReview &&
     (stage === "choose" || stage === "terms" || stage === "review" || stage === "settled") &&
-    (pendingTier2Matches.length > 0 || unsettledTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
+    (hasUrgentSafetyNeed || pendingTier2Matches.length > 0 || unsettledTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
   const embedThreeTierInChoicePills =
     showDualChoicePills && (currentChoice?.targets.length ?? 0) === 0;
   const threeTierActionButtons = hasThreeTierActions ? (
     <>
+      {hasUrgentSafetyNeed ? (
+        <>
+          <Button
+            asChild
+            size="sm"
+            variant="destructive"
+            className="min-h-11 rounded-full px-4"
+            data-testid="location-chat-urgent-sms-cta"
+          >
+            <Link href={`${ROUTES.ONE_LOCATION}?action=sos`}>
+              Open SMS alert (Save My Soul)
+            </Link>
+          </Button>
+          <Button
+            asChild
+            size="sm"
+            variant="outline"
+            className="min-h-11 rounded-full border-destructive/40 px-4 text-destructive"
+            data-testid="location-chat-urgent-dial-cta"
+          >
+            <a href="tel:112">Dial 112</a>
+          </Button>
+        </>
+      ) : null}
       {unsettledTier2Matches.map((match) => (
         <Button
           key={match.userId}
@@ -3161,7 +3253,21 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         label={conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }}
         onCancel={dismiss}
-        footer={asksWithoutQuestion ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null} /> : null}
+        footer={
+          <>
+            {isPublish(intent.action) && previewAddress && compactChatAreaPreview(previewAddress) !== previewAddress ? (
+              <button
+                type="button"
+                onClick={() => setShowExactReviewAddress((prev) => !prev)}
+                data-testid="location-chat-toggle-exact-address"
+                className="text-xs font-medium text-[color:var(--app-accent)] underline underline-offset-2"
+              >
+                {showExactReviewAddress ? "Hide exact address" : "Show exact address"}
+              </button>
+            ) : null}
+            {asksWithoutQuestion ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null}
+          </>
+        } /> : null}
     {askedByItself && settled.length ? <AutoAllowedNote ownerId={ownerId} category="location_requests" /> : null}
     {!paused && allowReview && inRecovery && recoveryConfirmLabel ? (
       <LocationChatSend host={sendHost}
@@ -3438,15 +3544,35 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       />
     );
   }
-  if (stage === "self-location" && allowReview) return <>
+  if (stage === "self-location" && allowReview) {
+    const busSnapshot = !preview ? LocationBus.getState().snapshot : null;
+    const effectivePreview: PlainLocationPoint | null =
+      preview ??
+      (busSnapshot &&
+      Number.isFinite(busSnapshot.latitude) &&
+      Number.isFinite(busSnapshot.longitude)
+        ? {
+            latitude: busSnapshot.latitude,
+            longitude: busSnapshot.longitude,
+            accuracyM: busSnapshot.accuracyM,
+            capturedAt: busSnapshot.capturedAt,
+            sourcePlatform: busSnapshot.sourcePlatform ?? "web",
+          }
+        : null);
+    const selfLocationError = error
+      ? permissionIssue === "denied" || permissionIssue === "services-off"
+        ? `${error} Turn on Location access for this device or browser, then try again.`
+        : error
+      : undefined;
+    return <>
     <LocationChatActionCard model={{
       phase: "result",
       title: "Your current location",
-      description: previewAddress ?? (!preview ? "Shows your current position privately in this chat. Nothing is shared with anyone." : undefined),
+      description: previewAddress ?? (!effectivePreview ? "Shows your current position privately in this chat. Nothing is shared with anyone." : undefined),
       mode: "current",
-      updatedAt: preview?.capturedAt,
-      error: error ? `${error} Make sure Location access is allowed for this device/browser, then try again.` : undefined,
-      actions: [{ id: "capture", label: preview ? "Refresh location" : "Show current location", variant: "primary" },
+      updatedAt: effectivePreview?.capturedAt,
+      error: selfLocationError,
+      actions: [{ id: "capture", label: effectivePreview ? "Refresh location" : "Show current location", variant: "primary" },
         { id: "cancel", label: "Close" }],
     }} busy={busy} onRecover={(action, event) => {
       if (action === "cancel") { dismiss(); return; }
@@ -3477,9 +3603,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             .catch(() => undefined);
         }
       });
-    }} map={preview ? <InlineLocationMap point={preview} ownerId={ownerId} token={token} label="You" /> : undefined} />
+    }} map={effectivePreview ? <InlineLocationMap point={effectivePreview} ownerId={ownerId} token={token} label="You" /> : undefined} />
     <LocationChatPermissionRecovery issue={permissionIssue} />
   </>;
+  }
 
   function renderRecord(plan: MainLocationPlan, display?: MainLocationTarget) {
     const snapshot = snapshotFor(state, plan);

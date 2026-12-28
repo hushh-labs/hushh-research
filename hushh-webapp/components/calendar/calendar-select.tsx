@@ -66,12 +66,13 @@ export function CalendarSelect({
   id,
   name,
   required,
+  popoverSide,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   "aria-required": ariaRequired,
-}: ComponentProps<"select">) {
+}: ComponentProps<"select"> & { popoverSide?: "top" | "bottom" }) {
   const extractedOptions = useMemo(() => extractSelectOptions(children), [children]);
   const placeholderOption = useMemo(
     () => extractedOptions.find((opt) => opt.value === "") ?? null,
@@ -111,6 +112,8 @@ export function CalendarSelect({
       <MorphyCombobox
         id={id}
         name={name}
+        side={popoverSide}
+        collisionPadding={12}
         disabled={disabled}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}

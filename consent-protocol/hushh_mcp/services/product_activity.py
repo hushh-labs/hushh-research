@@ -19,7 +19,7 @@ from db.db_client import get_db_connection
 from hushh_mcp.services.plg_catalog import action_descriptor, activity_catalog
 
 PHASES = frozenset({"started", "returned", "failed", "cancelled", "blocked"})
-SURFACES = frozenset({"chat", "voice", "direct_ui"})
+SURFACES = frozenset({"chat", "voice", "direct_ui", "scheduled_task"})
 DAILY_LIMIT = 500
 OBSERVE_CAPACITY = threading.BoundedSemaphore(4)
 _PENDING_SPAN_TASKS: set[asyncio.Task[None]] = set()
@@ -115,6 +115,8 @@ def normalize_execution_surface(raw: str | None) -> str | None:
         return "voice"
     if cleaned == "direct_ui":
         return "direct_ui"
+    if cleaned in {"scheduled_task", "scheduled_goal", "scheduled"}:
+        return "scheduled_task"
     return None
 
 
@@ -297,6 +299,14 @@ def observe(
             supported = {row[0] for row in supported_rows}
             supports_result = event_result is not None and "event_result" in supported
             supports_surface = surface is not None and "surface" in supported
+            if supports_surface and surface == "scheduled_task":
+                constraint_def = conn.execute(
+                    text("""SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                  WHERE conrelid='public.one_product_activity_observations'::regclass
+                    AND conname='one_product_activity_observations_surface_check'""")
+                ).scalar()
+                if isinstance(constraint_def, str) and "'scheduled_task'" not in constraint_def:
+                    supports_surface = False
         insert_sql = _INSERT_OBSERVATION_SQL[(supports_result, supports_surface)]
         result = conn.execute(
             text(insert_sql),

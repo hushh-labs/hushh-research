@@ -196,16 +196,29 @@ export async function enableChatDeviceLocation(current: () => boolean) {
   if (observed.state !== "granted") throw new Error("Device location permission is still pending. Try again.");
 }
 
-export async function captureChatLocation() {
+export async function captureChatLocation(options?: {
+  allowCachedFallback?: boolean;
+  maxAgeMs?: number;
+}) {
   const permission = await OneLocationService.getPermissionState().catch(() => null);
   const blocked = locationBlockReason(permission);
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
-  // The bus prompts if the host allows it and only accepts a measured fix.
-  // Reuse a fresh same-session reading taken within 45s (safely inside the 55s/60s
-  // freshness limit) so switching from /one/location or tapping right after the
-  // pre-tap pin preview does not fail on a redundant GPS acquisition.
-  const read = () => OneLocationService.captureCurrentPosition({ maxAgeMs: 45_000, requireMeasurement: true, fastNetworkFallback: true });
+  // When permission is already granted (or a read-only preview allows a cached
+  // LocationBus fix), match /one/location's shared bus source instead of forcing
+  // requireMeasurement: true, which fails on transient browser GPS timeouts even
+  // while Location is live on the Now/Map surface. When permission is still
+  // prompt/unknown, keep requireMeasurement: true so a fresh fix proves consent.
+  const requireMeasurement =
+    !options?.allowCachedFallback && permission?.state !== "granted";
+  const maxAgeMs =
+    options?.maxAgeMs ?? (options?.allowCachedFallback ? 2 * 60_000 : 50_000);
+  const read = () =>
+    OneLocationService.captureCurrentPosition({
+      maxAgeMs,
+      ...(requireMeasurement ? { requireMeasurement: true } : {}),
+      fastNetworkFallback: true,
+    });
   try {
     return { point: await read(), reducedAccuracy: permission?.precise === false };
   } catch (error) {

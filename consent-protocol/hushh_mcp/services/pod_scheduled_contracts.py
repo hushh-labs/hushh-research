@@ -209,6 +209,11 @@ def next_run_after(
     raise ScheduleRefused("SCHEDULE_CLOCK_RANGE_REFUSED")
 
 
+def schedule_id_for(owner_id: str, request_id: str) -> str:
+    """One approval has one schedule, so asking again finds the same one."""
+    return "schedule_" + uuid5(NAMESPACE_URL, f"{owner_id}:{request_id}").hex
+
+
 def occurrence_id(schedule_id: str, revision: int, due_at: int) -> str:
     return uuid5(NAMESPACE_URL, f"{schedule_id}:{revision}:{due_at}").hex
 

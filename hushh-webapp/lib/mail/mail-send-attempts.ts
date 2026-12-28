@@ -5,6 +5,9 @@
  */
 
 const PREFIX = "mail_send_attempt:";
+/** Kept by mail-held-sends: the draft a send went out from, and that an email still waited. */
+export const SENDING = "mail_held_send:";
+export const WAITING = "mail_waiting_send:";
 const pending = new Map<string, SendAttempt>();
 
 export type SendAttempt = { since: number; proposalId?: string };
@@ -42,4 +45,19 @@ export function recallAttempt(owner: string, connection: string, source: string,
 export function forgetAttempt(owner: string, connection: string, source: string, body: string) {
   pending.delete(keyOf(owner, connection, source, body));
   try { sessionStorage.removeItem(keyOf(owner, connection, source, body)); } catch { /* Nothing to clear. */ }
+}
+
+/**
+ * Signing out ends what this app remembers about sends. The iPhone app keeps its session storage then, so it
+ * is cleared here. That an email stayed in Drafts is still told to the same owner, unless the account is gone.
+ */
+export function forgetSends(owner: string, { deleted = false } = {}) {
+  pending.clear();
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(PREFIX) || key.startsWith(SENDING)) sessionStorage.removeItem(key);
+    if (!deleted) return;
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(WAITING) && (JSON.parse(localStorage.getItem(key) ?? "null") as { owner?: string } | null)?.owner === owner) localStorage.removeItem(key);
+    }
+  } catch { /* Nothing to clear. */ }
 }

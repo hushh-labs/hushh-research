@@ -24,6 +24,7 @@ import {
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession, type LaneError } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { ownerActs } from "@/lib/mail/mail-followup-model";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { keepDraftOnCard, recordSentOnCard, removeDraftFromCard, trackedFor } from "@/lib/mail/mail-card-record";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
@@ -47,6 +48,7 @@ import { MailBriefPanel } from "./mail-brief-panel";
 import type { UpdateActions } from "./mail-updates";
 import { MailWhySheet, threadTarget, type WhyTarget } from "./mail-brief-why";
 import { MailMailboxStatus } from "./mail-mailbox-status";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import type { CardActions } from "./mail-card-menu";
 import type { ReminderActions } from "./mail-reminders";
 
@@ -105,11 +107,14 @@ export function PrivateMailOverview({
   onUnlock: () => void;
 }) {
   const session = usePrivateMailSession();
+  const { fullOf } = useMailboxNames();
   const box = useMemo<Mailbox>(
     () => ({ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email ?? "" }),
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
   const [why, setWhy] = useState<WhyTarget | null>(null);
+  /** An email opened from a list names its own mailbox: no card quotes it. */
+  const [listed, setListed] = useState<{ source: string; box: Mailbox } | null>(null);
   const [request, setRequest] = useState<MailComposerRequest | null>(null);
   /** Any email in an open conversation can be answered. It opens empty, over the conversation. */
   const reply = (from: Mailbox) => (source: string) => setRequest({ kind: "reply", box: from, source, subject: "", to: null });
@@ -150,8 +155,8 @@ export function PrivateMailOverview({
       for (const update of brief.updates) { mark(update.action?.sourceId); update.evidence?.forEach((row) => mark(row.sourceId)); }
       for (const reminder of brief.reminders) reminder.evidence?.forEach((row) => mark(row.sourceId));
     }
-    return (sourceId: string): Mailbox => map.get(sourceId) ?? box;
-  }, [lanes, box]);
+    return (sourceId: string): Mailbox => (listed?.source === sourceId ? listed.box : map.get(sourceId) ?? box);
+  }, [lanes, box, listed]);
   const cards = useMemo(() => {
     const read = lanes.filter((lane) => lane.brief);
     if (!read.length) return undefined;
@@ -273,9 +278,9 @@ export function PrivateMailOverview({
 
   // Every decision is one Task; saving it is the whole effect. None of them touches an email.
   const decide = useCallback(
-    async (input: Decision) => {
+    async (input: Decision, isCurrent?: () => boolean) => {
       if (!persistence) throw new Error("Unlock your vault to save this.");
-      const result = await TodoListPkmService.decideMailItem(persistence, input);
+      const result = await TodoListPkmService.decideMailItem(persistence, input, isCurrent);
       if (!result.success) throw new Error("That did not save. Try again.");
     },
     [persistence],
@@ -314,7 +319,7 @@ export function PrivateMailOverview({
           status: "deleted",
         }),
       // The time it had, when that is still ahead. A plain suggestion only needs its marker lifted.
-      restore: (row) => {
+      restore: (row, isCurrent) => {
         const again = row.remindAt && row.remindAt.getTime() > Date.now() ? row.remindAt : null;
         return decide({
           meta: metaOf(row.origin, "reminder", row.key, "set", row.date, row.source, row.manual),
@@ -324,7 +329,7 @@ export function PrivateMailOverview({
           notes: row.reason,
           ...(again ? { remindAt: reminderInstant(again) } : {}),
           status: again || row.manual ? "pending" : "deleted",
-        });
+        }, isCurrent);
       },
       add: ({ title, day, time }) => {
         const when = localInstant(day, time);
@@ -348,13 +353,13 @@ export function PrivateMailOverview({
   // Removing a Recent update only hides it. It never touches the email, and it returns if the same notice comes again.
   // Bringing it back replaces that marker with one that hides nothing. Many are one save.
   const updateActions = useMemo<UpdateActions<UpdateItem>>(() => {
-    const mark = (state: MailReminder["state"]) => async (items: UpdateItem[]) => {
+    const mark = (state: MailReminder["state"]) => async (items: UpdateItem[], isCurrent?: () => boolean) => {
       if (!persistence) throw new Error("Unlock your vault to save this.");
       const result = await TodoListPkmService.decideMailItems(persistence, items.map((update) => ({
         meta: metaOf(update.origin, "update", update.id, state, updateStamp(update), update.evidence[0]?.sourceId ?? null),
         title: update.title,
         status: "deleted" as const,
-      })));
+      })), isCurrent);
       if (!result.success) throw new Error("That did not save. Try again.");
     };
     return { remove: mark("dismissed"), restore: mark("set") };
@@ -374,12 +379,12 @@ export function PrivateMailOverview({
           title: card.title,
           status: "deleted",
         }),
-      restore: (card) =>
+      restore: (card, isCurrent) =>
         decide({
           meta: metaOf(card.origin, "attention", card.id, "set", cardStamp(card), card.action.sourceId),
           title: card.title,
           status: "deleted",
-        }),
+        }, isCurrent),
       remindDue: (card, when) =>
         decide({
           meta: metaOf(card.origin, "reminder", `${CARD_DUE_ITEM}${card.id}`, "set", card.due?.date ?? null, card.action.sourceId, true),
@@ -522,6 +527,8 @@ export function PrivateMailOverview({
   }, [lanes]);
 
   if (!session || !brief) return null;
+  const pending = lanes.flatMap(lane => lane.brief?.pending ? [{ ...lane.brief.pending, box: lane.box }] : []);
+  const stopped = lanes.some(lane => lane.error && !lane.updating && lane.brief?.coverage?.extendingSince);
   const sections = (followups?: FollowupsBoard) => (
     <MailBriefPanel
       followups={followups}
@@ -533,10 +540,13 @@ export function PrivateMailOverview({
         mailboxCount: viewAll ? lanes.length : 1,
         checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
         mailboxFailed: lanes.some(lane => lane.error),
+        historyStopped: stopped,
+        unchecked: pending.reduce((sum, row) => sum + row.count, 0),
       }}
       verifiedMailbox={box}
       mailboxes={lanes.map(({ box }) => box)}
-      brief={deciding ? { ...brief, status: "loading", data: null } : brief}
+      // A history check that stopped is said once, below, with its own Resume.
+      brief={deciding ? { ...brief, status: "loading", data: null } : stopped && brief.error?.reason !== "no_credit" ? { ...brief, error: null } : brief}
       attention={deciding ? undefined : cards}
       updates={updates}
       updateActions={persistence ? updateActions : undefined}
@@ -630,9 +640,23 @@ export function PrivateMailOverview({
         />
       ) : sections()}
       <MailUnreadNotice
-        pending={lanes.flatMap(lane => lane.brief?.pending ?? [])}
+        key={JSON.stringify([scope, lanes.map(({ box }) => placeOf(box))])}
+        pending={pending}
+        needs={(cards ?? []).filter(ownerActs).map(card => `${card.origin?.account ?? ""}/${card.id}`)}
+        unsure={lanes.reduce((sum, lane) => sum + (lane.brief?.verification?.threads ?? 0), 0)}
+        failed={lanes.some(lane => lane.error)}
+        listing={lanes.some(lane => lane.brief?.coverage?.extendingSince)}
         busy={lanes.some(lane => lane.updating)}
+        stopped={stopped}
+        onResume={retry}
         onReadNow={session.readNow}
+        onOpen={(from, email) => {
+          setListed({ source: email.source, box: from });
+          setWhy(threadTarget(email.subject, {
+            sourceId: email.source, from: email.sender, on: "", direction: "received", quote: "",
+            ...(email.received_at && { at: email.received_at }),
+          }));
+        }}
       />
       {/* Below the cards, so a mailbox that fails late moves none of them. The banner says that Mail is not complete. */}
       {viewAll ? (
@@ -665,7 +689,7 @@ export function PrivateMailOverview({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete email?</AlertDialogTitle>
             <AlertDialogDescription>
-              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address || "this mailbox"}.
+              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address ? fullOf(deleteTarget.box.address) : "this mailbox"}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError ? <p role="alert">{deleteError}</p> : null}

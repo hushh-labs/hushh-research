@@ -11,11 +11,16 @@ import { BLOG_POSTS } from "@/lib/research/blog";
 
 export function BlogIndex() {
   return (
-    <AppPageShell width="agent" fitContent className="relative isolate">
+    <AppPageShell
+      width="agent"
+      fitContent
+      data-profile-type-scale="page"
+      className="relative isolate"
+    >
       <AppPageHeaderRegion>
         <KnowledgeSectionHeader
-          title="Notes on consent and control"
-          description="Product and protocol thinking, written from the person’s point of view."
+          title="Who can use your data?"
+          description="How to choose what you share and who can see it."
           icon={BookOpen}
           tone="purple"
         />

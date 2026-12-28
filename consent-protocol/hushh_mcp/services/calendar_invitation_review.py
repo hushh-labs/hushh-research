@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import json
 import re
+import secrets
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -74,39 +76,48 @@ def review_ref(event):
     return digest(event.get("calendar_id"), event.get("id"), event.get("recurring_event_id"))
 
 
+_DAYS = {
+    "MO": "Mon",
+    "TU": "Tue",
+    "WE": "Wed",
+    "TH": "Thu",
+    "FR": "Fri",
+    "SA": "Sat",
+    "SU": "Sun",
+}
+_REPEATS = {
+    "DAILY": ("Daily", "days"),
+    "WEEKLY": ("Weekly", "weeks"),
+    "MONTHLY": ("Monthly", "months"),
+    "YEARLY": ("Yearly", "years"),
+}
+
+
 def recurrence_label(rules):
-    if not rules:
+    """How often a series repeats, in plain words.
+
+    The calendar's own rule text ("RRULE:FREQ=...") is code. It is never returned: a rule this
+    cannot put into words is simply "Recurring".
+    """
+    found = [r for r in rules or [] if isinstance(r, str) and r.upper().startswith("RRULE:")]
+    if len(found) != 1:
         return "Recurring"
-    days = {
-        "MO": "Mon",
-        "TU": "Tue",
-        "WE": "Wed",
-        "TH": "Thu",
-        "FR": "Fri",
-        "SA": "Sat",
-        "SU": "Sun",
-    }
-    if len(rules) == 1 and rules[0].startswith("RRULE:"):
-        parts = dict(part.split("=", 1) for part in rules[0][6:].split(";") if "=" in part)
-        freq = parts.pop("FREQ", "")
-        interval = parts.pop("INTERVAL", "1")
-        by = parts.pop("BYDAY", "").split(",")
-        if not parts and interval == "1":
-            name = {
-                "DAILY": "Daily",
-                "WEEKLY": "Weekly",
-                "MONTHLY": "Monthly",
-                "YEARLY": "Yearly",
-            }.get(freq)
-            if name and by == [""]:
-                return name
-            if freq == "WEEKLY" and all(d in days for d in by):
-                return (
-                    "Weekdays"
-                    if by == list(days)[:5]
-                    else "Weekly on " + ", ".join(days[d] for d in by)
-                )
-    return display(" · ".join(rules), 512)
+    parts = dict(part.split("=", 1) for part in found[0][6:].upper().split(";") if "=" in part)
+    if parts.get("FREQ") not in _REPEATS:
+        return "Recurring"
+    name, unit = _REPEATS[parts["FREQ"]]
+    interval = parts.get("INTERVAL", "1")
+    if not interval.isdecimal() or int(interval) < 1:
+        return "Recurring"
+    label = name if int(interval) == 1 else f"Every {int(interval)} {unit}"
+    by = set(parts["BYDAY"].split(",")) if parts.get("BYDAY") else set()
+    if not by or not by <= set(_DAYS) or parts["FREQ"] not in ("DAILY", "WEEKLY"):
+        return label
+    if int(interval) == 1 and by == set(list(_DAYS)[:5]):
+        return "Weekdays"
+    if parts["FREQ"] == "DAILY":
+        label = "Weekly" if int(interval) == 1 else label
+    return f"{label} on " + ", ".join(short for day, short in _DAYS.items() if day in by)
 
 
 def when(event, zone):
@@ -309,3 +320,57 @@ def sign_review(owner, chat, card, account, email, start, end, zone, ref, revisi
         binding,
     )
     return hmac.digest(APP_SIGNING_KEY.encode(), fields.encode(), "sha256").hex()
+
+
+TAB_CHAT = "calendar-invitations"
+# The client refuses a longer review, as the batch door does.
+_MAX_SIGNED_SERIES = 50
+
+
+async def series_review(schedule, owner, account, snapshot):
+    """Signed rows for the whole-series replies the Invitations tab can offer, or None.
+
+    The same proof a chat card carries, for the window this list was read in. Only a pending
+    series whose master was read is signed. A row changes nothing: the owner's tap sends it back
+    to the batch door, which reads the series again before it writes.
+    """
+    pending = [
+        event
+        for event in snapshot.get("events") or []
+        if event.get("response_status") == "needsAction"
+        and event.get("series_available")
+        and event.get("can_respond")
+        and event.get("review_revision")
+    ][:_MAX_SIGNED_SERIES]
+    if not pending or not snapshot.get("account_email"):
+        return None
+    try:
+        binding = await schedule._read_binding(owner)
+    except GoogleConnectionError:
+        return None
+    card = f"{int(time.time())}.{secrets.token_hex(12)}"
+    return {
+        "card": card,
+        "chat": TAB_CHAT,
+        "total": len(pending),
+        "rows": [
+            {
+                "ref": event["review_ref"],
+                "revision": event["review_revision"],
+                "proof": sign_review(
+                    owner,
+                    TAB_CHAT,
+                    card,
+                    account,
+                    snapshot["account_email"],
+                    snapshot["start_at"],
+                    snapshot["end_at"],
+                    snapshot["time_zone"],
+                    event["review_ref"],
+                    event["review_revision"],
+                    binding,
+                ),
+            }
+            for event in pending
+        ],
+    }

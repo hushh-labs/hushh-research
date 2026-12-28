@@ -3,6 +3,8 @@ export interface TopShellTab {
   label: string;
   /** Optional tighter visual label rendered below `sm` while preserving full accessible label. */
   compactLabel?: string;
+  /** Optional numeric badge count (e.g. pending invitations) rendered beside the tab label. */
+  badge?: number;
   href: string;
   voiceControlId?: string;
 }
@@ -26,7 +28,7 @@ export interface TopShellTabDefinition {
 
 export interface TopShellTabSet {
   /** Signed-in hubs share one canonical TopShellTabs primitive and local controlled pagers. */
-  id: TopShellTabSetId | "wallet" | "vault" | "calendar" | "connect-views" | "files" | "gmail-workspace";
+  id: TopShellTabSetId | "wallet" | "vault" | "calendar" | "connect-views" | "files" | "gmail-workspace" | "feed";
   label: string;
   queryParam: "view" | "tab" | null;
   activeValue: string;
@@ -238,9 +240,11 @@ export function resolveRegisteredTopShellTabValue(
   definition: TopShellTabDefinition,
   value: string | null | undefined,
 ): string {
+  const normalized =
+    definition.id === "finance" && value === "stocks" ? "analysis" : (value ?? null);
   return resolveSelection(
     definition.tabs,
-    value ?? null,
+    normalized,
     definition.defaultValue,
   );
 }

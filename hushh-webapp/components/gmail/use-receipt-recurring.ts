@@ -5,10 +5,10 @@ import { applyAnswers, type ReceiptAnswers } from "@/lib/mail/mail-receipt-answe
 import { addMailboxes, monthStart, type MonthReceipt, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 import { categoryOf, EMPTY_NOTES, isFiled, withNote, type ReceiptNoteChange, type ReceiptNotes, type ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { withAdded, type AddedCost } from "@/lib/mail/mail-receipt-added";
-import { findRecurring, RECURRING_MONTHS_BACK, type RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
+import { findRecurring, RECURRING_MONTHS_BACK, savedNames, type RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 
-export type RecurringState = { status: "loading" | "failed" } | { status: "ready"; found: readonly RecurringPayment[]; /** The ones the owner said are not recurring. */ removed: readonly RecurringPayment[]; reading: boolean; /** Every receipt of the year, so one from a month close by can be matched. */ rows: readonly MonthReceipt[] };
+export type RecurringState = { status: "loading" | "failed" } | { status: "ready"; found: readonly RecurringPayment[]; /** The ones that may repeat, for the owner to say. */ maybe: readonly RecurringPayment[]; /** The ones the owner said are not recurring. */ removed: readonly RecurringPayment[]; reading: boolean; /** Every receipt of the year, so one from a month close by can be matched. */ rows: readonly MonthReceipt[] };
 
 /** The agent opens a limited number of new emails at once, and Gmail needs room for the Inbox between them. */
 const AGAIN_MS = 120_000;
@@ -57,8 +57,9 @@ export function useReceiptRecurring(boxes: readonly FollowupMailbox[], open: boo
     if (read?.boxes !== boxes) return { status: failed ? "failed" : "loading" };
     const month = applyAnswers(addMailboxes(read.months), answers);
     const all = withAdded(findRecurring(month, new Date()), bills, new Date());
-    const off = ({ key, added }: RecurringPayment) => (key === added?.bill.patternKey ? added.bill.status === "stopped" : hidden.includes(key));
-    return { status: "ready", found: all.filter((payment) => !off(payment)), removed: all.filter(off), reading: Boolean(month.pending), rows: month.rows };
+    const off = (payment: RecurringPayment) => (payment.key === payment.added?.bill.patternKey ? payment.added.bill.status === "stopped" : savedNames(payment).some((name) => hidden.includes(name)));
+    const on = all.filter((payment) => !off(payment));
+    return { status: "ready", found: on.filter(({ maybe }) => !maybe), maybe: on.filter(({ maybe }) => maybe), removed: all.filter(off), reading: Boolean(month.pending), rows: month.rows };
   }, [read, boxes, failed, answers, hidden, bills]);
   return { state, retry };
 }
@@ -97,9 +98,19 @@ export function useReceiptNotes(boxes: readonly FollowupMailbox[], open: boolean
     }
   }, [held, store]);
   /** Kept with the newest payment's mailbox. A later one can be in another, so putting it back looks in all of them. */
-  const setRecurring = useCallback(async ({ key, payments }: RecurringPayment, on: boolean) => {
-    const where = on ? boxes.filter((box) => held.get(box.connection)?.hidden.includes(key)) : payments[0] ? [payments[0].box] : [];
-    await Promise.all(where.map((box) => change(box, { kind: "hidden", key, on: !on })));
+  const setRecurring = useCallback(async (payment: RecurringPayment, on: boolean) => {
+    const { key, payments } = payment;
+    if (!on) {
+      if (payments[0]) await change(payments[0].box, { kind: "hidden", key, on: true });
+      return;
+    }
+    await Promise.all(boxes.flatMap((box) => savedNames(payment).filter((name) => held.get(box.connection)?.hidden.includes(name))
+      .map((name) => change(box, { kind: "hidden", key: name, on: false }))));
+  }, [boxes, held, change]);
+  /** The owner looked at something worth checking, and it is fine. It can be about several mailboxes, so taking it back looks in all of them. */
+  const settle = useCallback(async (id: string, box: FollowupMailbox, fine: boolean) => {
+    const from = fine ? [box] : boxes.filter((each) => held.get(each.connection)?.hidden.includes(id));
+    await Promise.all(from.map((each) => change(each, { kind: "hidden", key: id, on: fine })));
   }, [boxes, held, change]);
   const hidden = useMemo(() => boxes.flatMap((box) => held.get(box.connection)?.hidden ?? []), [boxes, held]);
   const bills = useMemo<AddedCost[]>(() => boxes.flatMap((box) => (held.get(box.connection)?.bills ?? []).map((bill) => ({ bill, box }))), [boxes, held]);
@@ -109,6 +120,6 @@ export function useReceiptNotes(boxes: readonly FollowupMailbox[], open: boolean
     const notes = of(row.box) ?? EMPTY_NOTES;
     return { category: categoryOf(notes, row), filed: isFiled(notes, row), own: notes.categories?.custom_categories ?? [] };
   }, [of]);
-  return { ready, failed, hidden, bills, about, change, setRecurring };
+  return { ready, failed, hidden, bills, about, change, setRecurring, settle };
 }
 export type ReceiptNotesState = ReturnType<typeof useReceiptNotes>;

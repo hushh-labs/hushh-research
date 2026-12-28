@@ -21,7 +21,8 @@ export async function goToMail(page: Page, name: string) {
 }
 
 export async function atMail(page: Page, name: string) {
-  await expect(mailTab(page, TABS.includes(name) ? name : "Inbox")).toHaveAttribute("aria-selected", "true");
+  // The Inbox tab names the list that is open under it.
+  await expect(mailTab(page, name)).toHaveAttribute("aria-selected", "true");
   if (name === "Overview" || name === "Follow-ups") return expect(mailMenu(page)).toHaveCount(0);
   await expect(mailMenu(page)).toHaveAccessibleName(`${listName(name)}. Choose a list`);
 }

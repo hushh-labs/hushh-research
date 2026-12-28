@@ -1,16 +1,21 @@
-.dialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 28px); --foundation-title2-line: var(--profile-type-dialog-title-line, 36px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 28px); --foundation-title3-line: var(--profile-type-dialog-title-line, 36px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); width: min(calc(100vw - 1.5rem), 36rem); max-height: min(48rem, calc(100dvh - 2rem - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px))); overflow: hidden; gap: .8rem; padding: 1.2rem; font-family: var(--font-app-body); }
+.dialog { display: flex; flex-direction: column; --foundation-title2-size: var(--profile-type-dialog-title-size, 28px); --foundation-title2-line: var(--profile-type-dialog-title-line, 36px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 28px); --foundation-title3-line: var(--profile-type-dialog-title-line, 36px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); width: min(calc(100vw - 1.5rem), 36rem); max-height: min(48rem, calc(100dvh - 2rem - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px))); overflow: hidden; gap: .8rem; padding: 1.2rem; font-family: var(--font-app-body); }
 .header { flex: none; gap: .2rem; padding-right: 1.5rem; text-align: left; }
 .title { --one-type-title-size: 20px; --one-type-title-line: 28px; --one-type-title-weight: 600; font-size: 20px; line-height: 28px; font-weight: 600; }
-.body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: .5rem; }
+.body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: .5rem; padding: 4px 10px 10px 4px; margin-inline: -4px; scrollbar-gutter: stable; }
 .fields { display: grid; min-width: 0; gap: .7rem; }
 .fields label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; font-size: var(--type-form-label-size); font-weight: var(--type-form-label-weight); color: var(--app-label); line-height: var(--type-form-label-line); }
 .fields input { font-weight: 400; }
+/* A field being typed in looks as it does at rest: the cursor marks it, with no blue border or halo. A missing title keeps its red border. */
+.fields :is(input, textarea, button):focus-visible { box-shadow: none; outline: none; }
+.fields :is(input, textarea):focus-visible:not([aria-invalid="true"]) { border-color: var(--app-separator); }
+/* A list has no cursor, so reaching it by keyboard shows a quiet grey border. */
+.fields :is(button[role="combobox"], [data-slot="morphy-combobox-trigger"]):focus-visible:not([aria-invalid="true"]) { border-color: var(--app-secondary-label); }
 .timeGrid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .85fr); gap: .5rem; }
 /* iOS/WebKit date and time controls keep an intrinsic width; clamp them to their cell and left-align the value like a text field. */
 .timeGrid input[type="date"], .timeGrid input[type="time"] { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: left; }
 .timeGrid input::-webkit-date-and-time-value { min-width: 0; margin: 0; text-align: left; }
 .timeGrid input::-webkit-datetime-edit { padding: 0; }
-.guestField { display: grid; min-width: 0; gap: .3rem; }
+.guestField, .titleField { display: grid; min-width: 0; gap: .3rem; }
 .accountIdentity { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 13px); font-weight: 400; line-height: var(--profile-type-description-line, normal); }
 .accountIdentity > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .description { font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, normal); }
@@ -18,6 +23,7 @@
 .description summary::-webkit-details-marker { display: none; }
 .description summary svg { flex: none; width: 16px; height: 16px; opacity: .6; transition: rotate var(--morphy-spring-default-duration) var(--morphy-spring-default-ease); }
 .description[open] summary svg { rotate: 180deg; }
+.descriptionInput { min-height: 44px; max-height: 10rem; field-sizing: content; resize: vertical; font-weight: 400; }
 .fields input.fixed { height: 44px; cursor: default; text-overflow: ellipsis; }
 .description textarea { margin-top: .2rem; field-sizing: fixed; min-height: 6rem; max-height: 10rem; resize: vertical; }
 .conflicts { font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); font-weight: var(--type-row-description-weight); padding-left: 1.2rem; color: var(--app-destructive); overflow-wrap: anywhere; }
@@ -25,10 +31,19 @@
 .alternatives { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, normal); }
 .alternatives p { width: 100%; font-size: var(--type-section-label-size); line-height: var(--type-section-label-line); font-weight: var(--type-section-label-weight); }
 .alternatives button { min-height: 44px; }
-.actions { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; padding-top: .5rem; background: var(--app-card-surface-default-solid); }
+.actions { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--app-separator); background: var(--app-card-surface-default-solid); }
 .actions button { min-height: 44px; }
-@media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); border-radius: 1rem; padding-bottom: max(1.2rem, env(safe-area-inset-bottom)); } .fields { gap: .85rem; } .timeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; } .timeGrid label:first-child { grid-column: 1 / -1; } .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); border-radius: 1rem; padding-bottom: max(1.2rem, env(safe-area-inset-bottom)); } .fields { gap: .85rem; } .timeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; } .timeGrid label:first-child { grid-column: 1 / -1; } .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .actions[data-personal] > :nth-child(3) { grid-column: 1 / -1; } }
 
 /* A live warning when the typed time overlaps a meeting on any connected calendar. */
 .clash { margin: 0; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fcd34d; }
+
+/* Asked over this dialog: Calendar's 16 and 14 sizes, and a shade level with the dialog so it dims it. */
+.discard {
+  --foundation-title2-size: 16px; --foundation-title2-line: 22px; --foundation-title2-weight: 600;
+  --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
+  --type-button-label-size: 14px; --type-button-label-line: 20px;
+}
+.discardShade { z-index: var(--z-dialog); }
+.discard button { min-height: 44px; }

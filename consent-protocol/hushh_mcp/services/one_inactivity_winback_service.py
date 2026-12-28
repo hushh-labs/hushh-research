@@ -121,7 +121,7 @@ SUBAGENT_WINBACK_CATALOG: tuple[SubagentBenefitPitch, ...] = (
     SubagentBenefitPitch(
         subagent_key="location",
         title_24h="Share your live ETA",
-        body_24h="Set a timed Circle check-in or SOS contact in one tap.",
+        body_24h="Set a timed Circle check-in or Save My Soul contact in one tap.",
         title_7d="Stay connected safely",
         body_7d="Share live location temporarily and save favorite places.",
         deep_link="/one/location",

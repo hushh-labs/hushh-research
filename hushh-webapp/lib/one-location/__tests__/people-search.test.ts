@@ -121,6 +121,20 @@ describe("filterPeopleByQuery", () => {
     ]);
   });
 
+  it("tolerates single-character typos on 3+ character queries without breaking exact or loose search", () => {
+    const people = ["Ankit Kumar Singh", "Kushal Trivedi", "Neelesh Meena"];
+
+    expect(filterPeopleByQuery(people, "Ankt", nameOf)).toEqual([
+      "Ankit Kumar Singh",
+    ]);
+    expect(filterPeopleByQuery(people, "Kushl", nameOf)).toEqual([
+      "Kushal Trivedi",
+    ]);
+    expect(filterPeopleByQuery(people, "Nelesh", nameOf)).toEqual([
+      "Neelesh Meena",
+    ]);
+  });
+
   it("drops a person no part of whose text matches", () => {
     const people = ["Ankit Kumar Singh", "Neelesh Meena"];
 

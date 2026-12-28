@@ -14,7 +14,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from datetime import timezone as datetime_timezone
@@ -43,6 +43,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
     RequireAccess,
+    asks_for_files,
 )
 from hushh_mcp.services.gmail_personal_information_request_service import (
     SensitiveRequestAssessment,
@@ -121,7 +122,11 @@ _DEADLINE_NOTHING_READ = (
 
 
 class MailReadPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Asked for by name: with the owner's own key the model leaves out what is optional, and
+    # "my 3 newest" then read one email.
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra={"required": ["operation", "limit"]}
+    )
     operation: Literal[
         "mail_brief",
         "list_followups",
@@ -155,7 +160,15 @@ class MailReadPlan(BaseModel):
         ),
     )
     # Omitted means the operation's default: ten listed, one message read, 40 analyzed.
-    limit: int | None = Field(default=None, ge=1, le=50)
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description=(
+            "How many emails they asked for: 3 for 'my 3 newest', for read_message too. "
+            "Null only when they named no number."
+        ),
+    )
     mailbox: Literal["inbox", "sent", "anywhere"] = "inbox"
     clarification: str = Field(default="", max_length=500)
     categories: list[AnalysisCategory] = Field(default_factory=list, max_length=5)
@@ -398,6 +411,8 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
 _BRACKETS = re.compile(r"[(){}]")
 _EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
 _QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
+#: What a read left out. Code tells the owner, so the model that writes the answer never sees it.
+_READER_NOTES = frozenset({"coverage", "metadata_only", "one_page_only", "truncated"})
 #: Reads that look for mail the person described.
 _FINDS = frozenset({"search_inbox", "read_message", "read_thread"})
 _DATE_OPERATORS = frozenset({"after", "before", "newer", "older", "newer_than", "older_than"})
@@ -437,6 +452,31 @@ def _ordinal_accounts(reader: Any) -> tuple[str, ...]:
     """The mailbox of each offered row, so "the second one" is opened where it is."""
     named = getattr(reader, "ordinal_accounts", None)
     return named() if callable(named) else ()
+
+
+async def _mail_places(
+    gmail: Any, user_id: str, require_access: RequireAccess, emails: list[tuple[str, str]]
+) -> list[dict[str, Any] | None]:
+    """Where the app opens each email itself, and its files. None where it cannot."""
+    find = getattr(gmail, "mail_places", None)
+    if not emails or not callable(find):
+        return [None] * len(emails)
+    places: list[dict[str, Any] | None] = await find(
+        user_id=user_id, require_access=require_access, emails=emails
+    )
+    return places
+
+
+def _mail_rows(places: Mapping[int, dict[str, Any] | None]) -> list[dict[str, Any]]:
+    """The numbered emails of an answer that the app can open."""
+    return [{"number": number, **place} for number, place in places.items() if place]
+
+
+def _listed(lines: list[str]) -> str:
+    """The emails of an answer: one on its own line, more as one list."""
+    if len(lines) == 1:
+        return f"\n\n{lines[0]}"
+    return "\n\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
 
 
 def _mailbox_note(coverage: dict[str, Any] | None) -> str:
@@ -1014,7 +1054,14 @@ async def _saved_answer(
         coverage={"operation": "saved_brief", "may_be_partial": not answer.complete},
         offer=offer if answer.message_ids else None,
     )
-    return {**result, "reading_is_all": plan.reading_is_all}
+    places = await _mail_places(
+        gmail, user_id, require_access, list(zip(answer.slots, answer.message_ids, strict=True))
+    )
+    return {
+        **result,
+        "reading_is_all": plan.reading_is_all,
+        "rows": _mail_rows(dict(enumerate(places, 1))),
+    }
 
 
 async def run_delegated_mail_read(
@@ -1507,7 +1554,7 @@ async def run_delegated_mail_read(
                 if broadened:
                     text += " I also tried a broader search."
                 if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
-                    text += " More mail may be outside this page."
+                    text += " There may be more."
                 text += _mailbox_note(coverage)
                 logger.info(
                     "one_voice.mail.latency stage=%s ms=%d status=%s", "interpret", 0, "skipped"
@@ -1539,9 +1586,9 @@ async def run_delegated_mail_read(
                     noun = "message" if count == 1 else "messages"
                     text = f"I found {count} recent {noun} to show you."
                     if coverage["matches_beyond_page"] or coverage["items_omitted"]:
-                        text += " More mail may be outside this page."
+                        text += " There may be more."
                     if coverage["content_shortened"]:
-                        text += " Some text was shortened to fit; open the email for the full text."
+                        text += " Some long emails are shown in part; open one to read it all."
                     logger.info(
                         "one_voice.mail.latency stage=%s ms=%d status=%s",
                         "interpret",
@@ -1567,12 +1614,38 @@ async def run_delegated_mail_read(
                             **owner_source,
                         },
                     )
-            evidence = {k: v for k, v in metadata.items() if k != "coverage"}
+            evidence = {k: v for k, v in metadata.items() if k not in _READER_NOTES}
             # Typed chat is the only surface that shows links, and code adds them below.
-            links_added = receipt_reads and len(rows) <= MAX_LINKED
+            links_added = receipt_reads
+            offered_ids = reader.offered_message_ids()
+            places: list[dict[str, Any] | None] = [None] * len(rows)
             if links_added:
+                if len(offered_ids) == len(rows):
+                    slots = _ordinal_accounts(reader) or ("default",) * len(rows)
+                    with mail_latency("places"):
+                        places = await _mail_places(
+                            gmail,
+                            user_id,
+                            require_access,
+                            list(zip(slots, offered_ids, strict=True)),
+                        )
                 evidence["untrusted_external_content"] = [
-                    {k: v for k, v in row.items() if k != "gmail_web_link"} for row in rows
+                    {
+                        **{k: v for k, v in row.items() if k != "gmail_web_link"},
+                        **(
+                            {"attachments": [file["name"] for file in place["files"]]}
+                            if place and "files" in place
+                            else {}
+                        ),
+                    }
+                    for row, place in zip(rows, places, strict=True)
+                ]
+            searches = [str(arguments.get("query") or ""), *arguments.get("also_find", [])]
+            if all(map(asks_for_files, searches)):
+                # Gmail returned only emails with a file. The rows alone do not say so.
+                evidence["untrusted_external_content"] = [
+                    {**row, "has_attachment": True}
+                    for row in evidence["untrusted_external_content"]
                 ]
             stage = "interpretation"
             with mail_latency("interpret"):
@@ -1584,6 +1657,7 @@ async def run_delegated_mail_read(
                                 "user_request": message,
                                 "retrieved_metadata": evidence,
                                 **({"broader_search": True} if broadened else {}),
+                                **({"listed_below": True} if links_added else {}),
                                 **time_context,
                             },
                             ensure_ascii=False,
@@ -1603,7 +1677,10 @@ async def run_delegated_mail_read(
             if not answer.source_refs and (broadened or looked_for):
                 # None of these is what they asked for, so it was not found. The nearest are shown.
                 near_ids = list(reader.offered_message_ids()[:3]) if receipt_reads else []
-                near = [email_line(row, n, zone) for n, row in enumerate(rows[: len(near_ids)], 1)]
+                near = [
+                    email_line(row, n, zone, here=bool(places[n - 1]))
+                    for n, row in enumerate(rows[: len(near_ids)], 1)
+                ]
                 held = list(_ordinal_accounts(reader)[: len(near_ids)])
                 coverage.update(
                     cited=0, summarized=0, plan_source="offer" if read_ids else "planner"
@@ -1612,7 +1689,7 @@ async def run_delegated_mail_read(
                 if broadened:
                     text += " I also tried a broader search."
                 if near:
-                    text = "\n\n".join([f"{text} The closest I found:", *near])
+                    text += " The closest I found:" + _listed(near)
                 missing = _result(
                     conversation_id,
                     text + _mailbox_note(coverage),
@@ -1633,7 +1710,11 @@ async def run_delegated_mail_read(
                     if near
                     else None,
                 )
-                return {**missing, "reading_is_all": bool(near) and plan.reading_is_all}
+                return {
+                    **missing,
+                    "reading_is_all": bool(near) and plan.reading_is_all,
+                    "rows": _mail_rows(dict(enumerate(places[: len(near)], 1))),
+                }
             if set(answer.source_refs) - known_refs or (known_refs and not answer.source_refs):
                 raise ValueError("invalid_mail_sources")
             # A gist is a claim about what a message says, so it may exist only
@@ -1659,7 +1740,6 @@ async def run_delegated_mail_read(
             coverage["cited"] = len(sources)
             coverage["plan_source"] = "offer" if read_ids else "planner"
             coverage["summarized"] = len(gist_refs)
-            offered_ids = reader.offered_message_ids()
             # Merged onto the rows the surface already renders, rather than sent
             # as a parallel list the caller would have to join by hand.
             gist_by_ref = {item.source_ref: item.gist for item in answer.item_summaries}
@@ -1683,12 +1763,19 @@ async def run_delegated_mail_read(
                     "I have not confirmed each needs a response."
                 )
             cited = [n for n, row in enumerate(rows, 1) if row["source_ref"] in answer.source_refs]
-            if links_added:
-                shown = cited[-1:] if operation == "read_thread" else cited
+            shown = cited[-1:] if operation == "read_thread" else cited[:MAX_LINKED]
+            # An email opened from a list keeps the number that list gave it.
+            numbered = {selected_ordinal or n: n for n in shown} if links_added else {}
+            if numbered:
                 # Without an id behind each row, a link to open one here would lead nowhere.
                 here = not selected_ordinal and bool(offered_ids)
-                lines = [email_line(rows[n - 1], n, zone, read=not here) for n in shown]
-                text += "".join(f"\n\n{line}" for line in lines if line)
+                lines = [
+                    email_line(rows[n - 1], number, zone, read=not here, here=bool(places[n - 1]))
+                    for number, n in numbered.items()
+                ]
+                text += _listed([line for line in lines if line])
+                if operation != "read_thread" and len(cited) > len(shown):
+                    text += f"\n\nThese are the first {len(shown)} of {len(cited)}."
             matches_cut = bool(coverage.get("matches_beyond_page") or coverage.get("items_omitted"))
             text_cut = bool(coverage.get("content_shortened"))
             if not coverage.get("operation") and metadata["truncated"]:
@@ -1701,13 +1788,10 @@ async def run_delegated_mail_read(
                 text += (
                     "\n\nThe oldest messages in this conversation were left out."
                     if operation == "read_thread"
-                    else "\n\nMore mail may match; some was left out."
+                    else "\n\nThere may be more matching mail."
                 )
             if text_cut:
-                text += (
-                    "\n\nSome text was shortened to fit; open the email in Gmail for the "
-                    "full version."
-                )
+                text += "\n\nSome long emails are shown in part; open the email to read it all."
             text += _mailbox_note(coverage)
             # Opening one email keeps the list it came from, so the other numbers
             # on screen still open the emails they name.
@@ -1753,6 +1837,7 @@ async def run_delegated_mail_read(
                 if one_thing and links_added and offered_ids
                 else []
             )
+            found["rows"] = _mail_rows({number: places[n - 1] for number, n in numbered.items()})
             found["reading_is_all"] = plan.reading_is_all
             found["drive_links"] = drive_links(rows[n - 1] for n in cited)
             return found

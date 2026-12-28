@@ -113,6 +113,7 @@ import {
 } from "@/lib/one-location/people-search";
 import { sortCircleMembersOwnerFirst } from "@/lib/one-location/circle-member-order";
 import {
+  systemCircleDetails,
   isForeignSmsSystemCircle,
   isSmsSystemCircle,
 } from "@/lib/one-location/system-circles";
@@ -185,26 +186,6 @@ function circleInitials(value: string): string {
     .toUpperCase();
 }
 
-/**
- * Subtitle for the "Your circles" list row, e.g. "3 people".
- *
- * Counts everyone in the Circle, owner included — matching the Circle Detail
- * subtitle, which does the same. The backend `memberCount` already includes
- * the owner (they always hold a membership row), so this is the raw count.
- *
- * The kind used to lead this line — "Family · 0 members". Reported from QA:
- * the circle created during onboarding is filed under Family by default and
- * the person was never asked, so the row opened by telling them a category
- * they had not picked, ahead of the only number on the line that was true.
- * There are three kinds and nothing on this screen acts on any of them, so
- * the word was decoration in front of the fact. The count stands alone.
- */
-function circleListPeopleLabel(memberCount: number | null | undefined): string {
-  const count = Math.max(0, Number(memberCount || 0));
-  if (count <= 1) return "Only you";
-  return `${count} people`;
-}
-
 type CircleListGroupKey = "owned" | "joined";
 
 type CircleListGroup = {
@@ -244,15 +225,6 @@ function circleDetailMemberCountLabel(count: number): string {
   return `${count} people`;
 }
 
-/**
- * Contact count for the system SMS Circle ("Save My Soul"), excluding the
- * owner so Emergency Contacts count and the Circle screen count always agree.
- */
-function smsCircleContactsLabel(memberCount: number | null | undefined): string {
-  const contacts = Math.max(0, Number(memberCount || 0) - 1);
-  return `${contacts} ${contacts === 1 ? "contact" : "contacts"}`;
-}
-
 function smsCircleCapacityDescription(
   remainingCapacity: number,
   loading: boolean,
@@ -271,7 +243,7 @@ function CircleSummaryRow({
   circle: OneLocationCircleSummary;
   onOpen: (circleId: string) => void;
 }) {
-  const isSmsCircle = circle.systemKind === "sms";
+  const isSmsCircle = isSmsSystemCircle(circle);
   const initials = circleInitials(circle.name);
   const showInitials =
     !isSmsCircle && circle.systemKind !== "trusted" && initials;
@@ -302,11 +274,7 @@ function CircleSummaryRow({
         </span>
       }
       title={circle.name}
-      description={
-        isSmsCircle
-          ? `SMS · ${smsCircleContactsLabel(circle.memberCount)}`
-          : circleListPeopleLabel(circle.memberCount)
-      }
+      description={systemCircleDetails(circle, circle.memberCount)?.description ?? circleDetailMemberCountLabel(circle.memberCount)}
       chevron
       onClick={() => onOpen(circle.id)}
       className={cn(
@@ -879,10 +847,12 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
       </div> : null}
       <div hidden={step !== "details"} className={inTaskSurface ? taskSurfaceStyles.createDetails : "space-y-5"}>
       <Body className={cn("space-y-5", connectStyles.circleCreateDetails)}>
-      <h1 className="sr-only">Create a Circle</h1>
+      {!inTaskSurface ? <h1 className="sr-only">Create a Circle</h1> : null}
 
       <div className="space-y-1">
-        <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        {!inTaskSurface ? (
+          <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        ) : null}
         <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
           Step 1 of 2 · Name your circle, then add people next.
         </p>
@@ -1017,15 +987,6 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
       </Body>
       <Footer className={inTaskSurface ? undefined : CIRCLE_SHEET_CTA_CLASSNAME}>
         <div className="flex w-full flex-col gap-1.5">
-          {!canSubmit && !busy && !saving ? (
-            <p
-              role="status"
-              data-testid="create-circle-disabled-hint"
-              className="text-center text-[12px] text-muted-foreground"
-            >
-              Enter a circle name to continue. You can add people right after creating it.
-            </p>
-          ) : null}
           <Button
             type="button"
             size="prominent"
@@ -1064,11 +1025,13 @@ function normalizeCodeInput(value: string): string {
 }
 
 export function JoinCircleFlow({
+  pathname = ROUTES.ONE_LOCATION,
   busy,
   onResolve,
   onJoin,
   initialCode,
 }: {
+  pathname?: string;
   busy: boolean;
   onResolve: (code: string) => Promise<OneLocationCircleInvitePreview>;
   onJoin: (code: string) => Promise<void>;
@@ -1196,7 +1159,7 @@ export function JoinCircleFlow({
     window.requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
 
-  useBackLayer(ROUTES.ONE_LOCATION, native && discardPreviewConfirmOpen ? 3 : 0, () => { if (!busy) setDiscardPreviewConfirmOpen(false); return true; });
+  useBackLayer(pathname, native && discardPreviewConfirmOpen ? 3 : 0, () => { if (!busy) setDiscardPreviewConfirmOpen(false); return true; });
   return (
     <NativeLocationLayer flow="join-circle" navigationDepth={preview ? 4 : 3} title="Join a Circle" viewKey={preview ? "join:preview" : "join:code"} sections={[{ key: "review", rows: preview ? [{ key: "preview", label: preview.name, detail: `${connectPersonName({ displayName: preview.ownerDisplayName })} · ${preview.memberCount} members`, symbol: "person.2.circle" }, { key: "join", label: preview.alreadyMember ? "Open Circle" : "Join Circle", prominent: true, enabled: !busy, pending: busy, run: join }, { key: "another", label: "Use Another Code", enabled: !busy, run: () => setDiscardPreviewConfirmOpen(true) }, { key: "close", label: "Cancel", enabled: !busy, run: () => closeLocation?.() }] : [{ key: "help", label: "Enter invite code", detail: "Review the Circle before joining." }, { key: "paste", label: "Paste from clipboard", enabled: !busy && !pasting, pending: pasting, run: pasteFromClipboard }] }]} textEditor={!preview ? { key: "circle-code", format: "circle-code", label: "Invite code", placeholder: "ABCD-EFGH-KMNP", maximum: 14, value: code, normalize: normalizeCodeInput, change: updateCode, submitLabel: "Review Circle", enabled: normalizedLength === 12 && !pasting, busy, error, submit: () => resolve(), cancel: () => closeLocation?.() } : undefined} confirmation={discardPreviewConfirmOpen ? { title: "Use another code?", description: "Discard this reviewed Circle and enter a different invite code.", confirm: { key: "discard-preview", label: "Use another code", enabled: !busy, run: clearPreviewForAnotherCode }, cancelLabel: "Keep this Circle", cancel: () => setDiscardPreviewConfirmOpen(false) } : undefined}><div className="space-y-5" data-profile-type-scale="circles" data-testid="one-location-join-circle-flow">
       <h1 className="sr-only">Join a Circle</h1>
@@ -1708,6 +1671,7 @@ function normalizeCircleName(value: string): string {
 }
 
 export function CircleDetailFlow({
+  pathname = ROUTES.ONE_LOCATION,
   circleId,
   memberProfileOrigin = ROUTES.ONE_LOCATION,
   initialCircleSummary,
@@ -1745,6 +1709,7 @@ export function CircleDetailFlow({
 }: {
   circleId: string;
   /** Return destination for a member profile opened outside the retained preview. */
+  pathname?: string;
   memberProfileOrigin?: string;
   /** Display identity only; fresh detail remains the sole authority for actions. */
   initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount"> &
@@ -1910,7 +1875,11 @@ export function CircleDetailFlow({
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef(0);
   const memberRequestRef = useRef(0);
-  const lastMemberSearchRef = useRef({ circleId, currentUserId, sessionScope, query: memberSearch, loader: onLoadMembersPage });
+  const onLoadMembersPageRef = useRef(onLoadMembersPage);
+  useEffect(() => {
+    onLoadMembersPageRef.current = onLoadMembersPage;
+  }, [onLoadMembersPage]);
+  const lastMemberSearchRef = useRef({ circleId, currentUserId, sessionScope, query: memberSearch });
   const peopleRequestRef = useRef(0);
   const peopleSubmitInFlightRef = useRef(false);
   const peopleMutationScopeRef = useRef({});
@@ -1971,6 +1940,17 @@ export function CircleDetailFlow({
               page: 1,
               limit: 50,
               query: memberQuery.trim() || undefined,
+            }).then((pageResult) => {
+              if (memberRequestId === memberRequestRef.current) {
+                setMemberRows(pageResult.items);
+                if (!memberQuery.trim()) setOrbitMembers(pageResult.items);
+                setMemberPage(pageResult.page);
+                setMemberHasMore(pageResult.hasMore);
+                setMemberTotalCount(pageResult.totalCount);
+                setMembersLoaded(true);
+                setMembersLoading(false);
+              }
+              return pageResult;
             }),
           ])
         : [await onLoad(circleId), null];
@@ -1981,13 +1961,7 @@ export function CircleDetailFlow({
       if (memberRequestId !== memberRequestRef.current) return nextCircle;
       setMembersLoading(false);
       setMembersLoaded(true);
-      if (nextMembersPage) {
-        setMemberRows(nextMembersPage.items);
-        if (!memberQuery.trim()) setOrbitMembers(nextMembersPage.items);
-        setMemberPage(nextMembersPage.page);
-        setMemberHasMore(nextMembersPage.hasMore);
-        setMemberTotalCount(nextMembersPage.totalCount);
-      } else {
+      if (!nextMembersPage) {
         const completeMembers = (nextCircle as OneLocationCircleDetail).members;
         setMemberRows(completeMembers);
         if (!memberQuery.trim()) setOrbitMembers(completeMembers);
@@ -2108,9 +2082,8 @@ export function CircleDetailFlow({
   const visibleMemberCount = usesPagedMembers
     ? Number(circle?.memberCount ?? memberTotalCount)
     : members.length;
-  const visibleMemberSummary = isSmsCircle
-    ? smsCircleContactsLabel(visibleMemberCount)
-    : circleDetailMemberCountLabel(visibleMemberCount);
+  const systemDetails = circle ? systemCircleDetails(circle, visibleMemberCount) : null;
+  const visibleMemberSummary = systemDetails?.roster ?? circleDetailMemberCountLabel(visibleMemberCount);
   const needsFirstMember = Boolean(
     livingCircleExperience && circle && isOwner && canInviteMembers &&
     !circle.isSystem && circle.systemKind == null && circle.memberCount <= 1,
@@ -2171,19 +2144,29 @@ export function CircleDetailFlow({
       : members.length) >= 8 || memberSearch.trim().length > 0;
 
   useEffect(() => {
-    if (!usesPagedMembers || !circleId || !onLoadMembersPage) return;
+    const loadMembersPage = onLoadMembersPageRef.current;
+    if (!usesPagedMembers || !circleId || !loadMembersPage) return;
     const previous = lastMemberSearchRef.current;
     const scopeChanged = previous.circleId !== circleId || previous.currentUserId !== currentUserId || previous.sessionScope !== sessionScope;
-    lastMemberSearchRef.current = { circleId, currentUserId, sessionScope, query: scopeChanged ? "" : memberSearch, loader: onLoadMembersPage };
+    lastMemberSearchRef.current = { circleId, currentUserId, sessionScope, query: scopeChanged ? "" : memberSearch };
     // reload owns the initial roster and scope resets; search only reads a
-    // changed query. All roster reads share one generation with pagination.
-    if (scopeChanged || (previous.query === memberSearch && previous.loader === onLoadMembersPage)) return;
+    // changed query. Ignore callback identity churn while a reload is in flight
+    // so a transient parent re-render cannot cancel Retry and leave the roster
+    // stuck on "Loading circle members…".
+    if (scopeChanged || previous.query === memberSearch) return;
     const requestId = ++memberRequestRef.current;
     setMembersLoading(true);
     setMemberLoadingMore(false);
     setLoadError(null);
+    let fired = false;
     const timer = window.setTimeout(() => {
-      void onLoadMembersPage(circleId, {
+      fired = true;
+      const activeLoader = onLoadMembersPageRef.current;
+      if (!activeLoader) {
+        if (requestId === memberRequestRef.current) setMembersLoading(false);
+        return;
+      }
+      void activeLoader(circleId, {
         page: 1,
         limit: 50,
         query: memberSearch.trim() || undefined,
@@ -2208,9 +2191,12 @@ export function CircleDetailFlow({
     }, 250);
     return () => {
       window.clearTimeout(timer);
-      if (requestId === memberRequestRef.current) memberRequestRef.current += 1;
+      if (requestId === memberRequestRef.current) {
+        memberRequestRef.current += 1;
+        if (!fired) setMembersLoading(false);
+      }
     };
-  }, [circleId, currentUserId, sessionScope, memberSearch, onLoadMembersPage, usesPagedMembers]);
+  }, [circleId, currentUserId, sessionScope, memberSearch, usesPagedMembers]);
 
   const loadMoreMembers = async () => {
     if (!onLoadMembersPage || !memberHasMore || membersLoading || memberLoadingMore) return;
@@ -2691,9 +2677,9 @@ export function CircleDetailFlow({
     } else onBack();
   };
   const nativeChild = renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen;
-  useBackLayer(ROUTES.ONE_LOCATION, native && (nativeChild || nativeConfirmation || replaceCodeConfirmOpen) ? 4 : 0, () => { closeNativeChild(); return true; });
+  useBackLayer(pathname, native && (nativeChild || nativeConfirmation || replaceCodeConfirmOpen) ? 4 : 0, () => { closeNativeChild(); return true; });
   const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "identity", rows: [
-    { key: "circle", label: circle?.name ?? summary?.name ?? "Circle", detail: circle ? visibleMemberSummary : "Loading Circle…", symbol: "person.2.circle" },
+    { key: "circle", label: circle?.name ?? summary?.name ?? "Circle", detail: circle ? systemDetails?.description ?? visibleMemberSummary : "Loading Circle…", symbol: "person.2.circle" },
     ...(loadError ? [{ key: "load-error", label: loadError }, { key: "retry", label: "Try again", run: () => reload() }] : []),
   ] }];
   if (circle && !nativeChild) {
@@ -2792,9 +2778,7 @@ export function CircleDetailFlow({
             title={summary?.name ?? "Circle"}
             description={
               summary
-                ? summary.systemKind === "sms"
-                  ? smsCircleContactsLabel(summary.memberCount)
-                  : circleDetailMemberCountLabel(summary.memberCount)
+                ? `${summary.memberCount} ${summary.memberCount === 1 ? "member" : "members"}`
                 : "Getting members ready…"
             }
           />
@@ -2856,6 +2840,9 @@ export function CircleDetailFlow({
             ) : null}
           </div>
 
+          {systemDetails ? (
+            <p className="text-sm text-muted-foreground">{systemDetails.purpose}. Joining doesn’t share live location.</p>
+          ) : null}
           {hasChat ? <>
             <TabsList aria-label="Circle views" className="grid w-full grid-cols-2">
               <TabsTrigger value="chat" disabled={memberSetup && needsFirstMember && !entryChatIntentRef.current}>Chat</TabsTrigger>
@@ -3511,42 +3498,55 @@ export function CircleDetailFlow({
                 />
               </label>
             ) : null}
-            <div className="flex items-baseline justify-between gap-3 px-1.5">
-              <SectionLabel
-                as="div"
-                compact
-                role="heading"
-                aria-level={2}
-                id={CIRCLE_MEMBERS_HEADING_ID}
-              >
-                Members
-              </SectionLabel>
-              {/* The count, not "Members connect through this Circle." -- the
-                  nearby Add people action already says how to change membership,
-                  and a sentence that repeats it is a line of prose between a
-                  heading and the thing it heads.
+            {(() => {
+              const smsEmergencyContacts =
+                isSmsCircle && Boolean(isOwner) && !memberSearch.trim()
+                  ? filteredMembers.filter(
+                      (member) =>
+                        member.role !== "owner" &&
+                        member.userId !== currentUserId,
+                    )
+                  : filteredMembers;
+              const separateSmsOwner =
+                isSmsCircle &&
+                Boolean(isOwner) &&
+                !memberSearch.trim() &&
+                smsEmergencyContacts.length > 0;
+              const displayedMembers = separateSmsOwner
+                ? smsEmergencyContacts
+                : filteredMembers;
+              return (
+                <>
+                  <div className="flex items-baseline justify-between gap-3 px-1.5">
+                    <SectionLabel
+                      as="div"
+                      compact
+                      role="heading"
+                      aria-level={2}
+                      id={CIRCLE_MEMBERS_HEADING_ID}
+                    >
+                      {separateSmsOwner ? "Emergency contacts" : "Members"}
+                    </SectionLabel>
+                    <div className="flex items-center gap-3">
+                      <TrailingValue>{memberCountLabel}</TrailingValue>
+                    </div>
+                  </div>
+                  {separateSmsOwner ? (
+                    <p
+                      data-testid="one-location-sms-circle-owner-note"
+                      className="px-1.5 text-xs text-muted-foreground"
+                    >
+                      Managed by you · You · Owner
+                    </p>
+                  ) : null}
 
-                  Under an active query it counts what is ON SCREEN. The same
-                  "3 people" above a filtered list of one is the heading
-                  contradicting the list it heads. */}
-              <div className="flex items-center gap-3">
-                <TrailingValue>{memberCountLabel}</TrailingValue>
-              </div>
-            </div>
-
-
-
-            {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : filteredMembers.length ? (
-              <SettingsGroup
-                testId="one-location-circle-members"
-                // A synced Circle can hold up to 100 members (migration 158).
-                // Capping the card's own height and scrolling inside it keeps
-                // "Delete circle" and everything below reachable without
-                // paging through the whole roster first.
-                shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
-                contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
-              >
-                {filteredMembers.map((member) => (
+                  {!membersLoaded && loadError ? null : membersLoading && !members.length ? <CircleMembersLoading /> : displayedMembers.length ? (
+                    <SettingsGroup
+                      testId="one-location-circle-members"
+                      shellClassName={CIRCLE_MEMBERS_CARD_SHELL_CLASSNAME}
+                      contentClassName={CIRCLE_MEMBERS_CARD_SCROLL_CLASSNAME}
+                    >
+                      {displayedMembers.map((member) => (
                   <CircleMemberRow
                     key={member.userId}
                     member={member}
@@ -3598,16 +3598,19 @@ export function CircleDetailFlow({
                       }
                     }}
                   />
-                ))}
-              </SettingsGroup>
-            ) : (
-              <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
-                <EmptyState
-                  title="No members found"
-                  description="Try a different name."
-                />
-              </div>
-            )}
+                      ))}
+                    </SettingsGroup>
+                  ) : (
+                    <div className={CIRCLES_EMPTY_STATE_WRAPPER}>
+                      <EmptyState
+                        title="No members found"
+                        description="Try a different name."
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {memberHasMore ? (
               <Button

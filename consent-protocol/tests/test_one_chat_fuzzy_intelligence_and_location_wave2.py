@@ -300,10 +300,97 @@ async def test_get_my_location_live_summary_covers_all_4_buckets_with_zero_coord
     assert [r["personName"] for r in result["pendingOutgoingRequests"]] == ["Jhumma"]
     assert result["activeNearbyCheckIn"]["place"] == "Pune Office"
     assert result["activePublicLinks"]["activeCount"] == 1
+    assert (
+        result["activePublicLinks"]["links"][0]["visibility"]
+        == "Anyone with the link can see your live location until it ends."
+    )
+    assert result["activePrivateShares"][0]["precision"] == "Exact spot"
+    assert result["activeSaveMySoulAlerts"][0]["precision"] == "Exact spot"
     serialized = str(result)
     assert "18.52" not in serialized
     assert "73.85" not in serialized
     assert "token-must-never-leak" not in serialized
+
+
+@pytest.mark.asyncio
+async def test_get_my_location_live_summary_excludes_self_and_includes_connection_invites(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.one_adk import action_tools
+
+    future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+
+    async def fake_owner(_ctx):
+        return ("owner-self-1", None)
+
+    async def fake_pod_loc(_uid):
+        return {
+            "ownerGrants": [
+                {
+                    "id": "g-self",
+                    "status": "active",
+                    "ownerUserId": "owner-self-1",
+                    "recipientUserId": "owner-self-1",
+                    "recipientDisplayName": "Myself",
+                    "expiresAt": future,
+                },
+                {
+                    "id": "g-approx",
+                    "status": "active",
+                    "ownerUserId": "owner-self-1",
+                    "recipientUserId": "friend-2",
+                    "recipientDisplayName": "Kushal Trivedi",
+                    "precision": "approximate",
+                    "expiresAt": future,
+                },
+            ],
+            "receivedGrants": [
+                {
+                    "id": "g-in-self",
+                    "status": "active",
+                    "ownerUserId": "owner-self-1",
+                    "recipientUserId": "owner-self-1",
+                    "ownerDisplayName": "Myself",
+                    "expiresAt": future,
+                },
+                {
+                    "id": "g-in-friend",
+                    "status": "active",
+                    "ownerUserId": "friend-3",
+                    "recipientUserId": "owner-self-1",
+                    "ownerDisplayName": "Ankit Kumar Singh",
+                    "expiresAt": future,
+                },
+            ],
+            "circleInvites": [
+                {
+                    "id": "ci-live",
+                    "status": "active",
+                    "ownerUserId": "owner-self-1",
+                    "expiresAt": future,
+                    "maxUses": 1,
+                    "useCount": 0,
+                    "inviteUrl": "https://secret.example/invite/MUST-NOT-LEAK",
+                }
+            ],
+            "requests": [],
+        }
+
+    async def fake_pod_summary(_uid):
+        return {"publicLinks": {"links": []}, "checkinHistory": {}}
+
+    monkeypatch.setattr(action_tools, "_information_read_user_id", fake_owner)
+    monkeypatch.setattr(action_tools, "_pod_location_state", fake_pod_loc)
+    monkeypatch.setattr(action_tools, "_pod_location_summary_state", fake_pod_summary)
+
+    result = await action_tools.get_my_location_live_summary(SimpleNamespace(state={}))
+    assert [g["personName"] for g in result["activePrivateShares"]] == ["Kushal Trivedi"]
+    assert result["activePrivateShares"][0]["precision"] == "Nearby area (~1 km)"
+    assert [g["personName"] for g in result["activeIncomingShares"]] == ["Ankit Kumar Singh"]
+    assert result["activeConnectionInvites"]["activeCount"] == 1
+    assert "MUST-NOT-LEAK" not in str(result)
 
 
 def test_history_projection_preserves_multi_proposal_compound_turn() -> None:

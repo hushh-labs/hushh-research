@@ -37,7 +37,7 @@ describe("Mailbox coverage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Last 7 days synced/ }));
     expect(screen.getByText("How far back should One look for updates?")).toBeTruthy();
     expect(screen.getByText(/all 2 connected mailboxes/)).toBeTruthy();
-    expect(screen.getByText(/Some messages still need review/)).toBeTruthy();
+    expect(screen.getByText(/One could not be sure about some conversations/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "1 month" }));
     expect(choose).toHaveBeenCalledWith({ days: 30 });
   });
@@ -63,9 +63,49 @@ describe("Mailbox coverage", () => {
     fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     expect(choose).toHaveBeenCalledWith({ days: 7 });
     fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.getByText("Choose a date")).toHaveAttribute("aria-hidden", "true");
     fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2025-02-10" } });
+    expect(screen.queryByText("Choose a date")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Use date" }));
     expect(choose).toHaveBeenCalledWith({ since: Date.parse("2025-02-10") / 1000 });
+  });
+
+  it("says how many emails are left, when it last checked without seconds, and why a future date is refused", () => {
+    const retry = vi.fn();
+    render(<MailOverviewBanner {...props} mailboxFailed retry={retry} unchecked={12} brief={b.brief} extendHistory={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.getByText(/One has not checked 12 emails yet/)).toBeTruthy();
+    expect(screen.getByText(/^Last checked/).textContent).not.toMatch(/\d:\d\d:\d\d/);
+    fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2999-01-01" } });
+    expect(screen.getByRole("alert").textContent).toBe("Choose a date that has already passed.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("offers Today and 3 days only when every mailbox's agent can keep them, and says when Today starts", () => {
+    const choose = vi.fn();
+    const able = mailbox("able", 1_800_000_000, { historyChoices: [1, 3, 7, 30], windowDays: 1, historyZone: "Asia/Kolkata" });
+    const view = render(<MailOverviewBanner {...props} brief={mergeBriefs([able, a], [], [])} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
+    view.unmount();
+    render(<MailOverviewBanner {...props} brief={mergeBriefs([able], [], [])} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Today synced/ }));
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/^Today starts at midnight, India Standard Time\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "3 days" }));
+    expect(choose).toHaveBeenCalledWith({ days: 3 });
+  });
+
+  it("offers Resume when going through older mail stopped, instead of saying that it goes on", () => {
+    const retry = vi.fn();
+    const going = mailbox("first", 1_800_000_000, { extendingSince: 1_790_000_000 });
+    render(<MailOverviewBanner {...props} mailboxFailed historyStopped retry={retry} brief={going.brief} extendHistory={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.queryByText(/You can close this/)).toBeNull();
+    expect(screen.getByText(/stopped early\. What it has done is saved\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("offers only supported windows for shared hosting", () => {

@@ -28,6 +28,7 @@ export type Page = {
   first_available_date: string | null;
   booking?: Receipt;
   cancel_only?: boolean;
+  host?: { name?: string | null; photo_url?: string | null };
 };
 export class BookingConfirmationPending extends Error {}
 /** The owner revoked this link for good. */

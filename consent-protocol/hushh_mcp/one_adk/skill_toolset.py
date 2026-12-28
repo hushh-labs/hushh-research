@@ -46,6 +46,7 @@ EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
     "gmail-correspondence",
     "goals-and-schedules",
     "how-to-help",
+    "identity-verification",
     "location-and-safety",
     "vault-memory-and-secrets",
 )
@@ -66,6 +67,7 @@ SKILL_TRACE_PROVIDERS: dict[str, str] = {
     "gmail-correspondence": "gmail",
     "goals-and-schedules": "memory",
     "how-to-help": "one",
+    "identity-verification": "consent",
     "location-and-safety": "location",
     "vault-memory-and-secrets": "memory",
 }

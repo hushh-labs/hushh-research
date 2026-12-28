@@ -306,4 +306,17 @@ describe("DurationWheelPicker", () => {
       "false",
     );
   });
+
+  it("places Hours and Minutes side-by-side inside one horizontal wheel container with max hint", () => {
+    render(<DurationWheelPicker value="1.5" onChange={vi.fn()} />);
+
+    const hours = screen.getByRole("spinbutton", { name: "Hours" });
+    const minutes = screen.getByRole("spinbutton", { name: "Minutes" });
+    const row = hours.parentElement?.parentElement;
+    expect(row).toBeTruthy();
+    expect(row?.className).toContain("flex");
+    expect(row?.className).not.toContain("flex-col");
+    expect(row?.contains(minutes)).toBe(true);
+    expect(screen.getByText("Up to 24 hours")).toBeInTheDocument();
+  });
 });

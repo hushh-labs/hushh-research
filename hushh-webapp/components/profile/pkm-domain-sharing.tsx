@@ -75,16 +75,16 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
 
   if (!valid) return null;
   if (!sections.length) return <p role="status" className="text-sm text-muted-foreground">Sharing choices are unavailable for this area.</p>;
-  return <section className="space-y-3" aria-label={`Sharing and price for ${title}`}>
+  return <section className="min-w-0 max-w-full space-y-3 [&_button]:scroll-mb-[var(--app-scroll-bottom-pad,96px)]" aria-label={`Sharing and price for ${title}`}>
     {!onOpenSection || sectionCounts ? (
       <p data-pkm-body="true" className="text-sm text-muted-foreground">Choose what people can request. Every recipient still needs your approval.</p>
     ) : null}
     <SettingsGroup title={heading} separatorInset>
       {canToggleBundle ? <SettingsRow title={`${title} bundle`} description={available ? "Available to request · Ask first" : sections.some(section => section.enabled) ? "Some sections are private" : "Private"}
-        trailingInteractive stackTrailingOnMobile trailing={<Switch checked={available} disabled={Boolean(pendingKey)}
+        className="min-w-0 [--settings-row-stack-indent:0px]" trailingInteractive stackTrailingOnMobile trailing={<Switch checked={available} disabled={Boolean(pendingKey)}
           aria-label={`Make ${title} bundle available to request`} onCheckedChange={enabled => void onChange({ domain: manifest.domain, manifest, scopeHandles: handles, enabled })} />} /> : null}
       {checking ? <SettingsRow title="Checking bundle price…" /> : showWholeBundlePrice && whole ? <SettingsRow title="Whole bundle price" description="Applies only when someone requests the whole bundle. Section prices stay separate."
-        trailingInteractive stackTrailingOnMobile trailing={<ScopeTariffEditor key={`${userId}:${manifest.manifest_version}:${whole.scopeHandle}`} scopeHandle={whole.scopeHandle}
+        className="min-w-0 [--settings-row-stack-indent:0px]" trailingInteractive stackTrailingOnMobile trailing={<ScopeTariffEditor key={`${userId}:${manifest.manifest_version}:${whole.scopeHandle}`} scopeHandle={whole.scopeHandle}
           machineScope={whole.machineScope} label={`${title} bundle`} showSavedPrice reviewRequest={proposal} onPaymentsNavigate={onPaymentsNavigate} />} /> : null}
       {sections.map(section => {
         const target = targets.find(item => item.scopeHandle === section.scopeHandle && item.machineScope === `attr.${manifest.domain}.${section.topLevelScopePath}.*`)!;
@@ -105,9 +105,10 @@ export function PkmDomainSharing({ userId, title, manifest, pendingKey, onChange
           ariaLabel={canDrill ? `Open ${section.label}` : undefined}
           onClick={canDrill ? () => onOpenSection?.(section.topLevelScopePath) : undefined}
           chevron={canDrill}
+          className="min-w-0 [--settings-row-stack-indent:0px]"
           trailingInteractive
           stackTrailingOnMobile
-          trailing={<div className="flex flex-wrap items-center justify-end gap-2">
+          trailing={<div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
             <ScopeTariffEditor key={`${userId}:${target.scopeHandle}:${target.machineScope}`} scopeHandle={target.scopeHandle} machineScope={target.machineScope} label={`${title} · ${section.label}`} showSavedPrice onPaymentsNavigate={onPaymentsNavigate} />
             <Switch checked={section.enabled} disabled={Boolean(pendingKey)} aria-label={`${section.enabled ? "Make private" : "Ask before sharing"} ${section.label}`}
               onCheckedChange={enabled => void onChange({ domain: manifest.domain, manifest, scopeHandles: [target.scopeHandle], enabled })} />

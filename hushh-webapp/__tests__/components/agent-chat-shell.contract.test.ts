@@ -20,6 +20,17 @@ function readAgentWorkspaceSources() {
 }
 
 describe("private-agent chat shell contract", () => {
+  it("binds the selected device to its live heartbeat and reviews individual exchange removal", () => {
+    const workspace = read("components/agent/agent-chat-workspace.tsx");
+    expect(workspace).toContain('pickerLink?.state === "live" ? "connected"');
+    expect(workspace).not.toContain('isPuppySurface ? "connected"');
+    expect(workspace).toContain("puppyDeviceId={pickerLink?.device?.id ?? null}");
+    expect(workspace).toContain("puppyConnectionLabel(puppyLiveOnBuild, pickerLink?.state ?? null)");
+    expect(workspace).toMatch(/onDeleteMessage=\{[^}]*\? requestDeleteExchange/);
+    expect(workspace).toContain("onDelete: handleDeleteMessage");
+    expect(workspace).toContain("{deleteExchangeDialog}");
+  });
+
   it("keeps recent Drive searches out of the chat workspace", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
 
@@ -49,7 +60,14 @@ describe("private-agent chat shell contract", () => {
     const mic = workspace.indexOf("{composerMic}");
     expect(mic).toBeGreaterThan(-1);
     expect(mic).toBeLessThan(workspace.indexOf('data-profile-composer="true"', mic));
-    expect(workspace.indexOf("{composerActionRail}")).toBeGreaterThan(mic);
+    // Then the text, then add and Send at the right.
+    const text = workspace.indexOf('className="one-editor-text', mic);
+    const add = workspace.indexOf('popoverAlign="end"', text);
+    expect(text).toBeGreaterThan(mic);
+    expect(add).toBeGreaterThan(text);
+    expect(workspace.indexOf("{composerActionRail}", mic)).toBeGreaterThan(add);
+    // A file, pasted text, a reply or a Drive selection needs the second row too.
+    expect(workspace).toContain("pendingMediaAttachments.length > 0 || longPromptAttachment !== null || Boolean(activeDriveSearchSelection || replyTarget));");
     // Persistent desktop column (2026-09-29): one solid chat-scoped surface
     // beside the conversation, separated by a hairline, never glass.
     expect(history).toContain('"border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]"');
@@ -102,7 +120,7 @@ describe("private-agent chat shell contract", () => {
     expect(workspace.match(/queue\.offer\(/g)).toHaveLength(1);
     expect(workspace).toContain("enqueueCalendarDirective");
     // Calendar and reviewed Gmail changes share one serialized runner.
-    expect(workspace).toContain('pendingText: "Scheduling…"');
+    expect(workspace).toContain("pendingText: CALENDAR_PENDING_TEXT[");
     expect(workspace).toContain("enqueueWorkspaceOperation({");
     expect(workspace).not.toContain("streamAbortControllerRef.current?.abort();\n    streamAbortControllerRef.current = streamAbortController");
   });

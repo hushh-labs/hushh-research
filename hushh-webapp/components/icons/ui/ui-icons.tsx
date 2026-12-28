@@ -289,7 +289,7 @@ export function TrashIcon({
   weight = "regular",
   className,
   ...props
-}: UiIconProps) {
+}: UiIconProps & { inheritColor?: boolean }) {
   return (
     <AppleTrashIcon
       size={size}

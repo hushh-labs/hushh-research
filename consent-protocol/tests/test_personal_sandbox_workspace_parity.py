@@ -124,6 +124,8 @@ async def test_personal_sandbox_dispatches_email_and_documents_specialists(
     mail_res = await agent_tree.ask_email_agent("Summarize recent emails", ctx)
     docs_res = await agent_tree.ask_documents_agent("Find Q4 board deck", ctx)
 
+    # What the mail read never counts goes with it, so One does not answer zero for it.
+    assert "attachments, receipts or invoices" in mail_res.pop("not_counted")
     assert mail_res == {"status": "ok", "agent_id": "agent_email"}
     assert docs_res == {"status": "ok", "agent_id": "agent_documents"}
     assert dispatched == [

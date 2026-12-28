@@ -22,9 +22,10 @@ import type {
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import { cardBadge, cardNotes } from "@/lib/mail/mail-card-badge";
-import { askedLine, daysUntil, whyLines } from "@/lib/mail/mail-why-lines";
+import { askedLine, daysUntil, orderLine, whyLines } from "@/lib/mail/mail-why-lines";
 import { openIntent } from "@/lib/mail/open-intent";
 import { cardStamp, type ReminderRow } from "@/lib/mail/mail-reminder-model";
+import { mailStamp, withLocalDues } from "@/lib/mail/mail-time";
 import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import {
   briefStageLine,
@@ -40,7 +41,7 @@ import list from "./mail-list.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars, MailRowFace } from "./mail-card-avatars";
 import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
-import { MailHero } from "./mail-hero";
+import { MailLine } from "./mail-hero";
 import { MailReviewDialog } from "./mail-review-dialog";
 import { MailDraftGuidance } from "./mail-draft-guidance";
 import { ownerActs, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -53,6 +54,7 @@ import { draftIntent } from "./mail-draft-intent";
 import { dismissWithUndo } from "./mail-undo";
 import { MailUpdates, type UpdateActions } from "./mail-updates";
 import { threadTarget, type WhyTarget } from "./mail-brief-why";
+import { MailboxName } from "./mailbox-name";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
 export type DraftRequest = {
@@ -132,10 +134,8 @@ export function AttentionCard({
   /** Opens everything else the owner can do with the card: "Why this?", Snooze, Dismiss and more. */
   onMore?: (item: AttentionItem) => void;
 }) {
-  const label = item.context
-    ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
-    // The name is enough on a row; the details have the address.
-    : item.person.replace(/\s*<[^>]*>\s*$/, "") || item.person;
+  // Who it is, always. The name is enough on a row; the details have the address.
+  const label = [item.person.replace(/\s*<[^>]*>\s*$/, "") || item.person, item.context].filter(Boolean).join(" · ");
   const titleId = useId();
   const mailboxId = useId();
   const mailbox = item.origin?.address;
@@ -156,9 +156,16 @@ export function AttentionCard({
   const why = () => onWhy(attentionWhy(item));
   const today = now ?? new Date();
   const overdue = several && open.some(({ due }) => due && (daysUntil(due.date, today) ?? 0) < 0);
-  const meta = several
+  const email = item.evidence.find(row => row.sourceId === item.action.sourceId);
+  const came = email && mailStamp(email.at, email.on, today);
+  const what = several
     ? `${open.length} ${open.length === 1 ? "task" : "tasks"}${overdue ? " · overdue" : ""}`
-    : item.due?.label ?? item.term ?? (item.kind === "follow_up" ? "Follow-up" : "Reply");
+    : item.due?.label ?? item.term;
+  const meta = [came && `${email.direction === "sent" ? "Sent" : "Received"} ${came}`, what].filter(Boolean).join(" · ")
+    || (item.kind === "follow_up" ? "Follow-up" : "Reply");
+  // Nobody asked the owner directly, or what was promised is not due yet: there is something to read, not to
+  // answer. The details still offer the draft.
+  const readFirst = item.kind === "follow_up" ? (daysUntil(item.due?.date ?? "", today) ?? 0) > 0 : item.askedRole === "cc_only";
   const draft = { key: item.id, sourceId: item.action.sourceId, draft: item.action.draft };
   const handOff = (action: () => void) => {
     if (detailOpen) {
@@ -225,7 +232,7 @@ export function AttentionCard({
         <MailRowFace identity={senderIdentity} />
         <p className={styles.cardSender} data-testid="attention-sender">
           <span>{label}</span>
-          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span>{mailbox}</span></> : null}
+          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span><MailboxName address={mailbox} /></span></> : null}
         </p>
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">
           <button type="button" title="View conversation" aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} {...openIntent(onOpenIntent && (() => onOpenIntent(item.action.sourceId)))} data-testid="attention-thread"><span>{item.title}</span></button>
@@ -233,7 +240,9 @@ export function AttentionCard({
         <p className={`${styles.fact} ${styles.cardMeta}`} data-testid="attention-meta"><span>{meta}</span></p>
         {/* One thing to do, and everything else behind the dots. */}
         <div className={styles.cardActions}>
-          {draftButton}
+          {readFirst && !busy ? (
+            <button type="button" className={list.action} aria-label={`View email: ${item.title}`} aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} data-testid="attention-action">View email</button>
+          ) : draftButton}
           {onMore ? moreButton : null}
         </div>
       </article>
@@ -263,7 +272,7 @@ export function AttentionCard({
                 type="button"
                 className={styles.badge}
                 onClick={() => handOff(why)}
-                aria-label={`${badge.label}. Why this?`}
+                aria-label={`${badge.label}. Why am I seeing this?`}
                 data-testid="attention-badge"
                 data-badge={badge.kind}
               >
@@ -298,7 +307,7 @@ export function AttentionCard({
                           evidence: obligationEvidence([obligation]),
                         }))
                       }
-                      aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why this?`}
+                      aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why am I seeing this?`}
                     >
                       <span className={styles.obligationTitle}>{obligation.title}</span>
                       <span className={styles.obligationNote}>
@@ -335,7 +344,7 @@ export function AttentionCard({
               <MailCardAvatars sender={senderIdentity} receiver={receiverIdentity} />
               <button type="button" className={styles.link} onClick={() => handOff(why)} data-testid="why-this">
                 <QuestionIcon aria-hidden="true" className="size-4 shrink-0" />
-                Why this?
+                Why am I seeing this?
               </button>
             </div>
             <div className={styles.actionRow}>
@@ -452,12 +461,17 @@ export function scanLine(brief: MailBrief): string {
     : `Checking… ${done} conversations read`;
 }
 
+/** The agent's number goes on from one check to the next, so it says how far a check is only while mail is first read or older mail is added. */
+const countsUp = ({ scanProgress, coverage }: MailBrief) =>
+  Boolean(scanProgress?.checked && (coverage.initialBootstrapCompleted !== true || coverage.extendingSince));
+
 /** One row of a list of conversations: an email One found, or a follow-up it tracks. */
-type ConversationRow = { id: string; pressing: boolean; node: ReactNode };
+type ConversationRow = { id: string; pressing: boolean; node: ReactNode; card?: AttentionItem };
 
 /** Rows that keep their place while mail is still being checked, then "Show all N". */
 function useConversationRows(rows: readonly ConversationRow[], limit: number, heading: RefObject<HTMLElement | null>, filling: { reserve: boolean; loading: boolean; away: boolean; grows?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
+  // A list with a tab of its own opens whole, so its count and its rows agree.
+  const [expanded, setExpanded] = useState(filling.grows ?? false);
   const pressing = rows.filter((row) => row.pressing).map(({ id }) => id);
   // Those get a place first, so none is left behind "Show all" for one that can wait. The order stays as given.
   const given = rows.map(({ id }) => id);
@@ -517,6 +531,10 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
   const { shown, reserved, waiting, tools } = useConversationRows(rows, OVERVIEW_ATTENTION_LIMIT, heading, { reserve, loading, away });
   const briefLoading = brief.status === "loading" && !brief.data;
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
+  // Every row in the order it is listed, then the ones behind "Show all".
+  const order = [...shown, ...rows.filter((row) => !shown.includes(row))];
+  const cards = order.flatMap(({ card }) => card ?? []);
+  const why = order[0]?.card ? orderLine(cards, cards.length < order.length, props.now ?? new Date()) : null;
   return (
     <section className={`${styles.section} ${styles.needs}`} aria-labelledby="brief-attention-title">
       <div className={styles.head}>
@@ -525,10 +543,12 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
         </h2>
         {tools}
       </div>
+      {/* Its line is kept while it has nothing true to say, so the cards do not move. */}
+      {briefLoading || reserved || shown.length > 1 ? <p className={styles.order} data-testid="attention-order">{why}</p> : null}
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
         <div className={styles.state} data-reserved={reserved || undefined} role="status" aria-label="Checking recent mail" data-testid="brief-checking">
           <p>{briefLoading && props.stage ? briefStageLine(props.stage) : `${props.agentName ?? "One"} is looking over your mail`}</p>
-          {brief.data?.scanProgress?.checked ? <p>{scanLine(brief.data)}</p> : null}
+          {brief.data && countsUp(brief.data) ? <p>{scanLine(brief.data)}</p> : null}
         </div>
       ) : null}
       {waiting && !shown.length ? (
@@ -553,15 +573,19 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
 const NOTHING_WAITS = "Nothing is waiting on someone else.";
 
 /** What someone else has to do next, then what is done. */
-function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups }: ConversationSectionProps) {
+function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups, brief }: ConversationSectionProps) {
   // What the owner moves or tracks here shows at once, so this list always has room for a full one.
   const { shown, reserved, tools } = useConversationRows(rows, OVERVIEW_FOLLOWUPS_LIMIT, heading, { reserve, loading, away, grows: true });
   const ready = !followups || followups.ready;
+  const { windowDays = 0, historySince, historyZone, mixedWindows } = brief.data?.coverage ?? {};
+  // One number of days is only true when every mailbox was read that far back.
+  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{historyZone ? " One checked today’s mail." : ` One checked the last ${windowDays === 1 ? "day" : `${windowDays} days`} of mail.`}</span> : null}</>;
   return (
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
         <h2 id="brief-followups-title" ref={heading} tabIndex={-1} className={`${styles.h2} ${styles.focusHeading}`}>
-          Follow-ups
+          {/* With nothing waiting, the line above already says "Your follow-ups". */}
+          <span className={rows.length ? undefined : "sr-only"}>Follow-ups</span>
         </h2>
         {followups?.track}
       </div>
@@ -574,9 +598,9 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
           </div>
           {rows.length ? (
             <ConversationRows shown={shown} limit={OVERVIEW_FOLLOWUPS_LIMIT} reserved={reserved} testId="followups-list" left={loading ? "Still looking" : covered ? "Nothing else is waiting." : null} />
-          ) : <p className={styles.state} data-reserved="true" role="status">{covered ? NOTHING_WAITS : "Still looking"}</p>}
+          ) : <p className={styles.state} data-reserved="true" role="status">{covered ? nothing : "Still looking"}</p>}
         </section>
-      ) : covered && ready ? <p className={styles.state} role="status">{NOTHING_WAITS}</p> : null}
+      ) : ready ? <p className={styles.state} role="status">{covered ? nothing : "Some mail has not been checked yet, so follow-ups may be missing."}</p> : null}
       {followups?.done}
       {followups?.note}
     </section>
@@ -592,8 +616,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const attentionHeading = useRef<HTMLHeadingElement>(null);
   const followupsHeading = useRef<HTMLHeadingElement>(null);
+  const now = props.now ?? new Date();
   const found = (props.attention ?? foldAttentionRepeats(brief.data?.attention ?? []))
-    .filter(item => !dismissed.has(cardVersion(item)));
+    .filter(item => !dismissed.has(cardVersion(item)))
+    .map(item => withLocalDues(item, now));
   // What the owner has to do is listed first, and counted. What someone else has to do is only in the Follow-ups tab.
   const { mine: attention, owed, waiting, moving } = props.followups?.split(found)
     ?? { mine: found.filter(ownerActs), owed: [], waiting: found.filter((item) => !ownerActs(item)), moving: [] };
@@ -619,16 +645,15 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
       if (on) next.add(cardVersion(card)); else next.delete(cardVersion(card));
       return next;
     });
-    dismissWithUndo("Card dismissed", {
+    dismissWithUndo(`Dismissed: ${card.title}`, {
       hide: () => hide(true),
       show: () => hide(false),
       remove: () => cardActions!.dismiss(card),
-      restore: () => cardActions!.restore(card),
+      restore: (isCurrent) => cardActions!.restore(card, isCurrent),
     });
     dismissedFrom.current = (ownerActs(card) ? attentionHeading : followupsHeading).current;
   };
   const { reminders } = props;
-  const now = props.now ?? new Date();
   const view = props.view === undefined ? "overview" : props.view;
   const away = view !== "overview";
   const mailboxes = props.mailboxes?.map((box) => box.connection).join();
@@ -642,6 +667,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const soon = (date: string | null | undefined) => (daysUntil(date ?? "", now) ?? Infinity) <= SOON_DAYS;
   const cardRow = (item: AttentionItem): ConversationRow => ({
     id: cardKey(item),
+    card: item,
     pressing: item.priority?.level === "urgent" || soon(item.due?.date),
     node: (
       <AttentionCard
@@ -673,7 +699,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   return (
     <div className={styles.brief} data-testid="mail-brief">
       <div className={styles.view} hidden={view === "followups"}>
-      <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={attentionRows.length} reviewable={attention.length > 0} review={()=>setReviewing(true)} />
+      <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={attentionRows.length} reviewable={attention.length > 0} review={()=>setReviewing(true)} retry={props.onRetry} />
       {reviewing && <MailReviewDialog mailbox={props.verifiedMailbox} guidance={!!props.verifiedMailbox} items={attention} address={props.mailboxAddress} onClose={()=>setReviewing(false)} onSelect={select}/>}
       {guided && guidance && (
         <MailDraftGuidance
@@ -727,10 +753,9 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
       /> : null}
       </div>
       <div className={styles.view} hidden={view !== "followups"}>
-        {/* The same banner as the other tabs, so the search and the list stay where they are from one tab to the next. */}
-        <MailHero variant="followups">
+        <MailLine variant="followups">
           <h2>{waitingRows.length ? `${waitingRows.length} waiting on someone else` : "Your follow-ups"}</h2>
-        </MailHero>
+        </MailLine>
         {drawn && (brief.data || props.followups) ? (
           <FollowupsSection {...props} {...listing} away={view !== "followups" || settling}
             rows={waitingRows} heading={followupsHeading} />

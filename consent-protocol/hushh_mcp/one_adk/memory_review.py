@@ -39,10 +39,9 @@ WHAT THIS IS NOT
   confirms; nothing here writes to the person's records.
 - Not a scheduler. The triggers are the existing close and turn requests.
 
-Timeouts append nothing: the sink is applied only after the model finished
-inside the budget. On the catch-up path the checkpoint is still recorded so
-the next answer does not pay the same timeout again (the risk table in the
-plan: "timeout leaves the checkpoint and the answer proceeds").
+A review that runs out of time or model calls discards its queued changes.
+Catch-up still records a checkpoint so the next answer can proceed without
+repeating the same review. A close leaves the records available for catch-up.
 """
 
 from __future__ import annotations
@@ -529,6 +528,7 @@ async def run_memory_review(
     max_records: int,
     session_owner_id: str,
     policy: Optional[MemoryReviewPolicy] = None,
+    split_on_call_limit: bool = True,
 ) -> MemoryReviewResult:
     """Review the un-reviewed records once, bounded, on the conversation's model.
 
@@ -696,6 +696,7 @@ async def run_memory_review(
         ],
     )
 
+    from google.adk.agents.invocation_context import LlmCallsLimitExceededError  # noqa: PLC0415
     from google.adk.agents.run_config import RunConfig, StreamingMode  # noqa: PLC0415
     from google.adk.apps import App  # noqa: PLC0415
     from google.adk.runners import Runner  # noqa: PLC0415
@@ -703,8 +704,10 @@ async def run_memory_review(
         InMemorySessionService,
     )
     from google.genai import types as genai_types  # noqa: PLC0415
+    from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins  # noqa: PLC0415
+    from hushh_mcp.hushh_adk.telemetry import private_telemetry  # noqa: PLC0415
 
     session_service = InMemorySessionService()
     runner = Runner(
@@ -728,24 +731,51 @@ async def run_memory_review(
     )
     final_text = ""
     try:
+        review_telemetry = private_telemetry()
         # The configuration record bounds the budget at 5 s or more in a pod; the
         # small floor here only keeps a test's deliberately tiny budget honest.
-        async with asyncio.timeout(max(0.05, float(budget_seconds))):
-            async for event in runner.run_async(
-                user_id=session.user_id,
-                session_id=session.id,
-                new_message=prompt,
-                run_config=RunConfig(streaming_mode=StreamingMode.NONE),
-            ):
-                if bool(getattr(event, "partial", False)):
-                    continue
-                content = getattr(event, "content", None)
-                for part in getattr(content, "parts", None) or []:
-                    text = getattr(part, "text", None)
-                    if isinstance(text, str) and text.strip():
-                        final_text = text.strip()
-    except (asyncio.TimeoutError, TimeoutError):
+        with suppress_instrumentation():
+            async with asyncio.timeout(max(0.05, float(budget_seconds))):
+                async for event in runner.run_async(
+                    user_id=session.user_id,
+                    session_id=session.id,
+                    new_message=prompt,
+                    run_config=RunConfig(
+                        streaming_mode=StreamingMode.NONE,
+                        max_llm_calls=8,
+                        telemetry=review_telemetry,
+                    ),
+                ):
+                    if bool(getattr(event, "partial", False)):
+                        continue
+                    content = getattr(event, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        text = getattr(part, "text", None)
+                        if isinstance(text, str) and text.strip():
+                            final_text = text.strip()
+    except (TimeoutError, LlmCallsLimitExceededError) as exc:
         # Append nothing: a half-reviewed set must not become half-remembered.
+        if (
+            reason == "catch_up"
+            and split_on_call_limit
+            and len(records) > 1
+            and isinstance(exc, LlmCallsLimitExceededError)
+        ):
+            # Too much for one pass. Review the older half once, in the time left. The
+            # rest stays unreviewed for the next message, so every pass still advances.
+            logger.info("one_memory_review.call_limit_split records=%d", len(records))
+            return await run_memory_review(
+                memory_service=memory_service,
+                model=model,
+                runtime_provider=runtime_provider,
+                runtime_model=runtime_model,
+                reason=reason,
+                budget_seconds=budget_seconds - (time.perf_counter() - started),
+                max_records=len(records) // 2,
+                session_owner_id=session_owner_id,
+                policy=policy,
+                split_on_call_limit=False,
+            )
         checkpoint = None
         if reason == "catch_up":
             # The answer must proceed; do not pay this timeout on every message.

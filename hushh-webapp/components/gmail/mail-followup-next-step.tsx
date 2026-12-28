@@ -7,6 +7,7 @@ import type { DraftWriting, MailFollowupsService } from "@/lib/services/mail-fol
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
+import { MailboxFullName } from "./mailbox-name";
 import styles from "./mail-followup-dialog.module.css";
 
 type Plan = "draft" | "remind" | "send";
@@ -119,7 +120,7 @@ export function MailFollowupNextStep({
     >
       <p className={styles.mailbox}>
         <Mail aria-hidden="true" className="size-4 shrink-0" />
-        <span>{address}</span>
+        <MailboxFullName address={address} />
       </p>
       <h3 className={styles.heading}>{task.title}</h3>
 

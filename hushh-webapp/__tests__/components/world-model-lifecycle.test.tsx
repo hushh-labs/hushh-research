@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
   token: "token-a",
   pathname: "/one/profile/world-model",
   skipBackgroundWrites: false,
+  hostingMode: vi.fn(),
   preferences: vi.fn(),
   observe: vi.fn(),
   load: vi.fn(),
@@ -21,6 +22,9 @@ const mock = vi.hoisted(() => ({
   prepare: vi.fn(),
   /** Every preferences state the page rendered, in order. */
   seen: [] as string[],
+}));
+vi.mock("@/lib/services/api-service", () => ({
+  ApiService: { peekRoutingHostingMode: mock.hostingMode },
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => mock.pathname }));
 vi.mock("@/lib/testing/native-test", async original => {
@@ -57,7 +61,8 @@ vi.mock("@/lib/agent/agent-pkm-capture-runtime", () => ({
     },
   }),
 }));
-vi.mock("@/lib/services/world-model-research-service", () => ({
+vi.mock("@/lib/services/world-model-research-service", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/services/world-model-research-service")>(),
   WorldModelResearchService: {
     preferences: mock.preferences,
     observe: mock.observe,
@@ -162,6 +167,7 @@ beforeEach(() => {
   mock.pathname = "/one/profile/world-model";
   mock.skipBackgroundWrites = false;
   mock.seen.length = 0;
+  mock.hostingMode.mockReset();
   mock.preferences.mockResolvedValue({ enabled: true });
   mock.observe.mockResolvedValue(undefined);
   mock.load.mockResolvedValue({});
@@ -691,6 +697,83 @@ describe("PWM owner and request isolation", () => {
     expect(mock.observe.mock.calls[2][0].publicProfileUrls).toBeUndefined();
     expect(mock.observe.mock.calls[2][0].refresh).not.toBe(true);
     expect(mock.observe.mock.calls[2][0].researchContext).toBeUndefined();
+  });
+
+  it.each(["boot", "during memory load"])("skips Hub research for BYOC known at %s and resumes for a hosted owner", async (timing) => {
+    let known = timing === "boot";
+    mock.hostingMode.mockImplementation((owner: string) =>
+      owner === "owner-a" ? (known ? "byoc" : undefined) : "hussh_pods",
+    );
+    if (!known) mock.load.mockImplementationOnce(async () => {
+      known = true;
+      return {};
+    });
+    const view = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await settle();
+    expect(mock.load).toHaveBeenCalledTimes(timing === "boot" ? 0 : 1);
+    expect(mock.observe).not.toHaveBeenCalled();
+    expect(mock.preferences).not.toHaveBeenCalled();
+    expect(worldModelResearchStore.getSnapshot()).toMatchObject({
+      result: { status: "disabled", pkm_written: false },
+      failed: false, retrying: false, live: false, retryAt: null,
+    });
+
+    mock.user = { uid: "owner-b" };
+    mock.key = "key-b";
+    mock.token = "token-b";
+    view.rerender(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await settle();
+    expect(mock.observe).toHaveBeenCalledTimes(1);
+    expect(mock.observe).toHaveBeenCalledWith(expect.objectContaining({ ownerId: "owner-b" }));
+  });
+
+  it("handles BYOC 409 AGENT_PRIVATE_RUNTIME_REQUIRED as a non-failed placement state while keeping real failures failed", async () => {
+    // 1. Clean placement callback from WorldModelResearchService.observe.
+    mock.observe.mockImplementationOnce(async ({ onPlacementUnavailable }) => {
+      onPlacementUnavailable?.();
+    });
+    const first = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await waitFor(() => expect(mock.observe).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(screen.getByText("not failed")).toBeInTheDocument();
+    expect(screen.getByText("not retrying")).toBeInTheDocument();
+    expect(screen.getByText("idle")).toBeInTheDocument();
+    expect(screen.getByText("no retry")).toBeInTheDocument();
+    expect(worldModelResearchStore.getSnapshot().result).toEqual({ status: "disabled", pkm_written: false });
+    expect(mock.preferences).not.toHaveBeenCalled();
+    first.unmount();
+
+    // 2. Defense-in-depth: direct 409 AGENT_PRIVATE_RUNTIME_REQUIRED rejection never marks failed.
+    vi.clearAllMocks();
+    mock.preferences.mockResolvedValue({ enabled: true });
+    mock.load.mockResolvedValue({});
+    mock.ownerDecisions.mockReturnValue(decisions);
+    mock.observe.mockRejectedValueOnce(
+      Object.assign(new Error("AGENT_PRIVATE_RUNTIME_REQUIRED"), {
+        status: 409,
+        payload: { detail: { code: "AGENT_PRIVATE_RUNTIME_REQUIRED", hostingMode: "byoc" } },
+      }),
+    );
+    const second = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    await waitFor(() => expect(mock.observe).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(screen.getByText("not failed")).toBeInTheDocument();
+    expect(worldModelResearchStore.getSnapshot().result).toEqual({ status: "disabled", pkm_written: false });
+    expect(mock.preferences).not.toHaveBeenCalled();
+    second.unmount();
+
+    // 3. Negative control: real 503 server error still sets failed=true and reads preferences.
+    vi.clearAllMocks();
+    mock.preferences.mockResolvedValue({ enabled: true });
+    mock.load.mockResolvedValue({});
+    mock.ownerDecisions.mockReturnValue(decisions);
+    mock.observe.mockRejectedValueOnce(
+      Object.assign(new Error("Service unavailable"), { status: 503 }),
+    );
+    const third = render(<WorldModelProvider><Probe /></WorldModelProvider>);
+    expect(await screen.findByText("failed")).toBeInTheDocument();
+    expect(mock.preferences).toHaveBeenCalledTimes(1);
+    third.unmount();
   });
 
 });

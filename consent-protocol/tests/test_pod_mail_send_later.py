@@ -19,11 +19,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.one import pod_actions, pod_scheduled_tasks
+from hushh_mcp.services import mail_scheduled_files as scheduled_files
 from hushh_mcp.services import pod_memory_service
+from hushh_mcp.services.mail_attachment_staging import attachment_staging
+from hushh_mcp.services.pod_files.storage import FilesLocalStore
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurrence_id
 from hushh_mcp.services.pod_scheduled_mail import CAPABILITY, LATEST_SEND_S, ScheduledMailFollowup
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
 from tests import pod_connector_harness as h
+from tests import test_pod_mail_saved_drafts as saved_drafts
 from tests.test_pod_mail_inbox import ACCOUNT, GRANT, SESSION, _connect, _login, _source
 from tests.test_pod_mail_inbox import gmail as gmail
 
@@ -138,7 +142,7 @@ def _confirm(client, approved: dict[str, Any]) -> httpx.Response:
 
 async def test_an_approved_email_waits_then_goes_out_exactly_once(gmail, client, agent):
     listed = client.get(TASKS, headers=SESSION).json()
-    assert listed["mail_send_later"] is True
+    assert listed["mail_send_later"] is listed["mail_send_later_files"] is True
     task = _scheduled(client, agent)
     assert [row["id"] for row in client.get(TASKS, headers=SESSION).json()["tasks"]] == [task["id"]]
     assert gmail.sent == []
@@ -229,17 +233,177 @@ async def test_a_past_time_is_refused_and_keeps_the_approval(gmail, client, agen
     assert _confirm(client, approved).status_code == 200
 
 
-async def test_files_held_only_in_memory_are_refused(gmail, client, agent):
-    gmail.add("t")
-    from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+# An email's files wait in the owner's own storage, because an agent's memory ends with a restart.
 
-    issued = await pod_action_proposals().issue(
-        kind="gmail_mailbox",
-        owner_id=h.OWNER_UID,
-        payload={"action": "send_email", "draft": DRAFT, "attachments": [{"id": "f"}]},
+PDF = b"%PDF-1.4 synthetic" + bytes(range(256)) * 40
+
+
+def _attach(name: str = "Terms.pdf", content: bytes = PDF) -> dict[str, Any]:
+    held = attachment_staging().stage(
+        owner=h.OWNER_UID, name=name, declared_mime="application/pdf", content=content
     )
-    refused = _schedule(client, agent, issued)
-    assert refused.json()["detail"]["code"] == "SCHEDULE_MAIL_ATTACHMENTS_REFUSED"
+    return {"id": held.id, "size": held.size, "sha256": held.sha256}
+
+
+def _with_files(*files: dict[str, Any]) -> dict[str, Any]:
+    return {"draft": {**DRAFT, "attachments": list(files)}}
+
+
+def _kept() -> list[Any]:
+    """The files waiting in storage, by their object."""
+    root = pod_memory_service._resolve_log().object_store._root
+    return sorted((root / scheduled_files.PREFIX).glob("*.bin"))
+
+
+def _names(sent: dict[str, Any]) -> list[tuple[str | None, bytes]]:
+    return [
+        (part.get_filename(), part.get_payload(decode=True))
+        for part in _mail(sent).walk()
+        if part.get_filename()
+    ]
+
+
+def _forget_memory(agent) -> None:
+    attachment_staging()._held.clear()
+    agent.restart()
+
+
+@pytest.fixture(autouse=True)
+def no_files_in_memory():
+    attachment_staging()._held.clear()
+
+
+async def test_files_survive_a_restart_and_go_out_once_with_the_email(gmail, client, agent):
+    task = _scheduled(client, agent, **_with_files(_attach(), _attach("Rates.pdf", b"rates")))
+    [stored] = _kept()
+    assert b"Terms.pdf" not in stored.read_bytes() and b"synthetic" not in stored.read_bytes()
+    _forget_memory(agent)
+    assert (await agent.due(task))["state"] == "completed"
+    _forget_memory(agent)
+    assert (await agent.due(task))["state"] == "completed"
+    [sent] = gmail.sent
+    assert _names(sent) == [("Terms.pdf", PDF), ("Rates.pdf", b"rates")]
+    assert _kept() == []
+
+
+async def test_a_reply_carries_its_files_too(gmail, client, agent):
+    gmail.add(
+        "t",
+        {
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": "Ada <ada@example.test>"},
+                    {"name": "To", "value": "b@example.test"},
+                    {"name": "Subject", "value": "Terms"},
+                    {"name": "Message-ID", "value": "<one@example.test>"},
+                ],
+            }
+        },
+    )
+    reply = {"account": ACCOUNT, "connection": GRANT, "source": _source("tm1")}
+    draft = {"body": "Attached.", "attachments": [_attach()]}
+    task = _scheduled(client, agent, draft=draft, reply=reply)
+    _forget_memory(agent)
+    assert (await agent.due(task))["state"] == "completed"
+    [sent] = gmail.sent
+    assert sent["threadId"] == "t" and _names(sent) == [("Terms.pdf", PDF)]
+    assert _kept() == []
+
+
+async def test_a_cancelled_email_leaves_no_files_behind(gmail, client, agent):
+    task = _scheduled(client, agent, **_with_files(_attach()))
+    assert len(_kept()) == 1
+    _cancel(client, task)
+    assert _kept() == []
+    assert (await agent.due(task))["state"] == "cancelled"
+    assert gmail.sent == []
+
+
+@pytest.mark.parametrize("damage", ["gone", "altered", "another email's"])
+async def test_an_email_never_goes_out_without_its_files(gmail, client, agent, damage):
+    _scheduled(client, agent, draft={**DRAFT, "body": "Two.", "attachments": [_attach()]})
+    [other] = _kept()
+    task = _scheduled(client, agent, **_with_files(_attach()))
+    [stored] = [path for path in _kept() if path != other]
+    if damage == "gone":
+        await pod_memory_service._resolve_log().object_store.delete(
+            f"{scheduled_files.PREFIX}/{stored.name}"
+        )
+    elif damage == "altered":
+        sealed = stored.read_bytes()
+        stored.write_bytes(sealed[:-1] + bytes([sealed[-1] ^ 1]))
+    else:
+        stored.write_bytes(other.read_bytes())
+    ended = await agent.due(task)
+    assert (ended["state"], ended["last_run"]["state"]) == ("needs_review", "needs_review")
+    assert gmail.writes() == []
+
+
+async def test_storage_that_fails_at_send_time_sends_nothing(gmail, client, agent, monkeypatch):
+    task = _scheduled(client, agent, **_with_files(_attach()))
+    store = pod_memory_service._resolve_log().object_store
+    read = store.get_bounded_with_generation
+
+    async def broken(key: str, *, max_bytes: int):
+        if key.startswith(scheduled_files.PREFIX):
+            raise httpx.ConnectError("storage")
+        return await read(key, max_bytes=max_bytes)
+
+    monkeypatch.setattr(store, "get_bounded_with_generation", broken)
+    ended = await agent.due(task)
+    # Nothing reached Gmail, so this is not an unclear send.
+    assert (ended["state"], ended["last_run"]["state"]) == ("needs_review", "needs_review")
+    assert gmail.writes() == []
+
+
+@pytest.mark.parametrize("why", ["expired", "storage"])
+async def test_files_that_cannot_be_kept_leave_the_approval(gmail, client, agent, monkeypatch, why):
+    approved = _approve(client, **_with_files(_attach()))
+    if why == "expired":
+        held = dict(attachment_staging()._held)
+        attachment_staging()._held.clear()
+    else:
+        store = pod_memory_service._resolve_log().object_store
+        write = store.put_if_generation
+
+        async def full(key: str, data: bytes, expected):
+            if key.startswith(scheduled_files.PREFIX):
+                raise RuntimeError("full")
+            return await write(key, data, expected)
+
+        monkeypatch.setattr(store, "put_if_generation", full)
+    _refused(
+        _schedule(client, agent, approved),
+        "SCHEDULE_MAIL_FILES_EXPIRED" if why == "expired" else "SCHEDULE_MAIL_FILES_NOT_KEPT",
+    )
+    if why == "expired":
+        attachment_staging()._held.update(held)
+    assert client.get(TASKS, headers=SESSION).json()["tasks"] == []
+    assert _confirm(client, approved).status_code == 200
+    assert _names(gmail.sent[0]) == [("Terms.pdf", PDF)]
+
+
+async def test_an_approval_already_used_keeps_no_files(gmail, client, agent):
+    approved = _approve(client, draft_key=KEY, **_with_files(_attach()))
+    other = _approve(client, draft_key=KEY)
+    assert _confirm(client, other).status_code == 200
+    _refused(_schedule(client, agent, approved), "SCHEDULE_DRAFT_ALREADY_SENT")
+    assert _kept() == []
+
+
+async def test_files_a_stopped_agent_left_behind_are_swept(agent, monkeypatch):
+    log = pod_memory_service._resolve_log()
+    monkeypatch.setattr(log, "_store", FilesLocalStore(str(log.object_store._root)))
+    now = int(time.time())
+
+    async def keep(until: int) -> str:
+        return await scheduled_files.keep(log, owner=h.OWNER_UID, refs=[_attach()], until=until)
+
+    old, waiting = await keep(now - 2 * 86400), await keep(now + 60)
+    newest = await keep(now + 86400)
+    left = {f"{scheduled_files.PREFIX}/{path.name}" for path in _kept()}
+    assert old not in left and left == {waiting, newest}
 
 
 async def test_it_survives_a_restart_and_still_goes_out_once(gmail, client, agent):
@@ -589,3 +753,64 @@ async def test_the_same_email_written_again_cannot_go_out_beside_its_scheduled_c
     assert len(gmail.sent) == 2
     # Once it went out, writing the same words again is a new email.
     assert _confirm(client, _approve(client, **terms)).status_code == 200
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_gmail_draft_waits_as_itself_and_goes_out_once(gmail, client, agent, changed):
+    """The opened draft is what goes out, so no copy stays behind. Changed meanwhile, nothing goes."""
+    drafts = saved_drafts.Drafts(gmail)
+    draft_id = drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    prepared = saved_drafts._propose(client, "send_email", opened)
+    assert prepared.status_code == 200, prepared.text
+    answer = _schedule(client, agent, prepared.json())
+    assert answer.status_code == 200, answer.text
+    assert (gmail.sent, list(drafts.held)) == ([], [draft_id])
+    if changed:
+        drafts.put(saved_drafts._written("From Gmail"), draft_id=draft_id)
+    assert (await agent.due(answer.json()))["state"] == ("needs_review" if changed else "completed")
+    assert len(gmail.sent) == (0 if changed else 1)
+    assert list(drafts.held) == ([draft_id] if changed else [])
+
+
+async def test_a_scheduled_gmail_draft_says_so_until_its_schedule_is_cancelled(
+    gmail, client, agent
+):
+    """The window needs the schedule to warn about it and to cancel it before a change."""
+    drafts = saved_drafts.Drafts(gmail)
+    drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    assert opened["scheduled"] is None
+    prepared = saved_drafts._propose(client, "send_email", opened).json()
+    task = _schedule(client, agent, prepared).json()
+    waiting = saved_drafts._opened(client, _source("dm1"))["scheduled"]
+    assert waiting == {"id": task["id"], "at": task["next_run_at"], "changed": False}
+    cancel = {"schedule_id": waiting["id"], "revision": task["revision"], "operation": "cancel"}
+    answer = client.post(f"{TASKS}/control", headers=SESSION, json={**cancel, "confirmed": False})
+    assert (answer.status_code, answer.json()["state"]) == (200, "cancelled")
+    assert saved_drafts._opened(client, _source("dm1"))["scheduled"] is None
+
+
+async def test_a_scheduled_gmail_draft_that_changed_never_promises_its_old_send(
+    gmail, client, agent
+):
+    """Edited in Gmail, the old send is refused at its time. Scheduled again, only the new one counts."""
+    drafts = saved_drafts.Drafts(gmail)
+    draft_id = drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    old = _schedule(client, agent, saved_drafts._propose(client, "send_email", opened).json())
+    drafts.put(saved_drafts._written("From Gmail"), draft_id=draft_id)
+    edited = saved_drafts._opened(client, _source(drafts.held[draft_id]["id"]))
+    assert edited["scheduled"] == {
+        "id": old.json()["id"],
+        "at": old.json()["next_run_at"],
+        "changed": True,
+    }
+    again = saved_drafts._propose(client, "send_email", edited).json()
+    new = _schedule(client, agent, again, due=agent.now + 9000)
+    assert new.status_code == 200, new.text
+    assert saved_drafts._opened(client, edited["source"])["scheduled"] == {
+        "id": new.json()["id"],
+        "at": new.json()["next_run_at"],
+        "changed": False,
+    }

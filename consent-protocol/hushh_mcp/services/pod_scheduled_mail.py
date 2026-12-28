@@ -4,6 +4,9 @@ Two approvals reach Gmail this way. A tracked follow-up reply carries its own te
 dropped when the other person already answered. Any other new email or reply is the exact draft
 the owner approved in the action ledger (``pod_action_proposals``): the schedule holds only its
 sealed id, and sending it is the ledger's own single-use claim, so it can never go out twice.
+
+Files wait with either kind, sealed in the owner's storage (``mail_scheduled_files``) until the
+email was sent or can no longer go out.
 """
 
 from __future__ import annotations
@@ -17,8 +20,10 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+from hushh_mcp.services import mail_scheduled_files as scheduled_files
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.gmail_delivery_service import normalize_draft
+from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES, AttachmentRefused
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_action_proposals import (
     STATUS_EXPIRED,
@@ -54,8 +59,18 @@ class ApprovedDraft(BaseModel):
     bcc: list[str] = Field(default_factory=list, max_length=MAX_EXTRA_RECIPIENTS)
 
 
+class ApprovedFile(BaseModel):
+    """One file the owner reviewed with the draft, named by its digest."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(pattern=r"^att_[A-Za-z0-9_-]{24}$")
+    size: int = Field(gt=0)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class MailTerms(Tracked):
     draft: ApprovedDraft
+    attachments: list[ApprovedFile] = Field(default_factory=list, max_length=MAX_MESSAGE_FILES)
     address: str = Field(min_length=3, max_length=320)
     due: int = Field(gt=0)
 
@@ -87,9 +102,31 @@ class ScheduledMailFollowup:
         approved = await ledger.peek(proposal_id=request.proposal, owner_id=owner, kind=KIND)
         if not approved or approved.get("action") != "send_email":
             raise ScheduleRefused("SCHEDULE_MAIL_APPROVAL_INVALID")
-        if approved.get("attachments"):
-            # Files wait in this agent's memory only, so they would not survive a restart.
-            raise ScheduleRefused("SCHEDULE_MAIL_ATTACHMENTS_REFUSED")
+        # Before the approval is used up: with files that cannot be kept, the owner can still send now.
+        files = await self._keep_files(approved.get("attachments"), request.due)
+        try:
+            return await self._hold_claimed(request, files, now)
+        except BaseException:
+            await scheduled_files.drop(self.log, files)
+            raise
+
+    async def _keep_files(self, refs, due):
+        """Where the reviewed files wait, or None for an email without files."""
+        if not refs:
+            return None
+        try:
+            return await scheduled_files.keep(
+                self.log, owner=self.grants.owner_id, refs=refs, until=due + LATEST_SEND_S
+            )
+        except AttachmentRefused as refusal:
+            raise ScheduleRefused(
+                "SCHEDULE_MAIL_FILES_NOT_KEPT"
+                if refusal.code == "GMAIL_ATTACHMENT_NOT_KEPT"
+                else "SCHEDULE_MAIL_FILES_EXPIRED"
+            ) from None
+
+    async def _hold_claimed(self, request, files, now):
+        ledger, owner = pod_action_proposals(), self.grants.owner_id
         # Retire the reviewed id first: the same approval can then never also be sent now.
         try:
             approved = await ledger.claim(
@@ -111,15 +148,26 @@ class ScheduledMailFollowup:
                 **approved,
                 "draft_key": approved.get("draft_key") or request.proposal,
                 "scheduled_for": request.due,
+                **({"kept_files": files} if files else {}),
             },
             ttl_s=request.due + LATEST_SEND_S - now,
         )
         if held.get("unresolved"):
             raise ScheduleRefused("SCHEDULE_MAIL_APPROVAL_INVALID")
-        return {"held": held["proposal_id"], "review_hash": request.review_hash, "due": request.due}
+        return {
+            "held": held["proposal_id"],
+            "review_hash": request.review_hash,
+            "due": request.due,
+            **({"files": files} if files else {}),
+        }
 
     async def release(self, terms):
-        """This schedule will never send: let the owner approve the same draft again.
+        """This schedule will never send: free the draft and delete the files kept for it."""
+        await self._free_draft(terms)
+        await scheduled_files.drop(self.log, terms.get("files"))
+
+    async def _free_draft(self, terms):
+        """Let the owner approve the same draft again.
 
         ponytail: a crash before this leaves the draft blocked until its time plus an hour, never
         sent twice. Read the schedule's own state from the ledger if that wait ever matters.
@@ -155,7 +203,7 @@ class ScheduledMailFollowup:
             )
             if unclear:
                 return "outcome_uncertain"
-            await self.release(terms)
+            await self._free_draft(terms)
             return "needs_review"
         return "completed"
 
@@ -177,10 +225,15 @@ class ScheduledMailFollowup:
         model = await resolve_scheduled_model(
             self.log, pod_id=self.grants.authority.hushh_id, check=self.check
         )
+        files = await self._keep_files(
+            [item.model_dump() for item in request.attachments], request.due
+        )
         return {
-            "request": request.model_dump(),
+            # Without files the terms stay readable by an agent from before files could wait.
+            "request": request.model_dump(exclude=None if files else {"attachments"}),
             "fingerprint": source.fingerprint,
             "model": model.binding.model_dump(),
+            **({"files": files} if files else {}),
         }
 
     async def envelope(self, request, check):
@@ -194,12 +247,19 @@ class ScheduledMailFollowup:
         )
 
     async def run_claimed(self, lease):
+        terms = lease.claimed["terms"]
+        try:
+            return await self._run_claimed(lease, terms)
+        finally:
+            # Sent, stopped or unclear, this approval never sends again.
+            await scheduled_files.drop(self.log, terms.get("files"))
+
+    async def _run_claimed(self, lease, terms):
         row = lease.claimed
-        terms = row["terms"]
         held = "held" in terms
         due = terms["due"] if held else terms["request"]["due"]
         if row["repeat"] != "once" or row["first_run_at"] != due or row["next_run_at"] != due:
-            await self.release(terms)
+            await self._free_draft(terms)
             return "needs_review"
         if held:
             return await self._send_approved(lease, terms)
@@ -214,9 +274,12 @@ class ScheduledMailFollowup:
             return "needs_review"
         if isinstance(ready, str):
             return ready
-        actions, token, envelope, held, key = ready
+        actions, token, envelope, held, key, files = ready
         result = await actions.deliver_thread_reply(
-            token, request.draft.model_dump(), asdict(envelope.reply_context)
+            token,
+            request.draft.model_dump(),
+            asdict(envelope.reply_context),
+            **({"files": files} if files else {}),
         )
         if result["status"] != "sent":
             return "needs_review"
@@ -266,6 +329,14 @@ class ScheduledMailFollowup:
             user_id=self.grants.owner_id, expected_google_sub=held.account_subject
         )
         key = await asyncio.to_thread(resolve_pod_log_key)
+        files = []
+        if request.attachments:
+            files = await scheduled_files.take(
+                self.log,
+                owner=self.grants.owner_id,
+                key=terms["files"],
+                refs=[item.model_dump() for item in request.attachments],
+            )
         await lease.check()
         from hushh_mcp.services.pod_connector_credentials import active_mail_account
 
@@ -276,7 +347,7 @@ class ScheduledMailFollowup:
             or current.credential_id != held.credential_id
         ):
             return "needs_review"
-        return actions, token, envelope, held, key
+        return actions, token, envelope, held, key, files
 
     @staticmethod
     def validate_request(request):

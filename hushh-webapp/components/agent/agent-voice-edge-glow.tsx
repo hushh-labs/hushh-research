@@ -32,6 +32,7 @@ import {
 } from "react";
 
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
+import { followShare } from "@/lib/perf/frame-follow";
 import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
 import { cn } from "@/lib/utils";
 
@@ -139,6 +140,7 @@ export function AgentVoiceEdgeGlow() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const smoothRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const lastFrameRef = useRef<number | null>(null);
   const targetRef = useRef(0);
 
   // The pools stay mounted through the exit fade and are dropped after it, so
@@ -165,10 +167,13 @@ export function AgentVoiceEdgeGlow() {
     if (typeof window === "undefined") return;
     targetRef.current = active ? Math.min(1, Math.max(0, level)) : 0;
     if (rafRef.current !== null) return;
-    const tick = () => {
+    const tick = (now: number) => {
+      // A frame that comes late moves further, up to 50 ms, so the speed is the same at any refresh rate.
+      const elapsed = Math.min(0.05, Math.max(0, (now - (lastFrameRef.current ?? now - 1000 / 60)) / 1000));
+      lastFrameRef.current = now;
       const target = targetRef.current;
       const current = smoothRef.current;
-      const factor = target > current ? 0.3 : 0.09;
+      const factor = followShare(target > current ? 0.3 : 0.09, elapsed);
       const next = current + (target - current) * factor;
       const settled = Math.abs(next - current) < 0.001;
       smoothRef.current = settled ? target : next;
@@ -178,6 +183,7 @@ export function AgentVoiceEdgeGlow() {
       );
       if (settled && (target === 0 || target === smoothRef.current)) {
         rafRef.current = null;
+        lastFrameRef.current = null;
         return;
       }
       rafRef.current = window.requestAnimationFrame(tick);

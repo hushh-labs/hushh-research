@@ -2,7 +2,7 @@
 /* Every tab paints the same canvas (#f0f4f9 in Light) across the full width. globals.css gives the header strip, the dock
  * and the page behind them that same colour, so the header, tabs, content and dock are one surface with no seams. */
 .canvas { background: var(--ins-canvas); }
-.content { width: 100%; min-width: 0; display: grid; gap: 1.1rem; font-family: var(--font-app-body), system-ui, sans-serif; }
+.content { width: 100%; min-width: 0; display: grid; gap: 1.1rem; padding-bottom: calc(var(--app-bottom-inset, 0px) + 7.5rem); font-family: var(--font-app-body), system-ui, sans-serif; }
 .description { display: block; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); font-weight: 400; }
 .accountSummary :global([data-slot="page-header-row"]) { align-items: center; gap: .75rem; }
 .accountSummary :global([data-slot="page-header-actions"]) { align-self: center; }

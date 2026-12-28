@@ -211,7 +211,7 @@ function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPrevi
 }
 type RecentScheduledRun = ScheduledRun & { id: string };
 export type ScheduleControl = "pause" | "resume" | "cancel" | "skip_next" | "run_now" |
-  "reschedule_next" | "skip_occurrence" | "reschedule_occurrence";
+  "reschedule_next" | "skip_occurrence" | "reschedule_occurrence" | "approve_again";
 export type ScheduleOccurrence = { original_at: number; effective_at: number };
 
 export type ScheduledTask = {
@@ -236,6 +236,10 @@ export type ScheduledTask = {
   next_run_at: number;
   run_now_pending?: boolean;
   review_available?: boolean;
+  /** An agent update ended this approval. Only the owner's own tap restores it. */
+  approval_needed?: boolean;
+  /** The model it runs on once approved. Older agents do not send it. */
+  approval_model?: string;
   authorization_expires_at: number;
   last_run: (ScheduledRun & { sent_source?: string }) | null;
   recent_runs?: RecentScheduledRun[];
@@ -253,6 +257,8 @@ export type ScheduledTasksStatus = {
   files_via_schedule?: boolean;
   goal_links_available?: boolean;
   mail_send_later?: boolean;
+  /** The agent can keep an email's files until its time. An older one cannot. */
+  mail_send_later_files?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
 };
@@ -317,6 +323,7 @@ function parseTask(value: unknown): ScheduledTask {
     row.next_run_at > 253_402_300_799 ||
     (row.run_now_pending !== undefined && typeof row.run_now_pending !== "boolean") ||
     (row.review_available !== undefined && typeof row.review_available !== "boolean") ||
+    (row.approval_needed !== undefined && typeof row.approval_needed !== "boolean") ||
     !Number.isSafeInteger(row.authorization_expires_at) ||
     row.authorization_expires_at < 1 ||
     (row.recent_runs !== undefined && (!Array.isArray(row.recent_runs) || row.recent_runs.length > 5))
@@ -345,6 +352,10 @@ function parseTask(value: unknown): ScheduledTask {
     next_run_at: row.next_run_at,
     ...(row.run_now_pending !== undefined ? { run_now_pending: row.run_now_pending } : {}),
     ...(row.review_available === true ? { review_available: true } : {}),
+    ...(row.approval_needed === true ? { approval_needed: true } : {}),
+    ...(row.approval_needed === true && typeof row.approval_model === "string" &&
+        row.approval_model.trim() && row.approval_model.length <= 128
+      ? { approval_model: row.approval_model.trim() } : {}),
     authorization_expires_at: row.authorization_expires_at,
     last_run: row.last_run === null ? null : {
       ...parseRun(row.last_run),
@@ -407,6 +418,25 @@ export function scheduledRunBlockMessage(code: string | null): string | null {
       return "This run changed since it was reviewed. Check its current state before confirming again.";
     default:
       return null;
+  }
+}
+
+/** Why the same schedule could not simply be approved again. */
+export function approveAgainBlockMessage(code: string): string | null {
+  switch (code) {
+    case "SCHEDULE_SOURCE_CHANGED":
+    case "SCHEDULE_SOURCE_UNAVAILABLE":
+    case "SCHEDULE_MODEL_CHANGED":
+    case "SCHEDULE_TERMS_CHANGED":
+    case "SCHEDULE_GOAL_LINK_UNAVAILABLE":
+    case "SCHEDULE_NEW_APPROVAL_REQUIRED":
+      return "This work changed since you approved it. Cancel it and set it up again.";
+    case "SCHEDULE_AUTHORIZATION_HORIZON_REFUSED":
+      return "Your access on this device ends before this schedule does. Cancel it and set it up again.";
+    case "SCHEDULE_APPROVAL_CURRENT":
+      return "This schedule changed. Refresh to see its current state.";
+    default:
+      return scheduledRunBlockMessage(code);
   }
 }
 
@@ -548,6 +578,7 @@ export class PodScheduledTasksClient {
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
       ...(body.mail_send_later === true ? { mail_send_later: true } : {}),
+      ...(body.mail_send_later_files === true ? { mail_send_later_files: true } : {}),
       tasks: capability ? tasks.filter(task => task.capability === capability) : tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
@@ -629,7 +660,8 @@ export class PodScheduledTasksClient {
   async sendMailFollowup(box: FollowupMailbox, item: MailFollowup, draft: NonNullable<MailFollowup["draft"]>,
     due: number, signal: AbortSignal): Promise<ScheduledTask> {
     if (box.account !== item.account || box.connection !== item.connection) throw new Error("Mailbox changed.");
-    const task = parseTask(await this.request("tasks", {method:"POST",headers:{"Content-Type":"application/json"},
+    const files = draft.attachments ?? [];
+    const task = parseTask(await this.request("tasks", {method:"POST",...(files.length?{timeoutMs:scheduleWriteTimeoutMs()}:{}),headers:{"Content-Type":"application/json"},
       body:JSON.stringify({request_id:item.key, title:"Approved Mail follow-up", capability:MAIL_FOLLOWUP_TEMPLATE,
         parameters:{account:box.account,connection:box.connection,address:box.address,source:item.source,quote:item.quote,
           fulfilment:item.fulfilment,debtor:item.debtor,document:item.document,
@@ -638,6 +670,7 @@ export class PodScheduledTasksClient {
           // not know them still accepts an ordinary reply.
           draft:{to:draft.to,subject:draft.subject,body:draft.body,
             ...(draft.cc?.length?{cc:draft.cc}:{}),...(draft.bcc?.length?{bcc:draft.bcc}:{})},
+          ...(files.length?{attachments:files.map(({id,size,sha256})=>({id,size,sha256}))}:{}),
           ...(draft.replyAll===true?{reply_all:true}:{}),...(draft.handOver===true?{hand_over:true}:{}),due},
         first_run_at:due,repeat:"once",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         authorization_expires_at:due+300,confirmed:true})},signal));

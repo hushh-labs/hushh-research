@@ -183,11 +183,11 @@ describe("KeyboardInsetManager on mobile web", () => {
       "html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot]",
     );
     expect(css).toContain(
-      "html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot]",
+      'html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
     );
     expect(css).toContain("translate: 0 calc(var(--kb-height, 0px) * -1);");
     expect(css).toContain(
-      "html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot]",
+      'html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])',
     );
   });
 

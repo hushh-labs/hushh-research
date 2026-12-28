@@ -10,7 +10,19 @@
 .plain .chip button { min-height: 44px; color: var(--app-secondary-label); font-size: 12px; cursor: pointer; }
 .plain .chip button > span { border: 0; background: none; box-shadow: none; padding-inline-end: 0; }
 .plain .chip button > span > span { min-width: 0; }
-/* One size on every tab. Words wrap to two lines or shorten; they never grow the banner. */
+/* The other tabs: the same words with no picture, as tall as one control. */
+.line { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; }
+.line > div { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
+.line h2 { margin: 0; overflow-wrap: anywhere; font-size: var(--one-type-heading-size); line-height: 22px; font-weight: 600; }
+.line > button { display: inline-flex; min-height: 44px; flex: none; align-items: center; gap: 5px; color: var(--app-accent-deep); font-size: var(--one-type-action-size); line-height: 18px; font-weight: 600; cursor: pointer; }
+:global(.dark) .line > button { color: var(--app-accent-bright); }
+.line > button:active { opacity: 0.68; }
+.line > button:disabled { color: var(--app-secondary-label); cursor: default; }
+.line > button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-button); }
+.note { min-height: 18px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
+.note p { margin: 0; }
+@media (width < 768px) { .line > div { flex-flow: column nowrap; align-items: flex-start; } }
+/* Words wrap to two lines or shorten; they never grow the banner. */
 .hero {
   position: relative;
   container-type: inline-size;

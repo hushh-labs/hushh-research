@@ -46,6 +46,8 @@ RECOVERABLE_MODEL_ACTION_CODES: frozenset[str] = frozenset(
         "BROWSER_COORDINATES_INVALID",
         "BROWSER_ACTION_INVALID",
         "BROWSER_WAIT_LIMIT",
+        "BROWSER_ACTION_FAILED",
+        "BROWSER_NAVIGATION_TIMEOUT",
     }
 )
 
@@ -69,6 +71,15 @@ _DEFAULT_GUIDANCE_BY_CODE: dict[str, str] = {
     "BROWSER_WAIT_LIMIT": (
         "Wait duration must be a number between 0 and 30 seconds (clamped to 5 seconds "
         "per step). Retry with a shorter wait or take_screenshot."
+    ),
+    "BROWSER_ACTION_FAILED": (
+        "That browser step did not complete cleanly, and no uncertain side effect was recorded. "
+        "Call take_screenshot to inspect the current page state before retrying or navigating "
+        "directly, or finish_task with outcome='needs_owner' if the page needs human review."
+    ),
+    "BROWSER_NAVIGATION_TIMEOUT": (
+        "The page took too long to finish loading for that step. Call take_screenshot to see "
+        "whether the destination loaded, then continue or retry once cleanly."
     ),
 }
 
@@ -121,8 +132,15 @@ class BrowserRecoveryPlugin(BasePlugin):
         error: Exception,
     ) -> dict[str, Any] | None:
         del tool_args
-        # Never synthesize model-facing guidance while observation is paused or revoked.
-        await self._control.require_model_observation()
+        # Never raise inside ADK PluginManager when control is already uncertain
+        # or observation is paused/revoked; return None so the original error
+        # propagates cleanly without wrapping BrowserRefused in RuntimeError.
+        if self._control.outcome_uncertain:
+            return None
+        try:
+            await self._control.require_model_observation()
+        except BrowserRefused:
+            return None
         code = self._classify(tool, error)
         if code is None:
             return None

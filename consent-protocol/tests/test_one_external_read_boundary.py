@@ -2421,3 +2421,44 @@ async def test_an_appointment_found_in_mail_can_be_prepared_for_the_calendar(mon
     assert answers[1].response["status"] == "confirmation_required", answers[1].response
     assess.assert_awaited_once()
     service.execute.assert_not_awaited()
+
+
+def _delegates(monkeypatch):
+    """The real specialist wrappers One carries in a private pod, by name."""
+    from google.adk.tools.agent_tool import AgentTool
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("POD_FILES_ENABLED", "true")
+    roster = agent_tree._one_roster_tools(specialist_model="gemini-2.5-flash")
+    return {tool.name: tool for tool in roster if isinstance(tool, AgentTool)}
+
+
+@pytest.mark.parametrize("name", ["files", "google_search", "finance", "get_ticker_news"])
+def test_text_from_a_file_or_the_web_keeps_the_card_without_ending_the_turn(monkeypatch, name):
+    from hushh_mcp.one_adk.approval_policy import runs_when_asked
+
+    if name == "get_ticker_news":
+        from hushh_mcp.one_adk.finance_market_tools import get_ticker_news
+
+        delegate = FunctionTool(get_ticker_news)
+    else:
+        delegate = _delegates(monkeypatch)[name]
+    task = FunctionTool(agent_tree.propose_app_action)
+    state = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    turn = SimpleNamespace(invocation_id="turn", state=state, user_id="owner")
+    assert runs_when_asked(turn, "core_files.apply_edit")
+
+    assert before_external_read_tool(delegate, {"request": "x"}, turn) is None
+
+    assert not runs_when_asked(turn, "core_files.apply_edit")
+    # Unlike a mailbox read, the rest of the request can still be prepared for a tap.
+    assert before_external_read_tool(task, {}, turn) is None
+    following = SimpleNamespace(invocation_id="next", state=state, user_id="owner")
+    assert runs_when_asked(following, "core_files.apply_edit")
+
+
+def test_every_specialist_wrapper_is_classified(monkeypatch):
+    """Every wrapper today can carry outside text. A new one has to be classified here."""
+    from hushh_mcp.one_adk.external_read_boundary import OUTSIDE_TEXT_TOOLS
+
+    assert set(_delegates(monkeypatch)) == OUTSIDE_TEXT_TOOLS - {"get_ticker_news"}

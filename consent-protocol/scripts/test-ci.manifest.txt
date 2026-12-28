@@ -6,6 +6,7 @@ tests/test_runtime_readiness.py
 tests/test_server_startup_guards.py
 
 # PLG exports are signed, production-only and limited to enrolled task metadata.
+tests/services/test_calendar_undo.py
 tests/services/test_plg_evidence.py
 tests/services/test_plg_audience_index.py
 tests/services/test_product_activity_postgres.py
@@ -118,6 +119,7 @@ tests/agents/test_calendar_attendee_follow_up.py
 tests/agents/test_calendar_insights_tool.py
 # Calendar current-turn authority and existing Follow-ups producer/read contracts.
 tests/test_calendar_routes.py
+tests/agents/test_calendar_owner_change_check.py
 tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py
@@ -249,6 +251,7 @@ tests/test_pod_workspace_providers_settled.py
 tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
+tests/test_one_email_draft_event_guests.py
 tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
@@ -296,6 +299,7 @@ tests/test_gmail_receipt_cache_cutover.py
 tests/services/test_gmail_receipt_live_service.py
 tests/services/test_gmail_receipt_parse_off_loop.py
 tests/services/test_gmail_receipt_amounts.py
+tests/services/test_gmail_receipt_scanner_orders.py
 tests/test_gmail_receipt_live_routes.py
 tests/services/test_gmail_cache_retention.py
 tests/services/test_consent_request_lock.py
@@ -1492,6 +1496,8 @@ tests/services/test_mail_receipt_month.py
 tests/test_pod_mail_followups.py
 tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
+tests/test_pod_mail_notices.py
+tests/test_pod_mail_places.py
 tests/test_pod_mail_account_doors.py
 tests/test_pod_gmail_push_config.py
 tests/test_pod_local_consent.py
@@ -1504,6 +1510,12 @@ tests/test_pod_calendar_sync.py
 tests/test_pod_calendar_invitations.py
 tests/test_pod_calendar_invitations_account.py
 tests/test_pod_calendar_invitation_offers.py
+tests/test_calendar_series_replies_and_whole_days.py
+tests/test_reschedule_task_tool.py
+tests/test_calendar_cancel_live_event.py
+tests/test_calendar_schedule_table_once.py
+tests/test_plain_mail_results.py
+tests/agents/test_calendar_move_guests.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
 tests/services/test_calendar_invitation_reply.py
@@ -1947,6 +1959,7 @@ tests/test_gmail_private_custody_routes.py
 
 # #10386 Phase 1: Native ADK Live voice operons, capability gating, and Floci authority-bound pod resumption.
 tests/test_one_live_operons_phase1.py
+tests/test_one_live_full_duplex.py
 tests/test_pod_live_resumption_floci.py
 
 # One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides + Lifecycle Reminders).
@@ -1977,6 +1990,8 @@ tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
 tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
+tests/test_pod_mail_draft.py
+tests/test_mail_roles.py
 tests/test_history_replay_yields.py
 tests/test_finance_200x_logos_filters_parity.py
 
@@ -2046,3 +2061,38 @@ tests/services/test_pkm_preparation_batch_contract.py
 tests/test_information_subscriptions.py
 tests/test_information_subscriptions_postgres.py
 tests/test_mixed_writer_erasure_postgres.py
+
+# Added or changed since the 26.12.13 cut and missing here, so CI never ran them.
+tests/services/test_chat_agent_telemetry.py
+tests/services/vault_delegation/test_actor.py
+tests/services/vault_delegation/test_adversarial.py
+tests/services/vault_delegation/test_audit.py
+tests/services/vault_delegation/test_authority_postgres.py
+tests/services/vault_delegation/test_contracts.py
+tests/services/vault_delegation/test_engine.py
+tests/services/vault_delegation/test_push_notifications.py
+tests/services/vault_delegation/test_recovery_postgres.py
+tests/services/vault_delegation/test_repository.py
+tests/services/vault_delegation/test_router.py
+tests/services/test_plaid_runtime_config.py
+tests/test_approval_policy.py
+tests/test_confidential_sandbox_domain_tools.py
+tests/test_cross_ring_isolation.py
+tests/test_finance_jhumma_pdf_regressions.py
+tests/test_helium_autowriter.py
+tests/test_one_adk_agent_parity_toolsets.py
+tests/test_one_location_list_state_resilience.py
+tests/test_p0_goals_loop_guard_and_telemetry.py
+tests/test_scheduled_memory_review.py
+tests/test_shared_chat_summary.py
+
+# Consent tokens, vault, trusted devices and identity checks that CI never ran.
+tests/test_consent_export_envelope_v2.py
+tests/test_consent_scope_upgrade.py
+tests/test_db_proxy_vault_owner_token.py
+tests/test_scope_matches_contract.py
+tests/test_stripe_identity_verification.py
+tests/test_token.py
+tests/test_token_testing_bypass_removed.py
+tests/test_trusted_device_service.py
+tests/test_vault.py

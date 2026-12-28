@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 
-import { FileText, Paperclip, X } from "@/components/icons";
+import { Archive, FileDoc, FilePdf, FileSlides, FileText, ImageIcon, Paperclip, Table, X } from "@/components/icons";
 import {
   MAX_ATTACHMENT_FILES,
   MAX_ATTACHMENT_TOTAL_BYTES,
@@ -15,8 +15,31 @@ import {
 import type { MailAttachment } from "@/lib/mail/mail-followup-model";
 import styles from "./mail-draft-attachments.module.css";
 
-type Pending = { key: string; name: string; size: number; controller: AbortController };
+type Pending = { key: string; name: string; mime: string; size: number; controller: AbortController };
 type Problem = { key: string; name: string; reason: string };
+
+/** The kinds a glance should tell apart. The rest look like the page of text they mostly are. */
+const ICONS: Record<string, typeof FileText> = { PDF: FilePdf, Document: FileDoc, Slides: FileSlides, Image: ImageIcon, Spreadsheet: Table, Archive };
+
+/** A picture still on this device shows itself. Any other file shows its kind. */
+function FileFace({ name, mime, file }: { name: string; mime: string; file?: File }) {
+  const [url, setUrl] = useState("");
+  const picture = mime.startsWith("image/") ? file : undefined;
+  useEffect(() => {
+    if (!picture) return;
+    const made = URL.createObjectURL(picture);
+    setUrl(made);
+    return () => { URL.revokeObjectURL(made); setUrl(""); };
+  }, [picture]);
+  const Icon = ICONS[typeLabel(name, mime)] ?? FileText;
+  return (
+    <span className={styles.icon} aria-hidden="true">
+      {/* A type this browser cannot draw goes back to its icon. */}
+      {/* eslint-disable-next-line @next/next/no-img-element -- a file on this device, never fetched */}
+      {url ? <img src={url} alt="" onError={() => setUrl("")} /> : <Icon size={18} />}
+    </span>
+  );
+}
 
 let counter = 0;
 const nextKey = () => `a${(counter += 1)}`;
@@ -38,6 +61,7 @@ export function MailDraftAttachments({
   onRemove,
   onBusyChange,
   tools,
+  picker,
   children,
 }: {
   attachments: MailAttachment[];
@@ -54,10 +78,13 @@ export function MailDraftAttachments({
   onBusyChange?: (busy: boolean) => void;
   /** Shown before Attach, on the same line. */
   tools?: ReactNode;
+  /** Lets another button open the file picker. */
+  picker?: RefObject<HTMLInputElement | null>;
   /** The message area. Files dropped anywhere on it are attached. */
   children?: ReactNode;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const ownInput = useRef<HTMLInputElement>(null);
+  const input = picker ?? ownInput;
   // The chosen files, by the id the pod gave them, so Preview can open what is on this device.
   const [local, setLocal] = useState<ReadonlyMap<string, File>>(() => new Map());
   const live = useRef(true);
@@ -83,7 +110,7 @@ export function MailDraftAttachments({
     const { accepted, refused } = admit(counted, chosen);
     if (refused.length) setProblems((rows) => [...rows, ...refused.map((item) => ({ key: nextKey(), ...item }))].slice(-3));
     for (const file of accepted) {
-      const item: Pending = { key: nextKey(), name: file.name, size: file.size, controller: new AbortController() };
+      const item: Pending = { key: nextKey(), name: file.name, mime: file.type, size: file.size, controller: new AbortController() };
       pendingRef.current = [...pendingRef.current, item];
       setPending(pendingRef.current);
       upload(file, item.controller.signal)
@@ -161,7 +188,7 @@ export function MailDraftAttachments({
         <ul className={styles.list} aria-label="Attachments">
           {attachments.map((file) => (
             <li key={file.id} className={styles.row} data-testid="attachment-row">
-              <span className={styles.icon} aria-hidden="true"><FileText size={18} /></span>
+              <FileFace name={file.name} mime={file.mime} file={local.get(file.id) ?? chosenFiles.find(file.id)} />
               <span className={styles.text}>
                 <span className={styles.name}>{file.name}</span>
                 <span className={styles.meta}>{typeLabel(file.name, file.mime)} · {formatBytes(file.size)}</span>
@@ -184,7 +211,7 @@ export function MailDraftAttachments({
           ))}
           {pending.map((file) => (
             <li key={file.key} className={styles.row} data-testid="attachment-pending">
-              <span className={styles.icon} aria-hidden="true"><FileText size={18} /></span>
+              <FileFace name={file.name} mime={file.mime} />
               <span className={styles.text}>
                 <span className={styles.name}>{file.name}</span>
                 <span className={styles.meta} role="status">Attaching… {formatBytes(file.size)}</span>

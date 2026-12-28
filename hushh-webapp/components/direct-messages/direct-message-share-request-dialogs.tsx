@@ -300,11 +300,13 @@ export function DirectMessageAnswerRequestDialog({
                 minLength={8}
                 maxLength={500}
                 placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What is the best way to contact you?"}
-                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
+                aria-describedby={trimmed.length < 8 && (trimmed.length > 0 || isVaultUnlocked) ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              {trimmed.length > 0 && trimmed.length < 8 ? (
-                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
+              {trimmed.length === 0 && isVaultUnlocked ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Enter at least 8 characters to send.</p>
+              ) : trimmed.length > 0 && trimmed.length < 8 ? (
+                <p id={questionHintId} className="text-xs text-destructive" role="alert">Use at least 8 characters.</p>
               ) : null}
             </div>
 
@@ -323,9 +325,18 @@ export function DirectMessageAnswerRequestDialog({
               />
             </fieldset> : null}
 
-            {presentation === "question" ? <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText> : <p className="text-sm text-muted-foreground">They choose what to share.</p>}
+            {presentation === "question" ? <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText> : (
+              <div className="space-y-1">
+                <p className="text-sm text-muted-foreground">They choose what to share.</p>
+                {presentation === "document" ? (
+                  <p className="text-xs text-muted-foreground">
+                    They can send a PDF, DOCX, or TXT file (up to 5 MB) or decline anytime.
+                  </p>
+                ) : null}
+              </div>
+            )}
             {presentation === "question" ? <HelperText as="p">
-              Zero-wake arrival: {peerDisplayName}&apos;s agent stays asleep until they tap Check with One.
+              Nothing is charged when you ask. {peerDisplayName} sets any fee and chooses whether to reply.
             </HelperText> : null}
 
             {error ? (
@@ -895,7 +906,7 @@ export function DirectMessageLocationShareDialog({
                   {precision === "approximate" ? "Approximate area." : "Precise location."} You can stop sharing anytime.
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Sharing again replaces your existing live share with {peerDisplayName}.
+                  If you already have an active live share with {peerDisplayName}, starting a new one replaces it.
                 </p>
               </fieldset>
             )}

@@ -12,13 +12,17 @@
 /* A time already set is part of the line, not a button. */
 .set { margin-inline-start: 8px; color: var(--app-accent); }
 .set svg { display: inline; width: 12px; height: 12px; margin-inline-end: 3px; vertical-align: -1.5px; }
-/* What a row offers while choosing: an icon inside a full touch target. */
-.choice { display: grid; width: 44px; height: 44px; flex: none; place-items: center; color: var(--app-accent); cursor: pointer; }
+/* The bell of a row: an icon inside a full touch target, filled once a time is set. */
+.choice { display: grid; width: 44px; height: 44px; flex: none; place-items: center; color: var(--app-secondary-label); cursor: pointer; }
 .choice svg { width: 20px; height: 20px; }
+.choice[data-set] { color: var(--app-accent); }
+.choice[data-set] svg { fill: currentColor; }
 .choice:active { opacity: 0.6; }
 .choice:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -3px; border-radius: var(--mail-radius-inner); }
-@media (prefers-reduced-motion: no-preference) { .choice { animation: choiceIn 160ms ease-out; } }
-@keyframes choiceIn { from { opacity: 0; transform: scale(0.85); } }
+.remove { min-height: 48px; margin-top: 4px; color: var(--app-destructive); font-size: var(--one-type-action-size); line-height: 22px; font-weight: 600; cursor: pointer; }
+.remove:disabled { opacity: 0.55; cursor: default; }
+.remove:active { opacity: 0.7; }
+.remove:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-inner); }
 .narrow { display: none; }
 .problem { margin: 8px 0 0; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 20px; }
 .note { margin: 12px 0 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }

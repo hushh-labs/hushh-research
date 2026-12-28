@@ -556,7 +556,10 @@ async def test_planner_never_sees_external_content_and_interpreter_has_no_second
     result = await _run(reader, gene)
     assert len(calls) == 2
     assert "evil.invalid" not in calls[0]["prompt"]
-    assert "untrusted_external_content" in calls[1]["prompt"]
+    evidence = json.loads(calls[1]["prompt"])["retrieved_metadata"]
+    assert "untrusted_external_content" in evidence
+    # Code says what was left out. A writer that saw these fields repeated them to the owner.
+    assert not {"coverage", "metadata_only", "one_page_only", "truncated"} & set(evidence)
     assert reader.calls == [
         ("search_inbox", {"query": "subject:invoice", "limit": 2, "mailbox": "inbox"})
     ]
@@ -566,7 +569,7 @@ async def test_planner_never_sees_external_content_and_interpreter_has_no_second
         {"source_ref": "mail:1", "kind": "metadata", "label": "Mail"}
     ]
     assert result["structured"]["truncated"] is True
-    assert "left out" in result["response"]
+    assert "There may be more matching mail." in result["response"]
 
     # External content now has exactly two legitimate destinations: the
     # interpreted answer, and `items`, which is the owner's own mail on the
@@ -711,7 +714,7 @@ async def test_voice_recent_metadata_listing_skips_interpreter_without_releasing
         "account": _Reader.ACCOUNT,
         "mailbox": "inbox",
     }
-    assert "outside this page" in result["response"]
+    assert "There may be more." in result["response"]
     assert "evil.invalid" not in result["response"]
     assert "evil.invalid" not in json.dumps(result["structured"])
     assert "evil.invalid" in json.dumps(result["items"])
@@ -756,7 +759,7 @@ async def test_voice_recent_sender_question_keeps_interpreter(plan, caplog):
     assert calls == ["agent_email_read_planner", "agent_email_read_interpreter"]
     assert reader.calls == [("list_recent", {"limit": 5, "mailbox": "inbox"})]
     assert result["response"].startswith("The latest message was sent by Alex.")
-    assert "outside this page" in result["response"] or "left out" in result["response"]
+    assert "There may be more" in result["response"]
     assert result["structured"]["status"] == "ok"
     assert "status=skipped" not in caplog.text
 
@@ -1872,7 +1875,7 @@ async def test_empty_read_does_not_ask_model_to_invent_an_answer(truncated):
     assert gene.await_count == 1
     assert result["structured"]["sources"] == [] and result["items"] == []
     assert "did not find any matching mail" in result["response"]
-    assert ("outside this page" in result["response"]) == truncated
+    assert ("There may be more." in result["response"]) == truncated
     assert result["coverage"]["cited"] == 0
     assert reader.validations == 2
 
@@ -2314,7 +2317,7 @@ def test_ordinary_mail_text_keeps_its_words_and_its_links() -> None:
     ("operation", "said"),
     [
         ("read_thread", "The oldest messages in this conversation were left out."),
-        ("search_inbox", "More mail may match; some was left out."),
+        ("search_inbox", "There may be more matching mail."),
     ],
 )
 async def test_what_was_left_out_is_named_for_a_thread_and_for_a_search(operation, said):
@@ -2326,3 +2329,40 @@ async def test_what_was_left_out_is_named_for_a_thread_and_for_a_search(operatio
     reader = _Reader()
     reader.metadata["coverage"] |= {"operation": operation, "items_omitted": True}
     assert said in (await _run(reader, gene))["response"]
+
+
+@pytest.mark.parametrize(
+    ("query", "also_find", "marked"),
+    [
+        ("has:attachment newer_than:7d", [], True),
+        ("invoice newer_than:7d", [], False),
+        ("has:attachment from:sam", ["invoice from:sam"], False),
+    ],
+)
+async def test_a_search_for_files_tells_the_answer_that_each_email_has_one(
+    query, also_find, marked
+):
+    seen = {}
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {
+                "operation": "search_inbox",
+                "mailbox": "inbox",
+                "query": query,
+                "also_find": also_find,
+            }
+        seen.update(json.loads(kwargs["prompt"])["retrieved_metadata"])
+        return {"answer": "One email.", "source_refs": ["mail:1"]}
+
+    result = await _run(_Reader(), gene, message="which emails have files")
+
+    assert result["structured"]["status"] == "ok"
+    [row] = seen["untrusted_external_content"]
+    assert row.get("has_attachment", False) is marked
+
+
+def test_the_planner_is_always_asked_how_many_emails():
+    # An optional field may be left out of the answer, and "my 3 newest" then read one email.
+    assert "limit" in MailReadPlan.model_json_schema()["required"]
+    assert MailReadPlan.model_validate({"operation": "list_recent"}).limit is None

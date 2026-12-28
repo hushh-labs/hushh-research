@@ -971,7 +971,7 @@ export function LocationImmersiveMap({
   const [privateSharesExpanded, setPrivateSharesExpanded] = useState(false);
   const [selected, setSelected] = useState<RenderMarker | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [trayExpanded, setTrayExpanded] = useState(true);
+  const [trayExpanded, setTrayExpanded] = useState(demoMode);
   const [closing, setClosing] = useState(false);
   const interactionIntents = useInteractionIntents();
   const [mapReady, setMapReady] = useState(false);
@@ -1003,6 +1003,20 @@ export function LocationImmersiveMap({
   >(null);
   const [nearbyCheckInOpen, setNearbyCheckInOpen] = useState(false);
   const [checkInStartupReady, setCheckInStartupReady] = useState(false);
+  const [loadingOverlaySlow, setLoadingOverlaySlow] = useState(false);
+  const loadingOverlayVisible =
+    status !== "unavailable" &&
+    (!mapReady ||
+      rendererPreparationPending ||
+      (isCheckInSurface && nearbyCheckInOpen && !checkInStartupReady));
+  useEffect(() => {
+    if (!loadingOverlayVisible) {
+      setLoadingOverlaySlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoadingOverlaySlow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [loadingOverlayVisible]);
   const [nearbySearchPoint, setNearbySearchPoint] =
     useState<PlainLocationPoint | null>(null);
   const [nearbyPlaceFocus, setNearbyPlaceFocus] =
@@ -4397,7 +4411,7 @@ export function LocationImmersiveMap({
                 aria-hidden="true"
               />
               <span data-location-type-role="row-description" className="truncate text-foreground">
-                Checking in at {displayedPlaceFocus.label}
+                Selected: {displayedPlaceFocus.label}
               </span>
             </span>
           ) : null}
@@ -4413,17 +4427,6 @@ export function LocationImmersiveMap({
         </div>
       ) : null}
       {status !== "unavailable" && (!mapReady || rendererPreparationPending || (isCheckInSurface && nearbyCheckInOpen && !checkInStartupReady)) ? (
-        // The map now starts initializing as soon as this screen opens --
-        // before consent it's a neutral world view with zero markers, no
-        // different in privacy terms from Preview-with-fictional-people,
-        // which already loads this same renderer with no consent gate at
-        // all. What consent actually governs is this owner's own coordinate
-        // and private recipient markers, applied later by the entry-location
-        // and marker effects below, never by this one. Until GoogleMap.create()
-        // resolves (a real async wait either way) this covers the native
-        // view, which is composited under the WebView and stays fully
-        // transparent until then -- without this the whole surface reads as
-        // a blank flash of the app's native background.
         <div
           className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#eef2f7] px-6 text-center dark:bg-[#10151d]"
           data-testid="one-location-map-loading"
@@ -4455,6 +4458,22 @@ export function LocationImmersiveMap({
               Loading your map…
             </p>
           )}
+          {loadingOverlaySlow ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              data-testid="one-location-map-loading-retry"
+              className="relative mt-1 min-h-11 rounded-full px-5"
+              onClick={() => {
+                setLoadingOverlaySlow(false);
+                setCheckInStartupReady(true);
+                handleRetryMap();
+              }}
+            >
+              Try again
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {!rendererReady && !rendererPreparationPending && rendererPreparationError ? (
@@ -4687,18 +4706,20 @@ export function LocationImmersiveMap({
                   so its offsetHeight is the content's true natural size,
                   padding included since that padding lives here now. */}
               <div ref={trayContentRef} className="px-3 pb-3.5 pt-2">
-                <label className="relative block">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <span data-location-type-role="row-description" className="sr-only">Find a person</span>
-                  <Input data-location-type-role="input"
-                    className="h-11 rounded-full border-border/60 bg-muted/80 pl-9 pr-4 focus-visible:ring-2 focus-visible:ring-inset"
-                    data-testid="one-location-map-search"
-                    inputMode="search"
-                    placeholder="Search people"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                  />
-                </label>
+                {markers.length > 0 || nearbyAttendees.length > 0 ? (
+                  <label className="relative block">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <span data-location-type-role="row-description" className="sr-only">Find a person</span>
+                    <Input data-location-type-role="input"
+                      className="h-11 rounded-full border-border/60 bg-muted/80 pl-9 pr-4 focus-visible:ring-2 focus-visible:ring-inset"
+                      data-testid="one-location-map-search"
+                      inputMode="search"
+                      placeholder="Search people"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                    />
+                  </label>
+                ) : null}
 
                 {nearbyPresenceState.presence ? (
                   <section
@@ -4824,14 +4845,9 @@ export function LocationImmersiveMap({
                             lastSeen={lastSeen} selectedClassName={MAP_ACCENT_ACTIVE_CLASSNAME} onFocus={() => void focusMarker(person)} />
                       );
                     })}
-                    {filteredPeople.length === 0 ? (
+                    {filteredPeople.length === 0 && markers.length > 0 ? (
                       <p data-location-type-role="row-description" className="py-2 pl-1 text-sm text-muted-foreground">
-                        {markers.length > 0
-                          ? "No matches."
-                          : // The header already says no one is sharing. This
-                            // line spends itself on the part the header cannot:
-                            // what it takes to appear here.
-                            "Pins appear when someone shares."}
+                        No matches.
                       </p>
                     ) : null}
                   </div>
@@ -4933,42 +4949,59 @@ export function LocationImmersiveMap({
                     and a number would be fiction. */}
                   {!demoMode ? (
                     <div className="rounded-2xl bg-muted/70">
-                      <button
-                        type="button"
-                        className="flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:cursor-default disabled:hover:bg-transparent"
-                        data-testid="one-location-map-private-shares"
-                        aria-expanded={privateSharesExpanded}
-                        disabled={privateShareCount === 0}
-                        aria-label={privateShareLabel}
-                        onClick={() =>
-                          setPrivateSharesExpanded((open) => !open)
-                        }
-                      >
-                        <span
-                          className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
-                          aria-hidden="true"
+                      <div className="flex min-h-[52px] items-center gap-1 pr-2">
+                        <button
+                          type="button"
+                          className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:cursor-default disabled:hover:bg-transparent"
+                          data-testid="one-location-map-private-shares"
+                          aria-expanded={privateSharesExpanded}
+                          disabled={privateShareCount === 0}
+                          aria-label={privateShareLabel}
+                          onClick={() =>
+                            setPrivateSharesExpanded((open) => !open)
+                          }
                         >
-                          <LocateFixed className="h-[18px] w-[18px]" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
-                            {privateShareLabel}
-                          </span>
-                          {privateShareHint ? (
-                            <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
-                              {privateShareHint}
-                            </span>
-                          ) : null}
-                        </span>
-                        {privateShareCount > 0 ? (
-                          <ChevronDown
-                            className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
-                              privateSharesExpanded ? "" : "-rotate-90"
-                            }`}
+                          <span
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
                             aria-hidden="true"
-                          />
+                          >
+                            <LocateFixed className="h-[18px] w-[18px]" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                              {privateShareLabel}
+                            </span>
+                            {privateShareHint ? (
+                              <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                                {privateShareHint}
+                              </span>
+                            ) : null}
+                          </span>
+                          {privateShareCount > 0 ? (
+                            <ChevronDown
+                              className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
+                                privateSharesExpanded ? "" : "-rotate-90"
+                              }`}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </button>
+                        {privateShareCount > 0 ? (
+                          <button
+                            type="button"
+                            data-testid="one-location-map-manage-shares"
+                            data-location-type-role="compact-action"
+                            onClick={() =>
+                              router.push(
+                                `${ROUTES.ONE_LOCATION}?action=active-shares`,
+                              )
+                            }
+                            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-semibold text-[color:var(--app-accent)] transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                          >
+                            Manage
+                          </button>
                         ) : null}
-                      </button>
+                      </div>
                       {privateSharesExpanded && privateShareCount > 0 ? (
                         <ul
                           className="grid gap-0.5 px-2 pb-2"
@@ -5025,7 +5058,7 @@ export function LocationImmersiveMap({
                         {isGhostMode && privateShareCount > 0
                           ? `General map visibility is off. You are still sharing live with ${privateShareCount} ${privateShareCount === 1 ? "person" : "people"}.`
                           : isGhostMode
-                            ? "Your live location stays hidden."
+                            ? "General map visibility is off. Only people you directly share with can see you."
                             : "Visible on general map to eligible connections."}
                       </span>
                     </label>

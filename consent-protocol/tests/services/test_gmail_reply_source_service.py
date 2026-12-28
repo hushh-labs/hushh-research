@@ -49,11 +49,12 @@ def _message(
     references=None,
     labels=("INBOX", "UNREAD"),
     thread_id="thread-1",
+    to=OWNER_EMAIL,
 ):
     """A provider message as ``GmailMetadataReader.reply_source`` returns it."""
     headers = {
         "From": sender,
-        "To": OWNER_EMAIL,
+        "To": to,
         "Subject": subject,
         "Reply-To": reply_to,
         "Message-ID": message_id,
@@ -496,6 +497,15 @@ async def test_an_unusable_connection_refuses_before_any_read(changes, codes):
     reader = _Reader(_message())
     assert (await _read_refusal(reader, connections)).code in codes
     assert reader.created == [] and reader.requested == []
+
+
+@pytest.mark.parametrize(
+    "to", ["bob@example.com", "bob@example.com, kim@example.com", "owner@example.com"]
+)
+async def test_outside_mail_a_reply_to_the_owners_own_email_is_still_refused(to):
+    """Voice, chat and the review tools read through here, and never ask for the owner's own mail."""
+    sent = _message(sender="owner@example.com", to=to, labels=["SENT"])
+    assert (await _read_refusal(_Reader(sent))).code == "REPLY_TARGET_IS_OWNER"
 
 
 async def test_the_connected_address_arms_the_self_reply_guard():

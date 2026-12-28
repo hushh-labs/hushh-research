@@ -8,6 +8,7 @@ Scopes support nested paths:
 - attr.{domain}.{subintent}.*
 """
 
+import asyncio
 import difflib
 import json
 import logging
@@ -335,13 +336,13 @@ class DynamicScopeGenerator:
             )
             rows = [dict(row) for row in records]
         else:
-            rows = (
+            query = (
                 self.db.table("pkm_index")
                 .select("available_domains", "domain_summaries")
                 .eq("user_id", user_id)
                 .limit(1)
-                .execute()
-            ).data or []
+            )
+            rows = (await asyncio.to_thread(query.execute)).data or []
         if not rows:
             return {}
         row = rows[0]
@@ -381,18 +382,18 @@ class DynamicScopeGenerator:
         return catalog
 
     async def _get_user_scope_catalog(self, user_id: str) -> dict[str, dict[str, set[str]]]:
-        manifest_rows = (
+        query = (
             self.db.table("pkm_manifests")
             .select("domain,top_level_scope_paths,externalizable_paths")
             .eq("user_id", user_id)
-            .execute()
         )
-        path_rows = (
+        manifest_rows = await asyncio.to_thread(query.execute)
+        query = (
             self.db.table("pkm_manifest_paths")
             .select("domain,json_path,path_type,exposure_eligibility")
             .eq("user_id", user_id)
-            .execute()
         )
+        path_rows = await asyncio.to_thread(query.execute)
 
         catalog: dict[str, dict[str, set[str]]] = {}
         for row in manifest_rows.data or []:

@@ -47,9 +47,32 @@ export type MemoryV3Index = {
 
 const BULLET_RE = /^\s*[-*+]\s+(\S.*)$/;
 
-/** Letters and digits of any script, so punctuation and case never make a second fact. */
-export const factKeyOf = (text: string) =>
+const WORD_RE = /[\p{L}\p{M}\p{N}]/u;
+const DIGIT_RE = /\p{Nd}/u;
+const plainKeyOf = (text: string) =>
   text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+
+/** A symbol that can change what a fact says, or a space. `_sign` in the agent has the same rules. */
+function signOf(char: string, before: string, after: string, onlyStar: boolean): string {
+  // A minus, or a grade: "-5" and "A-", not "well-known".
+  if (/[\p{Pd}\u2212]/u.test(char)) return (WORD_RE.test(before) ? !WORD_RE.test(after) : DIGIT_RE.test(after)) ? " - " : " ";
+  if (/[%\u2030]/.test(char) || (/[\p{Sc}\p{Sm}\p{So}]/u.test(char) && !/[|~]/.test(char))) return ` ${char} `;
+  if (char === "#" && (WORD_RE.test(before) || WORD_RE.test(after))) return " # ";
+  // "A*". Two or more are bold or italic.
+  if (char === "*" && onlyStar && WORD_RE.test(before)) return " * ";
+  // 9.5 is not 9-5.
+  if (/[.,:/']/.test(char) && DIGIT_RE.test(before) && DIGIT_RE.test(after)) return char;
+  return " ";
+}
+
+/** Case, spacing and ordinary punctuation never make a second fact. A meaningful symbol does. */
+export function factKeyOf(text: string): string {
+  if (!plainKeyOf(text)) return "";
+  const chars = [...text.normalize("NFKC").toLowerCase()];
+  const onlyStar = chars.filter((char) => char === "*").length === 1;
+  return chars.map((char, at) => WORD_RE.test(char) ? char : signOf(char, chars[at - 1] ?? " ", chars[at + 1] ?? " ", onlyStar))
+    .join("").trim().replace(/\s+/g, " ");
+}
 
 async function shortHash(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -57,6 +80,9 @@ async function shortHash(text: string): Promise<string> {
 }
 /** Not tied to a page, so moving a fact between pages neither removes nor re-adds it. */
 export const memoryClaimId = async (statement: string) => `wcl_${await shortHash(`memory_claim|${factKeyOf(statement)}`)}`;
+
+/** The id this fact had while ids ignored symbols. Saved indexes and receipts can still hold it. */
+export const olderMemoryClaimId = async (statement: string) => `wcl_${await shortHash(`memory_claim|${plainKeyOf(statement)}`)}`;
 
 export function pageStatements(body: string): string[] {
   const seen = new Set<string>();
@@ -99,16 +125,27 @@ export async function reconcileMemoryV3(params: {
     const parsed = markdown ? parseMemoryV2(repairMemoryV2(markdown)) : null;
     const facts = parsed?.ok ? parsed.pages.flatMap((page) =>
       pageStatements(page.body).map((statement) => ({ statement, date: page.updated ?? today }))) : [];
-    return new Map(await Promise.all(facts.map(async ({ statement, date }) => [await memoryClaimId(statement), date] as const)));
+    return new Map(await Promise.all(facts.map(async ({ statement, date }) =>
+      [await memoryClaimId(statement), { date, older: await olderMemoryClaimId(statement) }] as const)));
   };
   const [before, after] = await Promise.all([datesOf(params.previousMarkdown), datesOf(params.markdown)]);
-  const known = previous?.claims ?? {};
+  const known = { ...previous?.claims };
+  // Give what an older id recorded to the fact it was about. When it could be either of
+  // two saved facts, neither gets it. It is not a removal, so it never becomes a tombstone.
+  for (const [id, { older }] of before) {
+    if (older === id || before.has(older)) continue;
+    const claim = previous?.claims[older];
+    if (claim && !known[id] && [...before.values()].filter((fact) => fact.older === older).length === 1) known[id] = claim;
+    delete known[older];
+  }
   // Compare normalized body facts, never page markers, dates or headings. A move
   // is harmless. Only a direct owner edit may restore a removed fact.
   if (params.source !== "owner" && previous) {
     const removed = new Set(previous.tombstones);
-    for (const id of after.keys()) {
-      if (!before.has(id) && (removed.has(id) || Object.hasOwn(known, id))) {
+    for (const [id, { older }] of after) {
+      if (before.has(id)) continue;
+      // An older id may be this very fact, so a removal it recorded still holds.
+      if ([id, ...(before.has(older) ? [] : [older])].some((past) => removed.has(past) || Object.hasOwn(known, past))) {
         throw new Error("MEMORY_REMOVED_FACT");
       }
     }
@@ -117,7 +154,7 @@ export async function reconcileMemoryV3(params: {
   const uploadId = params.upload ? `wsr_${await shortHash(`memory_upload|${params.upload.text}`)}` : null;
   // A fact saved before this index existed keeps its page's date and has no recorded origin.
   const claims = Object.fromEntries([...after.keys()].map((id): [string, MemoryV3Claim] => [id, known[id] ??
-    (before.has(id) ? { observed_at: before.get(id)!, source: "app" } : { observed_at: today, source: params.source, ...(uploadId ? { source_id: uploadId } : {}) })]));
+    (before.has(id) ? { observed_at: before.get(id)!.date, source: "app" } : { observed_at: today, source: params.source, ...(uploadId ? { source_id: uploadId } : {}) })]));
   const cited = new Set(Object.values(claims).map((claim) => claim.source_id));
   const uploads = { ...(uploadId ? { [uploadId]: { name: uploadName(params.upload!.name), added_at: today,
     compiled_at: (params.now ?? new Date()).toISOString() } } : {}), ...previous?.sources };
@@ -134,8 +171,9 @@ const uploadName = (name: string) => omitCredentialsFromMemory(name).replace(/\s
 export async function uploadsCitedBy(index: unknown, body: string): Promise<string[]> {
   const known = readMemoryV3(index);
   if (!known || !Object.keys(known.sources).length) return [];
-  const ids = await Promise.all(pageStatements(body).map(memoryClaimId));
-  return [...new Set(ids.flatMap((id) => known.sources[known.claims[id]?.source_id ?? ""]?.name ?? []))];
+  const claims = await Promise.all(pageStatements(body).map(async (statement) =>
+    known.claims[await memoryClaimId(statement)] ?? known.claims[await olderMemoryClaimId(statement)]));
+  return [...new Set(claims.flatMap((claim) => known.sources[claim?.source_id ?? ""]?.name ?? []))];
 }
 
 /** What the agent is told about facts beyond their text: fact ids, days and file names, never a file or its text. */
@@ -391,7 +429,8 @@ export async function mergeOlderNotes(params: {
       if (present.has(key)) continue;
       const label = LABEL_RE.exec(statement)?.[1];
       const labelKey = label ? soulFactKey(label) : null;
-      if ((labelKey && (deleted.has(labelKey) || labels.has(labelKey))) || seenBefore.has(key) || tombstones.has(await memoryClaimId(statement))) {
+      if ((labelKey && (deleted.has(labelKey) || labels.has(labelKey))) || seenBefore.has(key) || tombstones.has(await memoryClaimId(statement))
+        || (!present.has(plainKeyOf(statement)) && tombstones.has(await olderMemoryClaimId(statement)))) {
         removedOrReplaced += 1;
         continue;
       }

@@ -1,4 +1,5 @@
 import { calendarProposalReviewError } from "@/lib/agent/calendar-proposal-review";
+import { readCalendarUndo } from "@/lib/agent/calendar-undo";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import type { CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import type {
@@ -32,6 +33,12 @@ const WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
   calendar_mutation_unconfirmed: "Google Calendar didn’t confirm the change. Check Calendar before trying again.",
 };
 
+export const CALENDAR_PENDING_TEXT: Readonly<Record<string, string>> = {
+  create: "Scheduling…",
+  reschedule: "Updating…",
+  cancel: "Cancelling…",
+};
+
 /**
  * The plain cause shown when "Add to Calendar" fails (R207-12). Reason codes
  * and HTTP statuses choose the sentence and are never shown themselves.
@@ -51,6 +58,10 @@ export function calendarFailureText(error: unknown): string {
   }
   if (error instanceof TypeError) {
     return "The connection dropped before Google Calendar answered. Check Calendar before trying again.";
+  }
+  // The private agent's own refusals travel as codes (POD_OWNER_CHANGED), never as sentences.
+  if (error instanceof Error && /^[A-Z0-9]+(?:_[A-Z0-9]+)+(?::\S*)?$/.test(error.message.trim())) {
+    return "Your agent didn’t confirm the change. Check Calendar before trying again.";
   }
   if (error instanceof Error && error.message.trim()) return error.message;
   return "The Calendar change could not be completed.";
@@ -92,9 +103,16 @@ export async function runCalendarDirective(
 
   notifyCalendarChanged(userId);
 
+  const { conference_status: status, conference_url: url } = result.event;
+  const hasMeetLink =
+    (status == null || status === "success") &&
+    typeof url === "string" &&
+    /^https:\/\/meet\.google\.com(?::443)?\/(?:[a-z]{3}-[a-z]{4}-[a-z]{3}|lookup\/[A-Za-z0-9_-]+)\/?(?:[?#][^\s]*)?$/.test(url);
   let addedToTodoList = false;
   if (result.action === "create" && vaultKey) {
-    const todo = calendarTodoInput(result.event);
+    const todo = calendarTodoInput(
+      hasMeetLink ? result.event : { ...result.event, conference_url: null, conferenceUrl: null },
+    );
     if (todo) {
       try {
         const saved = await createTodo(todo, {
@@ -114,16 +132,22 @@ export async function runCalendarDirective(
   const replyDetail = linkedReply ? gmailReplyDetail(result.gmail_reply?.status) : "";
   const bookingDetail =
     result.action === "cancel"
-      ? "The event was cancelled."
+      ? payload.title ? `Cancelled ${String(payload.title)}.` : "The event was cancelled."
       : result.action === "create"
         ? result.event.conference_status === "failure"
           ? `Scheduled ${eventTitle}, but Google Meet could not be added. Check Calendar permissions before trying again.`
-          : result.event.conference_url
+          : hasMeetLink
             ? `Scheduled ${eventTitle} with a Google Meet link. It is ready in the Calendar invite.`
-            : `Scheduled ${eventTitle}. Google Meet is being added to the Calendar invite.`
+            : `Scheduled ${eventTitle}.`
         : payload.metadataOnly === true ? `Updated ${eventTitle}.` : `Rescheduled ${eventTitle}.`;
 
+  const calendarUndo = readCalendarUndo(result.undo, {
+    accountId: String(payload.accountId),
+    title: String(payload.title || result.event.title || "the event"),
+  });
+
   return {
+    ...(calendarUndo ? { calendarUndo } : {}),
     delegate_agent_id: "agent_calendar",
     kind: "action",
     id: proposalId,

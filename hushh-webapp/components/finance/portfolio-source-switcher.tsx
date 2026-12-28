@@ -265,7 +265,7 @@ export function PortfolioSourceSwitcher({
               icon={Upload}
               iconTone="accent"
               title={activeSource === "statement" && hasStatementSnapshots ? "Import another statement" : "Upload a statement"}
-              description="PDF or CSV; editable after import."
+              description="PDF, CSV, or XLSX (up to 25 MB) · Encrypted in your vault."
               onClick={onImportStatement}
               disabled={interactionBusy}
               chevron
@@ -278,11 +278,11 @@ export function PortfolioSourceSwitcher({
 
       {showRemove ? (
         <SettingsGroup title="Remove" separatorInset testId="portfolio-source-remove-group">
-          {activeSource === "statement" && activeStatementId && onDeleteStatementSnapshot ? (
+          {activeSource === "statement" && hasMultipleStatements && activeStatementId && onDeleteStatementSnapshot ? (
             <SettingsRow
               icon={Trash2}
               title="Delete this statement"
-              description={statementTitle}
+              description={`Removes only "${statementTitle}". Other saved statements stay intact.`}
               onClick={() => onDeleteStatementSnapshot(activeStatementId)}
               disabled={interactionBusy}
               tone="destructive"

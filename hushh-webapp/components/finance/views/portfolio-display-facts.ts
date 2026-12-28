@@ -1,18 +1,28 @@
 import { formatRelativeTime } from "@/lib/format/relative-time";
+import { isSampleOrDemoPortfolio } from "@/lib/finance/market-region";
 import { sinceBought } from "@/lib/finance/portfolio-performance";
 import type { DashboardViewModel } from "./dashboard-data-mapper";
 import type { PortfolioData } from "@/components/finance/types/portfolio";
 import type { PortfolioSource, StatementSnapshotOption } from "@/lib/finance/brokerage/portfolio-sources";
 
-export type PortfolioImportLabel = "PDF" | "CSV" | "XLSX" | "Plaid" | "Statement";
+export type PortfolioImportLabel = "PDF" | "CSV" | "XLSX" | "Plaid" | "Sample" | "Statement";
 
 export function portfolioImportLabel(
   source: PortfolioSource,
   snapshots: readonly StatementSnapshotOption[],
   activeSnapshotId: string | null,
+  portfolio?: PortfolioData | null,
 ): PortfolioImportLabel {
   if (source === "plaid") return "Plaid";
-  const fileName = snapshots.find(snapshot => snapshot.id === activeSnapshotId)?.fileName;
+  if (isSampleOrDemoPortfolio(portfolio)) return "Sample";
+  const activeSnapshot = snapshots.find(snapshot => snapshot.id === activeSnapshotId);
+  if (
+    activeSnapshot?.label?.toLowerCase().includes("sample") ||
+    activeSnapshot?.label?.toLowerCase().includes("demo")
+  ) {
+    return "Sample";
+  }
+  const fileName = activeSnapshot?.fileName;
   const extension = fileName?.trim().match(/\.(pdf|csv|xlsx)$/i)?.[1]?.toLowerCase();
   if (extension === "pdf") return "PDF";
   if (extension === "csv") return "CSV";
@@ -56,6 +66,7 @@ export interface PortfolioDisplayFacts {
   cash: number | null;
   invested: number | null;
   investedLabel: "Invested" | "Holdings value";
+  costBasis: number | null;
   change: number | null;
   changePct: number | null;
   changeLabel: "since you bought" | "balance change";
@@ -73,15 +84,16 @@ export function overviewFacts(model: DashboardViewModel, portfolio?: PortfolioDa
   const nonCashPositions = positions.filter(position => !position.isCashEquivalent);
   const costBasisPositions = nonCashPositions.filter(position => position.costBasis > 0);
   const hasRealCostBasis = costBasisPositions.length > 0;
-  // "Invested" must show what the user actually put in (cost basis), NOT current market value.
-  // Only fall back to market value (labeled "Holdings value") when cost basis is completely absent.
+  // "Invested" reflects current market value of non-cash holdings so Invested + Cash = Total,
+  // while "Cost basis" is shown separately with its own explicit label.
   const invested = nonCashPositions.length
-    ? hasRealCostBasis
-      ? nonCashPositions.reduce(
-          (total, position) => total + (position.costBasis > 0 ? position.costBasis : position.marketValue),
-          0,
-        )
-      : nonCashPositions.reduce((total, position) => total + position.marketValue, 0)
+    ? nonCashPositions.reduce((total, position) => total + position.marketValue, 0)
+    : null;
+  const costBasis = hasRealCostBasis
+    ? nonCashPositions.reduce(
+        (total, position) => total + (position.costBasis > 0 ? position.costBasis : position.marketValue),
+        0,
+      )
     : null;
 
   // Use one canonical gain across Portfolio and Performance screens (unrealized gain since bought)
@@ -103,7 +115,8 @@ export function overviewFacts(model: DashboardViewModel, portfolio?: PortfolioDa
   return {
     cash,
     invested,
-    investedLabel: hasRealCostBasis ? "Invested" : "Holdings value",
+    investedLabel: "Invested",
+    costBasis,
     change,
     changePct,
     changeLabel,

@@ -16,6 +16,7 @@ import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { useOneConversationSession, type MailComposeHandoff } from "@/lib/agent/one-conversation-session";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
 import * as chatMemory from "@/lib/agent/use-chat-memory";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -209,6 +210,31 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
       subject: "Dinner", body: "Friday at 7?", proposalId: DRAFT_ID,
     },
     gmail_send: "ready",
+  });
+
+  it("keeps the way back to Mail when a draft from Mail is corrected", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const kept = vi.spyOn(keptDraft, "keepEmailDraft");
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      return new Response(frame("start", { sessionId: threadId }) + draftOpened + frame("done", {}),
+        { headers: { "Content-Type": "text/event-stream" } });
+    });
+    openFromMail({ intent: "compose" });
+    workspace();
+    await screen.findByTestId("one-email-draft-message");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Make it about dinner" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(screen.getByTestId("one-email-draft-message")).toHaveTextContent("Friday at 7?"));
+    expect(screen.getAllByTestId("one-email-draft-card")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Back to Mail" })).toBeVisible();
+
+    await waitFor(() => expect(kept.mock.lastCall?.[1].draft.body).toContain("Friday at 7?"));
+    // Kept with the draft, so a reload offers it again.
+    expect(kept.mock.lastCall![1].fromMail).toBe(true);
   });
 
   async function openThenType(result: unknown) {

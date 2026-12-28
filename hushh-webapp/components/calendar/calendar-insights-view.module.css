@@ -107,10 +107,12 @@
 .tileTitle { font-weight: 700; font-size: 14px; }
 .tileCount { color: var(--ins-muted); font-size: 12px; line-height: 17px; }
 .week {
-  display: flex; align-items: center; justify-self: start; gap: 8px; min-height: 34px;
-  font-size: 12px; line-height: 17px; color: var(--ins-week-sub); text-align: start; cursor: pointer;
+  display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 60px; padding: 10px 18px; border-radius: 18px;
+  background: var(--ins-week); color: var(--ins-week-title); text-align: start; cursor: pointer;
 }
-.week svg { flex: none; color: var(--ins-week-title); }
+.week svg { flex: none; color: var(--ins-week-icon); }
+.weekCopy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.weekLine { font-size: 12px; line-height: 17px; color: var(--ins-week-sub); overflow-wrap: anywhere; }
 
 .past { display: grid; gap: 12px; min-width: 0; }
 .pastHead {
@@ -214,3 +216,8 @@
 }
 .bannerTasks:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .bannerTasks svg { flex: none; opacity: .7; }
+.filterRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 8px 4px; }
+.filterChip { min-height: 32px; padding: 0 12px; border: 1px solid var(--ins-line); border-radius: 999px; background: var(--ins-card); color: var(--ins-ink); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.filterChip[aria-pressed="true"] { border-color: var(--ins-blue); background: var(--ins-blue); color: var(--ins-on-blue); }
+.emptyBox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border: 1px dashed var(--ins-line); border-radius: 12px; background: var(--ins-card); }
+.loadMoreBtn { display: inline-flex; justify-content: center; width: 100%; min-height: 44px; margin-top: 8px; }

@@ -1055,7 +1055,14 @@ async function openShareConfirmStep() {
   expect(
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
-  expect(screen.getByText("They'll be notified and see your live location until sharing ends. You can stop sharing at any time.")).toBeVisible();
+  expect(
+    screen.getByText((_, node) =>
+      node?.tagName === "P" &&
+      /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
+        node.textContent ?? "",
+      ),
+    ),
+  ).toBeVisible();
 }
 
 async function openAskFlow() {
@@ -1106,6 +1113,35 @@ async function openTemporaryLinkFlow() {
 }
 
 describe("OneLocationAgentPage", () => {
+  it("link review cancellation leaves location and clipboard alone", async () => {
+    mockGetState.mockResolvedValue({...locationState(),ownerGrants:[]});
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await openTemporaryLinkFlow();
+    const reads=mockCaptureCurrentPosition.mock.calls.length;
+    fireEvent.click(screen.getByRole("button",{name:"Create link"}));
+    const dialog=await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button",{name:"Cancel"}));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(reads);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+  });
+  it("link header revokes a restored public invite, unsupported share never copies", async () => {
+    const invite = activePublicInvite();
+    mockGetState.mockResolvedValue({...locationState(), publicInvites:[invite]});
+    mockRevokePublicInvite.mockResolvedValue({status:"revoked"});
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await screen.findByRole("button",{name:/Stop public link/});
+    fireEvent.click(screen.getByRole("button",{name:"Links"}));
+    fireEvent.click(await screen.findByRole("button",{name:"Share"}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Copy link")));
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:/Stop public link/}));
+    await waitFor(()=>expect(mockRevokePublicInvite).toHaveBeenCalledWith(expect.objectContaining({inviteId:invite.id})));
+  });
+
   afterEach(() => {
     // Restore clocks and injected browser globals even when a test fails.
     cleanup();
@@ -1498,18 +1534,18 @@ describe("OneLocationAgentPage", () => {
       onShareCircleInvite: vi.fn(), onCopyCircleInvite: vi.fn(), onRevokeCircleInvite: vi.fn(),
     } as unknown as LocationHubViewModel;
     const { rerender } = render(<InviteFlow vm={vm} />);
-    expect(screen.getByText(/This link creates a connection first.*add them to Family/)).toBeVisible();
+    expect(screen.getByText(/This link connects you on One\. It does not share your location\..*add them to Family/)).toBeVisible();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Target circle" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Friends", exact: true }));
-    expect(screen.getByText(/After they accept, add them to Friends from Add people/)).toBeVisible();
-    expect(screen.getByText(/The link doesn't add them to a Circle/)).toBeVisible();
+    expect(screen.getByText(/After they accept, you can add them to Friends/)).toBeVisible();
+    expect(screen.getByText(/It does not share your location\./)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
     expect(onCreateCircleInvite).toHaveBeenCalledTimes(1);
     rerender(<InviteFlow vm={{ ...vm, circleInviteUrl: "https://one.example/invite/test", latestActiveCircleInvite: { id: "invite", expiresAt: "2026-12-24T13:00:00Z" } as LocationHubViewModel["latestActiveCircleInvite"] }} />);
     expect(screen.getByRole("heading", { name: "Link created" })).toBeVisible();
     expect(screen.getByText("Connection invite")).toBeVisible();
     expect(screen.getByText("Expires in 1 hour")).toBeVisible();
-    expect(screen.getByText(/After they accept, add them to Friends from Add people/)).toBeVisible();
+    expect(screen.getByText(/After they accept, you can add them to Friends/)).toBeVisible();
     expect(screen.queryByText(/Invite for Friends/)).toBeNull();
   });
 
@@ -2468,23 +2504,23 @@ describe("OneLocationAgentPage", () => {
     ).toBeTruthy();
     expect(
       within(actions).getByRole("button", {
-        name: "SMS — Send your location to emergency contacts.",
+        name: "SMS alert (Save My Soul) - Send your live location to emergency contacts.",
       }),
     ).toBeTruthy();
     expect(within(actions).getByText("Ask for location")).toBeTruthy();
-    expect(within(actions).getByText("Check In")).toBeTruthy();
+    expect(within(actions).getByText("Check in")).toBeTruthy();
     const retiredActionLabel = ["Their", "Location"].join(" ");
     expect(actions.textContent).not.toContain(retiredActionLabel);
     expect(within(actions).queryByText("Confirm Arrival")).toBeNull();
-    expect(within(actions).getAllByText("SMS").length).toBeGreaterThanOrEqual(1);
+    expect(within(actions).getAllByText(/SMS alert \(Save My Soul\)/).length).toBeGreaterThanOrEqual(1);
     const sosRow = screen.getByRole("button", {
-      name: "SMS — Send your location to emergency contacts.",
+      name: "SMS alert (Save My Soul) - Send your live location to emergency contacts.",
     });
     expect(sosRow).toHaveClass("min-h-[68px]", "py-2.5");
     expect(sosRow).toHaveClass("bg-[color:var(--app-primary-surface)]");
     expect(sosRow).not.toHaveClass("bg-[color:var(--app-destructive-tint)]");
     expect(
-      within(actions).getByText("Send your location to emergency contacts."),
+      within(actions).getByText("Send your live location to emergency contacts."),
     ).toBeTruthy();
 
     const actionGrid = actions.querySelector("[data-one-location-action-grid]");
@@ -2773,6 +2809,7 @@ describe("OneLocationAgentPage", () => {
         vaultOwnerToken: "vault-token",
         enabled: true,
         scope: { kind: "all_contacts" },
+        durationHours: 1,
       }),
     );
     await waitFor(() =>
@@ -2893,6 +2930,7 @@ describe("OneLocationAgentPage", () => {
           kind: "circles",
           circleIds: ["circle_family", "circle_friends"],
         },
+        durationHours: 1,
       }),
     );
 
@@ -2928,6 +2966,119 @@ describe("OneLocationAgentPage", () => {
     expect(scopeControls.getByRole("checkbox", { name: /^Friends/ })).toHaveAttribute("aria-checked", "true");
     fireEvent.keyDown(scopeDialog, { key: "Escape" });
     expect(mockUpdateAutoApprovePreference).toHaveBeenCalledTimes(writes);
+  });
+
+  it("prunes owner-only circles from draft auto-approve scope on open and save", async () => {
+    const circleFamily = {
+      id: "circle_family",
+      name: "Family",
+      kind: "family" as const,
+      role: "owner" as const,
+      memberCount: 3,
+      memberLimit: 20,
+    };
+    const circleEmpty = {
+      id: "circle_solo",
+      name: "Solo Circle",
+      kind: "friends" as const,
+      role: "owner" as const,
+      memberCount: 1,
+      memberLimit: 20,
+    };
+    let serverPreference = {
+      enabled: true,
+      scope: {
+        kind: "circles" as const,
+        circleIds: ["circle_solo", "circle_family"],
+      },
+      enabledAt: "2026-08-24T09:00:00.000Z",
+      ruleVersion: 1,
+    };
+    mockGetState.mockImplementation(async () => ({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [circleFamily, circleEmpty],
+      autoApprovePreference: serverPreference,
+    }));
+    mockUpdateAutoApprovePreference.mockImplementation(
+      async ({ enabled, scope }) => {
+        serverPreference = enabled && scope && scope.kind === "circles"
+          ? {
+              enabled: true,
+              scope,
+              enabledAt: "2026-08-24T09:05:00.000Z",
+              ruleVersion: 2,
+            }
+          : serverPreference;
+        return serverPreference;
+      },
+    );
+
+    mockLocationSearchParams("action=settings");
+    const { unmount } = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(
+      screen.getByTestId("one-location-auto-approve-row").querySelector("button")!,
+    );
+    const scopeDialog = await screen.findByRole("dialog");
+    const scopeControls = within(scopeDialog);
+    const soloCheckbox = scopeControls.getByRole("checkbox", {
+      name: /^Solo Circle/,
+    });
+    const familyCheckbox = scopeControls.getByRole("checkbox", {
+      name: /^Family/,
+    });
+    expect(soloCheckbox).toBeDisabled();
+    expect(soloCheckbox).toHaveAttribute("aria-checked", "false");
+    expect(familyCheckbox).toHaveAttribute("aria-checked", "true");
+    // Only selectable circles participate in the Select all / Clear all state.
+    expect(
+      scopeControls.getByRole("button", { name: "Clear all" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(scopeControls.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockUpdateAutoApprovePreference).toHaveBeenCalledWith({
+        vaultOwnerToken: "vault-token",
+        enabled: true,
+        scope: {
+          kind: "circles",
+          circleIds: ["circle_family"],
+        },
+      }),
+    );
+    unmount();
+
+    // When the ONLY previously authorized circle has dropped to owner-only,
+    // Save must stay disabled so an empty Circle set can never be submitted.
+    mockUpdateAutoApprovePreference.mockClear();
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [circleEmpty],
+      autoApprovePreference: {
+        enabled: true,
+        scope: { kind: "circles", circleIds: ["circle_solo"] },
+        enabledAt: "2026-08-24T09:00:00.000Z",
+        ruleVersion: 3,
+      },
+    });
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(
+      screen.getByTestId("one-location-auto-approve-row").querySelector("button")!,
+    );
+    const emptyOnlyDialog = await screen.findByRole("dialog");
+    const emptyOnlyControls = within(emptyOnlyDialog);
+    expect(
+      emptyOnlyControls.getByTestId("one-location-auto-approve-empty-hint"),
+    ).toHaveTextContent("Choose at least one.");
+    expect(emptyOnlyControls.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(mockUpdateAutoApprovePreference).not.toHaveBeenCalled();
   });
 
   it("shows owned SMS Circle in auto-approve circles list and excludes Trusted Circle", async () => {
@@ -3018,6 +3169,7 @@ describe("OneLocationAgentPage", () => {
           kind: "circles",
           circleIds: ["circle_sms"],
         },
+        durationHours: 1,
       }),
     );
   });
@@ -4909,7 +5061,7 @@ describe("OneLocationAgentPage", () => {
     mockGetState.mockResolvedValue({ ...locationState(), ownerGrants: [] });
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     const callsBeforeSend = mockGetSmsRecipientRoster.mock.calls.length;
@@ -4946,7 +5098,7 @@ describe("OneLocationAgentPage", () => {
     mockStoreEnvelope.mockReturnValueOnce(new Promise((resolve) => { finishPublication = resolve; }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -4993,7 +5145,7 @@ describe("OneLocationAgentPage", () => {
     }
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).not.toBeDisabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5025,7 +5177,7 @@ describe("OneLocationAgentPage", () => {
     mockSendSosEmails.mockReturnValueOnce(new Promise((resolve) => { finishEmail = resolve; }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5062,7 +5214,7 @@ describe("OneLocationAgentPage", () => {
     mockStoreEnvelope.mockClear();
     mockSendSosEmails.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
@@ -5093,8 +5245,8 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     mockCaptureCurrentPosition.mockClear();
     mockRequestLocationPermission.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
-    expect(await screen.findByRole("heading", { name: "SMS", level: 1 })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
+    expect(await screen.findByRole("heading", { name: "SMS alert (Save My Soul)", level: 1 })).toBeTruthy();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
     expect(mockRequestLocationPermission).not.toHaveBeenCalled();
@@ -5116,7 +5268,7 @@ describe("OneLocationAgentPage", () => {
     mockGetPermissionState.mockImplementationOnce(() => new Promise((resolve) => { releasePassive = resolve; }));
     mockCaptureCurrentPosition.mockClear();
     const writesBefore = mockStoreEnvelope.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     const hold = await screen.findByRole("button", { name: /^Press and hold for two seconds/ });
     await waitFor(() => expect(hold.hasAttribute("disabled")).toBe(false));
     expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
@@ -5164,7 +5316,7 @@ describe("OneLocationAgentPage", () => {
 
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS alert (Save My Soul) - Send your live location to emergency contacts." }));
     await screen.findByRole("button", { name: "Stop SMS alert" });
 
     const aliceOnly = await prepareStop();
@@ -5196,12 +5348,12 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "SMS — Send your location to emergency contacts.",
+        name: "SMS alert (Save My Soul) - Send your live location to emergency contacts.",
       }),
     );
 
     expect(
-      await screen.findByRole("heading", { name: "SMS", level: 1 }),
+      await screen.findByRole("heading", { name: "SMS alert (Save My Soul)", level: 1 }),
     ).toBeTruthy();
     await waitFor(() =>
       expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(1),
@@ -5249,7 +5401,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "SMS — Send your location to emergency contacts.",
+        name: "SMS alert (Save My Soul) - Send your live location to emergency contacts.",
       }),
     );
 
@@ -5290,7 +5442,7 @@ describe("OneLocationAgentPage", () => {
     render(<OneLocationAgentPage />);
 
     expect(
-      await screen.findByRole("heading", { name: "SMS", level: 1 }),
+      await screen.findByRole("heading", { name: "SMS alert (Save My Soul)", level: 1 }),
     ).toBeTruthy();
     expect(screen.queryByText(/Call 112/i)).toBeNull();
     expect(
@@ -5336,7 +5488,7 @@ describe("OneLocationAgentPage", () => {
     render(<OneLocationAgentPage />);
 
     expect(
-      await screen.findByRole("heading", { name: "SMS", level: 1 }),
+      await screen.findByRole("heading", { name: "SMS alert (Save My Soul)", level: 1 }),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", {
@@ -5379,7 +5531,7 @@ describe("OneLocationAgentPage", () => {
     render(<OneLocationAgentPage />);
 
     expect(
-      await screen.findByRole("heading", { name: "SMS", level: 1 }),
+      await screen.findByRole("heading", { name: "SMS alert (Save My Soul)", level: 1 }),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", {
@@ -5761,7 +5913,7 @@ describe("OneLocationAgentPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Manage" }));
     expect(
-      await screen.findByRole("heading", { name: "Manage sharing" }),
+      await screen.findByRole("heading", { name: "Active shares" }),
     ).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /^Stop the location share with/ })).toHaveLength(4);
   });
@@ -6838,6 +6990,12 @@ describe("OneLocationAgentPage", () => {
     await openTemporaryLinkFlow();
     fireEvent.click(screen.getByRole("button", { name: /^Create link$/i }));
 
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
+
     await waitFor(() =>
       expect(mockCreatePublicInvite).toHaveBeenCalledTimes(1),
     );
@@ -6856,11 +7014,12 @@ describe("OneLocationAgentPage", () => {
         route_id: "one_location",
         result: "success",
         duration_bucket: "1h",
-        copied_to_clipboard: true,
+        copied_to_clipboard: false,
         active_invite_count: 1,
       }),
     );
     const liveUrlLink = screen.getByTestId("one-location-links-live-url");
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
     expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
     expect(liveUrlLink).toHaveTextContent(
       "https://uat.one.hushh.ai/one/location/view/aQluqHFAdg..",
@@ -8768,6 +8927,12 @@ describe("OneLocationAgentPage", () => {
       fireEvent.click(createLink);
     });
 
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
+
     await waitFor(() =>
       expect(mockCreatePublicInvite).toHaveBeenCalledTimes(1),
     );
@@ -9550,7 +9715,7 @@ describe("OneLocationAgentPage", () => {
       expect(screen.getByTestId("one-location-sms-count")).toHaveTextContent("1 SMS");
       mockLocationSearchParams("action=active-shares");
       rerender(<OneLocationAgentPage />);
-      await screen.findByRole("heading", { name: "Manage sharing" });
+      await screen.findByRole("heading", { name: "Active shares" });
       const lanes = screen.getAllByTestId("one-location-share-lane");
       expect(lanes).toHaveLength(1);
       expect(lanes[0]).toHaveAttribute("data-grant-id", "grant_sms");
@@ -9608,10 +9773,15 @@ describe("OneLocationAgentPage", () => {
     try {
       render(<OneLocationAgentPage />);
       await skipLocationEntryFlow({ expectMain: false });
-      await screen.findByRole("heading", { name: "Manage sharing" });
+      await screen.findByRole("heading", { name: "Active shares" });
       fireEvent.click(screen.getByRole("button", { name: "Stop all", exact: true }));
       const dialog = screen.getByRole("alertdialog", { name: "Stop all shares?" });
-      expect(dialog).toHaveTextContent("2 active shares, including your active SMS alert.");
+      expect(dialog).toHaveTextContent(
+        "Stop 3 active shares with 2 people, including your active SMS alert.",
+      );
+      expect(dialog).toHaveTextContent(
+        "Emergency contacts will stop receiving live updates and be notified that the alert ended.",
+      );
       expect(dialog).toHaveTextContent("Public location links and nearby check-ins will stay active.");
       expect(mockRevokeAllOwnerGrants).not.toHaveBeenCalled();
       if (succeeds) {
@@ -9640,6 +9810,427 @@ describe("OneLocationAgentPage", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("never understates precision as Nearby area alone on active-shares when SMS shares are active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("action=active-shares");
+    LocationAccountSettingsResource.write(
+      "user_a",
+      normalizeLocationAccountSettings({
+        sharing_state: "on",
+        precision: "approximate",
+      }),
+    );
+    const base = multiGrantLocationState();
+    const smsOnlyState = {
+      ...base,
+      ownerGrants: base.ownerGrants.map((grant, idx) => ({
+        ...grant,
+        id: `grant-sms-${idx}`,
+        shareKind: "sos" as const,
+      })),
+    };
+    mockGetState.mockResolvedValue(smsOnlyState);
+    try {
+      const { unmount } = render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Active shares" });
+      const activeShares = screen.getByTestId("one-location-active-shares");
+      expect(activeShares).toHaveTextContent(
+        "2 people can see your location · Exact spot.",
+      );
+      expect(activeShares).not.toHaveTextContent("Nearby area (~1 km)");
+      unmount();
+
+      const mixedState = {
+        ...base,
+        ownerGrants: [
+          base.ownerGrants[0]!,
+          { ...base.ownerGrants[1]!, id: "grant-sms-mixed", shareKind: "sos" as const },
+        ],
+      };
+      mockGetState.mockResolvedValue(mixedState);
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Active shares" });
+      const mixedActiveShares = screen.getByTestId("one-location-active-shares");
+      expect(mixedActiveShares).toHaveTextContent(
+        "2 people can see your location · Nearby area (~1 km) (SMS: exact spot).",
+      );
+      expect(
+        within(mixedActiveShares).getAllByTestId(
+          "one-location-share-lane-precision",
+        ).map((node) => node.textContent),
+      ).toEqual(expect.arrayContaining([" · Nearby area (~1 km)", " · Exact spot"]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discloses active pins and SMS alerts in the Now Stop all confirmation dialog", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("");
+    const base = multiGrantLocationState();
+    const stateWithPinAndSms = {
+      ...base,
+      ownerGrants: [
+        base.ownerGrants[0]!,
+        {
+          ...base.ownerGrants[1]!,
+          id: "grant-pin-1",
+          shareKind: "pin" as const,
+          shareMode: "static_pin" as const,
+        },
+        {
+          ...base.ownerGrants[0]!,
+          id: "grant-sms-now",
+          recipientUserId: "user_sms_extra",
+          recipientDisplayName: "Emergency Contact",
+          shareKind: "sos" as const,
+        },
+      ],
+    };
+    mockGetState.mockResolvedValue(stateWithPinAndSms);
+    try {
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      const stopAllBtn = await screen.findByTestId(
+        "one-location-live-share-stop-all",
+      );
+      fireEvent.click(stopAllBtn);
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Stop all shares?",
+      });
+      expect(dialog).toHaveTextContent("3 active shares with 3 people");
+      expect(dialog).toHaveTextContent("1 shared pin");
+      expect(dialog).toHaveTextContent("your active SMS alert");
+      expect(dialog).toHaveTextContent(
+        "Emergency contacts will stop receiving live updates and be notified that the alert ended.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("withholds cached Connection invite URL on cross-device mismatch and checks clipboard write result", async () => {
+    mockLocationSearchParams("tab=links");
+    const inviteA = {
+      id: "invite_device_a",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:00:00.000Z",
+      expiresAt: "2026-08-17T09:00:00.000Z",
+    };
+    const inviteB = {
+      id: "invite_device_b",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:30:00.000Z",
+      expiresAt: "2026-08-17T09:30:00.000Z",
+    };
+
+    // 1. Invite created on another device (no local URL): Copy and Share must be withheld, Revoke kept.
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [inviteB],
+    });
+    const { unmount } = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    const inviteCard = await screen.findByTestId(
+      "one-location-links-invite-link",
+    );
+    expect(
+      within(inviteCard).getByTestId("one-location-links-invite-unavailable"),
+    ).toHaveTextContent(/another device/i);
+    expect(
+      within(inviteCard).queryByRole("button", { name: /Copy link/i }),
+    ).toBeNull();
+    expect(
+      within(inviteCard).queryByRole("button", { name: /^Share$/i }),
+    ).toBeNull();
+    expect(
+      within(inviteCard).getByRole("button", { name: /Revoke link/i }),
+    ).toBeEnabled();
+    unmount();
+
+    // 2. Invite created locally on this device: failed clipboard write must NOT show "Copied".
+    mockLocationSearchParams("action=invite");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [],
+    });
+    mockCreateCircleInvite.mockResolvedValueOnce({
+      invite: inviteA,
+      inviteToken: "token_a",
+      inviteUrl: "https://one.hussh.ai/invite/token_a",
+    });
+    mockCopyToClipboard.mockResolvedValueOnce(true);
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Create invite" }));
+    await screen.findByTestId("one-location-invite-created-url");
+
+    mockCopyToClipboard.mockResolvedValueOnce(false);
+    const copyBtn = screen.getByRole("button", { name: /Copy link/i });
+    fireEvent.click(copyBtn);
+    await waitFor(() =>
+      expect(mockCopyToClipboard).toHaveBeenCalledWith(
+        "https://one.hussh.ai/invite/token_a",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /^Copied$/i })).toBeNull();
+  });
+
+  it("guards Connection invite clipboard writes, notices, state, and refresh across an owner switch without remounting", async () => {
+    mockLocationSearchParams("action=invite");
+    const inviteA = {
+      id: "invite_owner_a",
+      ownerUserId: "user_a",
+      status: "active" as const,
+      durationHours: 24,
+      createdAt: "2026-08-16T09:00:00.000Z",
+      expiresAt: "2026-08-17T09:00:00.000Z",
+    };
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circleInvites: [],
+    });
+    let resolveCreate!: (value: {
+      invite: typeof inviteA;
+      inviteToken: string;
+      inviteUrl: string;
+    }) => void;
+    mockCreateCircleInvite.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+
+    const view = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Create invite" }));
+    await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(1));
+
+    // Switch active owner A -> B -> A without remounting while invite creation is still in flight.
+    const priorAuth = mockUseRequireAuth.mock.results.at(-1)!.value;
+    window.localStorage.setItem("one_location_onboarding_v2:user_b", "1");
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    mockCopyToClipboard.mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    const stateCallsBeforeLateResolve = mockGetState.mock.calls.length;
+
+    await act(async () => {
+      resolveCreate({
+        invite: inviteA,
+        inviteToken: "token_owner_a",
+        inviteUrl: "https://one.hussh.ai/invite/token_owner_a",
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(mockGetState.mock.calls.length).toBe(stateCallsBeforeLateResolve);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+    // Switching back to user_a must also never resurrect the stale invite URL,
+    // and an even later resolve from an earlier user_a epoch must still be rejected.
+    mockUseRequireAuth.mockReturnValue(priorAuth);
+    view.rerender(<OneLocationAgentPage />);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+    let resolveRoundTrip!: (value: {
+      invite: typeof inviteA;
+      inviteToken: string;
+      inviteUrl: string;
+    }) => void;
+    mockCreateCircleInvite.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRoundTrip = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(2));
+
+    // Switch user_a -> user_b -> user_a while the second create is still in flight.
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    mockUseRequireAuth.mockReturnValue(priorAuth);
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    mockCopyToClipboard.mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    const stateCallsBeforeRoundTripResolve = mockGetState.mock.calls.length;
+
+    await act(async () => {
+      resolveRoundTrip({
+        invite: { ...inviteA, id: "invite_owner_a_old_epoch" },
+        inviteToken: "token_owner_a_old_epoch",
+        inviteUrl: "https://one.hussh.ai/invite/token_owner_a_old_epoch",
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(mockGetState.mock.calls.length).toBe(stateCallsBeforeRoundTripResolve);
+    expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+
+    // Also guard in-flight copy notices when the active owner switches before clipboard resolves.
+    mockCreateCircleInvite.mockResolvedValueOnce({
+      invite: { ...inviteA, id: "invite_copy_guard" },
+      inviteToken: "token_copy_guard",
+      inviteUrl: "https://one.hussh.ai/invite/token_copy_guard",
+    });
+    mockCopyToClipboard.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    expect(
+      await screen.findByTestId("one-location-invite-created-url"),
+    ).toBeInTheDocument();
+
+    let resolveCopy!: (copied: boolean) => void;
+    mockCopyToClipboard.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Copy link/i }));
+    await waitFor(() => expect(resolveCopy).toBeDefined());
+
+    mockUseRequireAuth.mockReturnValue({
+      ...priorAuth,
+      userId: "user_b",
+      user: { ...priorAuth.user, uid: "user_b" },
+    });
+    view.rerender(<OneLocationAgentPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled(),
+    );
+
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    await act(async () => {
+      resolveCopy(true);
+      await Promise.resolve();
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(["revoked", "expired"] as const)(
+    "clears cached Connection invite URL without remounting when refresh confirms %s",
+    async (terminalStatus) => {
+      mockLocationSearchParams("action=invite");
+      const inviteA = {
+        id: `invite_${terminalStatus}_1`,
+        ownerUserId: "user_a",
+        status: "active" as const,
+        durationHours: 24,
+        createdAt: "2026-08-16T09:00:00.000Z",
+        expiresAt: "2026-08-17T09:00:00.000Z",
+      };
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [],
+      });
+      mockCreateCircleInvite.mockResolvedValueOnce({
+        invite: inviteA,
+        inviteToken: `token_${terminalStatus}`,
+        inviteUrl: `https://one.hussh.ai/invite/token_${terminalStatus}`,
+      });
+      mockCopyToClipboard.mockResolvedValueOnce(true);
+
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+      const createBtn = await screen.findByRole("button", {
+        name: "Create invite",
+      });
+
+      // After create, the server confirms the invite active on refresh.
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [inviteA],
+      });
+      fireEvent.click(createBtn);
+      await waitFor(() => expect(mockCreateCircleInvite).toHaveBeenCalledTimes(1));
+      expect(
+        await screen.findByTestId("one-location-invite-created-url"),
+      ).toBeInTheDocument();
+      const callsAfterActiveRefresh = mockGetState.mock.calls.length;
+
+      // Next refresh without remounting confirms revocation or expiry.
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [{ ...inviteA, status: terminalStatus }],
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() =>
+        expect(mockGetState.mock.calls.length).toBeGreaterThan(
+          callsAfterActiveRefresh,
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull(),
+      );
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+
+      // A later refresh where the server omits the inactive row must NOT resurrect the cached URL.
+      const callsAfterTerminalRefresh = mockGetState.mock.calls.length;
+      mockGetState.mockResolvedValue({
+        ...locationState(),
+        ownerGrants: [],
+        circleInvites: [],
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() =>
+        expect(mockGetState.mock.calls.length).toBeGreaterThan(
+          callsAfterTerminalRefresh,
+        ),
+      );
+      expect(screen.queryByTestId("one-location-invite-created-url")).toBeNull();
+      expect(screen.getByRole("button", { name: "Create invite" })).toBeEnabled();
+    },
+  );
+
   it.each([false, true])("keeps the duration dialog modal and restores its grant control (replaced trigger: %s)", async (replaceTrigger) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
@@ -9649,7 +10240,7 @@ describe("OneLocationAgentPage", () => {
       render(<OneLocationAgentPage />);
       await skipLocationEntryFlow({ expectMain: false });
       expect(
-        await screen.findByRole("heading", { name: "Manage sharing" }),
+        await screen.findByRole("heading", { name: "Active shares" }),
       ).toBeTruthy();
 
       const changeTime = circleGrantChangeTimeButton();
@@ -9745,7 +10336,7 @@ describe("OneLocationAgentPage", () => {
       render(<OneLocationAgentPage />);
       await skipLocationEntryFlow({ expectMain: false });
       expect(
-        await screen.findByRole("heading", { name: "Manage sharing" }),
+        await screen.findByRole("heading", { name: "Active shares" }),
       ).toBeTruthy();
 
       // Hold a refresh that began before the mutation. Saving must publish the
@@ -10382,17 +10973,16 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Links" }));
 
     expect(await screen.findByText("Public location link")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Share/i }));
-
-    // jsdom has no navigator.share and is not a native platform, so the
-    // ladder lands on the clipboard — which is where the whole composed
-    // message (copy + URL) is observable.
-    await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalled());
-    const shared = String(
-      mockCopyToClipboard.mock.calls[
-        mockCopyToClipboard.mock.calls.length - 1
-      ][0],
-    );
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", {value: share, configurable:true});
+    try {
+      fireEvent.click(screen.getByRole("button", {name:/^Share$/}));
+      await waitFor(()=>expect(share).toHaveBeenCalledOnce());
+      expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator,"share");
+    }
+    const shared = JSON.stringify(share.mock.calls[0]);
     expect(shared).toContain("View my live location on One");
     expect(shared).not.toContain("Join my Location circle");
     expect(shared).toContain("/one/location/view/derived-token-abc");
@@ -10470,6 +11060,9 @@ describe("OneLocationAgentPage", () => {
     expect(await screen.findByRole("button", { name: /Copy link/i })).toBeTruthy();
     mockGetState.mockRejectedValue(new Error("State refresh unavailable"));
     fireEvent.click(screen.getByRole("button", { name: /Revoke link/i }));
+    expect(mockRevokePublicInvite).not.toHaveBeenCalled();
+    const revokeDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(revokeDialog).getByRole("button", { name: /Revoke link/i }));
     await waitFor(() => expect(mockRevokePublicInvite).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Copy link$/i })).toBeNull());
     expect(screen.queryByRole("button", { name: /^Share$/i })).toBeNull();
@@ -10576,6 +11169,12 @@ describe("OneLocationAgentPage", () => {
     await openTemporaryLinkFlow();
     phase = "active";
     fireEvent.click(screen.getByRole("button", { name: /^Create link$/i }));
+
+    const review = await screen.findByRole("alertdialog");
+    expect(review).toHaveTextContent(/Anyone with the link can see your live location for 60 minutes/);
+    expect(mockCreatePublicInvite).not.toHaveBeenCalled();
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", {name:"Share for 60 minutes"}));
     expect(await screen.findByRole("button", { name: /Copy link/i })).toBeTruthy();
     await waitFor(() => expect(mockGetState.mock.calls.length).toBeGreaterThan(1));
 
@@ -10691,6 +11290,170 @@ describe("OneLocationAgentPage", () => {
         "/one/location?view=people",
         { scroll: false },
       ),
+    );
+  });
+
+  it("asks for confirmation before stopping a single active share in Manage and keeps sharing on cancel", async () => {
+    mockLocationSearchParams("action=active-shares");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [
+        {
+          id: "grant_single_confirm",
+          ownerUserId: "user_a",
+          recipientUserId: "user_b",
+          recipientDisplayName: "Ankit Kumar Singh",
+          status: "active",
+          precision: "exact",
+          durationMode: "timed",
+          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    const stopBtn = await screen.findByRole("button", {
+      name: /Stop the location share with Ankit Kumar Singh/i,
+    });
+    fireEvent.click(stopBtn);
+
+    expect(mockRevokeGrant).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Stop sharing with Ankit Kumar Singh?");
+    expect(dialog.textContent).toContain("exact spot");
+
+    // Cancelling keeps sharing intact.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Keep sharing/i }));
+    expect(mockRevokeGrant).not.toHaveBeenCalled();
+
+    // Confirming revokes the grant.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Stop the location share with Ankit Kumar Singh/i,
+      }),
+    );
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /Stop sharing/i }));
+
+    await waitFor(() =>
+      expect(mockRevokeGrant).toHaveBeenCalledWith({
+        vaultOwnerToken: "vault-token",
+        grantId: "grant_single_confirm",
+      }),
+    );
+  });
+
+  it("shows SMS Circle as contact count rather than owner-inclusive people count in Auto-approve", async () => {
+    mockLocationSearchParams("action=settings");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [
+        {
+          id: "circle_sms_contacts",
+          name: "SMS Circle",
+          kind: "other",
+          role: "owner",
+          memberCount: 4,
+          memberLimit: 10,
+          isSystem: true,
+          systemKind: "sms",
+        },
+      ],
+      autoApprovePreference: {
+        enabled: false,
+        scope: null,
+        enabledAt: null,
+        ruleVersion: 0,
+      },
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    expect(
+      await screen.findByRole("heading", { name: "Settings" }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Auto-approve requests" }),
+    );
+    const scopeDialog = await screen.findByRole("dialog");
+    expect(scopeDialog.textContent).toContain("3 contacts");
+    expect(scopeDialog.textContent).not.toContain("4 people");
+    // Default duration for a fresh rule is 1 hour, not No limit.
+    expect(
+      within(scopeDialog).getByRole("button", { name: "1 hour" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("filters circles in ShareFlow when searching for a person", async () => {
+    mockLocationSearchParams("action=share");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+      circles: [
+        {
+          id: "circle_family_filter",
+          name: "Family",
+          kind: "family",
+          role: "owner",
+          memberCount: 3,
+          memberLimit: 20,
+        },
+        {
+          id: "circle_ankit_crew",
+          name: "Ankit Crew",
+          kind: "friends",
+          role: "owner",
+          memberCount: 2,
+          memberLimit: 20,
+        },
+      ],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    const searchInput = await screen.findByRole("searchbox");
+    expect(screen.getByText("Family")).toBeInTheDocument();
+    expect(screen.getByText("Ankit Crew")).toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "Ankit" } });
+    expect(screen.queryByText("Family")).not.toBeInTheDocument();
+    expect(screen.getByText("Ankit Crew")).toBeInTheDocument();
+  });
+
+  it("clears stale Ask selection when closing AskFlow so reopening starts empty", async () => {
+    window.sessionStorage.setItem(
+      "hushh:one-location:ask-draft",
+      JSON.stringify({
+        search: "",
+        selectedOwnerIds: ["user_b"],
+        requestMessage: "Where are you?",
+        reason: "Meeting up",
+      }),
+    );
+    mockLocationSearchParams("action=ask");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    // Continue from Step 1 to Step 2, then Cancel to close the flow and clear the draft.
+    const continueBtn = await screen.findByRole("button", { name: /^Continue$/i });
+    fireEvent.click(continueBtn);
+    const cancelBtn = await screen.findByRole("button", { name: /^Cancel$/i });
+    fireEvent.click(cancelBtn);
+    await waitFor(() =>
+      expect(
+        window.sessionStorage.getItem("hushh:one-location:ask-draft"),
+      ).toBeNull(),
     );
   });
 });

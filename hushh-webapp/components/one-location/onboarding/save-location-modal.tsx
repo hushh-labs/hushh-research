@@ -1171,18 +1171,21 @@ export function SaveLocationModal({
   };
 
   const handleSkip = () => {
+    if (interactionBusy || unifiedSaveInFlightRef.current) return;
+    // Back can revisit an in-progress draft. Explicitly skipping ends it.
+    unifiedSessionInitializedRef.current = false;
     clearSaveError();
     onSkip();
   };
 
   const handleSurfaceOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && !interactionBusy) {
-      clearSaveError();
       if (unifiedOnboarding && onBack) {
+        clearSaveError();
         onBack();
         return;
       }
-      onSkip();
+      handleSkip();
     }
   };
 
@@ -1315,7 +1318,7 @@ export function SaveLocationModal({
                 onConfirm={handleConfirmMapPick}
                 onSelectionChange={updateUnifiedPickedLocation}
                 onReadyChange={setMapReady}
-                onCancel={onBack ?? onSkip}
+                onCancel={onBack ?? handleSkip}
                 rendererDisclosureAccepted={rendererReady}
                 onAcceptRendererDisclosure={handleAcceptRendererDisclosure}
               />
@@ -1349,7 +1352,7 @@ export function SaveLocationModal({
           <header className="grid min-h-[72px] shrink-0 grid-cols-[minmax(64px,1fr)_minmax(120px,220px)_minmax(64px,1fr)] items-center gap-2 border-b border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-2 pt-[max(var(--app-safe-area-top-effective,0px),8px)] sm:px-6">
             <button
               type="button"
-              onClick={onBack ?? onSkip}
+              onClick={onBack ?? handleSkip}
               disabled={interactionBusy}
               aria-label="Back to what One Location does"
               className="press-scale flex h-11 w-11 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill-strong)] text-[color:var(--app-label)] disabled:opacity-50"
@@ -1407,7 +1410,7 @@ export function SaveLocationModal({
                       onConfirm={handleConfirmMapPick}
                       onSelectionChange={updateUnifiedPickedLocation}
                       onReadyChange={setMapReady}
-                      onCancel={onBack ?? onSkip}
+                      onCancel={onBack ?? handleSkip}
                       rendererDisclosureAccepted={rendererReady}
                       onAcceptRendererDisclosure={
                         handleAcceptRendererDisclosure
@@ -1498,7 +1501,7 @@ export function SaveLocationModal({
               </button>
               <button data-location-type-role="utility-action"
                 type="button"
-                onClick={onSkip}
+                onClick={handleSkip}
                 disabled={interactionBusy}
                 className={cn(
                   secondaryActionClassName,
@@ -1534,6 +1537,54 @@ export function SaveLocationModal({
               ? "Move the pin to the entrance."
               : "Review before opening Maps."}
           </p>
+          <div
+            role="group"
+            aria-label="Place type"
+            data-testid="save-location-map-place-type"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <span className="mr-1 text-[12px] font-semibold text-muted-foreground">
+              Place type
+            </span>
+            {([
+              { key: "home", display: "Home", category: "home" as const, label: "Home" },
+              { key: "office", display: "Office", category: "other" as const, label: "Office" },
+              { key: "palace", display: "Palace", category: "other" as const, label: "Palace" },
+              { key: "other", display: "Other", category: "other" as const, label: "" },
+            ] as const).map((preset) => {
+              const normalizedLabel = customLabel.trim().toLowerCase();
+              const selected =
+                preset.key === "home"
+                  ? category === "home"
+                  : preset.key === "office"
+                    ? category === "work" || (category === "other" && normalizedLabel === "office")
+                    : preset.key === "palace"
+                      ? category === "other" && normalizedLabel === "palace"
+                      : category === "other" && normalizedLabel !== "palace" && normalizedLabel !== "office";
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={interactionBusy}
+                  onClick={() => {
+                    clearSaveError();
+                    setCategory(preset.category);
+                    customLabelEditedRef.current = preset.key === "palace" || preset.key === "office";
+                    setCustomLabel(preset.label);
+                  }}
+                  className={cn(
+                    "min-h-9 rounded-full border px-3 text-[12px] font-semibold transition-colors disabled:opacity-45",
+                    selected
+                      ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
+                      : "border-border/70 bg-[color:var(--app-card-surface-default-solid)] text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {preset.display}
+                </button>
+              );
+            })}
+          </div>
           <LocationPickerMap
             ref={mapPickerRef}
             initialLatitude={mapInitial!.latitude}
@@ -1546,7 +1597,7 @@ export function SaveLocationModal({
             onReadyChange={setMapReady}
             onCancel={() => {
               if (startWithMapPicker) {
-                onSkip();
+                handleSkip();
                 return;
               }
               setFlowStep("summary");

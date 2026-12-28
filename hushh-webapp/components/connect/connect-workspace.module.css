@@ -91,8 +91,7 @@
   margin-top: 0;
 }
 .workspace :global([data-testid="connect-search-row"] input),
-.rosterSearch input,
-.circleSearch input {
+.rosterSearch input {
   min-height: 44px;
   height: 44px;
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
@@ -117,9 +116,6 @@
   outline: 0 none transparent;
   outline-offset: 0;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-accent) 14%, transparent);
-}
-.workspace :global([data-testid="connect-search-row"]) {
-  padding-bottom: 12px;
 }
 .connectionViews {
   gap: 9px;
@@ -173,19 +169,6 @@
   min-height: 44px;
   font-size: var(--one-type-caption-size);
   color: var(--app-secondary-label);
-}
-.circleSearch {
-  position: sticky;
-  top: var(--connect-sticky-header-height, 0px);
-  z-index: 10;
-  display: block;
-  background: var(--background);
-  padding-block: 4px;
-  scroll-margin-top: calc(var(--connect-sticky-header-height, 84px) + 12px);
-}
-.circleSearch input {
-  width: 100%;
-  padding: 11px 14px 11px 42px;
 }
 .circleHeading {
   display: flex;
@@ -331,8 +314,7 @@
     padding-block: 8px;
   }
   .workspace :global([data-testid="connect-search-row"] input),
-  .rosterSearch input,
-  .circleSearch input {
+  .rosterSearch input {
     font-size: max(16px, var(--one-type-input-mobile-floor));
   }
 }
@@ -375,6 +357,7 @@
 .swipeRow {
   position: relative;
   overflow: hidden;
+  background: var(--app-card-surface-default-solid);
   border-bottom: 1px solid var(--app-separator);
 }
 .swipeRow:last-child {
@@ -391,7 +374,7 @@
 }
 .swipeAction {
   position: absolute;
-  inset: 0 0 0 auto;
+  inset: 1px 2px 1px auto;
   width: 92px;
   display: flex;
   flex-direction: column;
@@ -406,6 +389,10 @@
 .swipeAction[data-action="delete"] {
   background: var(--app-destructive-tint);
   color: var(--app-destructive);
+}
+.swipeAction[data-visible="false"] {
+  visibility: hidden;
+  pointer-events: none;
 }
 @media (max-width: 620px) {
   .swipeRow .circleRow {
@@ -506,20 +493,41 @@
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
 }
-.workspace :global([data-relationship]) {
-  min-width: 88px;
-}
-.workspace :global([data-slot="connect-row-action-pill"]) {
-  min-width: 88px;
-  height: 44px;
+/* Keep the shell's 44px hit box. Transparent block borders leave a 36px
+   face, with the same 12px inset for text and icon-plus-label actions. */
+.workspace :global(button.ui-text-compact-button-label:not([data-relationship])),
+.actions button,
+.filters button,
+.directoryTrigger,
+.network :global(button[data-connect-role="action"]:not([data-network-focus])) {
+  position: relative;
+  min-height: 44px;
+  height: auto;
+  padding: 0 12px;
   border-radius: 999px;
-  padding-inline: 15px;
-  background: var(--app-card-surface-default-solid);
-  border-color: color-mix(
-    in srgb,
-    var(--app-accent) 32%,
-    var(--app-card-surface-default-solid)
-  );
+  border-inline-width: 0;
+  border-block: 4px solid transparent;
+  background-clip: padding-box;
+}
+.filters button {
+  min-width: 44px;
+  justify-content: center;
+}
+.network :global(button[data-connect-role="action"][aria-pressed]) {
+  padding-block: 8px;
+}
+.filters button::before,
+.directoryTrigger::before,
+.network :global(button[data-connect-role="action"].rounded-full:not([data-network-focus]))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1px solid var(--app-card-border-standard);
+}
+.filters button[aria-pressed="true"]::before {
+  border-color: var(--app-accent-border);
 }
 .workspace
   :global(
@@ -535,25 +543,6 @@
   border-color: transparent;
   background: var(--app-accent-ring);
 }
-@media (max-width: 620px) {
-  .workspace :global([data-relationship]),
-  .workspace :global([data-slot="connect-row-action-pill"]) {
-    min-width: 78px;
-  }
-  .workspace :global([data-slot="connect-row-action-pill"]) {
-    padding-inline: 11px;
-  }
-}
-@media (max-width: 350px) {
-  .workspace :global([data-relationship]),
-  .workspace :global([data-slot="connect-row-action-pill"]) {
-    min-width: 72px;
-  }
-  .workspace :global([data-slot="connect-row-action-pill"]) {
-    padding-inline: 9px;
-  }
-}
-
 .quietAction {
   --type-compact-button-label-size: var(--one-type-action-size);
   --type-compact-button-label-weight: var(--one-type-action-weight);
@@ -565,4 +554,55 @@
     --type-compact-button-label-size: var(--one-type-action-size);
     --type-section-label-size: var(--one-type-action-size);
   }
+}
+
+.emptyCentered {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px 16px 24px;
+  gap: 14px;
+}
+
+.emptyCenteredBadge {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--app-accent) 10%, var(--background));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-accent);
+}
+
+.emptyCenteredTitle {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--foreground);
+}
+
+.emptyCenteredSubtitle {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  max-width: 280px;
+}
+
+.emptyCenteredActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.emptyCenteredPrivacy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  max-width: 280px;
 }

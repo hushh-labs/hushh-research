@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole, ShieldCheck } from "@/components/icons";
+import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole } from "@/components/icons";
 import { KycAgentIcon } from "@/components/icons/agents";
 import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
@@ -18,6 +18,8 @@ import {
   createIdentityVerificationSession,
   IDENTITY_VERIFICATION_RETURN_EVENT,
   openIdentityVerificationSession,
+  resetIdentityVerification,
+  type IdentityVerificationStatus,
 } from "@/lib/services/identity-verification-service";
 import styles from "./identity-verification-page.module.css";
 import {
@@ -25,6 +27,7 @@ import {
   hasSeenKycIntro,
   markKycIntroSeen,
 } from "./kyc-intro-screen";
+import { KycWorkspaceView } from "./kyc-workspace-view";
 
 const RETRY_MESSAGES: Record<string, string> = {
   document_expired: "Use a current, unexpired U.S. ID.",
@@ -46,6 +49,28 @@ const REQUIREMENTS = [
 
 const RETURN_SETTLEMENT_MS = 12_000;
 const PROCESSING_WATCH_MS = 120_000;
+
+function cleanText(value?: string | null): string | null {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveFailureGuidance(status: IdentityVerificationStatus | null) {
+  const code = status?.errorCode ?? status?.failure_code ?? null;
+  const legacyMessage = code && Object.hasOwn(RETRY_MESSAGES, code) ? RETRY_MESSAGES[code] : null;
+  const userSummary = cleanText(status?.user_summary);
+  const recoveryAction = cleanText(status?.recovery_action);
+  const isFailure =
+    status?.status === "canceled" || Boolean(status?.failure_code || status?.errorCode);
+  const isBlocked = isFailure && status?.retryable === false;
+  return {
+    isFailure,
+    isBlocked,
+    userSummary,
+    recoveryAction: recoveryAction ?? (userSummary ? legacyMessage : null),
+    legacyMessage,
+  };
+}
 
 export function IdentityVerificationPageClient() {
   const model = useIdentityVerificationStatus(true);
@@ -169,12 +194,22 @@ function VerificationPanel({
   const enabled = isOneCapabilityEnabled("identity-verification");
   const verified = status?.status === "verified";
   const loading = enabled && !status && !loadFailed;
+  const failure = resolveFailureGuidance(status);
   const showIntro =
     enabled &&
     status?.status === "not_started" &&
     !returnedAt &&
     !introDismissed;
-  const showChecklist = enabled && status && !verified && !pending && !awaitingReturn;
+  const showBlocked =
+    enabled && status && !verified && !pending && !awaitingReturn && failure.isBlocked;
+  const showChecklist =
+    enabled && status && !verified && !pending && !awaitingReturn && !failure.isBlocked;
+  // The server offers this only on shared UAT, for retesting the Stripe flow.
+  const canReset = enabled && Boolean(owner) && status?.resetAvailable === true &&
+    (verified || status?.status === "requires_input");
+  const resetControl = canReset && owner
+    ? <UatResetControl owner={owner} getIdToken={getIdToken} />
+    : null;
 
   function dismissIntro() {
     markKycIntroSeen(owner?.userId);
@@ -185,19 +220,77 @@ function VerificationPanel({
     return <KycIntroScreen onSkip={dismissIntro} onContinue={dismissIntro} />;
   }
 
+  if (enabled && verified) {
+    return (
+      <>
+        <KycWorkspaceView verifiedAt={status?.verifiedAt} />
+        {resetControl}
+      </>
+    );
+  }
+
+  if (showBlocked) {
+    const blockedSummary =
+      failure.userSummary ?? "We couldn’t complete this identity check.";
+    const blockedAction =
+      failure.recoveryAction ??
+      failure.legacyMessage ??
+      "Check your status again or contact support before trying again.";
+
+    return (
+      <section className={styles.result} aria-labelledby="identity-verification-title">
+        <VerificationHeading
+          icon={<AlertCircle aria-hidden />}
+          tone="blocked"
+          title="Verification paused"
+          description={blockedSummary}
+        />
+        <div
+          className={styles.recoveryCallout}
+          data-tone="blocked"
+          data-testid="kyc-recovery-guidance"
+        >
+          <p className={styles.recoveryLabel}>Next step</p>
+          <p className={styles.recoveryText}>{blockedAction}</p>
+        </div>
+        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+        <div className={styles.actions}>
+          <LeaveVerification primary>Back to One</LeaveVerification>
+          <ActionButton
+            type="button"
+            variant="secondary"
+            size="action"
+            className="w-full"
+            disabled={checking}
+            onClick={checkStatus}
+            data-voice-control-id="identity_verification_check_status"
+          >
+            {checking ? "Checking…" : "Check status"}
+          </ActionButton>
+        </div>
+        {resetControl}
+      </section>
+    );
+  }
+
   if (showChecklist || loading) {
-    const retry = status?.status === "canceled" || Boolean(status?.errorCode);
+    const retry = failure.isFailure;
     const resume = !retry && status?.status === "requires_input";
     let title = "Verify your identity";
     let description = "Add a verified check to your One profile.";
     let action = "Continue to Stripe";
+    let recoveryNote: string | null = null;
 
     if (retry) {
       title = "Try verification again";
-      const retryMessage = status?.errorCode && Object.hasOwn(RETRY_MESSAGES, status.errorCode)
-        ? RETRY_MESSAGES[status.errorCode]
-        : undefined;
-      description = retryMessage ?? "Open Stripe to try your identity check again.";
+      description =
+        failure.userSummary ??
+        failure.legacyMessage ??
+        "Open Stripe to try your identity check again.";
+      recoveryNote =
+        failure.recoveryAction && failure.recoveryAction !== description
+          ? failure.recoveryAction
+          : null;
       action = "Try again on Stripe";
     } else if (resume) {
       title = "Finish your verification";
@@ -214,6 +307,16 @@ function VerificationPanel({
           description={description}
         />
         <SurfaceCard className={styles.checklist} aria-busy={loading || undefined}>
+          {recoveryNote ? (
+            <div
+              className={styles.recoveryInline}
+              data-tone="caution"
+              data-testid="kyc-recovery-guidance"
+            >
+              <p className={styles.recoveryLabel}>How to continue</p>
+              <p className={styles.recoveryText}>{recoveryNote}</p>
+            </div>
+          ) : null}
           <h2 className="type-headline text-foreground">What you’ll need</h2>
           <ul className={styles.requirements}>
             {REQUIREMENTS.map(({ Icon, label, detail }) => (
@@ -245,6 +348,7 @@ function VerificationPanel({
             </ActionButton>
             <LeaveVerification>Skip for now</LeaveVerification>
           </div>
+          {resetControl}
         </SurfaceCard>
       </section>
     );
@@ -254,12 +358,7 @@ function VerificationPanel({
   let description = enabled ? "Check again to see your current verification status." : "Try again later.";
   let tone: "accent" | "caution" | "success" = "caution";
   let icon = <AlertCircle aria-hidden />;
-  if (verified) {
-    title = "Identity verified";
-    description = "Your profile now shows a verified check.";
-    tone = "success";
-    icon = <ShieldCheck aria-hidden />;
-  } else if (pending || awaitingReturn) {
+  if (pending || awaitingReturn) {
     title = "Checking your identity";
     description = pending
       ? "Stripe is reviewing your information. You can leave and check back later."
@@ -294,13 +393,59 @@ function VerificationPanel({
   );
 }
 
+function UatResetControl({
+  owner, getIdToken,
+}: {
+  owner: NonNullable<ReturnType<typeof useIdentityVerificationStatus>["owner"]>;
+  getIdToken: () => Promise<string>;
+}) {
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function reset() {
+    if (resetting) return;
+    const confirmed = window.confirm(
+      "Reset your KYC verification? Stripe deletes the ID and selfie from this check, and you can verify again.",
+    );
+    if (!confirmed) return;
+    setError(null);
+    setResetting(true);
+    try {
+      await resetIdentityVerification(owner, getIdToken);
+    } catch (failure) {
+      if (!isValidatedAuthSessionOwnerCurrent(owner)) return;
+      setError(failure instanceof ApiError && failure.status === 409
+        ? "Stripe is still reviewing this check. Reset it once the review finishes."
+        : "We couldn’t reset verification. Try again in a moment.");
+    }
+    setResetting(false);
+  }
+
+  return (
+    <div className={styles.testReset} data-testid="kyc-uat-reset">
+      <p className={styles.testResetLabel}>UAT testing</p>
+      <ActionButton
+        type="button"
+        variant="secondary"
+        size="action"
+        className="w-full"
+        disabled={resetting}
+        onClick={reset}
+      >
+        {resetting ? "Resetting…" : "Reset verification"}
+      </ActionButton>
+      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+    </div>
+  );
+}
+
 function VerificationHeading({
   icon, title, description, tone,
 }: {
   icon: ReactNode;
   title: string;
   description: string;
-  tone: "accent" | "caution" | "success";
+  tone: "accent" | "caution" | "blocked" | "success";
 }) {
   return (
     <header className={styles.heading} aria-live="polite">

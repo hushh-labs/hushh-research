@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Check, ClipboardCheck, Plus } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -31,8 +31,14 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const addInputRef = useRef<HTMLInputElement | null>(null);
   const next = goal.taskIds.map(id => tasks.get(id)).find(task => task && task.status !== "done");
   const close = () => { setEditing(null); setName(""); };
+  useEffect(() => {
+    if (editing === "new") {
+      addInputRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [editing]);
   useBackLayer(ROUTES.ONE_GOALS, editing ? 3 : 0, () => {
     if (!editing) return false;
     if (!saving) close();
@@ -46,10 +52,10 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
           {goal.taskIds.length ? `Steps · ${goal.taskIds.length}` : "Steps"}
         </SectionLabel>
       </div>
-      {showSummary ? <p role="status" className="px-1 text-sm text-muted-foreground">{goalProgress(goal, tasks)}</p> : null}
+      {showSummary ? <p role="status" data-one-type-role="caption" className="px-1 text-one-caption text-[color:var(--app-secondary-label)]">{goalProgress(goal, tasks)}</p> : null}
       {showSummary && goal.status === "active" && next ? (
-        <p className="px-1 text-sm">
-          <span className="text-muted-foreground">Next step: </span>
+        <p className="px-1 text-one-body">
+          <span className="text-[color:var(--app-secondary-label)]">Next step: </span>
           {next.title}
         </p>
       ) : null}
@@ -68,7 +74,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                         role="checkbox"
                         aria-label={`Complete ${task.title}`}
                         aria-checked={done}
-                        className="group/step-check size-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
+                        className="group/step-check size-11 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                         disabled={saving || goal.status !== "active"}
                         onClick={() => void onToggle(task)}
                       >
@@ -109,6 +115,11 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                           />
                           <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Save</ActionButton>
                           <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+                          {name.length >= 180 ? (
+                            <span data-one-type-role="caption" className="w-full text-right text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+                              {name.length} / 240
+                            </span>
+                          ) : null}
                         </form>
                       ) : (
                         <button
@@ -116,7 +127,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                           data-one-type-role="label"
                           className={cn(
                             "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-one-label font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
-                            done ? "text-muted-foreground line-through" : "text-foreground",
+                            done ? "text-[color:var(--app-secondary-label)] line-through" : "text-foreground",
                           )}
                           disabled={saving || goal.status !== "active"}
                           aria-label={`Rename ${task.title}`}
@@ -148,7 +159,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
           <div className="flex items-center gap-3.5 px-4 py-4 sm:px-5">
             <span
               aria-hidden="true"
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]"
             >
               <ClipboardCheck className="size-5" aria-hidden="true" />
             </span>
@@ -169,6 +180,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                 }}
               >
                 <Input
+                  ref={addInputRef}
                   autoFocus
                   aria-label="Write the step"
                   placeholder="Write the step"
@@ -186,13 +198,18 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus,
                 />
                 <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Add</ActionButton>
                 <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+                {name.length >= 180 ? (
+                  <span data-one-type-role="caption" className="w-full text-right text-one-caption tabular-nums text-[color:var(--app-secondary-label)]">
+                    {name.length} / 240
+                  </span>
+                ) : null}
               </form>
             ) : (
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => { setEditing("new"); setName(""); }}
-                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+                className="inline-flex min-h-11 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
               >
                 <Plus className="size-4 shrink-0" aria-hidden="true" />
                 Add step

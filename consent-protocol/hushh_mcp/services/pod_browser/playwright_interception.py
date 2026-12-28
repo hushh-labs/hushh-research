@@ -53,10 +53,13 @@ def fulfill_headers(headers: tuple[tuple[str, str], ...]) -> dict[str, str]:
     return result
 
 
+_READ_ONLY_REDIRECT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 class BrowserRedirects:
     def __init__(self) -> None:
         self._entries: dict[
-            str, tuple[BrowserExecutionScope | None, asyncio.Future[None], str | None]
+            str, tuple[BrowserExecutionScope | None, asyncio.Future[None], str | None, bool]
         ] = {}
         self._document_target: str | None = None
         self._failed = False
@@ -75,6 +78,11 @@ class BrowserRedirects:
         main_frame_id: str | None,
     ) -> None:
         identifier = event["requestId"]
+        is_main_document = (
+            event.get("resourceType") == "Document" and event.get("frameId") == main_frame_id
+        )
+        method = str(event.get("request", {}).get("method") or "").upper()
+        must_fail_on_error = is_main_document or method not in _READ_ONLY_REDIRECT_METHODS
         if response.status in {301, 302, 303, 307, 308} and any(
             name.lower() == "location" for name, _ in response.headers
         ):
@@ -85,8 +93,9 @@ class BrowserRedirects:
                 scope,
                 asyncio.get_running_loop().create_future(),
                 event.get("networkId"),
+                must_fail_on_error,
             )
-        elif event.get("resourceType") == "Document" and event.get("frameId") == main_frame_id:
+        elif is_main_document:
             self._document_target = event["request"]["url"]
 
     def discard(self, identifier: str) -> None:
@@ -95,9 +104,14 @@ class BrowserRedirects:
             pending[1].set_result(None)
 
     def finished(self, event: dict, *, failed: bool = False) -> None:
-        for identifier, (_, _, network_id) in tuple(self._entries.items()):
+        for identifier, (_, _, network_id, must_fail_on_error) in tuple(self._entries.items()):
             if network_id is not None and network_id == event.get("requestId"):
-                self._failed |= failed
+                # Aborted read-only background subresource redirects (GET/HEAD/OPTIONS,
+                # e.g. autocomplete cancelled by form submit) release settle() cleanly.
+                # Main-frame Document and non-idempotent write redirects (POST/PUT/PATCH/DELETE)
+                # always fail closed.
+                if failed and must_fail_on_error:
+                    self._failed = True
                 self.discard(identifier)
 
     async def settle(self, requests: set[asyncio.Task]) -> None:
@@ -117,7 +131,7 @@ class BrowserRedirects:
             )
 
     def close(self) -> None:
-        for _, successor, _ in self._entries.values():
+        for _, successor, _, _ in self._entries.values():
             successor.cancel()
         self._entries.clear()
         self.begin_action()

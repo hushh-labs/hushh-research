@@ -10,6 +10,8 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { FinanceSharingService } from "@/lib/services/finance-sharing-service";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { FinanceShareFlow } from "./finance-share-flow";
 import { FinanceSharingHistoryAction } from "./finance-sharing-history-action";
@@ -23,13 +25,19 @@ export function FinancePortfolioSharing({
   model,
   source,
   presentation,
+  hideWhenNoShares = false,
 }: {
   model?: DashboardViewModel;
   source?: FinanceSource;
   presentation?: FinancePortfolioPresentation;
+  hideWhenNoShares?: boolean;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
-  const [needsPortfolio, setNeedsPortfolio] = useState(false);
+  const hasPortfolio = Boolean(model && source);
+  const { capture, ready: shareContextReady, session: shareSession } = useFinanceShareContext();
+  const [hasExistingShares, setHasExistingShares] = useState<boolean | null>(
+    hideWhenNoShares && !hasPortfolio ? null : true,
+  );
   const open = presentation
     ? presentation.view === "share" || presentation.view === "advisor"
     : localOpen;
@@ -46,9 +54,34 @@ export function FinancePortfolioSharing({
     if (!active && open) setOpen(false);
   }, [active, open, setOpen]);
   useEffect(() => {
-    if (model && source) setNeedsPortfolio(false);
-  }, [model, source]);
+    if (!hideWhenNoShares || hasPortfolio) {
+      setHasExistingShares(true);
+      return;
+    }
+    if (!active || !shareContextReady) {
+      setHasExistingShares(false);
+      return;
+    }
+    const ctx = capture();
+    if (!ctx) {
+      setHasExistingShares(false);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      FinanceSharingService.history(ctx, "received").catch(() => ({ items: [] })),
+      FinanceSharingService.history(ctx, "outgoing").catch(() => ({ items: [] })),
+    ]).then(([received, outgoing]) => {
+      if (cancelled || !ctx.isCurrent()) return;
+      const total = (received?.items?.length ?? 0) + (outgoing?.items?.length ?? 0);
+      setHasExistingShares(total > 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, capture, hasPortfolio, hideWhenNoShares, shareContextReady, shareSession]);
   if (!active) return null;
+  if (hideWhenNoShares && !hasPortfolio && !hasExistingShares) return null;
   return (
     <SurfaceCard data-testid="portfolio-sharing-card" className={`${styles.portfolioSharingCard} app-type-compact`}>
       <SurfaceCardContent className={styles.portfolioSharingBody}>
@@ -59,15 +92,18 @@ export function FinancePortfolioSharing({
         <div className={styles.portfolioSharingActions}>
           <ShellActionSurface
             variant="pill"
+            disabled={!hasPortfolio}
             className={`${styles.portfolioSharingPrimary} ui-text-compact-button-label`}
-            onClick={() => (model && source ? setOpen(true) : setNeedsPortfolio(true))}
+            onClick={() => {
+              if (hasPortfolio) setOpen(true);
+            }}
           >
             Share portfolio
           </ShellActionSurface>
           <FinanceSharingHistoryAction
             label="Manage sharing"
             className="ui-text-compact-button-label"
-            hasPortfolio={Boolean(model && source)}
+            hasPortfolio={hasPortfolio}
             preferredSource={source}
             open={presentation ? presentation.view === "history" : undefined}
             onOpenChange={
@@ -77,7 +113,7 @@ export function FinancePortfolioSharing({
             }
           />
         </div>
-        {needsPortfolio && (!model || !source) ? (
+        {!hasPortfolio ? (
           <p role="status" className={styles.portfolioSharingStatus}>
             Add a portfolio to share.
           </p>

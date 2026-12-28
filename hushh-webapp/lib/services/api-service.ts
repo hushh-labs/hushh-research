@@ -4375,6 +4375,27 @@ export class ApiService {
     return readPersonalAgentStatus(await ApiService.getFirebaseToken(), ApiService.apiFetch, options);
   }
 
+  private static routingHostingKey(
+    principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>,
+    vaultEpoch: number,
+  ): string {
+    return `${principal.firebaseUid}:${principal.ownerId}:${principal.accountGeneration}:${principal.generation}:${vaultEpoch}`;
+  }
+
+  private static cachedRoutingStatus(key: string): PersonalAgentStatus | null {
+    const cached = ApiService.routingHostingBurstCache;
+    return cached?.key === key && cached.fnRef === this.getPersonalAgentStatus && Date.now() < cached.expiresAt
+      ? cached.value
+      : null;
+  }
+
+  /** Passive only. Never start a hosting lookup or reuse another unlock's placement. */
+  static peekRoutingHostingMode(ownerId: string): PersonalAgentStatus["hostingMode"] {
+    const principal = snapshotValidatedAuthSessionPrincipal();
+    if (!principal || principal.ownerId !== ownerId || !isFirebaseSessionOwnerCurrent(principal)) return undefined;
+    return this.cachedRoutingStatus(this.routingHostingKey(principal, snapshotVaultSessionEpoch()))?.hostingMode;
+  }
+
   /**
    * Reuse settled agent hosting mode across short client routing bursts
    * (prewarm + composer + first turn) while always honoring principal,
@@ -4390,18 +4411,10 @@ export class ApiService {
     const vaultEpoch = snapshotVaultSessionEpoch();
     const current = () => isFirebaseSessionOwnerCurrent(principal)
       && isVaultSessionEpochCurrent(vaultEpoch) && !options?.signal?.aborted;
-    const key = `${principal.firebaseUid}:${principal.ownerId}:${principal.accountGeneration}:${principal.generation}:${vaultEpoch}`;
-    const cached = ApiService.routingHostingBurstCache;
+    const key = this.routingHostingKey(principal, vaultEpoch);
     const cacheAllowed = !options?.fresh && !options?.signal;
-    if (
-      cacheAllowed &&
-      cached &&
-      cached.key === key &&
-      cached.fnRef === this.getPersonalAgentStatus &&
-      Date.now() < cached.expiresAt
-    ) {
-      return cached.value;
-    }
+    const cached = cacheAllowed ? this.cachedRoutingStatus(key) : null;
+    if (cached) return cached;
     let status: PersonalAgentStatus;
     if (Capacitor.isNativePlatform()) {
       const token = await this.getFirebaseIdTokenForOwner(principal.ownerId);
@@ -4427,6 +4440,13 @@ export class ApiService {
         expiresAt: Date.now() + 5_000,
         value: status,
       };
+    } else {
+      // A fresh or signal-bound read must retire a contradictory hint even
+      // though its own response is never shared across requests.
+      const previous = this.cachedRoutingStatus(key);
+      if (previous && (!settled || previous.hostingMode !== status.hostingMode)) {
+        ApiService.clearRoutingHostingBurstCache();
+      }
     }
     return status;
   }

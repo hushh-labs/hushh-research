@@ -46,6 +46,7 @@ from hushh_mcp.services.contact_sync_contract import (
     resolve_revoked_contact_match,
 )
 from hushh_mcp.services.directory_candidate_statement import (
+    DIRECTORY_VIEWER_SELF_EXCLUSION_SQL,
     SEARCH_DIRECTORY_CAP,
     SUGGESTED_DIRECTORY_CAP,
     TWO_CHAR_STRANGER_PREFIX_CAP,
@@ -54,6 +55,7 @@ from hushh_mcp.services.directory_candidate_statement import (
     directory_candidate_rotation_digest,
     directory_query_specificity_score,
     is_exact_directory_name_or_word,
+    is_viewer_self_identity,
     resolve_directory_rotation_seed,
 )
 from hushh_mcp.services.directory_identity_service import (
@@ -457,6 +459,45 @@ class ConnectionsService:
         label = label_from_identity_row(row, allow_email_handle=True)
         return label or None
 
+    def _viewer_self_identity(self, user_id: str) -> tuple[str | None, str | None, str | None]:
+        """Best-effort verified viewer email/phone and display name for self-exclusion.
+
+        Only verified email (`email_verified = TRUE`) and verified phone
+        (`phone_verified = TRUE`) are returned so an unverified address on one
+        account can never suppress another user's real account. Degrades
+        cleanly to `(None, None, None)` when DB lookup is unavailable.
+        """
+        uid = (user_id or "").strip()
+        if not uid:
+            return None, None, None
+        try:
+            rows = self._execute_many(
+                """
+                SELECT email, email_verified, phone_number, phone_verified, display_name
+                FROM actor_identity_cache
+                WHERE BTRIM(user_id) = BTRIM(:user_id)
+                LIMIT 1
+                """,
+                {"user_id": uid},
+            )
+        except Exception:  # noqa: BLE001 - best-effort self-exclusion; never break DB-less callers
+            return None, None, None
+        row = rows[0] if rows else None
+        if not isinstance(row, dict):
+            return None, None, None
+        viewer_email = (
+            str(row.get("email") or "").strip() or None
+            if row.get("email_verified") is True
+            else None
+        )
+        viewer_phone = (
+            str(row.get("phone_number") or "").strip() or None
+            if row.get("phone_verified") is True
+            else None
+        )
+        viewer_display_name = str(row.get("display_name") or "").strip() or None
+        return viewer_email, viewer_phone, viewer_display_name
+
     def _record_connection_feed_transition(
         self,
         *,
@@ -713,12 +754,11 @@ class ConnectionsService:
         # Ask the directory for THIS name. Filtering the unqualified first page
         # (the 50 alphabetically-first people) could only ever find someone who
         # happened to sort into it, so a name past that page never resolved.
-        matches = list(
-            self.search_directory(owner_user_id, query=needle, page=1, limit=20, name_only=True)[
-                "items"
-            ]
+        result = self.search_directory(
+            owner_user_id, query=needle, page=1, limit=20, name_only=True
         )
-        if len(matches) == 1:
+        matches = result["items"]
+        if len(matches) == 1 and not result["hasMore"]:
             return str(matches[0].get("userId") or "")
         raise IdentityUnresolvedError(
             f"Could not uniquely resolve '{query}' in your directory.",
@@ -1708,8 +1748,11 @@ class ConnectionsService:
             # The insert is also the block check: a person who declined-and-
             # blocked this requester (Google Play user-generated content
             # policy) gets no new request, and no extra round trip is added.
+            # A direct ID bypasses search. Apply the same verified identity
+            # exclusion atomically, without revealing which contact matched.
+            exclusion = DIRECTORY_VIEWER_SELF_EXCLUSION_SQL.replace(":owner_user_id", ":requester")
             row = self._execute_one(
-                """
+                f"""
                 INSERT INTO connection_requests (
                   requester_user_id, addressee_user_id, status, message, created_at, updated_at
                 )
@@ -1721,8 +1764,12 @@ class ConnectionsService:
                     AND blocked.status = 'rejected'
                     AND blocked.metadata ->> 'blocked_by' = :addressee
                 )
+                AND NOT EXISTS (
+                  SELECT 1 FROM actor_identity_cache identity
+                  WHERE identity.user_id = :addressee AND NOT ({exclusion})
+                )
                 RETURNING id
-                """,
+                """,  # nosec B608 -- static directory predicate, bound parameters
                 {"requester": requester_user_id, "addressee": target, "message": message},
             )
             if not row:
@@ -1872,9 +1919,12 @@ class ConnectionsService:
             )
             params = {**params, "target_user_id": target_user_id}
 
+            exclusion = DIRECTORY_VIEWER_SELF_EXCLUSION_SQL.replace(
+                ":owner_user_id", ":requester_user_id"
+            )
             result = conn.execute(
                 text(
-                    """
+                    f"""
                     WITH locked AS MATERIALIZED (
                       SELECT
                         p.owner_user_id,
@@ -1882,15 +1932,16 @@ class ConnectionsService:
                         p.allow_connection_requests,
                         p.version
                       FROM one_location_nearby_presences p
-                      JOIN actor_identity_cache profile
-                        ON profile.user_id = p.owner_user_id
-                       AND profile.phone_verified = TRUE
+                      JOIN actor_identity_cache identity
+                        ON identity.user_id = p.owner_user_id
+                       AND identity.phone_verified = TRUE
                       WHERE (
                           p.owner_user_id = :requester_user_id
                           OR p.participant_alias = CAST(:participant_alias AS UUID)
                         )
                         AND p.status = 'active'
                         AND p.expires_at > NOW()
+                        AND (p.owner_user_id = :requester_user_id OR ({exclusion}))
                       ORDER BY p.owner_user_id
                       FOR UPDATE OF p
                     ),
@@ -1986,7 +2037,7 @@ class ConnectionsService:
                        OR EXISTS (SELECT 1 FROM existing)
                        OR e.allow_connection_requests = TRUE
                     LIMIT 1
-                    """
+                    """  # nosec B608 -- static directory predicate, bound parameters
                 ),
                 params,
             )
@@ -3542,6 +3593,7 @@ class ConnectionsService:
         # still has to happen in Python below.
         audience_pending = audience != DIRECTORY_AUDIENCE_ALL
         exclude_pending = bool(excluded_connected_set)
+        viewer_email, viewer_phone, viewer_display_name = self._viewer_self_identity(user_id)
         pre_settled_metadata: dict[str, dict[str, Any]] | None = None
         pre_resolved_refs: dict[str, str] | None = None
         directory_search = getattr(self, "_directory_search", None)
@@ -3560,7 +3612,7 @@ class ConnectionsService:
             )
             people = directory_page.get("items") or []
             more = directory_page.get("hasMore")
-            has_more = more is not False if require_unique_identity else bool(more)
+            has_more = more is not False if require_unique_identity or name_only else bool(more)
             if audience_applied:
                 audience_pending = False
             if exclude_applied:
@@ -3719,8 +3771,23 @@ class ConnectionsService:
         if exclude_pending and excluded_connected_set:
             people = [p for p in people if str(p.get("userId") or "") not in excluded_connected_set]
 
-        # A display group can span multiple accounts. Only a complete, single
-        # candidate page can identify a recipient for a fresh chat review.
+        # Keep display grouping for suggestions. Searches and request resolution
+        # need separate accounts even when two people have the same name.
+        group_suggestions = not (needle or typed_search or name_only or require_unique_identity)
+        accounts: dict[str, dict[str, Any]] = {}
+        for person in people:
+            uid = str(person.get("userId") or "").strip()
+            if not uid or is_viewer_self_identity(
+                person,
+                viewer_user_id=user_id,
+                viewer_email=viewer_email,
+                viewer_phone=viewer_phone,
+                viewer_display_name=viewer_display_name,
+            ):
+                continue
+            accounts.setdefault(uid, {**person, "userId": uid})
+        people = list(accounts.values())
+
         if require_unique_identity and (page != 1 or has_more or len(people) != 1):
             return {"items": [], "page": page, "hasMore": has_more, "audience": audience}
 
@@ -3766,12 +3833,16 @@ class ConnectionsService:
                 **metadata[str(p.get("userId") or "")],
                 "isRia": str(p.get("userId") or "") in ria_user_ids,
                 **({"roleLabel": p.get("roleLabel")} if "roleLabel" in p else {}),
-                "_dedupe_phone": p.get("phoneNumber") if p.get("phoneVerified") else None,
-                "_dedupe_phone_verified": bool(p.get("phoneVerified")),
+                **(
+                    {"_dedupe_phone": p.get("phoneNumber"), "_dedupe_phone_verified": True}
+                    if group_suggestions and p.get("phoneVerified")
+                    else {}
+                ),
             }
             for p in people
         ]
-        items = dedupe_person_entries(items, viewer_user_id=user_id)
+        if group_suggestions:
+            items = dedupe_person_entries(items)
         if exclude_connected:
             items = [
                 item

@@ -10,7 +10,7 @@ import type { MailBrief, UpdateItem } from "@/lib/mail/mail-brief-client";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 
 type ToastOptions = { action?: { label: string; onClick: () => void } };
-const toast = vi.hoisted(() => Object.assign(vi.fn((..._args: unknown[]) => undefined), { error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn((..._args: unknown[]) => undefined), { error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
 const NOW = new Date(2026, 11, 22, 15, 0);
@@ -184,7 +184,7 @@ describe("clearing", () => {
     expect(titles()).toHaveLength(2);
     await waitFor(() => expect(updateActions.remove).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })]));
     await undo();
-    await waitFor(() => expect(updateActions.restore).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })]));
+    await waitFor(() => expect(updateActions.restore).toHaveBeenCalledWith([expect.objectContaining({ id: "upd_0" })], expect.any(Function)));
     expect(titles()).toHaveLength(3);
   });
 
@@ -192,6 +192,9 @@ describe("clearing", () => {
     const updateActions = { remove: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) };
     render(view(some(8), false, { updateActions }));
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const ask = within(await screen.findByRole("alertdialog", { name: "Clear all 8 updates?" }));
+    expect(updateActions.remove).not.toHaveBeenCalled();
+    fireEvent.click(ask.getByRole("button", { name: "Clear all" }));
     expect(titles()).toEqual([]);
     expect(toast.mock.lastCall![0]).toBe("8 updates cleared");
     await waitFor(() => expect(updateActions.remove).toHaveBeenCalledOnce());
@@ -206,6 +209,15 @@ describe("clearing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss Parcel shipped" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("That did not save. Try again.", expect.anything()));
     expect(titles()).toHaveLength(2);
+  });
+
+  it("says that new updates, not yet shown, stay when the list is cleared", async () => {
+    const updateActions = { remove: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) };
+    const { rerender } = render(view(some(5), false, { updateActions }));
+    rerender(view([update(7), update(8), ...some(5)], true, { updateActions }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Clear all 5 updates?" });
+    expect(ask).toHaveTextContent("The 2 new ones stay.");
   });
 
   it("offers no dismiss while the vault is locked", () => {

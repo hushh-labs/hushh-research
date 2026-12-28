@@ -16,7 +16,14 @@ from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
 from hushh_mcp.services import (
@@ -29,9 +36,16 @@ from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_conversation_changes import ConversationAction
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
+from hushh_mcp.services.gmail_metadata_reader import (
+    _NUDGE_QUERY,
+    USER_LABEL_PATTERN,
+    GmailMetadataError,
+    GmailMetadataReader,
+    attached_files,
+)
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
+from hushh_mcp.services.mail_rules import machine_kind
 from hushh_mcp.services.mail_source_identity import (
     SOURCE_ID_PATTERN,
     open_page_cursor,
@@ -42,9 +56,13 @@ from hushh_mcp.services.mail_source_identity import (
 )
 from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+from hushh_mcp.services.pod_mail_notices import add_calendar_notices
 from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
+
+# Mail from people. Not every mailbox is sorted into tabs, so it is never asked for Primary by name.
+_FROM_PEOPLE = _NUDGE_QUERY.replace("category:primary ", "")
 
 
 def reply_mode(selection, message) -> str:
@@ -73,10 +91,21 @@ class Selection(BaseModel):
 
 class AccountSelection(Selection):
     folder_counts: bool = False
+    # What the menu of lists shows beside its names: receipts, and the owner's own labels.
+    mail_menu: bool = False
+
+
+class RecentSelection(Selection):
+    # Conversations One named as not checked yet. Without them: what can be tracked.
+    conversations: list[Annotated[str, Field(pattern=SOURCE_ID_PATTERN)]] | None = Field(
+        default=None, min_length=1, max_length=25
+    )
 
 
 class BriefSelection(Selection):
-    history_days: Literal[7, 30, 90, 180, 365] | None = None
+    history_days: Literal[1, 3, 7, 30, 90, 180, 365] | None = None
+    # Goes with one day, which is "Today": since midnight in this time zone.
+    history_zone: str | None = Field(default=None, min_length=1, max_length=64)
     history_since: int | None = Field(default=None, gt=0, le=253402300799)
     extend_since: int | None = Field(default=None, gt=0, le=253402300799)
     summary_only: bool = False
@@ -108,6 +137,8 @@ def _a_person(value: str) -> str:
 
 
 Person = Annotated[str, Field(max_length=160), AfterValidator(_a_person)]
+# One person, or the few addresses one person writes from.
+People = Person | Annotated[list[Person], Field(min_length=1, max_length=5)]
 
 
 class InboxFilters(BaseModel):
@@ -118,11 +149,15 @@ class InboxFilters(BaseModel):
     newer_than_days: Literal[7, 30, 365] | None = None
     has_attachment: bool = False
     unread: bool = False
-    to: Person | None = None
-    from_: Person | None = Field(default=None, alias="from")
+    to: People | None = None
+    from_: People | None = Field(default=None, alias="from")
 
     def terms(self) -> str:
-        def person(word: str, value: str | None) -> str:
+        def person(word: str, value: str | list[str] | None) -> str:
+            if isinstance(value, list):
+                # Braces are Gmail's "any of these".
+                each = " ".join(person(word, one) for one in value)
+                return f"{{{each}}}" if len(value) > 1 else each
             # "me" is Gmail's own word for the owner, and works only without quotes.
             return "" if not value else f"{word}:me" if value == "me" else f'{word}:"{value}"'
 
@@ -139,12 +174,22 @@ class InboxFilters(BaseModel):
 class InboxPage(Selection):
     """One page of conversations. ``all`` with a query is search."""
 
-    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all"]
+    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all", "label"]
+    # The owner's own label, for that folder only. Never a built-in one, and never search words.
+    label: str | None = Field(default=None, pattern=USER_LABEL_PATTERN)
     query: str = Field(default="", max_length=512)
     filters: InboxFilters = Field(default_factory=InboxFilters)
     cursor: str | None = Field(default=None, min_length=16, max_length=2048)
     # A first screenful can be asked for on its own; the rest of the page follows from its cursor.
     limit: int = Field(default=50, ge=1, le=50)
+    # Only names the newest conversations of the list, up to 500, for one change to all of them.
+    choose: bool = False
+
+    @model_validator(mode="after")
+    def _a_label_and_its_folder(self) -> InboxPage:
+        if (self.folder == "label") != (self.label is not None):
+            raise ValueError("a label is named exactly for its own folder")
+        return self
 
 
 class ConversationChange(Selection):
@@ -192,6 +237,8 @@ class Reconcile(Source):
 
 class Document(Source):
     filename: str = Field(min_length=1, max_length=255)
+    # Its place on the email, sent when another file there has the same name.
+    index: int | None = Field(default=None, ge=1, le=25)
 
 
 class DraftObligation(BaseModel):
@@ -266,6 +313,10 @@ class Promise(BaseModel):
     fulfilment: str = Field(min_length=1, max_length=240)
     promised_wording: str | None = Field(default=None, max_length=80)
     document: str | None = Field(default=None, max_length=160)
+    needs_attached_file: bool = Field(
+        default=False,
+        description="True when this step is to open, review or sign a file sent with this email",
+    )
 
 
 class Tracked(Source):
@@ -395,11 +446,7 @@ def verified_match(match, eligible, document):
         for left, right in quoted_or_signature_regions(body)
     ):
         return None
-    files = {
-        file["filename"]
-        for file in row.get("attachment_details", [])
-        if (file.get("size_bytes") or 0) > 0
-    }
+    files = {file["filename"] for file in attached_files(row) if (file.get("size_bytes") or 0) > 0}
     if (document or match.filename) and match.filename not in files:
         return None
     return identity
@@ -425,6 +472,82 @@ def verify_promise(promise: Promise | None, body: str) -> Promise:
 
 class DocumentProof(BaseModel):
     evidence: str | None = Field(max_length=500)
+
+
+# Opening an email never waits longer than this to learn whether two files are one.
+FILE_COMPARE_SECONDS = 4.0
+
+
+def _file_copies(row):
+    """Groups of files on one email with the same name, type and size: perhaps one file twice."""
+    groups = {}
+    for file in row.get("attachment_details", []):
+        alike = (file["filename"], file.get("mime_type"), file.get("size_bytes"))
+        groups.setdefault(alike, []).append(file)
+    return [group for (*_, size), group in groups.items() if size and len(group) > 1]
+
+
+async def files_once(rows, ids, new_reader):
+    """The files of each email by message id, with a file that was attached twice listed once.
+
+    Two files can share a name and a size, so only equal bytes make one a copy. Anything that was
+    not compared stays listed. The newest emails are compared first, a few at most.
+    """
+    files = {
+        identity: list(row.get("attachment_details", []))
+        for row, identity in zip(rows, ids, strict=True)
+    }
+    pairs = [
+        (identity, group)
+        for row, identity in zip(rows, ids, strict=True)
+        for group in _file_copies(row)
+        if len(group) <= 4
+    ][-3:]
+
+    async def compare(identity, group):
+        seen = set()
+        for file in group:
+            blob = await new_reader().get_attachment_bytes(
+                message_id=identity, attachment_index=file["index"]
+            )
+            if blob.get("status") != "ok":
+                return
+            digest = hashlib.sha256(blob["content"]).digest()
+            if digest in seen:
+                files[identity].remove(file)
+            seen.add(digest)
+
+    async def attempt(identity, group):
+        try:
+            await asyncio.wait_for(compare(identity, group), FILE_COMPARE_SECONDS)
+        except (GmailMetadataError, TimeoutError):
+            _logger.info("mail_file_copies_not_compared")
+
+    await asyncio.gather(*(attempt(*pair) for pair in pairs))
+    return files
+
+
+def _has_others(row, owner):
+    """Whether Reply all would reach anyone a plain reply does not."""
+    headers = row.get("headers_metadata") or {}
+    people = getaddresses([headers.get(field) or "" for field in ("from", "to", "cc")])
+    return len({address.lower() for _, address in people if "@" in address} - {owner.lower()}) > 1
+
+
+def listed_files(files):
+    """What the screen lists: the names, and for each its size, type and place on the email."""
+    return {
+        "files": [file["filename"] for file in files],
+        "file_details": [
+            {
+                "name": file["filename"],
+                "size": file.get("size_bytes"),
+                "type": file.get("mime_type"),
+                "index": file.get("index"),
+            }
+            for file in files
+        ],
+    }
 
 
 async def verify_document(reader, identity, filename, request, owner, consent_token, model_factory):
@@ -593,9 +716,7 @@ async def arrivals_elsewhere(reader, selection, origin, origin_thread):
             or row.get("body_truncated")
             or len(senders) != 1
             or senders[0][1].casefold() != debtor.casefold()
-            or not any(
-                (file.get("size_bytes") or 0) > 0 for file in row.get("attachment_details") or []
-            )
+            or not any((file.get("size_bytes") or 0) > 0 for file in attached_files(row))
         ):
             continue
         ref = f"other:{len(found) + 1}"
@@ -672,13 +793,16 @@ async def run_mail(
             expose_message_links=True,
         )
 
+    if operation == "people":
+        return {"people": await new_reader().recent_people()}
+
     if operation in {"inbox", "conversations"}:
         from hushh_mcp.services.pod_custody_port import existing_log_key
 
         key = existing_log_key() if cached_only else await asyncio.to_thread(resolve_pod_log_key)
         place = {"key": key, "owner_user_id": owner, "account": held.gmail_mailbox_id}
         if operation == "inbox":
-            return await _inbox_page(selection, new_reader(), place)
+            return await _inbox_page(selection, new_reader(), place, new_reader())
         try:
             opened = [
                 open_source_id(source, key=key, owner_user_id=owner) for source in selection.sources
@@ -717,6 +841,8 @@ async def run_mail(
         return cached[1].settlement_of(key)
 
     if operation == "brief" and isinstance(selection, BriefSelection):
+        if (selection.history_days == 1) != (selection.history_zone is not None):
+            raise _refuse(422, "INVALID_MAIL_RANGE")
         if selection.history_days is not None or selection.history_since is not None:
             if (
                 not progressive
@@ -733,6 +859,10 @@ async def run_mail(
         and isinstance(selection, AccountSelection)
         and selection.folder_counts
     )
+    if isinstance(selection, AccountSelection) and selection.mail_menu and not counts:
+        menu = await new_reader().mail_menu()
+        await current()
+        return {"account": selection.account, "connection": held.credential_id, "menu": menu}
     if counts or (operation == "brief" and getattr(selection, "summary_only", False)):
         from hushh_mcp.services.pod_mail_sync_state import (
             fingerprint,
@@ -802,6 +932,7 @@ async def run_mail(
             extend_since=getattr(selection, "extend_since", None),
             history_days=getattr(selection, "history_days", None),
             history_since=getattr(selection, "history_since", None),
+            history_zone=getattr(selection, "history_zone", None),
             notification_slot=(held.account_id, held.credential_id),
             read_now=selection.read_now,
             background=selection.background,
@@ -834,16 +965,37 @@ async def run_mail(
     return result
 
 
-async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> dict[str, Any]:
+async def _inbox_page(
+    selection: InboxPage, reader, place: dict[str, Any], notices_reader
+) -> dict[str, Any]:
     """One page of conversations with every Gmail identifier sealed."""
     query = selection.query.strip()
     filters = selection.filters.terms()
     # Another filter is another list, so a position in one never opens in the other.
     listed = {
         **place,
-        "folder": selection.folder,
+        "folder": f"label {selection.label}" if selection.label else selection.folder,
         "query": f"{query}\n{filters}" if filters else query,
     }
+    asked = {
+        "folder": selection.folder,
+        "query": query,
+        "filters": filters,
+        "label": selection.label or "",
+    }
+    if selection.choose:
+        choice = await reader.conversation_choice(**asked)
+        return {
+            "items": [
+                {
+                    "source": seal_source_id(message_id=item["message_id"], **place),
+                    "thread_ref": thread_ref(thread_id=item["thread_id"], **place),
+                    "unread": item["unread"],
+                }
+                for item in choice["conversations"]
+            ],
+            "more": choice["more"],
+        }
     page_token = ""
     if selection.cursor:
         try:
@@ -851,15 +1003,15 @@ async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> di
         except ValueError:
             # Another list's position, or an altered one. Starting again recovers from both.
             raise GmailMetadataError("page_token_expired") from None
-    page = await reader.conversation_page(
-        folder=selection.folder,
-        query=query,
-        filters=filters,
-        page_token=page_token,
-        limit=selection.limit,
-    )
+    page = await reader.conversation_page(**asked, page_token=page_token, limit=selection.limit)
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
+    await add_calendar_notices(
+        notices_reader,
+        page["conversations"],
+        owner_user_id=place["owner_user_id"],
+        account=place["account"],
+    )
     return {
         "items": [
             {
@@ -1106,7 +1258,10 @@ async def _write_draft_reply(
             name=voice["sender"].get("name"),
             delegation=delegation,
             greet=sender_first,
-            perspective=lambda body: mail_roles.check_reply(
+            # The owner's note to themselves is answered to them, so there are no roles to mix up.
+            perspective=None
+            if envelope.recipient_email == owner_email.strip().casefold()
+            else lambda body: mail_roles.check_reply(
                 body,
                 to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
                 owner_email=owner_email,
@@ -1412,8 +1567,36 @@ async def assess_mail(
             "updates": verified["updates"],
         }
 
+    if operation == "recent" and getattr(selection, "conversations", None):
+        # Who wrote and about what, for the mail One has not checked, or just did.
+        try:
+            opened = [
+                open_source_id(source, key=key, owner_user_id=owner)
+                for source in selection.conversations
+            ]
+        except ValueError:
+            raise _refuse(422, "MAIL_SOURCE_INVALID") from None
+        if any(source.account != mailbox_id for source in opened):
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        asked = dict(
+            zip((source.message_id for source in opened), selection.conversations, strict=True)
+        )
+        return {
+            "items": [
+                {
+                    "source": source_ref(row["message_id"]),
+                    "conversation": asked[row["thread_id"]],
+                    "subject": row["subject"],
+                    "sender": row["sender"],
+                    "received_at": row["received_at"],
+                }
+                for row in await reader.conversation_rows(list(asked))
+            ]
+        }
     if operation == "recent":
-        page = await reader.read("list_recent", {"limit": 12})
+        # What can be tracked: mail from people, as "needs a reply" reads it, without what a machine
+        # sent from an ordinary address. A search finds the rest.
+        page = await reader.recent_from_people(_FROM_PEOPLE, automated=machine_kind)
     elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
@@ -1431,12 +1614,20 @@ async def assess_mail(
             raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
         if operation == "document":
             result = await reader.get_attachment_bytes(
-                message_id=source.message_id, filename=selection.filename
+                message_id=source.message_id,
+                **(
+                    {"attachment_index": selection.index}
+                    if selection.index
+                    else {"filename": selection.filename}
+                ),
             )
             if (
                 result.get("status") != "ok"
                 or result["filename"] != selection.filename
-                or sum(f["filename"] == selection.filename for f in result["attachments"]) != 1
+                or (
+                    not selection.index
+                    and sum(f["filename"] == selection.filename for f in result["attachments"]) != 1
+                )
             ):
                 raise _refuse(409, "MAIL_DOCUMENT_CHANGED")
             await reader.require_current()
@@ -1483,6 +1674,7 @@ async def assess_mail(
             # Older than everything that fitted, so it leads.
             rows, ids = [*exact, *rows], (source.message_id, *ids)
             written[source.message_id] = reader.message_html(source.message_id)
+        files = await files_once(rows, ids, new_reader)
         await reader.require_current()
         return {
             "truncated": truncated,
@@ -1493,7 +1685,8 @@ async def assess_mail(
                 {
                     "source": source_ref(identity),
                     "to": (row.get("headers_metadata") or {}).get("to") or None,
-                    "files": [file["filename"] for file in row.get("attachment_details", [])],
+                    **listed_files(files[identity]),
+                    **({"reply_all": True} if _has_others(row, owner_address()) else {}),
                     **({"unreadable": True} if row.get("unreadable") else {}),
                     **({"html": written[identity]} if written[identity] else {}),
                     **{
@@ -1581,7 +1774,7 @@ async def assess_mail(
                                     "received_at": row.get("received_at"),
                                     "sent_by_owner": "SENT"
                                     in (row.get("headers_metadata", {}).get("labels") or []),
-                                    "files": row.get("attachment_details", []),
+                                    "files": attached_files(row),
                                 }
                                 for ref, (_, row) in candidates.items()
                             ],
@@ -1798,6 +1991,7 @@ async def assess_mail(
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
             summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
         html = "" if summary else reader.message_html(source.message_id)
+        files = (await files_once(rows, ids, new_reader))[source.message_id]
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
@@ -1805,12 +1999,7 @@ async def assess_mail(
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
             **({"html": html} if html else {}),
-            "files": [f["filename"] for f in row.get("attachment_details", [])],
-            # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
-            "file_details": [
-                {"name": f["filename"], "size": f.get("size_bytes")}
-                for f in row.get("attachment_details", [])
-            ],
+            **listed_files(files),
         }
     if operation == "envelope":
         envelope, _ = await _source_envelope(
@@ -1826,6 +2015,11 @@ async def assess_mail(
         if recorded is not None:
             await reader.require_current()
             return recorded
+    files = [
+        file["filename"][:200]
+        for file in attached_files(row)
+        if file.get("size_bytes") != 0  # None is a size Gmail did not give.
+    ]
     raw = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         prompt=json.dumps(
@@ -1845,7 +2039,15 @@ async def assess_mail(
                     q for q in selection.tracked_quotes if row["body"].count(q) == 1
                 ],
                 "addresses": {k: row["headers_metadata"].get(k) for k in ("from", "to", "cc")},
-                "untrusted_message": {k: row.get(k) for k in ("subject", "sender", "body")},
+                # The sender chose the file names too, so they are read as the email's own words.
+                "untrusted_message": {
+                    **{k: row.get(k) for k in ("subject", "sender", "body")},
+                    "attached_files": files,
+                },
+                "files": (
+                    "attached_files names every file on this email. When it is empty, no step is to "
+                    "open or review an attachment, even if the email says one is attached."
+                ),
             }
         ),
         user_id=owner,
@@ -1857,6 +2059,8 @@ async def assess_mail(
     )
     await reader.require_current()
     promise = verify_promise(Assessment.model_validate(raw).promise, row["body"])
+    if promise.needs_attached_file and not files:
+        raise _refuse(422, "MAIL_ATTACHMENT_MISSING")
     headers = row["headers_metadata"]
     addresses = {
         address.casefold()
@@ -1876,7 +2080,7 @@ async def assess_mail(
         promise.promised_wording, row.get("received_at", ""), headers.get("date_header", "")
     )
     return {
-        **promise.model_dump(),
+        **promise.model_dump(exclude={"needs_attached_file"}),
         "due_date": due_date,
         "due_time": due_time,
         "source_kind": "mail_thread",

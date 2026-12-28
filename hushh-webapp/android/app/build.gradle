@@ -16,6 +16,11 @@ def hasReleaseSigning = releaseSigningPropertiesFile.exists() || hasEnvReleaseSi
 // by the build environment and never committed. An empty value builds a safe
 // unavailable Map surface instead of falling back to the browser/server key.
 def googleMapsApiKey = (System.getenv("NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY") ?: project.findProperty("GOOGLE_MAPS_ANDROID_API_KEY") ?: "").replace('"', '\\"')
+// Public Google OAuth Web Client ID shared by Dev, UAT, and Production Firebase
+// Auth Google providers so segregated Dev and Play Internal UAT Android builds
+// can request an ID token even when com.hussh.app SHA-1 OAuth clients stay on
+// hushh-pda. Production builds continue falling back to default_web_client_id.
+def firebaseGoogleWebClientId = (System.getenv("NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID") ?: project.findProperty("FIREBASE_GOOGLE_WEB_CLIENT_ID") ?: "").replace('"', '\\"')
 if (releaseSigningPropertiesFile.exists()) {
     releaseSigningProperties.load(new FileInputStream(releaseSigningPropertiesFile))
 }
@@ -28,13 +33,14 @@ android {
         applicationId "com.hussh.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 261200130
-        versionName "26.12.13"
+        versionCode 261200150
+        versionName "26.12.15"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // Instrumentation runs against debug unless a lane asks otherwise:
         // the render-performance truth lane passes -PhushhTestBuildType=perf.
         testBuildType = project.findProperty("hushhTestBuildType") ?: "debug"
         resValue "string", "google_maps_key", googleMapsApiKey
+        resValue "string", "firebase_google_web_client_id", firebaseGoogleWebClientId
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

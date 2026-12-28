@@ -82,23 +82,12 @@ const currencyCode = (value: unknown) => {
   return code && /^[A-Z]{3}$/.test(code) ? code : null;
 };
 
+import { classifyHoldingAssetLabel } from "@/lib/finance/asset-classification";
+
 function resolvePositionAssetBucket(
   position: { is_cash_equivalent?: boolean; asset_type?: string; asset_class?: string; sector?: string; symbol?: string; name?: string },
 ): "Cash" | "Equities" | "Fixed Income" | "Real Assets" | "Receivables" | "Other" {
-  if (position.is_cash_equivalent) return "Cash";
-  const sym = String(position.symbol || "").trim().toUpperCase();
-  const hint = `${position.asset_type || ""} ${position.asset_class || ""} ${position.sector || ""} ${position.name || ""}`.toLowerCase();
-  if (["CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF", "SGOV", "BIL"].includes(sym) || /\b(cash|money market|sweep)\b/.test(hint)) {
-    return "Cash";
-  }
-  if (/\b(receivable|accrued|pending dividend)\b/.test(hint)) return "Receivables";
-  if (["BND", "AGG", "TLT", "SHY", "IEF", "LQD", "HYG", "TIP", "MUB", "VCIT", "VGIT", "SCHZ", "BNDX"].includes(sym) || /\b(fixed income|fixed_income|bond|treasury|municipal|muni)\b/.test(hint)) {
-    return "Fixed Income";
-  }
-  if (["VNQ", "VNQI", "SCHH", "IYR", "XLRE", "GLD", "IAU", "SLV", "DBC", "PDBC", "GSG"].includes(sym) || /\b(real asset|real_asset|real estate|reit|commodity|gold trust|silver trust)\b/.test(hint)) {
-    return "Real Assets";
-  }
-  return "Equities";
+  return classifyHoldingAssetLabel(position);
 }
 
 function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
@@ -116,9 +105,12 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
     .filter(position => !position.pending_delete)
     .map(position => {
       const symbol = position.symbol?.trim().toUpperCase() ?? "";
-      const publicTicker = position.identifier_type === "ticker" ||
-        (position.identifier_type === undefined && position.is_sec_common_equity_ticker === true);
-      const ticker = publicTicker && TICKER.test(symbol) ? symbol : null;
+      const idType = position.identifier_type as string | undefined;
+      const isPrivateCusipOrCash =
+        idType === "cusip" ||
+        idType === "isin" ||
+        idType === "private";
+      const ticker = !isPrivateCusipOrCash && TICKER.test(symbol) ? symbol : null;
       const name = (position.name || ticker || "Holding").replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, 100);
       const entries = position.entries.filter(entry => !("pending_delete" in entry && entry.pending_delete === true));
       const currencies = new Set(entries.map(entry =>
@@ -141,6 +133,11 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
       const stmtPrice = knownNumber(position.statement_price);
       const stmtGain = knownNumber(position.statement_unrealized_gain_loss);
       const stmtGainPct = knownNumber(position.statement_unrealized_gain_loss_pct);
+      const dailyChangePct = knownNumber(position.live_change_pct);
+      const priceAsOf =
+        typeof position.price_as_of === "string" && position.price_as_of.trim()
+          ? position.price_as_of.trim()
+          : undefined;
       return { position, facts: {
         ticker, name: name || "Holding",
         currency: currencies.size === 1 ? currencies.values().next().value ?? null : null,
@@ -154,6 +151,8 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
         ...(assetType ? { asset_type: assetType } : {}),
         ...(sector ? { sector } : {}),
         ...(priceBasis ? { price_basis: priceBasis } : {}),
+        ...(dailyChangePct !== null ? { change_percent_today: dailyChangePct } : {}),
+        ...(priceAsOf ? { price_as_of: priceAsOf } : {}),
         ...(stmtPrice !== null ? { statement_price: stmtPrice } : {}),
         ...(stmtGain !== null ? { statement_unrealized_gain: stmtGain } : {}),
         ...(stmtGainPct !== null ? { statement_unrealized_gain_pct: stmtGainPct } : {}),
@@ -378,24 +377,42 @@ export async function readPortfolioContext(
   // prose and inline cards share the exact same live totals and buckets (N1, N8, R22).
   let effectivePortfolio = portfolio;
   if (Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0) {
+    const QUOTE_FRESH_TTL_MS = 60_000;
+    const nowMs = Date.now();
     const cachedQuotes = getCachedPublicStockQuotesSnapshot();
-    const missingSymbols = Array.from(
-      new Set(
-        portfolio.holdings
-          .filter((row) => isLiveQuotableHolding(row))
-          .map((row) => String(row.symbol || "").trim().toUpperCase())
-          .filter((sym) => sym.length > 0 && !cachedQuotes[sym]),
-      ),
-    ).slice(0, 50);
-    let mergedQuotes = cachedQuotes;
-    if (missingSymbols.length > 0) {
+    const isQuoteFreshEnough = (sym: string): boolean => {
+      const q = cachedQuotes[sym];
+      if (!q || !Number.isFinite(q.price) || q.price <= 0) return false;
+      if (q.stale) return false;
+      const quotedTs = q.quotedAt ? Date.parse(q.quotedAt) : NaN;
+      return Number.isFinite(quotedTs) && nowMs - quotedTs <= QUOTE_FRESH_TTL_MS;
+    };
+    const sortedMissing = Array.from(
+      portfolio.holdings
+        .filter((row) => isLiveQuotableHolding(row))
+        .reduce((acc, row) => {
+          const sym = String(row.symbol || "").trim().toUpperCase();
+          if (!sym || isQuoteFreshEnough(sym)) return acc;
+          const mv = knownNumber(row.market_value) ?? 0;
+          const prev = acc.get(sym) ?? -1;
+          if (mv > prev) acc.set(sym, mv);
+          return acc;
+        }, new Map<string, number>())
+        .entries(),
+    )
+      .sort((a, b) => b[1] - a[1])
+      .map(([sym]) => sym)
+      .slice(0, 100);
+    let mergedQuotes = { ...cachedQuotes };
+    for (let offset = 0; offset < sortedMissing.length; offset += 50) {
+      const chunk = sortedMissing.slice(offset, offset + 50);
       try {
         const fetched = await loadPublicStockQuotesBatch(
-          missingSymbols,
+          chunk,
           undefined,
           isMarketSessionOpen("US"),
         );
-        mergedQuotes = { ...cachedQuotes, ...fetched };
+        mergedQuotes = { ...mergedQuotes, ...fetched };
       } catch {
         // Non-blocking: fall back to cached or statement prices.
       }
@@ -434,7 +451,10 @@ export async function readPortfolioContext(
         }
       : {}),
     holdings: {
-      positions: matched.slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS),
+      // Private agents on an older image refuse a whole answer that has an unknown field.
+      positions: matched
+        .slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS)
+        .map(({ change_percent_today: _change, price_as_of: _pricedAt, ...position }) => position),
       total_count: positions.length,
       matched_count: matched.length,
       ...(request.detail === "expanded" ? {

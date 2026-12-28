@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { MeetingVideoIcon } from "./calendar-meeting-icons";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 
 /** Build the direct Meet URL routed through the event's Calendar account without confirmation. */
@@ -22,15 +23,21 @@ export function calendarJoinHref(url: string | null | undefined, accountEmail?: 
 }
 
 /** Let Google reuse the calendar account's session or handle sign-in itself. */
-export function CalendarJoinLink({ url, accountEmail, label = "Join meeting", ariaLabel, className, children }: {
+export function CalendarJoinLink({ url, accountEmail, label = "Join meeting", declined, sameTab }: {
   url: string | null | undefined;
   accountEmail?: string | null;
   label?: string;
-  ariaLabel?: string;
-  className?: string;
-  children?: ReactNode;
+  declined?: boolean;
+  sameTab?: boolean;
 }) {
   const href = calendarJoinHref(url, accountEmail);
   if (!href) return null;
-  return <a href={href} target="_blank" rel="noopener noreferrer" className={className} aria-label={ariaLabel}>{children || label}</a>;
+  return (
+    <Button asChild size="action" variant={declined ? "outline" : "default"}>
+      <a href={href} target={sameTab ? undefined : "_blank"} rel="noopener noreferrer" aria-label={label} title={label}>
+        <MeetingVideoIcon />
+        <span>Join</span>
+      </a>
+    </Button>
+  );
 }

@@ -1,6 +1,10 @@
 "use client";
 
+import { useMemo } from "react";
 import { BarChart3, GitCompareArrows, Loader2, Search, SearchCheck } from "@/components/icons";
+import { useOptionalAuth } from "@/lib/firebase/auth-context";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { useOptionalVault } from "@/lib/vault/vault-context";
 
 import { SectionHeader } from "@/components/app-ui/page-sections";
 import {
@@ -100,6 +104,36 @@ export function StockComparisonPreview({
   embeddedInDetailSurface?: boolean;
   showStartAction?: boolean;
 }) {
+  const auth = useOptionalAuth();
+  const vault = useOptionalVault();
+  const userId = auth?.userId ?? null;
+  const isVaultUnlocked = vault?.isVaultUnlocked ?? false;
+  const previewSymbol = String(preview?.symbol ?? marketSnapshot?.ticker ?? "").trim().toUpperCase();
+  const localPosition = useMemo(() => {
+    if (!userId || !isVaultUnlocked || !previewSymbol) return null;
+    const cache = CacheService.getInstance();
+    const cached =
+      cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+      cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const portfolioObj =
+      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
+    if (!portfolioObj || !Array.isArray(portfolioObj.holdings)) return { hasPortfolio: false as const };
+    const holdings = portfolioObj.holdings as Array<Record<string, unknown>>;
+    const matched = holdings.filter((row) => {
+      if (!row || row.is_cash_equivalent === true) return false;
+      const sym = String(row.symbol || "").trim().toUpperCase();
+      return sym === previewSymbol;
+    });
+    if (matched.length === 0) return { hasPortfolio: true as const, owned: false as const };
+    const shares = matched.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+    const marketValue = matched.reduce((sum, r) => sum + (Number(r.market_value) || 0), 0);
+    const totalValue = Number(portfolioObj.total_value) || holdings.reduce((sum, r) => sum + (Number(r.market_value) || 0), 0);
+    const weightPct = totalValue > 0 && marketValue > 0 ? (marketValue / totalValue) * 100 : null;
+    return { hasPortfolio: true as const, owned: true as const, shares, marketValue, weightPct };
+  }, [isVaultUnlocked, previewSymbol, userId]);
+
   const displaySources = preview?.pick_sources || [];
   const selectedSource =
     displaySources.find((source) => source.id === (activePickSource || preview?.active_pick_source)) ||
@@ -296,6 +330,17 @@ export function StockComparisonPreview({
                     : "One does not currently match this stock to the selected picks list."}
                 </p>
               </div>
+              {localPosition?.hasPortfolio ? (
+                <p
+                  data-testid="stock-preview-your-position"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  <span className="font-semibold text-foreground">Your position: </span>
+                  {localPosition.owned
+                    ? `${localPosition.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })} shares · ${formatNativeCurrency(localPosition.marketValue, quoteCurrency)}${localPosition.weightPct !== null ? ` (${localPosition.weightPct.toFixed(1)}% of portfolio)` : ""}`
+                    : "Not held in your portfolio"}
+                </p>
+              ) : null}
               <div className={cn("flex flex-wrap gap-2", embeddedInDetailSurface ? "mt-2" : "mt-4")}>
                 {plainBiasBadge ? (
                   <Badge variant="secondary">{plainBiasBadge}</Badge>

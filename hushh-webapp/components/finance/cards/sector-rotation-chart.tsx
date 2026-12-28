@@ -53,8 +53,34 @@ export function getMarketSectorPeriodVoiceInventory(visible: boolean, hasMoreSec
   };
 }
 
-type SectorProps = { rows: KaiHomeSectorItem[]; active?: boolean; onScopeAvailabilityChange?: (available: boolean) => void };
-export function useSectorRotationModel({ rows, active = true, onScopeAvailabilityChange }: SectorProps) {
+type SectorProps = {
+  rows: KaiHomeSectorItem[];
+  active?: boolean;
+  timeZone?: string;
+  onScopeAvailabilityChange?: (available: boolean) => void;
+};
+
+function exchangeTodayInfo(timeZone: string): { isoDate: string; isWeekend: boolean } {
+  const now = new Date();
+  try {
+    const isoDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+    const weekday = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "short",
+    }).format(now);
+    return { isoDate, isWeekend: weekday === "Sat" || weekday === "Sun" };
+  } catch {
+    const day = now.getUTCDay();
+    return { isoDate: now.toISOString().slice(0, 10), isWeekend: day === 0 || day === 6 };
+  }
+}
+
+export function useSectorRotationModel({ rows, active = true, timeZone = "America/New_York", onScopeAvailabilityChange }: SectorProps) {
   const [period, setPeriod] = useState<"1d" | "1w">("1d");
   const [expanded, setExpanded] = useState(false);
   const chartRows = useMemo(() => sectorRowsForPeriod(rows, period), [rows, period]);
@@ -79,14 +105,34 @@ export function useSectorRotationModel({ rows, active = true, onScopeAvailabilit
   const visibleRows = expanded || chartRows.length <= 6 ? chartRows : [...chartRows.slice(0, 3), ...chartRows.slice(-3)];
   const starts = chartRows.map((row) => period === "1w" ? row.period_start_1w : row.period_start_1d).filter(Boolean).sort();
   const ends = chartRows.map((row) => row.period_end).filter(Boolean).sort();
-  const dateRange = starts.length && ends.length ? `${starts[0]} to ${ends.at(-1)}` : "Period dates unavailable";
   const periodStart = starts.length ? new Date(`${starts[0]}T00:00:00Z`) : null;
   const periodEnd = ends.length ? new Date(`${ends.at(-1)}T00:00:00Z`) : null;
-  const shortDateRange = periodStart && periodEnd && Number.isFinite(periodStart.getTime()) && Number.isFinite(periodEnd.getTime()) && periodStart <= periodEnd
-    ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).formatRange(periodStart, periodEnd)
-    : "Period dates unavailable";
+  const periodEndIso = ends.at(-1) ?? null;
+  const dateRange =
+    period === "1d" && periodEndIso
+      ? periodEndIso
+      : starts.length && ends.length
+        ? `${starts[0]} to ${ends.at(-1)}`
+        : periodEndIso || "Period dates unavailable";
+  const shortPeriodEndWithYear =
+    periodEnd && Number.isFinite(periodEnd.getTime())
+      ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(periodEnd)
+      : null;
+  const shortDateRange =
+    period === "1d" && shortPeriodEndWithYear
+      ? `Session ending ${shortPeriodEndWithYear}`
+      : periodStart && periodEnd && Number.isFinite(periodStart.getTime()) && Number.isFinite(periodEnd.getTime()) && periodStart <= periodEnd
+        ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).formatRange(periodStart, periodEnd)
+        : shortPeriodEndWithYear
+          ? `Session ending ${shortPeriodEndWithYear}`
+          : "Period dates unavailable";
+  const { isoDate: exchangeTodayIso, isWeekend: exchangeIsWeekend } = exchangeTodayInfo(timeZone);
+  const periodEndIsToday = Boolean(!exchangeIsWeekend && periodEndIso && periodEndIso === exchangeTodayIso);
+  const shortPeriodEnd = periodEnd && Number.isFinite(periodEnd.getTime())
+    ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(periodEnd)
+    : null;
   const maximumReturn = Math.max(0.01, ...chartRows.map((row) => Math.abs(row.changePct)));
-  return { period, setPeriod, expanded, setExpanded, chartRows, canExpand, visibleRows, dateRange, shortDateRange, maximumReturn };
+  return { period, setPeriod, expanded, setExpanded, chartRows, canExpand, visibleRows, dateRange, shortDateRange, periodEndIsToday, shortPeriodEnd, maximumReturn };
 }
 export function SectorRotationChart(props: SectorProps & { model?: ReturnType<typeof useSectorRotationModel> }) {
   return props.model ? <SectorRotationBody model={props.model} /> : <OwnedSectorRotation {...props} />;
@@ -95,15 +141,28 @@ function OwnedSectorRotation(props: SectorProps) {
   return <SectorRotationBody model={useSectorRotationModel(props)} />;
 }
 function SectorRotationBody({ model }: { model: ReturnType<typeof useSectorRotationModel> }) {
-  const { period, setPeriod, expanded, setExpanded, chartRows, canExpand, visibleRows, dateRange, shortDateRange, maximumReturn } = model;
+  const { period, setPeriod, expanded, setExpanded, chartRows, canExpand, visibleRows, dateRange, shortDateRange, periodEndIsToday, shortPeriodEnd, maximumReturn } = model;
   const topSector = chartRows[0] ?? null;
   const bottomSector = chartRows.length > 1 ? chartRows[chartRows.length - 1] ?? null : null;
-  const periodLabel = period === "1w" ? "Over the past week" : "Today";
+  const periodLabel = period === "1w"
+    ? "Over the past week"
+    : periodEndIsToday
+      ? "Today"
+      : shortPeriodEnd
+        ? `On ${shortPeriodEnd}`
+        : "In the latest session";
+  const headingLabel = period === "1w"
+    ? "Weekly market sectors"
+    : periodEndIsToday
+      ? "What moved today"
+      : shortPeriodEnd
+        ? `Sector moves (${shortPeriodEnd})`
+        : "Latest session sectors";
   return (
     <div className={marketBriefingStyles.sectorContent}>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
         <p className="self-center text-sm font-semibold leading-5 text-foreground">
-          {period === "1w" ? "Weekly market sectors" : "What moved today"}
+          {headingLabel}
         </p>
         <div className="col-start-2 row-start-1 sm:row-span-2 sm:self-center" data-voice-control-id="kai_market_sector_period">
           <SegmentedTabs value={period} onValueChange={(value) => setPeriod(value === "1w" ? "1w" : "1d")}
@@ -118,7 +177,8 @@ function SectorRotationBody({ model }: { model: ReturnType<typeof useSectorRotat
       <>
       {topSector ? (
         <p className="text-sm leading-relaxed text-foreground" data-testid="sector-rotation-plain-summary">
-          {periodLabel}, <strong>{topSector.sector}</strong> led ({formatOneMarketPercent(topSector.changePct)})
+          {periodLabel}, <strong>{topSector.sector}</strong>{" "}
+          {topSector.changePct >= 0 ? "led" : "held up best"} ({formatOneMarketPercent(topSector.changePct)})
           {bottomSector && bottomSector.sector !== topSector.sector ? (
             <>
               {" "}while <strong>{bottomSector.sector}</strong> lagged ({formatOneMarketPercent(bottomSector.changePct)})

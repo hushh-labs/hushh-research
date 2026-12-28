@@ -1048,3 +1048,67 @@ describe("Feed document price step", () => {
     expect(prompt.submit).toHaveBeenCalledExactlyOnceWith(1000);
   });
 });
+
+describe("Feed reviewer read-only automation guard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    delete window.__HUSHH_NATIVE_TEST__;
+  });
+
+  afterEach(() => {
+    delete window.__HUSHH_NATIVE_TEST__;
+    window.localStorage.clear();
+  });
+
+  it("skips automatic markRead and legacy clear migration during read_only reviewer automation across mount, scroll, hide, and unmount", async () => {
+    window.__HUSHH_NATIVE_TEST__ = {
+      enabled: true,
+      autoReviewerLogin: true,
+      reviewerMutationPolicy: "read_only",
+    };
+    window.localStorage.setItem("hushh:feed-cleared-through-id:feed-user", "3");
+
+    const view = render(
+      <div data-app-scroll-root="true">
+        <FeedPage />
+      </div>,
+    );
+    expect(await screen.findByText("row-5")).toBeInTheDocument();
+
+    const root = view.container.querySelector<HTMLElement>("[data-app-scroll-root]")!;
+    fireEvent.scroll(root);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    view.unmount();
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mocks.markRead).not.toHaveBeenCalled();
+    expect(mocks.readStarted).not.toHaveBeenCalled();
+    expect(mocks.clear).not.toHaveBeenCalled();
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+  });
+
+  it("still marks feed notifications read automatically for normal user sessions", async () => {
+    const view = render(<FeedPage />);
+    await waitFor(() =>
+      expect(mocks.markRead).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idToken: "firebase-token",
+          upToId: "5",
+        }),
+      ),
+    );
+    view.unmount();
+  });
+});

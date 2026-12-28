@@ -63,6 +63,7 @@ export function StepProgressBar() {
 
   return (
     <div
+      aria-hidden={!visible || undefined}
       className={cn(
         "fixed left-0 right-0 top-0 flex justify-center pointer-events-none transform-gpu",
         "z-[100] transition-opacity duration-150 ease-in-out",
@@ -78,14 +79,16 @@ export function StepProgressBar() {
         aria-atomic="true"
         className="sr-only"
       >
-        {displayProgress >= 100 ? "Page loaded." : ""}
+        {visible && displayProgress >= 100 ? "Page loaded." : ""}
       </span>
-      <Progress
-        value={displayProgress}
-        className="h-1 w-full rounded-none bg-transparent"
-        aria-label="Page loading"
-        aria-valuetext={`${Math.round(displayProgress)}%`}
-      />
+      {visible ? (
+        <Progress
+          value={displayProgress}
+          className="h-1 w-full rounded-none bg-transparent"
+          aria-label="Page loading"
+          aria-valuetext={`${Math.round(displayProgress)}%`}
+        />
+      ) : null}
     </div>
   );
 }

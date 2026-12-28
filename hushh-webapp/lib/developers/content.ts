@@ -79,6 +79,8 @@ function renderMcpTemplate(
     .replaceAll("{{PACKAGE_NAME}}", replacements.packageName)
     .replaceAll("{{API_ORIGIN}}", replacements.apiOrigin)
     .replaceAll("{{TOKEN_ENV_VAR}}", replacements.tokenEnvVar)
+    .replaceAll("{{OAUTH_CLIENT_ID_ENV_VAR}}", MCP_PUBLIC_DOCS.authentication.clientIdEnvVar)
+    .replaceAll("{{OAUTH_CLIENT_SECRET_ENV_VAR}}", MCP_PUBLIC_DOCS.authentication.clientSecretEnvVar)
     .replaceAll("<developer-token>", replacements.developerToken);
 }
 

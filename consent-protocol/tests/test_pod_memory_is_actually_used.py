@@ -18,8 +18,13 @@ satisfied by the machinery merely existing.
 from __future__ import annotations
 
 import ast
+import logging
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -54,8 +59,6 @@ def test_the_turn_actually_writes_to_memory() -> None:
 
 
 def _memory_roster(monkeypatch, resolved):
-    from unittest.mock import Mock
-
     from hushh_mcp.one_adk.agent_tree import _SPECIALIST_MODEL, build_one_text_agent
     from hushh_mcp.one_adk.turn_warmup import _WarmupLlm
 
@@ -219,3 +222,60 @@ def test_the_close_route_is_mounted_and_reviews_on_the_conversations_model() -> 
     assert "_runtime_model" in route, "the close builds the model through the turn's own builder"
     server = _POD_SERVER.read_text()
     assert "pod_memory_router," in server
+
+
+@pytest.mark.parametrize("status", ["completed", "locked_down", "budget_exhausted"])
+async def test_tick_logs_only_job_outcomes(monkeypatch, caplog, status) -> None:
+    from api.routes.one import pod_maintenance
+    from hushh_mcp.services import scheduler_identity
+
+    email = "scheduler@example.invalid"
+    verify = Mock(return_value=SimpleNamespace(email=email))
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", verify)
+    monkeypatch.setenv("HUSSH_POD_TICK_AUDIENCE", "tick-audience")
+    monkeypatch.setenv("HUSSH_POD_TICK_ALLOWED_EMAILS", email)
+    monkeypatch.setattr(
+        pod_maintenance, "memory_bank_rebuild_job", AsyncMock(return_value={"outcome": "rebuilt"})
+    )
+    monkeypatch.setattr(pod_maintenance, "gmail_notification_job", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        pod_maintenance, "background_prep_job", AsyncMock(return_value={"status": status})
+    )
+    with caplog.at_level(logging.INFO, logger=pod_maintenance.logger.name):
+        result = await pod_maintenance.pod_tick(request=None, authorization="Bearer test")
+
+    verify.assert_called_once_with(
+        authorization_header="Bearer test", audience="tick-audience", allowed_emails=(email,)
+    )
+    assert result["backgroundPrep"]["status"] == status
+    assert [r.getMessage() for r in caplog.records if r.name == pod_maintenance.logger.name] == [
+        f"pod_maintenance.tick memory_bank_rebuild=rebuilt background_prep={status}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "event"),
+    [
+        (TimeoutError, "pod_chat.catch_up_review_timeout timeout_s=55.0"),
+        (RuntimeError, "pod_chat.catch_up_review_failed kind=RuntimeError"),
+    ],
+)
+async def test_catch_up_diagnostics_exclude_owner(monkeypatch, caplog, error, event) -> None:
+    from hushh_mcp.one_adk import pod_chat_memory, text_runtime
+
+    context = SimpleNamespace(
+        hushh_id="private-pod-id", owner="private-owner-id", require_access=AsyncMock()
+    )
+    review = AsyncMock(side_effect=error(context.owner))
+    monkeypatch.setattr(text_runtime, "_catch_up_memory_review", review)
+    memory = pod_chat_memory.PodChatMemory(context, object())
+    with caplog.at_level(logging.INFO, logger=pod_chat_memory.logger.name):
+        task = memory._schedule_catch_up_memory_review(model=None, provider="test", model_id="test")
+        assert task is not None
+        await task
+
+    assert review.await_args.kwargs["session_owner_id"] == context.hushh_id
+    assert task.get_name() == "pod_catch_up_review"
+    assert [r.getMessage() for r in caplog.records if r.name == pod_chat_memory.logger.name] == [
+        event
+    ]

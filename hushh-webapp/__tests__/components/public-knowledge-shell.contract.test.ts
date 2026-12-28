@@ -34,16 +34,27 @@ describe("public knowledge shell contract", () => {
     expect(developers).toContain("aria-label={`Copy ${copyLabel}`}");
   });
 
-  it("keeps research and blog browse rows in the shared list grammar", () => {
+  it("keeps research, blog, and developers aligned to Profile typography and shared list grammar", () => {
     const research = read("components/research/research-landing.tsx");
+    const blogIndex = read("components/research/blog-index.tsx");
     const blog = read("components/research/blog-post-list.tsx");
+    const developers = read("components/developers/developer-docs-hub.tsx");
+    const header = read("components/app-ui/knowledge-section-header.tsx");
 
     expect(research).not.toContain("PCHP_SPEC_META");
-    expect(research).toContain("items-center");
+    expect(research).toContain('data-profile-type-scale="page"');
+    expect(blogIndex).toContain('data-profile-type-scale="page"');
+    expect(developers).toContain('data-profile-type-scale="page"');
+    expect(header).toContain('data-profile-role="header"');
+    expect(header).toContain('data-profile-role="description"');
     expect(research).toContain("<KnowledgeSectionHeader");
     expect(research).toContain('tone="blue"');
     expect(research).toContain("BLOG_POSTS.slice(0, 2)");
+    expect(research).toContain("<SettingsGroup");
+    expect(research).toContain("separatorInset");
+    expect(research).toContain("<SettingsRow");
     expect(blog).toContain("<SettingsGroup separatorInset");
     expect(blog).toContain("<SettingsRow");
+    expect(developers).not.toContain("DEVELOPER_API_ENABLED");
   });
 });

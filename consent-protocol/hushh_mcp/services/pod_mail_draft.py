@@ -286,8 +286,33 @@ def clean_person_name(value: Any) -> str | None:
     return text.title() if text == text.lower() or text == text.upper() else text
 
 
-def sign_off(closing: str, name: str | None) -> str:
-    """The sign-off phrase the model chose, then the verified name, or nothing when no name is known.
+# Whole phrases only, so "Thanks Priya" to one person never becomes how every email ends.
+_CLOSING = re.compile(
+    r"(?:many |with )?thanks(?: again| so much)?|thank you(?: again| so much)?|cheers|take care"
+    r"|(?:all the )?best(?: wishes)?|(?:with )?(?:\w+ )?(?:regards|wishes)"
+    r"|(?:yours )?(?:sincerely|faithfully|truly)|warmly",
+    re.IGNORECASE,
+)
+_FORMAL_CLOSING = re.compile(
+    r"(?:\w+ ){0,2}regards|(?:yours )?(?:sincerely|faithfully|truly)", re.IGNORECASE
+)
+
+
+def usual_closing(samples: list[str] | None) -> str:
+    """How the owner ends their own emails, from the newest one that shows it, or nothing."""
+    for sample in samples or []:
+        for line in reversed(sample.splitlines()):
+            phrase = line.strip().rstrip(",.! ")
+            if _CLOSING.fullmatch(phrase):
+                return phrase
+    return ""
+
+
+def sign_off(closing: str, name: str | None, usual: str = "") -> str:
+    """The sign-off phrase, then the verified name, or nothing when no name is known.
+
+    The owner's own usual phrase comes first. Without one the model's phrase stands, except that a
+    formal one the owner never used becomes a plain "Thanks".
 
     The model supplies only the phrase. It never writes the name, so it cannot sign as someone else
     or guess one; and a sign-off with no name under it is left out rather than left hanging.
@@ -297,12 +322,15 @@ def sign_off(closing: str, name: str | None) -> str:
     phrase = next(
         (line.strip() for line in str(closing or "").splitlines() if line.strip()), ""
     ).rstrip(",.! ")
-    if (
+    if usual:
+        phrase = usual
+    elif (
         not _PHRASE.fullmatch(phrase)
+        or _FORMAL_CLOSING.fullmatch(phrase)
         or phrase.casefold() in name.casefold().split()
         or phrase.casefold().startswith(name.casefold())
     ):
-        phrase = "Best regards"
+        phrase = "Thanks"
     return f"{phrase},\n{name}"
 
 
@@ -366,6 +394,7 @@ def reply_parts(
     name: str | None = None,
     known: str = "",
     answers_a_request: bool = False,
+    usual: str = "",
 ) -> dict[str, Any]:
     """The default reply and its suggestions, each a whole reply the owner can edit.
 
@@ -376,7 +405,7 @@ def reply_parts(
     one, or no sign-off at all.
     """
     parsed = ReplyDraft.model_validate(answer)
-    closing = sign_off(parsed.closing, name)
+    closing = sign_off(parsed.closing, name, usual)
     body = assemble(parsed.greeting, parsed.body, closing)
     problems: list[str] = []
     if has_placeholder(body):
@@ -654,6 +683,7 @@ async def write_reply(
     never shown: `fallback` is a reply code writes from the roles alone, or the draft is refused.
     """
     known = json.dumps(prompt, ensure_ascii=False)
+    usual = usual_closing(prompt.get("owner_recent_sent_closings"))
     # The guided writer returns an explicit next_step paragraph. A question-mark or
     # commitment heuristic would reject a truthful acknowledgement and invite a promise.
     asks = not prompt.get("tone") and bool(prompt.get("saved_intelligence"))
@@ -729,7 +759,7 @@ async def write_reply(
             body, complete = _complete_reply(answer, prompt)
             answer = {**answer, "body": body, "suggestions": []}
         try:
-            parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+            parts = reply_parts(answer, name=name, known=known, answers_a_request=asks, usual=usual)
         except ValidationError:
             if not prompt.get("tone"):
                 raise
@@ -775,7 +805,7 @@ async def write_reply(
         if fallback is None:
             raise ValueError("perspective")
         answer = fallback()
-        parts = reply_parts(answer, name=name, known="", answers_a_request=False)
+        parts = reply_parts(answer, name=name, known="", answers_a_request=False, usual=usual)
         parts["suggestions"] = []
     if parts.get("delegate") and delegation is not None:
         # Kept only as the first name the conversation uses, so what the caller addresses is verified.
@@ -786,7 +816,9 @@ async def write_reply(
         cut = _drop_sentences_with(str(answer.get("body") or ""), parts["_loose"])
         if not cut:
             raise ValueError("ungrounded")
-        parts = reply_parts({**answer, "body": cut}, name=name, known=known, answers_a_request=asks)
+        parts = reply_parts(
+            {**answer, "body": cut}, name=name, known=known, answers_a_request=asks, usual=usual
+        )
     if "no_next_step" in parts["problems"]:
         # Asked twice and it still only thanks. The reply is not hidden, but it is not passed off as an
         # answer either: the owner is told what it lacks, and where the thread is about a time, offered
@@ -796,7 +828,7 @@ async def write_reply(
             availability = assemble(
                 str(answer.get("greeting") or ""),
                 "Could you let me know a time that works for you?",
-                sign_off(str(answer.get("closing") or ""), name),
+                sign_off(str(answer.get("closing") or ""), name, usual),
             )
             if all(item["body"] != availability for item in parts["suggestions"]):
                 parts["suggestions"] = [

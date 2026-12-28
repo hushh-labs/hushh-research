@@ -135,7 +135,7 @@ describe("Issue #10926 Finance P0 fixes", () => {
     expect(connectionAvatarInitials("Andrew Garrett Kirkland")).toBe("AK");
   });
 
-  it("keeps Invested equal to cost basis and makes Portfolio gain match Performance sinceBought", () => {
+  it("keeps Invested + Cash equal to total while exposing Cost basis separately and syncing gain with sinceBought", () => {
     const portfolio: PortfolioData = {
       total_value: 910_356.12,
       cash_balance: 41_379.82,
@@ -171,8 +171,13 @@ describe("Issue #10926 Finance P0 fixes", () => {
     const model = mapPortfolioToDashboardViewModel(portfolio);
     const facts = overviewFacts(model, portfolio);
     const bought = sinceBought(model.canonicalModel.positions);
-    expect(facts.invested).toBeCloseTo(844_929.9, 2);
+    expect(facts.invested).toBeCloseTo(862_079.66, 2);
+    expect(facts.costBasis).toBeCloseTo(844_929.9, 2);
     expect(facts.investedLabel).toBe("Invested");
+    expect((facts.invested ?? 0) + (facts.cash ?? 0) + (facts.unitemizedBalance ?? 0)).toBeCloseTo(
+      910_356.12,
+      2,
+    );
     expect(facts.change).toBeCloseTo(bought!.gain, 2);
     expect(facts.changePct).toBeCloseTo(bought!.pct!, 2);
     expect(facts.unitemizedBalance).toBeCloseTo(6_896.64, 2);

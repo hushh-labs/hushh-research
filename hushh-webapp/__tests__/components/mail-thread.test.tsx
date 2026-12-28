@@ -94,7 +94,7 @@ it("folds the middle of a long conversation, and reads an older email only when 
   fireEvent.click(await toggle("e2"));
   fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("The whole older email")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Plan.pdf" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download Plan.pdf" })).toBeVisible();
   expect(open).toHaveBeenLastCalledWith(box, "e2", expect.anything());
 });
 
@@ -144,12 +144,12 @@ it("offers another try when the conversation cannot be read, and says when an ol
 it("takes each file from the email it came with", async () => {
   const document = vi.spyOn(MailFollowupsService, "document").mockRejectedValue(new Error("offline"));
   show({ truncated: false, earlier: [], items: [message("m1", { files: ["Terms.txt"] }), message("m2", { files: ["Terms.txt"] })] });
-  fireEvent.click(await screen.findByRole("button", { name: "Terms.txt" }));
-  await waitFor(() => expect(document).toHaveBeenCalledWith(box, "m2", "Terms.txt", expect.anything()));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Terms.txt" })).toBeEnabled());
+  fireEvent.click(await screen.findByRole("button", { name: "Download Terms.txt" }));
+  await waitFor(() => expect(document).toHaveBeenCalledWith(box, "m2", "Terms.txt", expect.anything(), undefined));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Download Terms.txt" })).toBeEnabled());
   fireEvent.click(await toggle("m1"));
-  fireEvent.click(screen.getAllByRole("button", { name: "Terms.txt" })[0]!);
-  await waitFor(() => expect(document).toHaveBeenLastCalledWith(box, "m1", "Terms.txt", expect.anything()));
+  fireEvent.click(screen.getAllByRole("button", { name: "Download Terms.txt" })[0]!);
+  await waitFor(() => expect(document).toHaveBeenLastCalledWith(box, "m1", "Terms.txt", expect.anything(), undefined));
 });
 
 it("shows a formatted email in a frame that runs no scripts, and folds its quoted history", async () => {
@@ -179,4 +179,68 @@ it("keeps the email that was asked for open when it is not the newest", async ()
   expect(await screen.findByText("The whole of m1")).toBeVisible();
   expect(await toggle("m1")).toHaveAttribute("aria-expanded", "true");
   expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
+});
+
+const bytes = (text: string) => ({ content: btoa(text) });
+const detail = (name: string, type: string, index: number, size = 5) => ({ name, type, index, size });
+
+it("previews only what is safe to show, and asks for a file by its place when names repeat", async () => {
+  const document = vi.spyOn(MailFollowupsService, "document").mockResolvedValue(bytes("<b>second</b>"));
+  const files = [detail("Note.txt", "text/html", 1), detail("Note.txt", "text/plain", 2), detail("Page.html", "image/png", 3), detail("Mark.svg", "image/svg+xml", 4), detail("scan", "application/pdf", 5)];
+  show({ truncated: false, earlier: [], items: [message("m1", { files: files.map(({ name }) => name), file_details: files })] });
+  const rows = within(await screen.findByRole("list", { name: "Files" })).getAllByRole("listitem");
+  expect(rows.map((row) => within(row).queryByRole("button", { name: /^Preview/ }) !== null)).toEqual([true, true, false, false, true]);
+  fireEvent.click(within(rows[1]!).getByRole("button", { name: "Preview Note.txt" }));
+  const preview = await screen.findByTestId("files-media-preview-sheet", {}, { timeout: 15_000 });
+  expect(document).toHaveBeenCalledExactlyOnceWith(box, "m1", "Note.txt", expect.anything(), 2);
+  expect(preview).toHaveTextContent("<b>second</b>");
+}, 20_000);
+
+it("offers Reply, Reply all and Forward once each, and Reply all only when it reaches someone else", async () => {
+  const onReplyAll = vi.fn();
+  const summary = vi.spyOn(MailFollowupsService, "summary");
+  const view = show({ truncated: false, earlier: [], items: [message("m1", { reply_all: true })] }, { onReply: vi.fn(), onReplyAll, onForward: vi.fn() });
+  fireEvent.click(await screen.findByRole("button", { name: "Reply all" }));
+  expect(onReplyAll).toHaveBeenCalledExactlyOnceWith("m1");
+  for (const name of [/^Reply to/, /^Forward$/]) expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+  // Nothing is asked of AI until the owner presses Summarize.
+  expect(summary).not.toHaveBeenCalled();
+  view.unmount();
+  show({ truncated: false, earlier: [], items: [message("m1")] }, { onReply: vi.fn(), onReplyAll, onForward: vi.fn() });
+  await screen.findByRole("button", { name: /^Reply to/ });
+  expect(screen.queryByRole("button", { name: "Reply all" })).toBeNull();
+});
+
+it("summarizes once when asked, hides and shows it again, and says why when it cannot", async () => {
+  const summary = vi.spyOn(MailFollowupsService, "summary").mockRejectedValueOnce(new Error("Your agent can’t summarize emails yet. Check for an update."))
+    .mockResolvedValueOnce({ text: "Sign the lease by Friday.", partial: true });
+  show({ truncated: false, earlier: [], items: [message("m1")] }, { onForward: vi.fn() });
+  const summarize = await screen.findByRole("button", { name: "Summarize" });
+  expect(summarize.querySelector("svg")).toBeNull();
+  fireEvent.click(summarize);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check for an update.");
+  fireEvent.click(screen.getByRole("button", { name: "Summarize" }));
+  expect(await screen.findByText("Sign the lease by Friday.")).toBeVisible();
+  expect(screen.getByText(/only its first part was summarized/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Hide summary" }));
+  expect(screen.queryByText("Sign the lease by Friday.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show summary" }));
+  expect(screen.getByText("Sign the lease by Friday.")).toBeVisible();
+  expect(summary).toHaveBeenCalledTimes(2);
+});
+
+it("forwards the words and files with no one in To, and names a file that could not come", async () => {
+  const held = { id: `att_${"a".repeat(24)}`, name: "Plan.pdf", mime: "application/pdf", size: 5, sha256: "0".repeat(64) };
+  vi.spyOn(MailFollowupsService, "document").mockResolvedValueOnce(bytes("plans")).mockRejectedValueOnce(new Error("offline"));
+  const attach = vi.spyOn(MailFollowupsService, "attach").mockResolvedValue(held);
+  const onForward = vi.fn();
+  const files = [detail("Plan.pdf", "application/pdf", 1), detail("Map.png", "image/png", 2), detail("Film.mov", "video/quicktime", 3, 9_000_000)];
+  show({ truncated: false, earlier: [], items: [message("m1", { files: files.map(({ name }) => name), file_details: files })] }, { onForward });
+  fireEvent.click(await screen.findByRole("button", { name: "Forward" }));
+  await waitFor(() => expect(onForward).toHaveBeenCalledOnce());
+  const sent = onForward.mock.calls[0]![0];
+  expect(sent).toMatchObject({ title: "Forward", to: "", subject: "Fwd: Re: Lease terms", attachments: [held] });
+  expect(sent.quote).toMatch(/^-{10} Forwarded message -{9}\nFrom: Sender m1\n[^]*\n\nWords of m1$/);
+  expect(sent.about).toBe("Map.png could not be attached. Film.mov was not attached. This file is larger than 3 MB.");
+  expect(attach).toHaveBeenCalledOnce();
 });

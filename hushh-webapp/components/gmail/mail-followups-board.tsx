@@ -23,6 +23,7 @@ import {
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
+import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import styles from "./mail-followups-board.module.css";
 import { readerWording } from "@/lib/mail/mail-card-text";
@@ -51,7 +52,7 @@ function meta(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   if (item.draftPlan) return `Draft ${formatLocalDateTime(item.draftPlan.dueAt)}`;
   const due = item.due_date && formatLocalDateTime(
     `${item.due_date}T${item.due_time ?? "12:00"}:00`,
-    item.due_time ? { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
+    item.due_time ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
       : { month: "short", day: "numeric" },
   );
   const reminder = task.personalReminder?.state === "pending" && formatLocalDateTime(task.personalReminder.dueAt);
@@ -167,6 +168,7 @@ export function MailFollowupsBoard({
   draw: (board: FollowupsBoard) => ReactNode;
 }) {
   const doneId = useId();
+  const { nameOf, fullOf } = useMailboxNames();
   const [showDone, setShowDone] = useState(false);
   const [dragged, setDragged] = useState<TodoItem | null>(null);
   const [snoozing, setSnoozing] = useState<TodoItem | null>(null);
@@ -175,7 +177,7 @@ export function MailFollowupsBoard({
   const origin = (item: MailFollowup) => {
     if (mailboxes.length < 2) return "";
     const mailbox = mailboxes.find(box => box.account === item.account && box.connection === item.connection);
-    return mailbox?.address ? ` · ${mailbox.address}` : "";
+    return mailbox?.address ? ` · ${nameOf(mailbox.address)}` : "";
   };
   const drawn = (cards: Card[]): TrackedRow[] => cards.map((card) => ({
     id: card.task.id, source: card.item.source, due: card.item.next?.due_date ?? card.item.due_date, arrived: Boolean(card.item.arrived),
@@ -218,7 +220,7 @@ export function MailFollowupsBoard({
               {column === "Done" && sentSource && (
                 <DropdownMenuItem onSelect={() => onEvidence({ ...item, source: sentSource })}>View sent email</DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => onEvidence(item, true)}>Why this?</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onEvidence(item, true)}>Why am I seeing this?</DropdownMenuItem>
               {action?.kind === "draft" && <DropdownMenuItem onSelect={() => onAction(task)}>Plan follow-up</DropdownMenuItem>}
               <DropdownMenuSeparator />
               {/* One that is scheduled moves when its email goes out, not by hand. */}
@@ -248,7 +250,7 @@ export function MailFollowupsBoard({
         ready,
         note,
         split: (found) => {
-          const { mine, owed, waiting, moving } = splitAttention(found, tasks, cards);
+          const { mine, owed, waiting, moving } = splitAttention(found, tasks, cards, mailboxes);
           return { mine, waiting, owed: drawn(owed), moving: drawn(moving) };
         },
         finish: (card) => {
@@ -266,7 +268,7 @@ export function MailFollowupsBoard({
             leadingIcon={<Plus aria-hidden="true" className="size-5" />}
             searchPlaceholder="Find a mailbox"
             options={mailboxes.map((mailbox, index) => ({
-              label: mailbox.address || `Mailbox ${index + 1}`, value: String(index),
+              label: fullOf(mailbox.address) || `Mailbox ${index + 1}`, value: String(index),
             }))}
             onValueChange={value => {
               const mailbox = mailboxes[Number(value)];

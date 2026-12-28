@@ -13,18 +13,20 @@ type Effect = { gone?: boolean; archived?: boolean; unread?: boolean; starred?: 
 type Change = Effect & { source: string; at: number; settledAt?: number };
 /** Why a change did not happen. `unknown` is the only one where Gmail may have applied it. */
 export type ChangeFailure = "permission" | "outdated" | "unknown" | "failed";
-export type ChangeOutcome = { done: InboxItem[]; failed: InboxItem[]; why: ChangeFailure | null };
+/** What a change needs to know of a conversation. One chosen without being read is known by no more than this. */
+export type ChangeTarget = Pick<InboxItem, "source" | "thread_ref" | "received_at" | "box">;
+export type ChangeOutcome = { done: ChangeTarget[]; failed: ChangeTarget[]; why: ChangeFailure | null };
 
 const effects: Record<MailInboxAction, Effect> = {
   archive: { archived: true }, unarchive: { archived: false }, trash: { gone: true }, untrash: { gone: false },
   star: { starred: true }, unstar: { starred: false }, mark_read: { unread: false }, mark_unread: { unread: true },
 };
-const at = (item: InboxItem) => Date.parse(item.received_at ?? "") || 0;
+const at = (item: ChangeTarget) => Date.parse(item.received_at ?? "") || 0;
 /**
  * The Inbox and a search can show one conversation by different messages, so a change belongs to the
  * conversation. Mail that came after it is news: it is shown as it was read.
  */
-const covers = (change: Change, item: InboxItem) => change.source === item.source || at(item) <= change.at;
+const covers = (change: Change, item: ChangeTarget) => change.source === item.source || at(item) <= change.at;
 /** Gmail's list can trail a change by a moment, so an answer that began this soon after one is not newer than it. */
 const SETTLING_MS = 30_000;
 
@@ -43,7 +45,7 @@ export class MailInboxChanges {
   /** What Gmail has confirmed of a conversation while changes to it are still on their way. */
   private confirmed = new Map<string, Change | undefined>();
   /** When the read that gave each row began. One list may be newer than another. */
-  private readAt = new WeakMap<InboxItem, number>();
+  private readAt = new WeakMap<ChangeTarget, number>();
   private jobs = new Map<string, Promise<ChangeOutcome>>();
   private listeners = new Set<() => void>();
   private revision = 0;
@@ -54,11 +56,11 @@ export class MailInboxChanges {
   };
   readonly snapshot = () => this.revision;
 
-  /** The conversation as it stands now, or null once it left the list. Archived mail stays in Sent and Drafts. */
-  readonly view = (item: InboxItem, keepsArchived = false): InboxItem | null => {
+  /** The conversation as it stands now, or null once it left the list. Some lists keep archived mail, and Trash loses what was restored instead of what was deleted. Starred loses what has no star any more. */
+  readonly view = (item: InboxItem, keepsArchived = false, inTrash = false, onlyStarred = false): InboxItem | null => {
     const change = this.changes.get(item.thread_ref);
     if (!change || !this.applies(change, item)) return item;
-    if (change.gone || (change.archived && !keepsArchived)) return null;
+    if ((inTrash ? change.gone === false : change.gone) || (change.archived && !keepsArchived) || (onlyStarred && change.starred === false)) return null;
     return { ...item, unread: change.unread ?? item.unread, starred: change.starred ?? item.starred };
   };
 
@@ -68,13 +70,13 @@ export class MailInboxChanges {
   };
 
   /** Mail read after a change settled already includes it, so the newer answer wins. */
-  private applies(change: Change, item: InboxItem) {
+  private applies(change: Change, item: ChangeTarget) {
     return covers(change, item) && !(change.settledAt && change.settledAt + SETTLING_MS < (this.readAt.get(item) ?? 0));
   }
 
-  readonly run = (action: MailInboxAction, items: readonly InboxItem[], after?: Promise<ChangeOutcome>): Promise<ChangeOutcome> => {
+  readonly run = (action: MailInboxAction, items: readonly ChangeTarget[], after?: Promise<ChangeOutcome>): Promise<ChangeOutcome> => {
     const effect = effects[action];
-    const over = (previous: Change | undefined, item: InboxItem, settledAt?: number): Change =>
+    const over = (previous: Change | undefined, item: ChangeTarget, settledAt?: number): Change =>
       ({ ...(previous && this.applies(previous, item) ? previous : undefined), ...effect, source: item.source, at: at(item), settledAt });
     const earlier = items.flatMap((item) => this.jobs.get(item.thread_ref) ?? []);
     for (const item of items) {
@@ -103,7 +105,7 @@ export class MailInboxChanges {
   };
 
   /** Puts back what a change did, and only what Gmail confirmed of it. */
-  readonly undo = (action: MailInboxAction, items: readonly InboxItem[], change: Promise<ChangeOutcome>) =>
+  readonly undo = (action: MailInboxAction, items: readonly ChangeTarget[], change: Promise<ChangeOutcome>) =>
     this.run(undoOf[action], items, change);
 
   private emit() {
@@ -113,7 +115,7 @@ export class MailInboxChanges {
 
   private async send(
     action: MailInboxAction,
-    items: readonly InboxItem[],
+    items: readonly ChangeTarget[],
     earlier: readonly Promise<ChangeOutcome>[],
     after?: Promise<ChangeOutcome>,
   ): Promise<ChangeOutcome> {
@@ -123,7 +125,7 @@ export class MailInboxChanges {
     const controller = new AbortController();
     const release = subscribeVaultSessionEpoch(() => controller.abort());
     const outcome: ChangeOutcome = { done: [], failed: [], why: null };
-    const groups = new Map<string, InboxItem[]>();
+    const groups = new Map<string, ChangeTarget[]>();
     for (const item of targets) {
       const key = JSON.stringify([item.box.account, item.box.connection]);
       groups.set(key, [...(groups.get(key) ?? []), item]);

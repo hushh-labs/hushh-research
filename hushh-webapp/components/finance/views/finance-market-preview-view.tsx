@@ -248,7 +248,9 @@ export function overlayLiveQuotesOntoMarketPayload(
           as_of: quote.quotedAt || row.as_of,
           is_delayed: Boolean(quote.delayed),
           degraded: false,
-          market_state: "open" as const,
+          market_state: isMarketSessionOpen(region)
+            ? ("open" as const)
+            : (row.market_state ?? ("closed" as const)),
           ...(mergedSparkline ? { sparkline: mergedSparkline } : {}),
           ...(mergedPoints ? { sparkline_points: mergedPoints } : { sparkline_points: undefined }),
         };
@@ -433,7 +435,11 @@ export function OneMarketIndexStrip({
         );
       })}
     </div>
-    {sharedStatus ? <p className="border-t border-border/50 pt-3 text-xs leading-5 text-muted-foreground">{sharedStatus}</p> : null}
+    {sharedStatus ? (
+      <p className="border-t border-border/50 pt-3 text-xs leading-5 text-muted-foreground">
+        {sharedStatus === "Saved quote" ? "Saved prices (last market close)" : sharedStatus}
+      </p>
+    ) : null}
     </div>
   );
 }
@@ -576,13 +582,18 @@ function buildIndexDetailPanel(
     statusTone: degraded ? "warning" : tone,
     facts: [
       { label: "Source", value: sourceLabel },
-      { label: "Quoted (local time)", value: formatOverviewAsOf(row?.as_of) },
+      {
+        label: row?.market_state === "closed" ? "Last close (local time)" : "Quoted (local time)",
+        value: formatOverviewAsOf(row?.as_of),
+      },
     ],
     sections: [
       {
         title: "About this quote",
         lines: [
-          "Index levels and daily changes reflect the provider quote time above.",
+          row?.degraded
+            ? "Showing saved prices from the last completed market close until live quotes resume."
+            : "Index levels and daily changes reflect the provider quote time above.",
         ],
       },
       {
@@ -1134,7 +1145,12 @@ export function KaiMarketPreviewView() {
     [effectivePayload],
   );
 
-  const sectorModel = useSectorRotationModel({ rows: sectorRotationRows, active: marketPaneActive && sectorRotationRows.length > 0, onScopeAvailabilityChange: setSectorScopeAvailable });
+  const sectorModel = useSectorRotationModel({
+    rows: sectorRotationRows,
+    active: marketPaneActive && sectorRotationRows.length > 0,
+    timeZone: inIndia ? "Asia/Kolkata" : "America/New_York",
+    onScopeAvailabilityChange: setSectorScopeAvailable,
+  });
   const content = (
     <div
       className={cn(oneMarketRootClassName, marketBriefingStyles.typography)}
@@ -1210,7 +1226,7 @@ export function KaiMarketPreviewView() {
                 <SegmentedTabs value={marketRegion} onValueChange={(value) => chooseMarket(value === "IN" ? "IN" : "US")}
                   ariaLabel="Market" variant="filter" className="w-auto"
                   options={[{ value: "US", label: "US" }, { value: "IN", label: "India" }]} />
-                <ShellActionSurface aria-label="Refresh market home" disabled={displayRefreshing} onClick={reloadMarket} className="h-11 w-11">
+                <ShellActionSurface aria-label="Refresh market home" disabled={displayRefreshing} onClick={reloadMarket} className="h-9 w-9">
                   {displayRefreshing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 </ShellActionSurface>
               </div>
@@ -1298,7 +1314,9 @@ export function KaiMarketPreviewView() {
                   <OneMarketMovers historyLoader={historyLoader} flashBySymbol={flashBySymbol} groups={moverGroups} linkable={!inIndia} balanced={inIndia} showControls onSelect={selectMover}
                     controls={{ mode: moverMode, expanded: moversExpanded, setMode: setMoverMode, toggleExpanded: toggleMoversExpanded }}
                     note={[
-                      effectivePayload?.movers?.stale ? "Saved prices" : null,
+                      effectivePayload?.movers?.stale
+                        ? "Saved prices (last market close)"
+                        : null,
                       inIndia && effectivePayload?.movers?.universe_size
                         ? `Among ${effectivePayload.movers.universe_size} large NSE stocks`
                         : null,
@@ -1377,7 +1395,7 @@ export function KaiMarketPreviewView() {
     sections.push({ key: "market-news", title: "Market news", rows: [
       { key: "all-news", label: "All news", run: () => openOneMarketHref(inIndia ? ROUTES.KAI_NEWS + "?market=IN" : ROUTES.KAI_NEWS) },
       ...marketNewsRows.slice(0, 4).map((row, index) => ({ key: `headline:${index}:${row.url}`, label: row.title,
-        finance: { kind: "headline" as const, publisher: row.source_name || "Market news", publishedAt: row.published_at ? formatOverviewAsOf(row.published_at) : "Recent", sources: marketNewsCoverSources(row, true).map(url => ({ url })) },
+        finance: { kind: "headline" as const, publisher: row.source_name || "Market news", publishedAt: row.published_at ? formatOverviewAsOf(row.published_at) : "Date unavailable", sources: marketNewsCoverSources(row, true).map(url => ({ url })) },
         enabled: Boolean(marketNewsArticleUrl(row.url)), run: () => { const url = marketNewsArticleUrl(row.url); return url ? Browser.open({ url }) : undefined; },
       })),
       ...(!marketNewsRows.length ? [{ key: "news-empty", label: "Headlines will appear here when a market source is available." }] : []),
@@ -1434,7 +1452,7 @@ export function KaiMarketPreviewView() {
     const canExpandMovers = showingActive ? moverGroups.active.length > 5 : directionCount > 3;
     if (canExpandMovers || moverAsOf || effectivePayload?.movers?.stale) sections.push({ key: "mover-freshness", rows: [
       ...(canExpandMovers ? [{ key: "mover-expand", label: moversExpanded ? "Show top " + (showingActive ? 5 : 3) : "Show more movers", run: toggleMoversExpanded }] : []),
-      ...(effectivePayload?.movers?.stale ? [{ key: "mover-saved", label: "Saved prices" }] : []),
+      ...(effectivePayload?.movers?.stale ? [{ key: "mover-saved", label: "Saved prices (last market close)" }] : []),
       ...(moverAsOf ? [{ key: "mover-time", label: formatOverviewAsOf(moverAsOf) }] : []),
     ] });
     if (showConnectPortfolio) sections.push({ key: "connect-portfolio", rows: vaultOwnerToken ? [

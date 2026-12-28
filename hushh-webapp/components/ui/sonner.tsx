@@ -23,6 +23,11 @@ const offsets = {
   right: "var(--app-bottom-shell-inline-inset, 1rem)",
 }
 
+/** An open dialog closes on a press outside itself. It asks the pressed element first: a notice says no, so Undo works there. */
+const keepDialogsOpen = (notices: HTMLDivElement | null) => {
+  notices?.addEventListener("dismissableLayer.pointerDownOutside", (event) => event.preventDefault(), true)
+}
+
 const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   useInterfaceRevision();
   const { theme = "system" } = useTheme()
@@ -31,10 +36,11 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   const holdWebNotices = customNativePresentationEnabled() && (nativeWorkspaceActive || nativeShellAvailable)
 
   return (
+    <div ref={keepDialogsOpen} className="contents">
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      position="top-center"
+      position="bottom-center"
       offset={offsets}
       mobileOffset={offsets}
       duration={3600}
@@ -50,8 +56,9 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       }}
       toastOptions={{
         classNames: {
+          // An open dialog turns clicks off outside itself.
           toast:
-            "w-full text-left sm:max-w-[22rem]",
+            "pointer-events-auto w-full text-left sm:max-w-[22rem]",
           // Clamped, and this is the only place a toast's height is
           // actually bounded. `toast.error("...")` sets the TITLE, which is
           // nearly every toast in this app, and the title used to have no
@@ -83,6 +90,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       }
       {...props}
     />
+    </div>
   )
 }
 

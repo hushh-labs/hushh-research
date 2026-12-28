@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { recentMailActions } from "@/lib/calendar/calendar-mail-actions";
 import { warmInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
@@ -12,12 +13,13 @@ type WarmAccount = Pick<GoogleCalendarAccount, "account_id" | "google_email" | "
 const MAX_ACCOUNTS = 3;
 
 /**
- * Once Schedule has painted, read Invitations quietly in the background so it opens on real data.
+ * Once Schedule has painted, read Invitations quietly in the background so it opens on real data, and then the
+ * email requests the Insights banner counts (`mailRevision`; left out when Mail lives in the owner's private agent).
  * Heavy Insights archive scans are loaded on demand when the owner opens the Insights tab.
  */
-export function useCalendarWarmup({ enabled, userId, accounts, scope, zone, today, connectionRevision, getIdToken }: {
+export function useCalendarWarmup({ enabled, userId, accounts, scope, zone, today, connectionRevision, mailRevision, getIdToken }: {
   enabled: boolean; userId: string; accounts: readonly WarmAccount[]; scope: string; zone: string; today: string;
-  connectionRevision?: number; getIdToken: () => Promise<string>;
+  connectionRevision?: number; mailRevision?: number; getIdToken: () => Promise<string>;
 }) {
   const tokenGetter = useRef(getIdToken);
   const latest = useRef(accounts);
@@ -38,6 +40,10 @@ export function useCalendarWarmup({ enabled, userId, accounts, scope, zone, toda
         userId, accountId: account.account_id, accountEmail: account.google_email ?? null, zone, today, connectionRevision,
         getIdToken: getToken, signal: controller.signal, isCurrent,
       })));
+      if (mailRevision === undefined || !isCurrent()) return;
+      // The same key Insights asks with, so opening it finds this answer instead of reading again.
+      await Promise.allSettled(shown.map(account => recentMailActions(userId, account.account_id,
+        `${account.grant_generation ?? ""}:${account.provider_subject_sha256 ?? ""}:${mailRevision}`, getToken, today, controller.signal)));
     };
     const start = () => { if (isCurrent() && isNetworkOnline() && document.visibilityState === "visible") void run(); };
     const idle = typeof window.requestIdleCallback === "function";
@@ -46,5 +52,5 @@ export function useCalendarWarmup({ enabled, userId, accounts, scope, zone, toda
       controller.abort();
       if (idle) window.cancelIdleCallback(handle as number); else window.clearTimeout(handle);
     };
-  }, [enabled, userId, accountsKey, scope, zone, today, connectionRevision]);
+  }, [enabled, userId, accountsKey, scope, zone, today, connectionRevision, mailRevision]);
 }

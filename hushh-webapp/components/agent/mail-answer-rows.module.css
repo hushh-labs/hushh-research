@@ -1,0 +1,14 @@
+/* One listed email in an answer: its line, its files, then what can be done with it. */
+.row {
+  --mail-link: color-mix(in srgb, var(--app-accent) 77%, var(--app-label, currentColor));
+  min-width: 0;
+  padding-block: 2px 6px;
+  font-size: var(--one-type-caption-size, 13px);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.row ul { margin: 0; padding: 0; list-style: none; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+@media (pointer: coarse) {
+  .action { min-height: 44px; }
+}

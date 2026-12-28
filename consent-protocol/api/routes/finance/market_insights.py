@@ -48,6 +48,7 @@ from hushh_mcp.operons.finance.fetchers import (
     fetch_market_session_history,
     fetch_yahoo_finance_news,
 )
+from hushh_mcp.services import market_insights_cache as _market_insights_cache_module
 from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_call
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
 from hushh_mcp.services.market_insights_cache import market_insights_cache
@@ -595,10 +596,32 @@ def _is_recommendation_gap_text(detail: str | None) -> bool:
     }
 
 
+def _quote_session_phrase(quote: dict[str, Any] | None) -> str:
+    if not isinstance(quote, dict):
+        return "in the latest session"
+    is_closed = str(quote.get("market_state") or "").strip().lower() == "closed"
+    is_stale = bool(quote.get("is_stale") or quote.get("degraded"))
+    raw_as_of = str(quote.get("quoted_at") or quote.get("as_of") or "").strip()
+    if raw_as_of:
+        try:
+            parsed = datetime.fromisoformat(raw_as_of.replace("Z", "+00:00")).astimezone(
+                timezone.utc
+            )
+            today_utc = datetime.now(timezone.utc).date()
+            if parsed.date() != today_utc or is_closed or is_stale:
+                return f"on {parsed.strftime('%b')} {parsed.day}"
+        except ValueError:
+            pass
+    if is_closed or is_stale:
+        return "in the latest session"
+    return "today"
+
+
 def _fallback_recommendation_from_quote(
     symbol: str, quote: dict[str, Any] | None
 ) -> dict[str, Any]:
     change_pct = _safe_float((quote or {}).get("change_percent"))
+    session_phrase = _quote_session_phrase(quote)
     if change_pct is None:
         return {
             "signal": "HOLD",
@@ -609,14 +632,14 @@ def _fallback_recommendation_from_quote(
     if change_pct >= 1.5:
         return {
             "signal": "BUY",
-            "detail": f"{symbol} is showing positive momentum today while analyst consensus refreshes.",
+            "detail": f"{symbol} showed positive momentum {session_phrase} while analyst consensus refreshes.",
             "source": "Momentum Fallback",
             "degraded": True,
         }
     if change_pct <= -1.5:
         return {
             "signal": "REDUCE",
-            "detail": f"{symbol} is under pressure today while analyst consensus refreshes.",
+            "detail": f"{symbol} was under pressure {session_phrase} while analyst consensus refreshes.",
             "source": "Momentum Fallback",
             "degraded": True,
         }
@@ -704,8 +727,9 @@ def _spotlight_story(row: dict[str, Any]) -> str:
 
     symbol = str(row.get("symbol") or "This name").strip() or "This name"
     change_pct = _safe_float(row.get("change_pct"))
+    session_phrase = _quote_session_phrase(row)
     momentum = (
-        f" ({change_pct:+.2f}% today)"
+        f" ({change_pct:+.2f}% {session_phrase})"
         if isinstance(change_pct, float) and not (change_pct != change_pct)
         else ""
     )
@@ -811,7 +835,10 @@ def _market_news_image_url(article: dict[str, Any]) -> str | None:
 def _market_news_publisher_logo(article: dict[str, Any]) -> str | None:
     source = article.get("source")
     publisher = source.get("url") if isinstance(source, dict) else None
-    return publisher_logo_url(publisher) or publisher_logo_url(article.get("url"))
+    source_name = str(source.get("name") or "").strip() if isinstance(source, dict) else None
+    return publisher_logo_url(publisher, source_name=source_name) or publisher_logo_url(
+        article.get("url"), source_name=source_name
+    )
 
 
 def _market_news_feed_cache_key(symbols: list[str], days_back: int) -> str:
@@ -870,16 +897,23 @@ def _decode_market_news_cursor(cursor: str | None) -> tuple[str, int] | None:
 
 
 def _news_published_at(value: Any) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not value.strip():
         return ""
+    cleaned = value.strip()
     try:
-        stamp = datetime.fromisoformat(value)
+        stamp = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
     except ValueError:
         try:
-            stamp = parsedate_to_datetime(value)
+            stamp = parsedate_to_datetime(cleaned)
         except (TypeError, ValueError):
             return ""
-    return stamp.astimezone(timezone.utc).isoformat() if stamp.tzinfo else stamp.isoformat()
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    else:
+        stamp = stamp.astimezone(timezone.utc)
+    if stamp.year < 2000:
+        return ""
+    return stamp.isoformat()
 
 
 _NEWS_TICKER_ALIASES: dict[str, tuple[str, ...]] = {
@@ -987,9 +1021,12 @@ def _normalize_market_news_rows(
     symbol: str,
     allowed_symbols: set[str] | None = None,
     require_symbol_relevance: bool = False,
+    max_age_days: int = 14,
 ) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     generic_fallback: list[dict[str, Any]] = []
+    now_dt = datetime.fromtimestamp(_market_insights_cache_module.time.time(), tz=timezone.utc)
+    cutoff = now_dt - timedelta(days=max(1, int(max_age_days)))
     for article in rows:
         if not isinstance(article, dict):
             continue
@@ -997,6 +1034,16 @@ def _normalize_market_news_rows(
         url = str(article.get("url") or "").strip()
         if not title or not url:
             continue
+        published_at = _news_published_at(article.get("publishedAt"))
+        if published_at:
+            try:
+                parsed_pub = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                if parsed_pub.tzinfo is None:
+                    parsed_pub = parsed_pub.replace(tzinfo=timezone.utc)
+                if parsed_pub < cutoff:
+                    continue
+            except ValueError:
+                published_at = ""
         summary = str(article.get("description") or "").strip()
         resolved_symbol = _resolve_news_article_symbol(
             requested_symbol=symbol,
@@ -1011,7 +1058,7 @@ def _normalize_market_news_rows(
             "title": title,
             "summary": summary or None,
             "url": url,
-            "published_at": _news_published_at(article.get("publishedAt")),
+            "published_at": published_at,
             "source_name": source_name or "Market news",
             "source_logo_url": _market_news_publisher_logo(article),
             "provider": str(article.get("provider") or "unknown"),
@@ -2175,14 +2222,16 @@ async def _fetch_sector_rotation_snapshot(
         logger.debug("[Kai Market] sector history unavailable: %s", type(exc).__name__)
         histories = {}
     rows = []
+    us_tz = ZoneInfo("America/New_York")
+
+    def to_date(point: dict[str, float]) -> str:
+        return datetime.fromtimestamp(point["t"], tz=us_tz).date().isoformat()
+
     for sector, symbol in SECTOR_ETF_MAP.items():
         points = histories.get(symbol) or []
         if len(points) < 2:
             continue
         last = points[-1]
-
-        def to_date(point: dict[str, float]) -> str:
-            return datetime.fromtimestamp(point["t"], tz=timezone.utc).date().isoformat()
 
         rows.append(
             {
@@ -2222,6 +2271,11 @@ def _fallback_sector_rotation_from_watchlist(
             continue
         buckets.setdefault(sector, []).append(change)
 
+    us_now = datetime.now(ZoneInfo("America/New_York"))
+    session_day = us_now.date()
+    while session_day.weekday() >= 5:
+        session_day -= timedelta(days=1)
+    period_end_iso = session_day.isoformat()
     out: list[dict[str, Any]] = []
     for sector, values in buckets.items():
         if not values:
@@ -2231,6 +2285,7 @@ def _fallback_sector_rotation_from_watchlist(
             {
                 "sector": sector,
                 "change_pct": round(avg, 3),
+                "period_end": period_end_iso,
                 "as_of": _now_iso(),
                 "source_tags": ["Watchlist Fallback"],
                 "degraded": True,

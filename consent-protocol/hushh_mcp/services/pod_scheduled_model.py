@@ -220,6 +220,26 @@ def _followed_model(
     return str(owner_text_model(provider, default_model))
 
 
+async def approval_model_name(
+    log: Any, *, pod_id: str, check: Callable[[], Awaitable[None]]
+) -> str:
+    """The model newly approved work runs on, as the owner's model picker names it."""
+    from hushh_mcp.runtime_providers.model_catalog import text_model_label
+
+    resolved = await resolve_scheduled_model(log, pod_id=pod_id, check=check)
+    return text_model_label(resolved.binding.model)
+
+
+def require_same_ai_choice(approved: Any, current: ScheduledModelBinding) -> None:
+    """An update may bring a newer default model. The AI the owner chose may not change with it."""
+    try:
+        before = ScheduledModelBinding.model_validate(approved)
+    except ValueError:
+        raise ScheduleRefused("SCHEDULE_TERMS_CHANGED") from None
+    if before.model_dump(exclude={"model"}) != current.model_dump(exclude={"model"}):
+        raise ScheduleRefused("SCHEDULE_MODEL_CHANGED")
+
+
 async def resolve_scheduled_model(
     log,
     *,

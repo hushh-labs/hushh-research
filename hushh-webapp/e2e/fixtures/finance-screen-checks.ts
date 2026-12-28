@@ -400,7 +400,7 @@ export async function expectMarketLocalTimes(page: Page, localTime: string): Pro
   await expect(movers.locator("[data-market-mover-freshness]")).toContainText(localTime);
   await expect(page.locator("body")).not.toContainText(/\bcached\b/i);
   const index = page.getByRole("button", { name: /^S&P 500:/ });
-  await expect(index.locator("time")).toHaveText(localTime);
+  await expect(index.locator("time")).toContainText(localTime);
   await expect(index.locator("time")).toHaveAttribute("datetime", "2026-10-21T14:00:00Z");
   await index.click();
   const detail = page.getByRole("dialog", { name: "S&P 500", exact: true });

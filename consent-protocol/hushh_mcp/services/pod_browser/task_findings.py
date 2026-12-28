@@ -55,8 +55,16 @@ _REASONS: dict[str, str] = {
     "BROWSER_AGENT_HALTED": "The browser is open and waiting for you.",
     "BROWSER_AGENT_STANDBY": "Finished. The browser is open and ready for the next request.",
     "BROWSER_DESTINATION_REFUSED": "That site is outside what the browser is allowed to open.",
+    "BROWSER_ACTION_FAILED": "A browser step could not be completed.",
+    "BROWSER_NAVIGATION_TIMEOUT": "The page took too long to finish loading.",
     "BROWSER_OUTCOME_UNCERTAIN": "The browser stopped mid-step, so the result is uncertain.",
     "BROWSER_TASK_RECOVERED_NO_REPLAY": "The agent restarted, so this task's result is uncertain.",
+}
+# Copy that tells the owner the page stayed open is emitted ONLY after a
+# verified live owner handoff (phase == "needs_owner" and control_owner == "owner").
+_OPEN_OWNER_HANDOFF_REASONS: dict[str, str] = {
+    "BROWSER_ACTION_FAILED": "A browser step paused and kept the page open for you to inspect or continue.",
+    "BROWSER_NAVIGATION_TIMEOUT": "The page took too long to finish loading. The browser stayed open for you.",
 }
 _PAUSE_REASONS: dict[str, str] = {
     "login_required": "The site needs you to sign in.",
@@ -100,6 +108,16 @@ class BrowserTaskFindingsV1(StrictContract):
 def plain_reason(snapshot: BrowserTaskSnapshot) -> str:
     if snapshot.phase == "completed":
         return _PHASE_REASONS["completed"]
+    if snapshot.phase == "outcome_uncertain":
+        if snapshot.code == "BROWSER_TASK_RECOVERED_NO_REPLAY":
+            return _REASONS["BROWSER_TASK_RECOVERED_NO_REPLAY"]
+        return _REASONS["BROWSER_OUTCOME_UNCERTAIN"]
+    if (
+        snapshot.phase == "needs_owner"
+        and snapshot.control_owner == "owner"
+        and snapshot.code in _OPEN_OWNER_HANDOFF_REASONS
+    ):
+        return _OPEN_OWNER_HANDOFF_REASONS[snapshot.code]
     if snapshot.code and snapshot.code in _REASONS:
         return _REASONS[snapshot.code]
     if snapshot.pause_reason:

@@ -3,6 +3,12 @@
 /* The banner, the controls and the list under them. Not a container: on a phone Compose is fixed to the screen from in here. */
 .place { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; outline: none; }
 .place[hidden] { display: none; }
+/* What waits to be searched lies over the list it would replace, so nothing below moves. */
+.under { display: grid; grid-template-columns: minmax(0, 1fr); }
+.under > * { grid-area: 1 / 1; min-width: 0; }
+.under > .empty { align-self: start; }
+/* On a phone Compose floats 12px above the bottom bars. The page already ends above the bars, so this is only its own height. */
+@media (width < 768px) { .place { padding-bottom: 48px; } }
 
 /* The filters of a list that has some. */
 .bar { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 44px; margin-block: -4px; }
@@ -151,16 +157,27 @@
 .sender { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 21px; }
 .clip, .subject, .preview, .mailbox { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Beside the name, not the date: the row's own buttons cover the date while a mouse is over it. */
+.file { display: inline-flex; flex: none; align-items: center; gap: 3px; color: var(--app-secondary-label); font-size: 12px; }
+.file svg { width: 14px; height: 14px; }
+/* What the number and the paperclip mean, where the name leaves room for it. */
+.unit { display: none; }
 .marks { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-height: 21px; color: var(--app-secondary-label); font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.marks svg { width: 14px; height: 14px; }
 .words { grid-column: 2 / 4; grid-row: 2; display: grid; min-width: 0; }
 .subject { font-size: 14px; line-height: 21px; }
 .preview { min-height: 18px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+/* Said instead of a mark, when the row itself does not show why it was found. */
+.preview b { color: var(--app-label); font-weight: 550; }
 .mailbox { grid-column: 2 / 4; grid-row: 3; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 .placeholder :is(.sender, .marks, .subject, .preview) { display: flex; align-items: center; }
 .placeholder .subject { height: 21px; }
 .placeholder .preview { height: 18px; }
 .row[data-unread] :is(.sender, .subject) { font-weight: 650; }
+/* Drafts that look the same, opened under the line that stands for them. */
+.lead > svg { width: 14px; height: 14px; color: var(--app-secondary-label); transform: rotate(-90deg); }
+.lead > svg[data-open] { transform: none; }
+.group { border-top: 1px solid var(--app-separator); padding-inline-start: 16px; background: color-mix(in srgb, var(--app-label) 3.5%, var(--app-card-surface-default-solid)); }
+.group + .row { border-top: 1px solid var(--app-separator); }
 .draft { flex: none; color: var(--app-secondary-label); font-weight: 550; }
 .missing { color: var(--app-secondary-label); font-style: italic; font-weight: 400; }
 
@@ -177,11 +194,13 @@
 .star svg { width: 17px; height: 17px; }
 .star[aria-pressed="true"], .readerActions [aria-label="Star"][aria-pressed="true"] { color: var(--app-warning); }
 .actions { display: none; }
+/* The words of a button that has room for them. Its name is always there to be heard. */
+:is(.actions, .readerActions) button > span { display: none; }
 
 .row[data-view="compact"] { --line: 17px; }
 .row[data-view="compact"] .open { padding-block: 7px; }
 .row[data-view="compact"] :is(.sender, .subject) { line-height: 20px; }
-.row[data-view="compact"] .preview { display: none; }
+.row[data-view="compact"] .preview:not([data-why]) { display: none; }
 
 @media (hover: hover) {
   .row:not([data-selected]):hover { --row: color-mix(in srgb, var(--app-label) 3.5%, var(--app-card-surface-default-solid)); }
@@ -203,6 +222,7 @@
 }
 
 @container (min-width: 560px) {
+  .row:not([data-view="compact"]) .unit { display: inline; }
   .open:has(.mailbox) { grid-template-columns: 56px minmax(0, 1fr) minmax(0, max-content) auto; }
   .open:has(.mailbox) .marks { grid-column: 4; }
   .open:has(.mailbox) .words { grid-column: 2 / 5; }
@@ -217,7 +237,7 @@
   .row[data-view="compact"] .marks { grid-column: 4; }
   .row[data-view="compact"] .open:has(.mailbox) .marks { grid-column: 5; }
   .row[data-view="compact"] .mailbox { grid-column: 4; width: 140px; }
-  /* Dates line up down the page, with or without a paperclip. */
+  /* Dates line up down the page. */
   .row[data-view="compact"] .marks { min-width: 84px; justify-content: flex-end; }
 }
 @media (hover: hover) {
@@ -225,6 +245,14 @@
     .row:has(.actions):is(:hover, :has(:focus-visible)) .mailbox { visibility: hidden; }
     .row[data-view="compact"] .actions { top: calc(50% - 14.5px); padding-inline-start: 8px; }
   }
+}
+/* Room for words on every button. */
+@container (min-width: 720px) {
+  .actions button { display: inline-flex; align-items: center; gap: 5px; width: auto; padding-inline: 9px; font: inherit; font-size: 12px; line-height: 18px; font-weight: 550; white-space: nowrap; }
+  .actions svg { flex: none; }
+  .actions button > span { display: inline; }
+  .readerActions button:not(.reply) { display: inline-flex; align-items: center; gap: 6px; width: auto; padding-inline: 10px; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .readerActions button > span { display: inline; }
 }
 /* Two tight lines on a phone. A named mailbox shares the second one. */
 @container (width < 560px) {
@@ -236,7 +264,7 @@
 /* A finger's own way to act on a row. */
 .swipe { position: relative; overflow: hidden; }
 .surface { position: relative; z-index: 1; background: var(--row); touch-action: pan-y; transition: transform var(--morphy-spring-route-push-duration) var(--morphy-spring-route-push-ease); }
-.reveal { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding-inline: 18px; font-size: 13px; line-height: 18px; font-weight: 600; opacity: 0; }
+.reveal { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding-inline: 18px; font-size: 12px; line-height: 18px; font-weight: 600; opacity: 0; }
 .reveal[data-side="left"] { justify-content: flex-end; }
 .reveal svg { width: 18px; height: 18px; }
 .reveal[data-tone="accent"] { background: var(--app-accent-tint); color: var(--app-accent-deep); }
@@ -248,7 +276,8 @@
 
 .selection {
   position: sticky;
-  bottom: calc(var(--app-bottom-fixed-ui, 96px) + 12px);
+  /* The page keeps the room of the bottom bars, and a sticky row starts above it. */
+  bottom: calc(var(--app-sticky-bottom-offset, 0px) + 12px);
   z-index: 5;
   display: flex;
   align-items: center;
@@ -263,6 +292,11 @@
 .selection button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding-inline: 10px; border: 0; border-radius: var(--mail-radius-button); background: transparent; color: var(--app-label); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .selection button:disabled { opacity: 0.4; cursor: default; }
 .selection svg { width: 17px; height: 17px; }
+.progress { display: grid; flex: 1; min-width: 0; gap: 4px; padding-block: 8px; font-variant-numeric: tabular-nums; }
+.progress progress { width: 100%; height: 4px; border: 0; border-radius: var(--mail-radius-inner); overflow: hidden; background: var(--app-neutral-fill); accent-color: var(--app-accent); }
+.progress progress::-webkit-progress-bar { background: var(--app-neutral-fill); }
+.progress progress::-webkit-progress-value { background: var(--app-accent); }
+.progress progress::-moz-progress-bar { background: var(--app-accent); }
 
 .snoozed { margin: 0; padding: 0; list-style: none; }
 .snoozed li { display: flex; align-items: center; gap: 8px; }

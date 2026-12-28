@@ -129,11 +129,16 @@ def build_india_overview(
     return out
 
 
-def build_india_sectors(quotes: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+def build_india_sectors(
+    quotes: dict[str, dict[str, Any]],
+    index_quotes: dict[str, dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     """Sector rows in the US sector-rotation shape: last session and five-session returns."""
 
+    ist_tz = ZoneInfo("Asia/Kolkata")
+
     def day(point: dict[str, float]) -> str:
-        return datetime.fromtimestamp(point["t"], tz=UTC).date().isoformat()
+        return datetime.fromtimestamp(point["t"], tz=ist_tz).date().isoformat()
 
     rows: list[dict[str, Any]] = []
     for sector, symbol in INDIA_SECTORS.items():
@@ -141,19 +146,36 @@ def build_india_sectors(quotes: dict[str, dict[str, Any]]) -> tuple[list[dict[st
         if len(points) < 2:
             continue
         last = points[-1]
+        change_pct = (last["p"] / points[-2]["p"] - 1) * 100
+        period_end = day(last)
+        as_of = datetime.fromtimestamp(last["t"], tz=UTC).isoformat()
+        # Reconcile overlapping headline indices (^NSEBANK, ^CNXIT) with the primary index
+        # quotes so Sector Rotation never contradicts the NIFTY Bank / NIFTY IT cards above.
+        matching_index = (index_quotes or {}).get(symbol) or {}
+        index_change = _finite(matching_index.get("change_percent"))
+        index_quoted_at = matching_index.get("quoted_at")
+        if index_change is not None:
+            change_pct = index_change
+            if isinstance(index_quoted_at, str) and index_quoted_at.strip():
+                as_of = index_quoted_at.strip()
+                try:
+                    parsed_idx = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+                    period_end = parsed_idx.astimezone(ist_tz).date().isoformat()
+                except ValueError:
+                    pass
         rows.append(
             {
                 "sector": sector,
                 "symbol": symbol,
-                "change_pct": (last["p"] / points[-2]["p"] - 1) * 100,
+                "change_pct": change_pct,
                 "change_1w_pct": (last["p"] / points[-6]["p"] - 1) * 100
                 if len(points) >= 6
                 else None,
                 "period_start_1d": day(points[-2]),
                 "period_start_1w": day(points[-6]) if len(points) >= 6 else None,
-                "period_end": day(last),
+                "period_end": period_end,
                 "basis": "NIFTY sector index return",
-                "as_of": datetime.fromtimestamp(last["t"], tz=UTC).isoformat(),
+                "as_of": as_of,
                 "source_tags": ["Yahoo Finance", symbol],
                 "degraded": False,
             }
@@ -163,7 +185,7 @@ def build_india_sectors(quotes: dict[str, dict[str, Any]]) -> tuple[list[dict[st
     return rows, "ok" if len(rows) == len(INDIA_SECTORS) else "partial"
 
 
-def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
+def parse_india_news(xml_text: str, *, max_age_days: int | None = None) -> list[dict[str, Any]]:
     """Newest first, one row per headline, publisher suffix removed from the title."""
     try:
         root = DefusedET.fromstring(xml_text)
@@ -171,6 +193,7 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
         return []
     rows: list[tuple[datetime, dict[str, Any]]] = []
     seen: set[str] = set()
+    cutoff = datetime.now(UTC) - timedelta(days=max_age_days) if max_age_days is not None else None
     for item in root.findall(".//item"):
         raw_title = (item.findtext("title") or "").strip()
         url = (item.findtext("link") or "").strip()
@@ -188,7 +211,12 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
             published = parsedate_to_datetime((item.findtext("pubDate") or "").strip())
             published = published if published.tzinfo else published.replace(tzinfo=UTC)
         except (TypeError, ValueError):
-            published = datetime.fromtimestamp(0, tz=UTC)
+            continue
+        published_utc = published.astimezone(UTC)
+        if published_utc.year < 2000:
+            continue
+        if cutoff is not None and published_utc < cutoff:
+            continue
         rows.append(
             (
                 published,
@@ -201,7 +229,8 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
                     "published_at": published.astimezone(UTC).isoformat(),
                     "source_name": source_name or "Google News",
                     "source_logo_url": publisher_logo_url(
-                        source_node.get("url") if source_node is not None else None
+                        source_node.get("url") if source_node is not None else None,
+                        source_name=source_name,
                     ),
                     "provider": "google_news_rss",
                     "image_url": None,
@@ -237,7 +266,7 @@ async def fetch_india_news(
     ) as client:
         response = await client.get(url)
         response.raise_for_status()
-    rows = parse_india_news(response.text or "")
+    rows = parse_india_news(response.text or "", max_age_days=max(14, days_back))
     return [{**row, "symbol": symbol} for row in rows] if symbol else rows
 
 
@@ -432,7 +461,7 @@ async def load_india_home(
     status_payload = fallback_status() if isinstance(status_out, BaseException) else status_out
     movers = None if isinstance(movers_out, BaseException) else movers_out
     sector_quotes = {} if isinstance(sector_out, BaseException) else sector_out
-    sectors, sector_state = build_india_sectors(sector_quotes)
+    sectors, sector_state = build_india_sectors(sector_quotes, index_quotes=quotes)
     provider_status = {
         "india_quotes": _provider_state(quotes_out) if quotes else "failed",
         "india_sectors": sector_state if sector_state != "unavailable" else "failed",

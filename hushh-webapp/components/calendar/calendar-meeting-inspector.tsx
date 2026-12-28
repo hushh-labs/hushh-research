@@ -1,8 +1,9 @@
 "use client";
 
+import { emailHtmlToText } from "@/lib/mail/email-html";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp,
+  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock,
   Copy, ExternalLink, MoreVertical, Pencil, Users, X,
 } from "@/components/icons";
 import { DialogTitle } from "@/components/ui/dialog";
@@ -10,9 +11,9 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarDate, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { CalendarGuestAvatar } from "./calendar-guest-avatar";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
@@ -20,7 +21,6 @@ import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insight
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import {
   eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
@@ -36,7 +36,8 @@ import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-sched
 import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
-import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
+import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
 import styles from "./calendar-meeting-dialog.module.css";
 
 type Mode = "view" | "move" | "cancel";
@@ -240,19 +241,28 @@ export function CalendarMeetingInspector({
     return [];
   }, [event.attendees, podDetail?.attendees]);
 
-  // Build ordered guest list (Organizer first when known, then remaining attendees).
+  // Build ordered guest list (Organizer first when known, then remaining attendees) preserving RSVP status and self.
   const guests = useMemo(() => {
-    const list: { key: string; name: string; email?: string; isOrganizer: boolean }[] = [];
+    type GuestRow = { key: string; name: string; email?: string; isOrganizer: boolean; isSelf: boolean; responseStatus?: string };
+    const list: GuestRow[] = [];
     const seen = new Set<string>();
     const orgEmail = organizer?.email?.toLowerCase();
+    const attendeeByEmail = new Map<string, (typeof rawAttendees)[number]>();
+    for (const attendee of rawAttendees) {
+      const ae = attendee.email?.toLowerCase();
+      if (ae) attendeeByEmail.set(ae, attendee);
+    }
     if (organizer && (organizer.displayName || organizer.email)) {
       const k = orgEmail || "organizer";
       seen.add(k);
+      const matched = orgEmail ? attendeeByEmail.get(orgEmail) : undefined;
       list.push({
         key: k,
         name: friendlyName(organizer.email, organizer.displayName, true) || "Organizer",
         email: organizer.email,
         isOrganizer: true,
+        isSelf: Boolean(organizer.self || (matched as { self?: boolean } | undefined)?.self || (email && orgEmail === email.toLowerCase())),
+        responseStatus: matched?.response_status ?? "accepted",
       });
     }
     for (const attendee of rawAttendees) {
@@ -265,14 +275,39 @@ export function CalendarMeetingInspector({
         name: friendlyName(attendee.email, attendee.display_name, true) || "Guest",
         email: attendee.email ?? undefined,
         isOrganizer: isOrg,
+        isSelf: Boolean((attendee as { self?: boolean }).self || (email && attEmail === email.toLowerCase())),
+        responseStatus: attendee.response_status ?? "needsAction",
       });
     }
     return list;
-  }, [organizer, rawAttendees]);
+  }, [organizer, rawAttendees, email]);
+
+  const rsvpSummary = useMemo(() => {
+    let yes = 0, no = 0, awaiting = 0;
+    for (const g of guests) {
+      if (g.responseStatus === "accepted") yes++;
+      else if (g.responseStatus === "declined") no++;
+      else awaiting++;
+    }
+    return [yes ? `${yes} yes` : "", no ? `${no} no` : "", awaiting ? `${awaiting} awaiting` : ""].filter(Boolean).join(", ");
+  }, [guests]);
+  const otherGuests = useMemo(() => guests.filter(g => !g.isSelf), [guests]);
+  const affectedGuestsLabel = otherGuests.length === 0
+    ? ""
+    : otherGuests.length === 1
+      ? otherGuests[0]!.name
+      : otherGuests.length === 2
+        ? `${otherGuests[0]!.name} and ${otherGuests[1]!.name}`
+        : `${otherGuests[0]!.name} and ${otherGuests.length - 1} others`;
 
   const guestCount = guests.length || (event.attendee_count ?? 0);
   const series = seriesKey(event);
   const [briefOpen, setBriefOpen] = useState(false);
+  const agenda = useMemo(() => {
+    if (!briefOpen) return "";
+    const text = /<[a-z][^>]*>/i.test(description) ? emailHtmlToText(description) : description;
+    return text.trim().slice(0, 180);
+  }, [briefOpen, description]);
   const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
@@ -323,7 +358,7 @@ export function CalendarMeetingInspector({
   const [time, setTime] = useState(local?.time ?? "");
   const [reason, setReason] = useState("");
   const [other, setOther] = useState<{ date: string; board: CalendarBoardDay | null } | null>(null);
-  const [reminder, setReminder] = useState<string>(() => reminderChoice(key));
+  const [reminder, setReminder] = useState<string>(() => reminderChoice(key, userId));
   const [guestsOpen, setGuestsOpen] = useState(false);
   const briefPanel = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -364,7 +399,6 @@ export function CalendarMeetingInspector({
             : clashes.length ? { tone: "clash", text: <ul>{clashes.slice(0, 2).map((clash, index) => <li key={index}>Overlaps {clash.title}{clash.accountEmail ? ` · ${clash.accountEmail}` : ""}</li>)}{clashes.length > 2 ? <li>and {clashes.length - 2} more</li> : null}</ul> }
               : !source || !source.complete ? { tone: "plain", text: "Not every calendar could be checked for that day. Review checks them again before anything changes." }
                 : unchanged ? null : { tone: "clear", text: "Free on every connected calendar" };
-  const reasonOk = reason.trim().length > 0 && !/[\r\n]/.test(reason);
 
   const headingText = resolving ? "Resolve overlapping meetings" : (event.title?.trim() || "Untitled meeting");
   const when = interval ? fullDateTimeLine(interval, zone) : "All day";
@@ -373,10 +407,27 @@ export function CalendarMeetingInspector({
   const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
   const chooseReminder = (value: string) => {
     setReminder(value);
-    if (interval) setReminderChoice(userId, { key, title: headingText, startAt: interval.start, joinUrl: conferenceUrl, accountEmail: email }, value);
+    const chosen = REMINDER_CHOICES.find(option => option.value === value);
+    if (interval) {
+      setReminderChoice(userId, {
+        key,
+        title: headingText,
+        startAt: interval.start,
+        endAt: interval.end,
+        joinUrl: conferenceUrl,
+        accountEmail: email,
+        guestNames: otherGuests.map(g => g.name),
+        guestCount: otherGuests.length,
+        canManage: canChange,
+        eventId: event.id ?? undefined,
+        date: local?.date,
+      }, value);
+    }
+    morphyToast.success(value === "none" ? "Reminder turned off." : `Reminder updated to ${(chosen?.label ?? value).replace(/^Default · /, "")}.`);
   };
   const mine = rawAttendees.find(person => (person as { self?: boolean }).self || (email && person.email?.toLowerCase() === email.toLowerCase()));
   const answered = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response ?? mine?.response_status;
+  const isDeclined = Boolean(event.decline_view) || answered === "declined" || event.status === "cancelled";
   const canReply = !resolving && !ended && event.status !== "cancelled" && Boolean(local) && !ownsMeeting(event, email) && !organizer?.self && Boolean(mine || event.can_decline);
   const copyLink = async () => {
     try {
@@ -423,15 +474,29 @@ export function CalendarMeetingInspector({
 
   return (
     <div className={styles.dialogRoot} data-calendar-inspector data-calendar-meeting-dialog data-mode={mode}>
-      {/* Illustrated sage-mint header banner with 4 circular dark-tinted action buttons */}
-      <div className={styles.headerBanner}>
-        <MeetingHeaderIllustration />
-        <div className={styles.headerActions}>
+      {mode === "view" ? (
+        <div className={styles.headerBanner}>
+          <MeetingHeaderIllustration />
+        </div>
+      ) : null}
+      <div className={styles.compactHeader}>
+        <div className={styles.compactHeaderMain}>
+          <span className={`${styles.rowIcon} ${styles.titleIcon}`} aria-hidden="true">
+            <MeetingCalendarIcon size={20} />
+          </span>
+          <div className={styles.titleBlock}>
+            <DialogTitle className={styles.title}>{headingText}</DialogTitle>
+            <p className={styles.subtitle}>{when}</p>
+            {ended ? <p className={styles.muted}>Ended</p> : isDeclined ? <p className={styles.muted}>Declined</p> : null}
+          </div>
+        </div>
+        <div className={styles.compactHeaderActions}>
           {canChange ? (
             <button
               type="button"
-              className={styles.circleBtn}
+              className={styles.compactCircleBtn}
               aria-label={`Edit ${headingText}`}
+              title="Edit meeting"
               disabled={editOff}
               onClick={click => edit(click.currentTarget)}
             >
@@ -441,8 +506,9 @@ export function CalendarMeetingInspector({
           {canChange ? (
             <button
               type="button"
-              className={styles.circleBtn}
+              className={styles.compactCircleBtn}
               aria-label={`Cancel ${headingText}`}
+              title="Cancel meeting"
               disabled={disabled}
               onClick={() => setMode(current => current === "cancel" ? "view" : "cancel")}
             >
@@ -451,7 +517,7 @@ export function CalendarMeetingInspector({
           ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className={styles.circleBtn} aria-label="More meeting options">
+              <button type="button" className={styles.compactCircleBtn} aria-label="More meeting options" title="More options">
                 <MoreVertical aria-hidden size={15} strokeWidth={1.9} />
               </button>
             </DropdownMenuTrigger>
@@ -468,8 +534,9 @@ export function CalendarMeetingInspector({
           </DropdownMenu>
           <button
             type="button"
-            className={styles.circleBtn}
+            className={styles.compactCircleBtn}
             aria-label="Close meeting details"
+            title="Close"
             onClick={onClose}
           >
             <X aria-hidden size={15} strokeWidth={2} />
@@ -479,18 +546,6 @@ export function CalendarMeetingInspector({
 
       {/* Scrollable white body */}
       <div className={styles.body}>
-        {/* Title & schedule */}
-        <div className={styles.row}>
-          <span className={`${styles.rowIcon} ${styles.titleIcon}`} aria-hidden="true">
-            <MeetingCalendarIcon size={20} />
-          </span>
-          <div className={styles.titleBlock}>
-            <DialogTitle className={styles.title}>{headingText}</DialogTitle>
-            <p className={styles.subtitle}>{when}</p>
-            {ended ? <p className={styles.muted}>Ended</p> : null}
-          </div>
-        </div>
-
         {canReply && local ? <CalendarMeetingReply key={key} organizerEmail={organizer?.email ?? null}
           current={answered === "accepted" || answered === "declined" || answered === "tentative" ? answered : null} disabled={disabled}
           target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken }}
@@ -499,21 +554,13 @@ export function CalendarMeetingInspector({
         {/* Video Conferencing Block */}
         {!resolving && conferenceUrl && !ended ? (
           <div className={styles.meetRow}>
-            <span className={`${styles.rowIcon} ${styles.meetIcon}`} aria-hidden="true">
-              <MeetingVideoIcon />
-            </span>
+            <CalendarJoinLink url={conferenceUrl} accountEmail={email} declined={isDeclined}
+              label={provider ? "Join with " + provider : "Join meeting"} />
             <div className={styles.meetBlock}>
-              <CalendarJoinLink
-                url={conferenceUrl}
-                accountEmail={email}
-                label={provider ? `Join with ${provider}` : "Join meeting"}
-                className={styles.joinBtn}
-              >
-                {provider ? `Join with ${provider}` : "Join meeting"}
-              </CalendarJoinLink>
+              <span>{provider || "Video meeting"}</span>
               <p className={styles.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
             </div>
-            <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copyLink()}>
+            <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" title="Copy meeting link" onClick={() => void copyLink()}>
               <MeetingCopyIcon />
             </button>
           </div>
@@ -527,19 +574,25 @@ export function CalendarMeetingInspector({
             </span>
             <div>
               <button type="button" className={styles.guestsToggle} aria-expanded={guestsOpen} disabled={!guests.length} onClick={() => setGuestsOpen(open => !open)}>
-                <span>{guestCount} {guestCount === 1 ? "guest" : "guests"}</span>
+                <span>{guestCount} {guestCount === 1 ? "guest" : "guests"}{rsvpSummary ? <span className={styles.rsvpSummary}> · {rsvpSummary}</span> : null}</span>
                 {guests.length ? (guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />) : null}
               </button>
               {guestsOpen ? (
                 <ul className={styles.guestList}>
                   {guests.map(guest => {
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
+                    const status = guest.responseStatus === "accepted" ? "accepted" : guest.responseStatus === "declined" ? "declined" : guest.responseStatus === "tentative" ? "tentative" : "needsAction";
+                    const statusLabel = status === "accepted" ? "Yes" : status === "declined" ? "No" : status === "tentative" ? "Maybe" : "Awaiting";
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
+                        <CalendarGuestAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
-                          <span className={styles.guestName}>{guest.name}</span>
+                          <span className={styles.guestName}>{guest.name}{guest.isSelf ? " (You)" : ""}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}
+                        </span>
+                        <span className={styles.rsvpBadge} data-status={status}>
+                          {status === "accepted" ? <Check aria-hidden size={12} /> : status === "declined" ? <X aria-hidden size={12} /> : <Clock aria-hidden size={12} />}
+                          {statusLabel}
                         </span>
                       </li>
                     );
@@ -587,7 +640,7 @@ export function CalendarMeetingInspector({
             </span>
             <div className={styles.titleBlock}>
               <span className={styles.rowLabel}>{calendarOwnerName}</span>
-              <p className={styles.muted}>Organizer&apos;s calendar · {calendarKind}{email && email !== calendarOwnerName ? ` · ${email}` : ""}</p>
+              <p className={styles.muted}>{calendarKind}{email && email !== calendarOwnerName ? ` · ${email}` : ""}</p>
             </div>
           </div>
         ) : null}
@@ -651,17 +704,18 @@ export function CalendarMeetingInspector({
         {canChange && onEdit && !guestsKnown && (detailFailed || podDetail) && mode === "view"
           ? <p className={styles.muted} role="status">Guest list unavailable, so Edit is off.</p> : null}
 
-        {/* Calendar-backed Meeting Brief preview (zero OAuth prompts when Mail/Drive not connected) */}
-        {!resolving && briefOpen ? (
+        {/* Consolidated Meeting Brief */}
+        {!resolving && briefOpen && !isDeclined && mode === "view" ? (
           <section ref={briefPanel} tabIndex={-1} className={styles.briefCard} aria-label="Meeting brief">
             <div className={styles.briefCardHead}>
-              <strong>Meeting brief</strong>
+              <strong>Prep brief</strong>
               <button type="button" className={styles.viewBriefBtn} onClick={() => setBriefOpen(false)}>Hide</button>
             </div>
-            <p>{headingText} · {when}</p>
-            {guests.length ? <p>Attendees: {guests.map(g => g.name).join(", ")}</p> : null}
-            {description.trim() ? <p>Agenda: {description.trim().slice(0, 280)}</p> : <p>No agenda notes on this invite yet.</p>}
-            {openFollowups.length ? <p>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} carried into this meeting.</p> : null}
+            <ul>
+              {agenda ? <li>{agenda}</li> : null}
+              {openFollowups.length ? <li>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} from earlier meetings.</li> : null}
+              {rsvpSummary ? <li>RSVPs: {rsvpSummary}.</li> : null}
+            </ul>
             {account ? <CalendarMeetingBriefContext key={JSON.stringify([userId, account.account_id, account.google_email, event.title, organizer?.email])}
               userId={userId} account={account}
               event={{ ...event, organizer }} source={briefSource} zone={zone} getIdToken={getIdToken}
@@ -683,6 +737,11 @@ export function CalendarMeetingInspector({
             const submitter = (submit.nativeEvent as SubmitEvent).submitter;
             if (proposed.slot && submitter instanceof HTMLButtonElement) onReviewMove?.(proposed.slot, submitter);
           }}>
+            {interval && proposed.slot ? (
+              <p className={styles.movePreview}>
+                {upperMeridiem(rangeLabel(interval.start, interval.end, zone))} → {new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short" }).format(new Date(proposed.slot.start))} · {upperMeridiem(rangeLabel(proposed.slot.start, proposed.slot.end, zone))}
+              </p>
+            ) : null}
             <div className={styles.formRow}>
               <label className={styles.field} htmlFor={`${ids}-date`}>
                 Date
@@ -718,25 +777,31 @@ export function CalendarMeetingInspector({
           <form className={styles.form} aria-label="Cancel meeting" onSubmit={submit => {
             submit.preventDefault();
             const submitter = (submit.nativeEvent as SubmitEvent).submitter;
-            if (reasonOk && submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim(), submitter);
+            if (submitter instanceof HTMLButtonElement) onReviewCancel?.(reason.trim() || NO_CANCEL_REASON, submitter);
           }}>
+            {affectedGuestsLabel ? (
+              <p className={styles.cancelAffected}>This cancels the meeting and notifies <strong>{affectedGuestsLabel}</strong>.</p>
+            ) : (
+              <p className={styles.cancelAffected}>This removes the meeting from your calendar.</p>
+            )}
             <label className={styles.field} htmlFor={`${ids}-reason`}>
-              Reason for cancelling
+              Reason (optional)
               <input
                 id={`${ids}-reason`}
                 type="text"
                 value={reason}
                 maxLength={240}
-                required
                 autoFocus
-                placeholder="One line, shown in Insights"
+                aria-describedby={`${ids}-cancel-note`}
+                placeholder="For you, shown in Insights"
                 onChange={change => setReason(change.target.value)}
               />
             </label>
+            <p id={`${ids}-cancel-note`} className={styles.muted}>{CANCEL_GUEST_NOTE}</p>
             <div className={styles.formActions}>
               <button type="button" className={styles.pillSoft} onClick={() => setMode("view")}>Keep meeting</button>
-              <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled || !reasonOk}>
-                Cancel meeting
+              <button type="submit" className={styles.pillRose} aria-haspopup="dialog" disabled={disabled}>
+                {otherGuests.length === 1 ? `Cancel and tell ${otherGuests[0]!.name}` : otherGuests.length > 1 ? `Cancel and tell ${otherGuests.length} guests` : "Cancel meeting"}
               </button>
             </div>
           </form>
@@ -744,19 +809,6 @@ export function CalendarMeetingInspector({
 
         {children ? <div className={styles.extra}>{children}</div> : null}
       </div>
-
-      {/* Sticky soft-blue brief bar inside dialog bottom (Screenshots 4 & 5) */}
-      {!resolving ? (
-        <div className={styles.stickyBrief}>
-          <span className={styles.stickyBriefLeft}>
-            <HushhMark aria-hidden="true" className="h-5 w-5" />
-            <span>Your meeting brief is ready.</span>
-          </span>
-          <button type="button" className={styles.viewBriefBtn} onClick={() => setBriefOpen(open => !open)}>
-            {briefOpen ? "Hide brief" : "View brief"}
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }

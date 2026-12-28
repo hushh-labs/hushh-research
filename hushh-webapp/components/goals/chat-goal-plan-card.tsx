@@ -122,7 +122,7 @@ export function ChatGoalDraft({ plan, controls }: {
           <div role="group" aria-label="Answers" className="flex flex-wrap gap-2">
             {clarification.answers.map(answer => (
               <Button key={answer} type="button" variant="plain" disabled={disabled || !onAnswer}
-                className="h-auto min-h-11 max-w-full rounded-2xl border border-border py-2 text-left aria-pressed:bg-muted [&>span]:min-w-0"
+                className="h-auto min-h-11 max-w-full rounded-[8px] border border-border px-3.5 py-2 text-left aria-pressed:bg-muted [&>span]:min-w-0"
                 onClick={() => onAnswer?.(answer)}>
                 <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{answer}</span>
               </Button>
@@ -132,7 +132,7 @@ export function ChatGoalDraft({ plan, controls }: {
                 type="button"
                 variant="plain"
                 disabled={disabled || !onAnswer}
-                className="h-auto min-h-11 max-w-full rounded-2xl border border-border/80 bg-background px-3.5 py-2 text-left hover:bg-muted [&>span]:min-w-0"
+                className="h-auto min-h-11 max-w-full rounded-[8px] border border-border/80 bg-background px-3.5 py-2 text-left hover:bg-muted [&>span]:min-w-0"
                 onClick={() => onAnswer?.("Use the current goal draft with the steps shown.")}
               >
                 <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">Use this draft</span>
@@ -143,13 +143,12 @@ export function ChatGoalDraft({ plan, controls }: {
       )}
       {controls?.error && <p role="alert" data-one-type-role="caption" className="text-one-caption text-[color:var(--app-secondary-label)]">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-          <Button type="button" className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
           {isBuying && onAnswer ? (
             <Button
               type="button"
               variant="plain"
-              className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+              className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-3.5 py-2 text-foreground hover:bg-muted"
               disabled={disabled}
               onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}
             >
@@ -160,7 +159,7 @@ export function ChatGoalDraft({ plan, controls }: {
               <Button
                 type="button"
                 variant="plain"
-                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-3.5 py-2 text-foreground hover:bg-muted"
                 disabled={disabled}
                 onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}
               >
@@ -169,7 +168,7 @@ export function ChatGoalDraft({ plan, controls }: {
               <Button
                 type="button"
                 variant="plain"
-                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-3.5 py-2 text-foreground hover:bg-muted"
                 disabled={disabled}
                 onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}
               >
@@ -180,12 +179,13 @@ export function ChatGoalDraft({ plan, controls }: {
           <Button
             type="button"
             variant="plain"
-            className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+            className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
             disabled={disabled}
             onClick={controls?.edit}
           >
             Edit details
           </Button>
+          <Button type="button" className="h-auto min-h-11 rounded-full px-4 py-2" disabled={disabled} onClick={controls?.save}>Save goal</Button>
         </div>
       ))}
     </section>
@@ -445,9 +445,9 @@ export function ChatGoalPlanCard({
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
-        <DialogContent data-one-type-scale="16-14-12" className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
+        <DialogContent data-one-type-scale="16-14-12" className="flex max-h-[85dvh] flex-col overflow-hidden p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
           onEscapeKeyDown={event => { event.preventDefault(); back(); }}>
-          <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
+          <DialogHeader className="shrink-0 px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>{draft ? "Review goal plan" : "Choose an approach"}</DialogTitle>
             <DialogDescription>{draft
               ? "Edit the plan before saving. These tasks are for you to complete."
@@ -457,7 +457,7 @@ export function ChatGoalPlanCard({
             <>
               {approaches && chosenApproach ? (
                 <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
-                  <span data-one-type-role="label" className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
+                  <span data-one-type-role="label" className="min-w-0 break-words text-one-label font-medium">{chosenApproach.label}</span>
                   {submitted ? null : <Button type="button" variant="none" size="compact"
                     className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
                 </div>
@@ -476,13 +476,13 @@ export function ChatGoalPlanCard({
                   const id = approachPickerId + "-approach-" + value;
                   return (
                     <label key={value} htmlFor={id} data-selected={selection === value}
-                      className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 data-[selected=true]:border-primary">
+                      className="flex cursor-pointer items-start gap-3 rounded-[8px] border border-border p-3 data-[selected=true]:border-primary">
                       <RadioGroupItem id={id} value={value}
                         aria-labelledby={id + "-title"} aria-describedby={id + "-tradeoff"} className="mt-0.5" />
-                      <span className="min-w-0 space-y-1.5 break-words text-sm">
-                        <span id={id + "-title"} data-one-type-role="label" className="block font-medium">{approach.label}</span>
-                        <span id={id + "-tradeoff"} data-one-type-role="caption" className="block text-[color:var(--app-secondary-label)]">{approach.tradeoff}</span>
-                        <span data-one-type-role="caption" className="block text-[color:var(--app-secondary-label)]">First step · {approach.steps[0]}</span>
+                      <span className="min-w-0 space-y-1.5 break-words text-one-body">
+                        <span id={id + "-title"} data-one-type-role="label" className="block text-one-label font-medium">{approach.label}</span>
+                        <span id={id + "-tradeoff"} data-one-type-role="caption" className="block text-one-caption text-[color:var(--app-secondary-label)]">{approach.tradeoff}</span>
+                        <span data-one-type-role="caption" className="block text-one-caption text-[color:var(--app-secondary-label)]">First step · {approach.steps[0]}</span>
                       </span>
                     </label>
                   );

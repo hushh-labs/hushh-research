@@ -2,14 +2,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ownerPodRequest = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ owner: "owner", epoch: 0 }));
+const trackedApiRequests = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest } }));
 vi.mock("@/lib/auth/session-owner", () => ({ snapshotValidatedAuthSessionPrincipal: () => ({ ownerId: session.owner }) }));
 vi.mock("@/lib/auth/firebase-session-owner", () => ({
   isFirebaseSessionOwnerCurrent: (principal: { ownerId: string }) => principal.ownerId === session.owner }));
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => session.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === session.epoch }));
+vi.mock("@/lib/observability/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/observability/client")>()),
+  trackApiRequestCompleted: trackedApiRequests,
+}));
 
-import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
+import { toDurationBucket, toEventResult, toStatusBucket } from "@/lib/observability/client";
+import { normalizeApiPathToTemplate } from "@/lib/observability/route-map";
+import { validateAndSanitizeEvent } from "@/lib/observability/schema";
+import {
+  confirmedMemoryCopy,
+  getPodMemoryDocumentSyncTelemetry,
+  resetPodMemoryDocumentSyncTelemetryForTests,
+  syncMemoryDocumentToPod,
+} from "@/lib/services/pod-memory-document-sync";
 
 const save = (markdown: string, updatedAt: string | null = "2026-12-19T10:00:00.000Z", userId = "owner") =>
   syncMemoryDocumentToPod({ userId, markdown, updatedAt });
@@ -18,10 +31,26 @@ const reply = (status: number) => new Response(status === 200 ? '{"stored":true}
 
 beforeEach(() => {
   ownerPodRequest.mockReset().mockImplementation(async () => reply(200));
+  trackedApiRequests.mockReset();
+  resetPodMemoryDocumentSyncTelemetryForTests();
   Object.assign(session, { owner: "owner", epoch: session.epoch + 1 });
 });
 
 describe("the sandbox's copy of memory.md", () => {
+  it("only acknowledges the exact current receipt, including across a chat switch", async () => {
+    const time = "2026-12-19T10:00:00.000Z";
+    const old = save("Old city", time);
+    const check = confirmedMemoryCopy("owner", "Old city", time);
+    await save("New city", time);
+    await old;
+    expect(await check).toBe(false);
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(true);
+    expect(await confirmedMemoryCopy("owner", "New city", "2026-12-19T09:00:00.000Z")).toBe(false);
+    session.epoch++;
+    expect(await confirmedMemoryCopy("owner", "New city", time)).toBe(false);
+    expect(sent()).toHaveLength(2);
+  });
+
   it("sends each new text once and dates an unsaved memory before any save", async () => {
     await save("one", null);
     await save("one", null);
@@ -238,5 +267,104 @@ describe("reviewed Pod additions", () => {
     ownerPodRequest.mockImplementationOnce(async () => { session.epoch++; return response(["late"]); });
     await expect(syncMemoryDocumentToPod({ ...copy, exchange })).resolves.toBe(false);
     expect(exchange).not.toHaveBeenCalled();
+  });
+});
+
+describe("content-free pod sync telemetry", () => {
+  it("tracks PUT outcomes, retry counts, deferred retries, secret clears, and client refusals with zero markdown or owner leakage", async () => {
+    vi.useFakeTimers();
+    try {
+      const secretMarkdown = "# Private Journal\n- Account pin 994411 at Oakridge";
+      // 1. Transient retry then 200 success.
+      ownerPodRequest
+        .mockRejectedValueOnce(new Error("socket reset"))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+      const recovered = save(secretMarkdown);
+      await vi.runAllTimersAsync();
+      expect(await recovered).toBe(true);
+      expect(getPodMemoryDocumentSyncTelemetry()).toMatchObject({
+        puts: 3,
+        succeeded: 1,
+        retries: 2,
+        networkFailures: 1,
+        lastStatus: 200,
+        lastOutcome: "stored",
+      });
+      expect(trackedApiRequests).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: "/api/one/pod/memory/document",
+          httpMethod: "PUT",
+          statusCode: 200,
+          retryCount: 2,
+        }),
+      );
+
+      // 2. Non-retryable 404 client refusal.
+      ownerPodRequest.mockResolvedValueOnce(reply(404));
+      expect(await save(`${secretMarkdown}\n- updated`, "2026-12-19T11:00:00.000Z")).toBe(false);
+      expect(getPodMemoryDocumentSyncTelemetry()).toMatchObject({
+        clientRefusals: 1,
+        lastStatus: 404,
+        lastOutcome: "client_refused",
+      });
+
+      // 3. 422 secret clear records secretClears counter and emits api_request_completed.
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(422))
+        .mockResolvedValueOnce(reply(200));
+      expect(await save(`${secretMarkdown}\n- secret`, "2026-12-19T12:00:00.000Z")).toBe(true);
+      expect(getPodMemoryDocumentSyncTelemetry()).toMatchObject({
+        secretClears: 1,
+        lastStatus: 200,
+        lastOutcome: "secret_cleared",
+      });
+
+      // 4. Exhausted immediate retries schedule a deferred retry.
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+      const deferred = save(`${secretMarkdown}\n- restart`, "2026-12-19T13:00:00.000Z");
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await deferred).toBe(false);
+      expect(getPodMemoryDocumentSyncTelemetry()).toMatchObject({
+        deferredRetries: 1,
+        lastStatus: 503,
+        lastOutcome: "deferred_retry",
+      });
+      await vi.advanceTimersByTimeAsync(15_500);
+      expect(getPodMemoryDocumentSyncTelemetry().lastOutcome).toBe("stored");
+
+      // 5. Every emitted api_request_completed call normalizes cleanly and passes strict schema validation with zero content leakage.
+      expect(trackedApiRequests.mock.calls.length).toBeGreaterThanOrEqual(5);
+      for (const [call] of trackedApiRequests.mock.calls) {
+        const endpointTemplate = normalizeApiPathToTemplate(call.path);
+        expect(endpointTemplate).toBe("/api/one/pod/memory/document");
+        const statusBucket = toStatusBucket(call.statusCode, call.httpMethod, endpointTemplate);
+        const checked = validateAndSanitizeEvent("api_request_completed", {
+          env: "uat",
+          platform: "web",
+          event_category: "system",
+          app_version: "1.0.0",
+          endpoint_template: endpointTemplate,
+          http_method: call.httpMethod,
+          result: toEventResult(statusBucket),
+          status_bucket: statusBucket,
+          duration_ms_bucket: toDurationBucket(call.durationMs),
+          retry_count: call.retryCount,
+        });
+        expect(checked.fatal).toBe(false);
+        expect(checked.ok).toBe(true);
+      }
+      const serialized = JSON.stringify([trackedApiRequests.mock.calls, getPodMemoryDocumentSyncTelemetry()]);
+      expect(serialized).not.toContain("994411");
+      expect(serialized).not.toContain("Oakridge");
+      expect(serialized).not.toContain("Private Journal");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

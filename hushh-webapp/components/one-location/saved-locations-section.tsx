@@ -12,6 +12,7 @@ import {
   MapPin,
   Pencil,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Star,
@@ -65,6 +66,7 @@ import {
   readOneLocationControlState,
   updateOneLocationControlState,
 } from "@/lib/one-location/location-control-state";
+import { LocationAccountSettingsResource, resumeLocationUpdates } from "@/lib/location/account-settings";
 import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
@@ -142,6 +144,7 @@ export function SavedLocationsSection({
     vaultOwnerToken,
   });
   const locationControl = useOneLocationControlState(userId);
+  const [resuming, setResuming] = useState(false);
   const [retainedLocations, setLocations] = useState<SavedLocation[]>([]);
   const [locationsSession, setLocationsSession] = useState<SavedLocationsSession | null>(null);
   // A completed load attempt does not establish ownership of retained data.
@@ -162,6 +165,7 @@ export function SavedLocationsSection({
   // One row open at a time: this is a short list a person scans, not a set of
   // panels they compare, and several open rows push the rest off the screen.
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [repairingId, setRepairingId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [saveLocationModalOpen, setSaveLocationModalOpen] = useState(false);
@@ -204,29 +208,35 @@ export function SavedLocationsSection({
   const reconcileTaskRef = useRef<Promise<void> | null>(null);
   const reconcileQueuedRef = useRef(false);
 
-  const resetPrivatePlaces = useCallback(() => {
+  const discardPlaceDraft = useCallback(() => {
     captureRequestIdRef.current += 1;
     addressResolutionIdRef.current += 1;
-    setLocations([]);
-    setLocationsSession(null);
-    setLoadError(null);
-    setExpandedId(null);
+    setCapturing(false);
     setEditingLocation(null);
-    setPendingDeleteLocation(null);
     setOfferPrefill(null);
     setSaveLocationModalOpen(false);
     setSaveLocationPoint(null);
     setSaveLocationAddress(null);
     setSaveLocationAddressLoading(false);
-    setSaveLocationSaving(false);
     setSaveLocationError(null);
+  }, []);
+
+  const resetPrivatePlaces = useCallback(() => {
+    discardPlaceDraft();
+    setResuming(false);
+    setLocations([]);
+    setLocationsSession(null);
+    setLoadError(null);
+    setExpandedId(null);
+    setSearchQuery("");
+    setPendingDeleteLocation(null);
+    setSaveLocationSaving(false);
     setLocationBlocked(false);
-    setCapturing(false);
     setRemovingId(null);
     setFavoritingId(null);
     setRepairingId(null);
     setLoading(false);
-  }, []);
+  }, [discardPlaceDraft]);
 
   // Keep a "latest session" ref so async callbacks can detect when the vault
   // session changed mid-flight. Updated in an effect (not during render) to
@@ -457,15 +467,41 @@ export function SavedLocationsSection({
   }, [expandedId]);
 
   useEffect(() => {
-    if (!locationControl.paused) return;
-    captureRequestIdRef.current += 1;
-    addressResolutionIdRef.current += 1;
-    setCapturing(false);
-    setSaveLocationModalOpen(false);
-    setSaveLocationPoint(null);
-    setSaveLocationAddress(null);
-    setSaveLocationAddressLoading(false);
-  }, [locationControl.paused]);
+    if (locationControl.paused) discardPlaceDraft();
+  }, [discardPlaceDraft, locationControl.paused]);
+
+  useEffect(() => {
+    if (locations.length < 3 && searchQuery) {
+      setSearchQuery("");
+    }
+  }, [locations.length, searchQuery]);
+
+  const handleResume = async () => {
+    if (!userId || !vaultOwnerToken || !hasVaultAccess || resuming) return;
+    if (!readOneLocationControlState(userId).paused) return;
+    const session = { userId, vaultKey, vaultOwnerToken };
+    setResuming(true);
+    try {
+      // A device-only pause has no server mutation. Keep Add blocked during
+      // a timed pause until the account confirms it has ended.
+      const previous = LocationAccountSettingsResource.peek(userId).settings;
+      if (previous?.is_paused) {
+        const updated = await resumeLocationUpdates(vaultOwnerToken);
+        if (!isCurrentVaultSession(session)) return;
+        if (LocationAccountSettingsResource.peek(userId).settings !== previous) return;
+        LocationAccountSettingsResource.write(userId, updated);
+        if (updated.is_paused) {
+          toast.error("Location updates are still paused. Try again.");
+          return;
+        }
+      }
+      updateOneLocationControlState(userId, (current) => ({ ...current, paused: false }));
+    } catch {
+      if (isCurrentVaultSession(session)) toast.error("Could not resume location updates. Try again.");
+    } finally {
+      if (isCurrentVaultSession(session)) setResuming(false);
+    }
+  };
 
   const handleAdd = useCallback(async () => {
     if (!userId || !vaultKey || !vaultOwnerToken || capturing) {
@@ -598,6 +634,15 @@ export function SavedLocationsSection({
     vaultOwnerToken,
   ]);
 
+  const handleAddPreset = useCallback(
+    (preset: { category: SavedLocationCategory; label: string }) => {
+      setEditingLocation(null);
+      setOfferPrefill(preset);
+      void handleAdd();
+    },
+    [handleAdd],
+  );
+
   const searchSavedPlaces = useCallback(
     async (input: string) => {
       if (!vaultOwnerToken) {
@@ -650,7 +695,7 @@ export function SavedLocationsSection({
   );
 
   useEffect(() => {
-    if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen) return;
+    if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen || locationControl.paused) return;
     const staged = takeReservedOfferPrefill({
       ownerUserId: userId,
       ownerFeature: "location",
@@ -660,7 +705,7 @@ export function SavedLocationsSection({
     setEditingLocation(null);
     setOfferPrefill({ category: staged.category, label: staged.label });
     void handleAdd();
-  }, [capturing, handleAdd, hasVaultAccess, saveLocationModalOpen, userId]);
+  }, [capturing, handleAdd, hasVaultAccess, locationControl.paused, saveLocationModalOpen, userId]);
 
   useEffect(() => {
     if (!userId || !hasVaultAccess || !initialDeletePlaceLabel?.trim()) return;
@@ -691,7 +736,7 @@ export function SavedLocationsSection({
   }, [deleteWithoutAsking, hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
 
   useEffect(() => {
-    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
+    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft || locationControl.paused) return;
     const hasCoords =
       typeof initialPlaceDraft.latitude === "number" &&
       Number.isFinite(initialPlaceDraft.latitude) &&
@@ -761,7 +806,7 @@ export function SavedLocationsSection({
           setSaveLocationAddressLoading(false);
         }
       });
-  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, userId, vaultKey, vaultOwnerToken]);
+  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, locationControl.paused, userId, vaultKey, vaultOwnerToken]);
 
   const handleSave = useCallback(
     async (
@@ -1058,16 +1103,33 @@ export function SavedLocationsSection({
 
   if (!userId || loadedUserId !== userId) return null;
 
+  const normalizedQuery =
+    locations.length >= 3 ? searchQuery.trim().toLowerCase() : "";
+  const filteredLocations = normalizedQuery
+    ? locations.filter((location) => {
+        const haystack = [
+          location.label,
+          location.placeName,
+          location.address,
+          resolvedAddresses[location.id],
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(normalizedQuery);
+      })
+    : locations;
+
   const placeGroups = [
     {
       key: "favorite",
       title: "Favorite Places",
-      locations: locations.filter((location) => location.savedFrom !== "check_in"),
+      locations: filteredLocations.filter((location) => location.savedFrom !== "check_in"),
     },
     {
       key: "checked-in",
       title: "Checked In Places",
-      locations: locations.filter((location) => location.savedFrom === "check_in"),
+      locations: filteredLocations.filter((location) => location.savedFrom === "check_in"),
     },
   ].filter(
     (group) =>
@@ -1077,8 +1139,11 @@ export function SavedLocationsSection({
 
   const page = Math.min(nativePage, Math.max(0, Math.ceil(locations.length / 24) - 1));
   const visibleIds = new Set(locations.slice(page * 24, (page + 1) * 24).map(location => location.id));
+  const showResume = hasVaultAccess && locationControl.paused;
+  const pausedReason = "Location updates are paused. Resume to add a place. Active shares may start updating again.";
   const nativeSections = [
     { key: "add", rows: [{ key: "add-place", label: capturing ? "Finding location…" : "Add place", prominent: true, enabled: hasVaultAccess && !locationControl.paused && !capturing, pending: capturing, run: handleAdd },
+      ...(showResume ? [{ key: "resume", label: "Resume", detail: pausedReason, enabled: !resuming, pending: resuming, run: handleResume }] : []),
       ...(!hasVaultAccess ? [{ key: "locked", label: "Unlock your vault to view saved places" }] : []),
       ...(loadError ? [{ key: "error", label: "Saved places unavailable", detail: loadError }, { key: "retry", label: "Retry", enabled: !loading, run: reload }] : []),
     ] },
@@ -1131,6 +1196,23 @@ export function SavedLocationsSection({
           busy={capturing}
           onRetry={() => void handleAdd()}
         />
+        {hasVaultAccess && locations.length >= 3 ? (
+          <label className="relative block">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--app-tertiary-label)]"
+              aria-hidden="true"
+            />
+            <span className="sr-only">Search saved places</span>
+            <input
+              type="search"
+              data-testid="saved-locations-search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search saved places"
+              className="h-11 w-full rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] pl-10 pr-4 text-sm text-foreground placeholder:text-[color:var(--app-tertiary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            />
+          </label>
+        ) : null}
         {hasVaultAccess && locations.length > 0 && loadError ? (
           <div role="status" className="flex min-w-0 items-center justify-between gap-3">
             <p
@@ -1151,27 +1233,85 @@ export function SavedLocationsSection({
         ) : null}
         {placeGroups.map((group) => (
           <section key={group.key} aria-label={group.title} className="min-w-0">
-            <div className="mb-2 flex items-center justify-between gap-3 px-[6px]">
-              {/* Same SectionLabel as the Automatic approval / Safety sections
-                  above: one hierarchy, one size. items-center keeps the action
-                  vertically centered with the label at every width. */}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 px-[6px]">
               <SectionLabel as="p" compact>
                 {group.title}
               </SectionLabel>
               {group.key === "favorite" ? (
-                <button
-                  type="button"
-                  data-location-type-role="utility-action" onClick={() => void handleAdd()}
-                  disabled={!hasVaultAccess || locationControl.paused || capturing}
-                  className="press-scale relative inline-flex h-auto min-h-0 items-center gap-1.5 rounded-none px-0 text-[13px] font-semibold leading-[18px] text-[color:var(--app-accent)] transition-opacity after:absolute after:-inset-x-3 after:-inset-y-3 after:content-[''] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {capturing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                <div className="ml-auto flex items-center gap-5">
+                  <button
+                    type="button"
+                    data-location-type-role="utility-action"
+                    onClick={() => void handleAdd()}
+                    disabled={!hasVaultAccess || locationControl.paused || capturing}
+                    className="press-scale relative inline-flex h-auto min-h-0 items-center gap-1.5 rounded-none px-0 text-[13px] font-semibold leading-[18px] text-[color:var(--app-accent)] transition-opacity after:absolute after:-inset-x-3 after:-inset-y-3 after:content-[''] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {capturing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : null}
+                    Add place
+                  </button>
+                  {showResume ? (
+                    <button
+                      type="button"
+                      data-location-type-role="utility-action"
+                      onClick={handleResume}
+                      disabled={resuming}
+                      aria-busy={resuming}
+                      className="press-scale min-h-11 text-[13px] font-semibold text-[color:var(--app-accent)] disabled:opacity-45"
+                    >
+                      Resume
+                    </button>
                   ) : null}
-                  Add place
-                </button>
+                </div>
               ) : null}
             </div>
+            {group.key === "favorite" && showResume ? (
+              <p role="status" data-location-type-role="status" className="mb-2 px-[6px] text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                {pausedReason}
+              </p>
+            ) : null}
+            {group.key === "favorite" && hasVaultAccess && !locationControl.paused ? (() => {
+              const favoritePlaces = locations.filter((location) => location.savedFrom !== "check_in");
+              const hasHome = favoritePlaces.some((location) => location.category === "home");
+              const hasOffice = favoritePlaces.some(
+                (location) =>
+                  location.category === "work" ||
+                  (location.placeName || location.label).trim().toLowerCase() === "office",
+              );
+              const hasPalace = favoritePlaces.some(
+                (location) => (location.placeName || location.label).trim().toLowerCase() === "palace",
+              );
+              const presets: Array<{ key: string; label: string; category: SavedLocationCategory; prefillLabel: string }> = [
+                ...(!hasHome ? [{ key: "home", label: "+ Home", category: "home" as const, prefillLabel: "Home" }] : []),
+                ...(!hasOffice ? [{ key: "office", label: "+ Office", category: "other" as const, prefillLabel: "Office" }] : []),
+                ...(!hasPalace ? [{ key: "palace", label: "+ Palace", category: "other" as const, prefillLabel: "Palace" }] : []),
+                { key: "custom", label: "+ Custom place", category: "other" as const, prefillLabel: "" },
+              ];
+              return (
+                <div
+                  data-testid="saved-locations-quick-presets"
+                  className="mb-2.5 flex flex-wrap items-center gap-1.5 px-[6px]"
+                >
+                  {presets.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      disabled={capturing}
+                      onClick={() =>
+                        handleAddPreset({
+                          category: preset.category,
+                          label: preset.prefillLabel,
+                        })
+                      }
+                      className="inline-flex min-h-9 items-center rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 text-[12px] font-medium text-[color:var(--app-label)] transition-colors hover:border-[color:var(--app-accent)] hover:text-[color:var(--app-accent)] disabled:opacity-45"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })() : null}
 
             <div className="overflow-hidden rounded-[16px] bg-[color:var(--app-primary-surface)] shadow-none">
               {!hasVaultAccess ? (
@@ -1211,16 +1351,32 @@ export function SavedLocationsSection({
                   </button>
                 </div>
               ) : group.locations.length === 0 ? (
-                <div className="flex min-h-[110px] items-center justify-center p-5 text-center sm:min-h-[119px]">
-                  <div>
+                <div className="flex min-h-[84px] items-center justify-center px-5 py-4 text-center">
+                  <div className="flex flex-col items-center gap-1.5">
                     <p data-location-type-role="section-heading" className="text-[15px] font-semibold leading-5 text-[color:var(--app-secondary-label)]">
-                      {group.key === "favorite" ? "No places yet" : "No checked-in places yet"}
+                      {normalizedQuery
+                        ? "No matching places"
+                        : group.key === "favorite"
+                          ? "No places yet"
+                          : "No checked-in places yet"}
                     </p>
-                    <p data-location-type-role="row-description" className={group.key === "favorite" ? "sr-only" : "mt-1 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"}>
-                      {group.key === "favorite"
-                        ? "Add Home, Work, or another place to see it here."
-                        : "Save a place after checking out to find it here."}
+                    <p data-location-type-role="row-description" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                      {normalizedQuery
+                        ? "Try a different name or address."
+                        : group.key === "favorite"
+                          ? "Add Home, Work, or another place to see it here."
+                          : "Save a place after checking out to find it here."}
                     </p>
+                    {!normalizedQuery && group.key === "checked-in" ? (
+                      <Link
+                        href={ROUTES.ONE_LOCATION_CHECK_IN}
+                        data-testid="saved-locations-empty-check-in"
+                        data-location-type-role="utility-action"
+                        className="mt-1 inline-flex min-h-11 items-center justify-center rounded-full px-4 text-[13px] font-semibold text-[color:var(--app-accent)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]"
+                      >
+                        Check in
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
               ) : (
@@ -1455,15 +1611,7 @@ export function SavedLocationsSection({
           void handleSave(category, label, details, addressLine)
         }
         onSkip={() => {
-          if (saveLocationSaving) return;
-          addressResolutionIdRef.current += 1;
-          setSaveLocationModalOpen(false);
-          setSaveLocationPoint(null);
-          setSaveLocationAddress(null);
-          setSaveLocationAddressLoading(false);
-          setSaveLocationError(null);
-          setEditingLocation(null);
-          setOfferPrefill(null);
+          if (!saveLocationSaving) discardPlaceDraft();
         }}
       />
       <AlertDialog
@@ -1484,6 +1632,7 @@ export function SavedLocationsSection({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removingId !== null}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               disabled={removingId !== null}
               onClick={() => {
                 const target = pendingDeleteLocation;
@@ -1491,7 +1640,7 @@ export function SavedLocationsSection({
                 if (target) void handleRemove(target.id);
               }}
             >
-              Delete
+              {removingId !== null ? "Deleting…" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

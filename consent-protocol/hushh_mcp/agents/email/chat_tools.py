@@ -24,6 +24,7 @@ from typing import Any
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult, SpecialistReadSource
+from hushh_mcp.agents.email.mail_rows import with_mail_rows
 from hushh_mcp.services import gmail_reply_source_service as reply_source_service
 from hushh_mcp.services.email_delegated_read import (
     _ERRORS as _READ_ERRORS,
@@ -42,6 +43,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataError,
     GmailMetadataReader,
     Mailbox,
+    asks_for_files,
 )
 from hushh_mcp.services.gmail_receipt_scanner import (
     aggregate_receipt_scan,
@@ -86,6 +88,35 @@ _HARD_NEEDS_REPLY_ERROR_CODES = frozenset(
         "retryable",
         "invalid_argument",
     }
+)
+_RECEIPT_COLUMNS = {
+    "source_ref": "source_ref",
+    "kind": "type",
+    "merchant": "from",
+    "subject": "subject",
+    "date_local": "date",
+    "amount": "amount",
+    "currency": "currency",
+    "payment_method": "paid with",
+    "due_date": "due",
+    "tax_amount": "tax",
+    "attachments": "attachments",
+    "amount_candidates": "possible amounts",
+    "account_email": "mailbox",
+    "snippet": "snippet",
+}
+_RECEIPT_TYPES = {
+    "paid_receipt": "Paid",
+    "refund": "Refund",
+    "pending_invoice": "Unpaid",
+    "inward_credit": "Money received",
+    "card_payment": "Card payment",
+    "statement": "Statement",
+    "order_update": "Order update",
+}
+_RECEIPTS_NOT_ALL_READ_NOTE = (
+    "Not every matching email was read, so these totals and counts may be too low. Say that, and "
+    "never give a count of 0 as none."
 )
 _NOTHING_WAITING_NOTE = (
     "Checked up to 25 recent inbox conversations per mailbox, from the last 30 days, without "
@@ -248,6 +279,25 @@ async def _ensure_pod_mail_credentials_loaded() -> None:
         pass
 
 
+def _mark_attachments(items: list[dict[str, Any]], *, all_have_files: bool) -> str | None:
+    """Say which emails were looked at for files, so one that was not is never counted as none."""
+    unchecked = 0
+    for item in items:
+        if "body" in item:
+            item.setdefault("attachments", [])
+        elif all_have_files:
+            item["has_attachment"] = True
+        elif not item.get("attachments"):
+            unchecked += 1
+    if not unchecked:
+        return None
+    return (
+        f"{unchecked} of these emails were not checked for attachments: the ones without an "
+        "attachments list. If the owner asks about attachments, search again with has:attachment, "
+        "or say they were not checked. Never say they have none."
+    )
+
+
 def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Bounded display metadata for the live turn's ConnectorReadReceipt UI.
 
@@ -294,6 +344,22 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return cards
+
+
+async def _with_mail_rows(
+    payload: dict[str, Any], tool_context: ToolContext, *, user_id: str, conversation_id: str
+) -> dict[str, Any]:
+    return await with_mail_rows(
+        payload,
+        owner=user_id,
+        offer=current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=conversation_id,
+        ),
+        service=get_gmail_receipts_service(),
+        require_access=_make_require_access(tool_context, user_id),
+    )
 
 
 def _remember_mail_offer(
@@ -682,6 +748,13 @@ async def _known_reauth_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
     return reauth
 
 
+def _mailbox_name(email: Any, account_id: Any) -> str:
+    """A mailbox in words the owner knows, also when its address is not known yet."""
+    return str(email or "").strip() or (
+        "your main mailbox" if account_id == "default" else "another mailbox"
+    )
+
+
 def _merge_account_auth_metadata(
     payload: dict[str, Any],
     *,
@@ -728,12 +801,11 @@ def _merge_account_auth_metadata(
     if not filtered_reauth and not unread:
         return payload
 
-    named_reauth = [entry["account_email"] or entry["account_id"] for entry in filtered_reauth]
-    named_unread = [
-        entry["account_email"]
-        or ("your main mailbox" if entry["account_id"] == "default" else "another mailbox")
-        for entry in unread
-    ]
+    # The answer copies these, so a mailbox whose address is not known is never blank or an id.
+    for entry in (*filtered_reauth, *unread):
+        entry["account_email"] = _mailbox_name(entry["account_email"], entry["account_id"])
+    named_reauth = [entry["account_email"] for entry in filtered_reauth]
+    named_unread = [entry["account_email"] for entry in unread]
     notes: list[str] = []
     if named_reauth:
         verb = "account needs" if len(named_reauth) == 1 else "accounts need"
@@ -851,7 +923,7 @@ async def _resolve_gmail_account_scope(
     public_candidates = [
         {
             "account_id": str(c.get("account_id") or ""),
-            "account_email": str(c.get("google_email") or ""),
+            "account_email": _mailbox_name(c.get("google_email"), c.get("account_id")),
         }
         for c in (resolved.candidates or inventory)
         if c.get("account_id")
@@ -1262,6 +1334,10 @@ async def gmail_search_mail(
         sensitive_masking=normalize_sensitive_masking(sensitive_masking),
     )
 
+    attachments_note = _mark_attachments(
+        items, all_have_files=bool(pinned_queries) and all(map(asks_for_files, pinned_queries))
+    )
+
     merged_mids = [entry[1] for entry in merged_entries if entry[1]]
     merged_tids = [entry[2] for entry in merged_entries if entry[1] and entry[2]]
     merged_accts = [entry[3] for entry in merged_entries if entry[1]]
@@ -1291,6 +1367,7 @@ async def gmail_search_mail(
         "mailbox": target_mailbox,
         **({"window": window_meta} if window_meta else {}),
         "semantic_reranked": bool(result.get("semantic_reranked")),
+        **({"attachments_note": attachments_note} if attachments_note else {}),
         "untrusted_external_content": items,
         "coverage": result.get("coverage", {}),
         "live_sources": _live_source_cards(items),
@@ -1301,6 +1378,9 @@ async def gmail_search_mail(
             metadata_only=bool(result.get("metadata_only")),
         ),
     }
+    response_payload = await _with_mail_rows(
+        response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
+    )
     if reveal_experience is not None:
         response_payload["sensitive_code_reveal"] = reveal_experience
     return _merge_account_auth_metadata(
@@ -1651,7 +1731,7 @@ async def gmail_scan_receipts(
         account: Leave empty to scan every connected mailbox. Pass one address
             only when the owner names that mailbox.
 
-    Each item names its mailbox in ``account_email`` when there are several.
+    Each item names its ``mailbox`` when there are several.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -1862,6 +1942,11 @@ async def gmail_scan_receipts(
                 scanned["listed_count"] = int(scanned.get("listed_count", 0)) + int(
                     extra_scan.get("listed_count", 0)
                 )
+                for count in ("failed_count", "estimated_total", "bodies_hydrated"):
+                    scanned[count] = int(scanned.get(count, 0)) + int(extra_scan.get(count, 0))
+                scanned["has_more_pages"] = bool(
+                    scanned.get("has_more_pages") or extra_scan.get("has_more_pages")
+                )
                 scanned["all_matches_scanned"] = bool(
                     scanned.get("all_matches_scanned", True)
                 ) and bool(extra_scan.get("all_matches_scanned", True))
@@ -1957,17 +2042,15 @@ async def gmail_scan_receipts(
     # Keep tool output comfortably bounded while preserving exact server-computed totals
     def compact(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # A quarter of receipts goes to the model at once, so each fact is sent one time.
-        shown = ("source_ref", "kind", "merchant", "subject", "date_local", "amount", "currency")
-        shown += ("payment_method", "due_date", "tax_amount", "attachments", "amount_candidates")
-        shown += ("account_email",)
-        return [
-            {
-                k: item[k]
-                for k in (*shown, *(() if item.get("amount") else ("snippet",)))
-                if item.get(k) not in (None, [], "")
-            }
-            for item in items
-        ]
+        # An answer copies these names into its table, so they are words the owner can read.
+        rows = []
+        for item in items:
+            facts = {name: item.get(key) for key, name in _RECEIPT_COLUMNS.items()}
+            facts["type"] = _RECEIPT_TYPES.get(str(item.get("kind")), "Other")
+            if item.get("amount"):
+                facts.pop("snippet")
+            rows.append({k: v for k, v in facts.items() if v not in (None, [], "")})
+        return rows
 
     # Emails with an amount first, so the limit never drops one for an email without.
     compact_items = compact(sorted(summary["items"], key=lambda r: not r.get("amount"))[:150])
@@ -2009,6 +2092,7 @@ async def gmail_scan_receipts(
             "bodies_hydrated": scanned.get("bodies_hydrated", 0),
             "duplicate_deliveries_collapsed": delivery_dups,
         },
+        **({} if all_scanned else {"coverage_note": _RECEIPTS_NOT_ALL_READ_NOTE}),
         "totals_by_currency": summary["totals_by_currency"],
         "counts": {
             "receipts_and_refunds": summary["receipt_count"],
@@ -2016,6 +2100,8 @@ async def gmail_scan_receipts(
             "refunds": summary["refund_count"],
             "pending_invoices": summary["pending_invoice_count"],
             "inward_credits_excluded": summary["inward_credit_count"],
+            "payment_not_confirmed": summary["unconfirmed_payment_count"],
+            "amount_not_clear": summary["ambiguous_amount_count"],
             "duplicate_transactions_collapsed": summary["duplicate_transactions_collapsed"],
             "shown_items": len(compact_items),
             "total_financial_items": len(summary["items"]),
@@ -2323,9 +2409,9 @@ async def gmail_mailbox_insights(
     - ``"status"``: Exact connection state, connected email, granted permissions
       (Read, Send, Drafts/Compose, Organize/Modify, Settings), watch status,
       plus live mailbox profile totals & current ``historyId``.
-    - ``"counts"``: Exact unread counts (total unread messages/threads, inbox
-      unread messages/threads, and unread messages received today in the
-      owner's local timezone).
+    - ``"counts"``: Exact unread conversations in the Inbox, as the Inbox
+      screen shows, plus other unread counts (emails, all mail, and emails
+      received today in the owner's local timezone).
     - ``"history"``: Current ``historyId`` and (when ``start_history_id`` is
       provided or saved) incremental mailbox changes (``messagesAdded``,
       ``messagesDeleted``, ``labelsAdded``, ``labelsRemoved``).
@@ -2371,6 +2457,16 @@ async def gmail_mailbox_insights(
         payload: dict[str, Any], svc: GmailReceiptsService, email: str | None
     ) -> dict[str, Any]:
         used = _primary_gmail_account_info(user_id)[0] if svc is gmail else email
+        # The first mailbox that answers is the only one read. The rest were never asked.
+        later = [str(acct.get("google_email") or "").strip() for acct in extra_accounts]
+        if svc is not gmail:
+            later = later[later.index(str(email or "")) + 1 :]
+        if later:
+            names = ", ".join(_mailbox_name(name, "additional") for name in later)
+            payload["other_mailboxes_note"] = (
+                f"This covers {_mailbox_name(used, 'default' if svc is gmail else 'additional')} "
+                f"only. Not checked: {names}. Say so, and never count that mail as zero."
+            )
         return _merge_account_auth_metadata(
             payload,
             checked_emails=[used] if used else [],
@@ -2415,9 +2511,20 @@ async def gmail_mailbox_insights(
                 continue
             return _with_skipped_mailboxes(
                 {
-                    **counts,
-                    **({"account_email": svc_email} if svc_email else {}),
+                    "status": "ok",
                     "mode": "counts",
+                    # The number the Inbox screen shows. The others sit apart, named by what
+                    # they count, so an email count is never given in its place.
+                    "inbox_unread_conversations": counts["inbox_unread_threads"],
+                    "other_unread_counts": {
+                        "inbox_unread_emails": counts["inbox_unread_messages"],
+                        "all_mail_unread_conversations": counts["total_unread_threads"],
+                        "all_mail_unread_emails": counts["total_unread_messages"],
+                        "today_unread_emails": counts["today_unread_count"],
+                        "today_unread_exact": counts["today_unread_exact"],
+                    },
+                    "timezone": counts["timezone"],
+                    **({"account_email": svc_email} if svc_email else {}),
                     "structured": _build_structured(
                         status="ok",
                         items=[],
@@ -3201,6 +3308,9 @@ async def gmail_list_needs_reply(
             metadata_only=True,
         ),
     }
+    response_payload = await _with_mail_rows(
+        response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
+    )
     return _merge_account_auth_metadata(
         response_payload,
         checked_emails=checked_emails,

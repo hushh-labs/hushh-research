@@ -200,6 +200,10 @@ export type CandidatePublic = {
   relationship?: string;
   match_tier?: number;
   has_location_key?: boolean;
+  masked_phone?: string | null;
+  masked_email?: string | null;
+  mutual_connection_count?: number | null;
+  role_label?: string | null;
 };
 
 export type ToolResultPublic = {
