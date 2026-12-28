@@ -247,9 +247,10 @@ def select_lanes(
 
 
 def referenced_needs(job: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Needs outputs a job reads in its env/steps (selection and matrix excluded:
-    the coordinator decides membership and the shard is part of the lane id)."""
-    body = {key: value for key, value in job.items() if key not in ("if", "strategy")}
+    """Needs outputs a job reads in its env/steps (selection, matrix and runner
+    routing excluded: the coordinator decides membership, the shard is part of
+    the lane id, and runs-on never alters test inputs or verdicts)."""
+    body = {key: value for key, value in job.items() if key not in ("if", "strategy", "runs-on")}
     found = set()
     for expression in gha.references(body):
         for match in NEEDS_REF.finditer(expression):
@@ -959,13 +960,18 @@ def _parse_time(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def queue_stats(jobs: Iterable[Mapping[str, Any]], prefix: str, now: dt.datetime) -> QueueStats:
+def queue_stats(
+    jobs: Iterable[Mapping[str, Any]],
+    prefix: str | Sequence[str],
+    now: dt.datetime,
+) -> QueueStats:
+    prefixes = (prefix,) if isinstance(prefix, str) else tuple(prefix)
     queued = running = 0
     oldest = 0.0
     for job in jobs:
         if job["status"] not in ("queued", "in_progress"):
             continue
-        if not any(label.startswith(prefix) for label in job["labels"]):
+        if not any(label.startswith(item) for label in job["labels"] for item in prefixes):
             continue
         if job["status"] == "in_progress":
             running += 1
@@ -997,7 +1003,10 @@ def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
         ids = dict.fromkeys(run["id"] for page in runs for run in page)
         pages = pool.map(latest_jobs, list(ids)[: policy.max_runs_inspected])
         jobs = [job for page in pages for job in page]
-    return queue_stats(jobs, policy.runner_label_prefix, dt.datetime.now(dt.timezone.utc))
+    prefixes: tuple[str, ...] = (policy.runner_label_prefix,)
+    if os.environ.get("CI_SPOT_RUNNERS_ENABLED", "").strip().lower() == "true":
+        prefixes = (*prefixes, "ci-spot-")
+    return queue_stats(jobs, prefixes, dt.datetime.now(dt.timezone.utc))
 
 
 # ---------------------------------------------------------------------------

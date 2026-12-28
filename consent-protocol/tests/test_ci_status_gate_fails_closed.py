@@ -100,6 +100,52 @@ test() {
     )
 
 
+@pytest.mark.parametrize(
+    "job",
+    ["web-full-suite-check", "protocol-check", "protocol-database-check"],
+)
+def test_native_prerequisites_skip_sudo_when_preinstalled_on_spot_runner(tmp_path, job):
+    """Unprivileged Spot runners (NO sudo) pass cleanly when zsh/pg16 are baked in."""
+    workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"][job]["steps"]
+        if "sudo apt-get install" in step.get("run", "")
+    )
+    stubs = r"""
+sudo() { echo "sudo must not be invoked when preinstalled" >&2; return 99; }
+command() {
+  if [ "$1" = "-v" ] && [ "$2" = "zsh" ]; then return 0; fi
+  builtin command "$@"
+}
+test() {
+  case "$2" in
+    /usr/lib/postgresql/16/bin/initdb|/usr/share/postgresql/16/extension/vector.control)
+      return 0 ;;
+    *) builtin test "$@" ;;
+  esac
+}
+"""
+    github_env = tmp_path / "github-env"
+    result = subprocess.run(  # noqa: S603 - actual workflow script, synthetic preinstalled stubs.
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step["run"]],  # noqa: S607
+        env={
+            **os.environ,
+            "HUSSH_CI_LOCAL_CACHE_DIR": "/var/cache/ci",
+            "GITHUB_ENV": github_env.as_posix(),
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    if job != "web-full-suite-check":
+        assert "HUSHH_TEST_PG_BIN=/usr/lib/postgresql/16/bin" in github_env.read_text(
+            encoding="utf-8"
+        )
+
+
 HEAD_SHA = "c0ffee" * 6 + "c0ff"
 # The lanes each path-filter output selects, as the gate must require them.
 LANES = {
@@ -574,6 +620,7 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
         assert selected[0]["env"]["PROTOCOL_TEST_PARTITION"] == phase
         assert "@127.0.0.1:5432/command_test" in selected[0]["env"]["ONE_COMMAND_TEST_DATABASE_URL"]
     assert jobs["protocol-check"]["services"] == jobs["protocol-database-check"]["services"]
+    expected_runner = "${{ fromJSON(needs['preflight-gate'].outputs.linux_runner) }}"
     for name, index in (
         ("protocol-check", "1"),
         ("protocol-check-two", "2"),
@@ -581,7 +628,7 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
     ):
         assert jobs[name]["env"]["CI_PROTOCOL_SHARD"] == index
         assert jobs[name]["services"] == jobs["protocol-check"]["services"]
-        assert jobs[name]["runs-on"] == "ubuntu-24.04"
+        assert jobs[name]["runs-on"] == expected_runner
     protocol_step = jobs["protocol-check"]["steps"][-1]
     assert protocol_step["env"]["PROTOCOL_PARALLEL_SHARD_COUNT"] == "3"
     assert protocol_step["env"]["PROTOCOL_PARALLEL_SHARD_INDEX"] == "${{ env.CI_PROTOCOL_SHARD }}"
@@ -598,7 +645,7 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
     ):
         assert jobs[name]["env"]["CI_DATABASE_SHARD"] == index
         assert jobs[name]["services"] == jobs["protocol-check"]["services"]
-        assert jobs[name]["runs-on"] == "ubuntu-24.04"
+        assert jobs[name]["runs-on"] == expected_runner
 
     database = jobs["protocol-database-check"]["steps"][-1]
     assert database["working-directory"] == "consent-protocol"
