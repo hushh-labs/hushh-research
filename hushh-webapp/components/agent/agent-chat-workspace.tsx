@@ -6321,6 +6321,7 @@ export function AgentChatWorkspace({
         return;
       }
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: emailDraftInstruction });
       consumeHandoff(handoff.id);
       return;
