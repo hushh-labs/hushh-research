@@ -151,7 +151,7 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
-  it("keeps the veil opaque through the moving pill with a smooth 44px feather below it", () => {
+  it("follows the moving pill without restating the shared dissolve", () => {
     expect(rule(CHAT_DIM)).toContain(
       "var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)",
     );
@@ -162,9 +162,10 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     expect(centered).toContain(
       "var(--one-header-pill-height, 0px) * (1 - (1 - var(--one-header-pill-compact-scale, 1)) * var(--one-header-compact, 0))",
     );
-    expect(centered).toContain("--top-veil-feather: 44px;");
-    expect(centered).toContain("--top-veil-matte-color: var(--top-veil-surface);");
-    expect(centered).toContain("var(--top-veil-matte-color) 0% var(--top-veil-chrome-bottom),");
+    // Only the depth is Chat's own. The fade is the one every other screen uses.
+    for (const own of ["background:", "--top-veil-feather", "--top-veil-matte-color"]) {
+      expect(centered).not.toContain(own);
+    }
     // The compaction transform reads the same tokens, so the two cannot drift.
     expect(styles).toContain(
       "transform: translate3d(0, calc(var(--one-header-pill-lift) * -1 * var(--one-header-compact, 0)), 0)",

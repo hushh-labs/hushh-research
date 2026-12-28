@@ -75,7 +75,6 @@ export function RetainedAgentBar({ children }: { children: ReactNode }) {
         className={cn("pointer-events-auto min-w-0 empty:hidden", BOTTOM_CHROME_COLUMN_CLASSNAME)}
       />
       <div className="relative w-full min-w-0">
-        <div aria-hidden data-message-bar-floor />
         <AgentBarSurface retained data-testid="one-voice-agent-bar" data-agent-dock="one-agent-dock" role="group" aria-label="Agent One"
           onPointerDown={event => press.current?.(event)}>
           <div ref={setSeat} className="flex w-full min-w-0 items-center" />
