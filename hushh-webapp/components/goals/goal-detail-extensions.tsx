@@ -108,7 +108,7 @@ export function GoalDetailExtensions({
   return (
     <div data-one-type-scale="16-14-12" className="space-y-4">
       {truth.isOverdue ? (
-        <SurfaceCard className="border-[color:var(--app-warning-border)] bg-[color:var(--app-warning-tint)] p-4">
+        <SurfaceCard className="!overflow-hidden border-[color:var(--app-warning-border)] bg-[color:var(--app-warning-tint)] p-4">
           <p role="note" data-one-type-role="label" className="text-one-label font-medium text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]">
             {truth.overdueSteps.length > 0
               ? `${truth.overdueSteps.length} ${truth.overdueSteps.length === 1 ? "step is" : "steps are"} overdue.`
@@ -129,7 +129,7 @@ export function GoalDetailExtensions({
           </div>
           <div className="space-y-2">
             {goal.stages.map((stage, stageIdx) => (
-              <SurfaceCard key={`${stage.name}-${stageIdx}`} className="space-y-2 p-4">
+              <SurfaceCard key={`${stage.name}-${stageIdx}`} className="space-y-2 !overflow-hidden p-4">
                 <p data-one-type-role="label" className="text-one-label font-semibold text-foreground">
                   {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
                 </p>
@@ -167,7 +167,7 @@ export function GoalDetailExtensions({
                 type="button"
                 size="compact"
                 variant="plain"
-                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                className="rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
                 disabled={saving}
                 onClick={() => setAddingEntry(true)}
               >
@@ -176,7 +176,7 @@ export function GoalDetailExtensions({
             ) : null}
           </div>
           {canLog && addingEntry ? (
-            <SurfaceCard className="p-4">
+            <SurfaceCard className="!overflow-hidden p-4">
               <form noValidate onSubmit={submitEntry} className="space-y-3">
                 <div className="flex flex-wrap gap-1.5">
                   {(["progress", "note", "boundary"] as const).map((kind) => (
@@ -187,8 +187,8 @@ export function GoalDetailExtensions({
                       variant={entryKind === kind ? undefined : "plain"}
                       className={
                         entryKind === kind
-                          ? "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full px-3"
-                          : "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3 text-foreground hover:bg-muted"
+                          ? "rounded-full"
+                          : "rounded-full border border-border/80 bg-background text-foreground hover:bg-muted"
                       }
                       aria-pressed={entryKind === kind}
                       disabled={saving}
