@@ -128,7 +128,9 @@ import {
   MessageCircle,
   Mic,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  MoreVertical,
   Pencil,
   Pin,
   PinOff,
@@ -144,6 +146,8 @@ import {
   FileText,
   Download,
   Trash2,
+  UsersRound,
+  Wallet,
   X,
   CreditCard,
   MapPin,
@@ -3085,6 +3089,48 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className={styles.refreshButton} aria-label="More options" title="More options">
+                    <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className={styles.inboxOverflowMenu}
+                  data-one-type-scale="16-14-12"
+                  data-messages-type-scale
+                >
+                  <DropdownMenuItem onSelect={() => { setShowArchivedChats(false); setFilterChoice({ ownerId: userId, value: inboxFilter === "unread" ? "all" : "unread" }); }}>
+                    <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Unread</span>
+                    {inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt).length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt).length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { setShowArchivedChats(false); setFilterChoice({ ownerId: userId, value: inboxFilter === "favorites" ? "all" : "favorites" }); }}>
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Favorites</span>
+                    {inboxItems.filter((item) => item.favorite && !item.archivedAt).length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{inboxItems.filter((item) => item.favorite && !item.archivedAt).length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => chooseLane("circles")}>
+                    <UsersRound className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Circles</span>
+                  </DropdownMenuItem>
+                  {archivedChatCount > 0 || showArchivedChats ? (
+                    <DropdownMenuItem onSelect={() => { setFilterChoice({ ownerId: userId, value: "all" }); setShowArchivedChats((value) => !value); }}>
+                      <Archive className="h-4 w-4" aria-hidden="true" />
+                      <span className="flex-1">{showArchivedChats ? "Active chats" : "Archived chats"}</span>
+                      {!showArchivedChats && archivedChatCount > 0 ? (
+                        <span className={styles.inboxOverflowBadge}>{archivedChatCount}</span>
+                      ) : null}
+                    </DropdownMenuItem>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
               {profileAction}
             </div>
