@@ -682,6 +682,31 @@ async def test_ordinary_words_that_match_a_known_name_still_pass(
     assert unsure == [] and len(asked) == 1
 
 
+@pytest.mark.parametrize("whole_word", [True, False])
+@pytest.mark.parametrize(
+    ("text", "known"),
+    [
+        ("block 3pm to read Ankit's doc", "Ankit Rao"),
+        ("block 3pm to read Ankit’s doc", "Ankit Rao"),
+        ("bloque 15h pour le doc d'Ankit", "Ankit Rao"),
+        ("block 3pm for राहुल's doc", "राहुल शर्मा"),
+    ],
+)
+def test_a_known_persons_thing_is_a_whole_reading(text, known, whole_word):
+    """Guards the people check: it refused "Ankit's", so nothing could be booked."""
+    [said] = [piece for piece in text.split() if "'" in piece or "’" in piece]
+    [name] = participant_intake._words(said)
+    assert participant_intake._known_words([text], [known], []) == [name]
+    quote = " ".join(text.split()[-2:])
+    one = {"word": said if whole_word else name, "quote": quote, "message_index": 0}
+    rest = [piece for piece in text.split() if piece != said]
+    whole = intake([], messages=rest, not_guests=[one], attendance="only_owner")
+    assert participant_intake._problem(whole, [text], [], [name]) == ""
+    # The name still has to be placed. Listing it as just another word is not enough.
+    hidden = intake([], messages=text.split(), attendance="only_owner")
+    assert name in participant_intake._problem(hidden, [text], [], [name])
+
+
 async def test_a_second_look_happens_only_when_a_known_person_was_set_aside(monkeypatch):
     asked = _second_look(monkeypatch, ("jhumma", "no_guest"), ("jhumma", "guest"))
     context = SimpleNamespace(state={}, invocation_id="turn")

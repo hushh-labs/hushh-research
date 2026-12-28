@@ -186,10 +186,15 @@ def typed_addresses(text: str) -> set[str]:
 
 
 def _words(text: str) -> list[str]:
-    """Words that hold a letter. A bare number or symbol can never be a person."""
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    kept = "".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in folded)
-    return [word for word in kept.split() if any(c.isalpha() for c in word)]
+    """Words that hold a letter. A bare number or symbol can never be a person, and neither
+    can one letter an apostrophe joins to a word, so "Ankit's" is the one word "ankit"."""
+    folded = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    kept = "".join(c if c == "'" or unicodedata.category(c)[0] in "LNM" else " " for c in folded)
+    words: list[str] = []
+    for joined in kept.split():
+        parts = [part for part in joined.split("'") if any(c.isalpha() for c in part)]
+        words += [part for part in parts if len(part) > 1] or parts
+    return words
 
 
 def _quotes(intake: ParticipantIntake) -> list[Participant | Removed | Restored | Chosen]:
