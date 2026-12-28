@@ -127,7 +127,7 @@ describe("opening the email behind a card", () => {
     const dialog = await screen.findByRole("dialog", { name: "Conversation" });
     expect(await within(dialog).findByText("The shelving estimate is ready.")).toBeVisible();
     expect(within(dialog).getByText("The email this came from")).toBeVisible();
-    expect(service.conversation).toHaveBeenCalledWith(expect.objectContaining({ account: "acct", connection: "cred" }), source("one"), expect.any(AbortSignal), expect.any(Function));
+    expect(service.conversation).toHaveBeenCalledWith(expect.objectContaining({ account: "acct", connection: "cred" }), source("one"), expect.any(AbortSignal), expect.any(Function), expect.any(Function));
   });
 
   it("says so when the conversation cannot be read, and tries again", async () => {

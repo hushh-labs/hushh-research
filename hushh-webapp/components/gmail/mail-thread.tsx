@@ -93,6 +93,14 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     );
   }, [mailbox, mail]);
 
+  // An email that came since joins the conversation, open. What is open and read stays.
+  const join = useCallback((page: MailConversationPage) => {
+    const newest = page.items.at(-1)!;
+    setRead({ page });
+    setOpened((now) => new Set([...now, newest.source]));
+    if (newest.body_truncated) readText(newest.source, lifetime.current);
+  }, [readText]);
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -102,7 +110,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     mail.conversation(mailbox, source, signal, (email) => {
       early = true;
       setTexts((now) => ({ ...now, [source]: { state: "ready", ...wholeOf(email, email.body) } }));
-    }).then(
+    }, join).then(
       (page) => {
         if (signal.aborted) return;
         const newest = page.items.at(-1)!;
@@ -119,7 +127,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
       () => { if (!signal.aborted) setRead({ failed: true }); },
     );
     return () => controller.abort();
-  }, [mailbox, source, attempt, keepOpen, readText, mail]);
+  }, [mailbox, source, attempt, keepOpen, readText, mail, join]);
 
   // Rows that arrive above the opened email must not move it, so the page scrolls by what they added.
   useLayoutEffect(() => {
@@ -135,16 +143,14 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     return [...earlier.map((head) => whole.get(head.source) ?? head), ...items.filter((item) => !named.has(item.source))];
   }, [read.page]);
 
-  // The reply joins the conversation it was written in. What is open and read stays, and a failed read changes nothing.
+  // The reply joins the conversation it was written in. A failed read changes nothing.
   useEffect(() => onReplySent((to, answering) => {
     const signal = lifetime.current;
     if (!signal || to.connection !== connection || (answering !== source && !emails.some((email) => email.source === answering))) return;
     mail.conversation(mailbox, source, signal).then((page) => {
-      if (signal.aborted) return;
-      setRead({ page });
-      setOpened((now) => new Set([...now, page.items.at(-1)!.source]));
+      if (!signal.aborted) join(page);
     }, () => undefined);
-  }), [connection, emails, mail, mailbox, source]);
+  }), [connection, emails, join, mail, mailbox, source]);
 
   function toggle(email: Email) {
     const next = new Set(opened);

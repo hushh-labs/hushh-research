@@ -158,7 +158,7 @@ describe("Mail search", () => {
   it("opens a suggested email", async () => {
     type("found"); await pause();
     fireEvent.click(screen.getByRole("option", { name: /found subject/ }));
-    expect(mail.conversation).toHaveBeenCalledWith(box, mailRow("found").source, expect.any(AbortSignal), expect.any(Function));
+    expect(mail.conversation).toHaveBeenCalledWith(box, mailRow("found").source, expect.any(AbortSignal), expect.any(Function), expect.any(Function));
   });
 
   it("says nothing matched, and keeps what was typed out of the address", async () => {

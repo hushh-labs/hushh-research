@@ -125,7 +125,7 @@ it("opens a completed text reply directly and drafts against the received messag
   fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for/ }), { key: "Enter" });
   fireEvent.click(screen.getByRole("menuitem", { name: "View reply" }));
   expect(await screen.findByText("Reference 123")).toBeVisible();
-  expect(mail.conversation).toHaveBeenCalledWith(box, received.source, expect.any(AbortSignal), expect.any(Function));
+  expect(mail.conversation).toHaveBeenCalledWith(box, received.source, expect.any(AbortSignal), expect.any(Function), expect.any(Function));
   expect(screen.queryByRole("button", {name: "Back to Follow-ups"})).toBeNull();
   fireEvent.click(screen.getByRole("button", {name: "Draft reply"}));
   await screen.findByLabelText("What would you like to say?");
@@ -635,7 +635,7 @@ describe("All Mail Follow-ups", () => {
     fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for Office reply" }), { key: "Enter" });
     fireEvent.click(screen.getByRole("menuitem", { name: "View conversation" }));
     expect(await screen.findByText("Reference 123")).toBeVisible();
-    expect(mail.conversation).toHaveBeenCalledWith(other, sid("email1"), expect.any(AbortSignal), expect.any(Function));
+    expect(mail.conversation).toHaveBeenCalledWith(other, sid("email1"), expect.any(AbortSignal), expect.any(Function), expect.any(Function));
   });
 
   it("binds moves and their write guards to the task's actual grant", async () => {

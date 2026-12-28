@@ -69,7 +69,7 @@ _SCAN_META_FIELDS = (
     "id,threadId,internalDate,labelIds,snippet,sizeEstimate,"
     "payload(headers,mimeType,filename,body/size,parts(mimeType,filename,body/size,parts(mimeType,filename,body/size)))"
 )
-_CONVERSATION_FIELDS = f"id,messages({_SCAN_META_FIELDS})"
+_CONVERSATION_FIELDS = f"id,historyId,messages({_SCAN_META_FIELDS})"
 _HEADERS = ["From", "Subject", "Date"]
 # What tells mail a machine sent from mail a person wrote.
 _MACHINE_HEADERS = ["List-Unsubscribe", "List-Post", "Precedence"]
@@ -1114,8 +1114,8 @@ class GmailMetadataReader:
         is left out. A failure of the connection itself, or of every conversation, is raised.
 
         ``known`` holds rows the caller keeps between pages. One is used again only under the same
-        grant and while Gmail's listing gives the conversation the same history id, which any new
-        message or label moves.
+        grant and while Gmail's listing gives the conversation the history id it was read with,
+        which any new message or label moves.
         """
         if (
             (folder == "label") != bool(re.fullmatch(USER_LABEL_PATTERN, label))
@@ -1222,7 +1222,7 @@ class GmailMetadataReader:
                         item["has_attachment"] = True
                     if lean:
                         item.pop("recipients", None)  # Who it is to was not read.
-                    elif known is not None and identity in states:
+                    elif known is not None and thread.get("historyId") == states.get(identity, ""):
                         known[row] = dict(item)
                     return item
                 except GmailMetadataError as exc:

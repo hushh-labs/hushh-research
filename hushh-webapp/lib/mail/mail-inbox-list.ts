@@ -190,7 +190,11 @@ export class MailInboxList {
     const waiting = (candidate.pages[0] ?? []).filter((item) => !current.seen.has(item.source)).length;
     if (waiting) {
       this.newer = candidate;
-      this.set({ waiting });
+      // The rows on screen stay in place, as they are now: some may have been read or starred elsewhere.
+      const now = new Map(candidate.pages[0]!.map((item) => [item.source, item]));
+      current.pages[0] = (current.pages[0] ?? []).map((item) => now.get(item.source) ?? item);
+      this.onRead?.(current.pages[0].filter((item) => now.has(item.source)), candidate.startedAt);
+      this.publish({ waiting });
       return;
     }
     // The same conversations in the same places: only what was read or starred elsewhere can differ.

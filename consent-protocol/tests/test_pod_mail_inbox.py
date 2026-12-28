@@ -164,7 +164,8 @@ class Gmail:
         if not found:
             return {"error": {}}, 404
         if request.method == "GET":
-            return ({"id": identity, "messages": found} if kind == "threads" else found[0]), 200
+            whole = {"id": identity, "messages": found, **self.states.get(identity, {})}
+            return (whole if kind == "threads" else found[0]), 200
         change = h.body(request) or {}
         if verb == "trash":
             change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX"]}

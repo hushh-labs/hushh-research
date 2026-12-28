@@ -62,6 +62,21 @@ it("shows the opened email's words before the conversation, and keeps them open 
   expect(open).not.toHaveBeenCalled();
 });
 
+it("adds a reply that came after the conversation was read ahead, and keeps what was open", async () => {
+  let newer!: (page: MailConversationPage) => void;
+  conversation.mockImplementation(async (_box, _source, _signal, _first, onNewer) => {
+    newer = onNewer!;
+    return { truncated: false, earlier: [], items: [message("m1")] };
+  });
+  open.mockResolvedValue({ subject: "Lease terms", sender: "Sender m2", body: "The whole of m2", body_truncated: false, files: [] });
+  render(<MailThread box={box} source="m1" subject="Lease terms" />);
+  expect(await screen.findByText("Words of m1")).toBeVisible();
+  act(() => newer({ truncated: false, earlier: [], items: [message("m1"), message("m2", { body_truncated: true })] }));
+  expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
+  expect(await toggle("m1")).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByText("The whole of m2")).toBeVisible();
+});
+
 it("reads an older email when the owner reaches for it, at most two at once", async () => {
   show({ truncated: true, earlier: ["e1", "e2", "e3"].map(head), items: [message("m1")] });
   open.mockReturnValue(new Promise(() => undefined));

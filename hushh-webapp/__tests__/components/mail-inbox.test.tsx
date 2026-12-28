@@ -1133,11 +1133,13 @@ describe("Inbox pages", () => {
     show();
     await screen.findByText("1 to 50 of 120");
     const fresh = { ...rowsOf("fresh", 1)[0]!, received_at: "2026-12-20T13:00:00Z" };
-    serve({ [work.account]: [fresh, ...rowsOf("work", 120)] });
+    serve({ [work.account]: [fresh, ...rowsOf("work", 120).map((item) => ({ ...item, unread: false }))] });
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
     act(() => { window.dispatchEvent(new Event("focus")); });
     const waiting = await screen.findByRole("button", { name: "1 new email" });
     expect(subjects()[0]).toBe("work subject 1");
+    // Read in Gmail in the meantime.
+    expect(row(/work subject 1,/)).toHaveAccessibleName(expect.not.stringContaining("Unread"));
     fireEvent.click(waiting);
     expect(subjects()[0]).toBe("fresh subject 1");
     expect(screen.queryByRole("button", { name: "1 new email" })).toBeNull();

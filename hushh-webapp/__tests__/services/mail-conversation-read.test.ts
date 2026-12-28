@@ -89,9 +89,31 @@ it("forgets what it read after a while", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   pod.mockImplementation(answer);
   await read();
-  vi.setSystemTime(Date.now() + 121_000);
+  vi.setSystemTime(Date.now() + 601_000);
   await read();
   expect(threads()).toBe(2);
+});
+
+it("shows a held conversation at once, and then the reply that came since", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  pod.mockImplementation(answer);
+  const newer = vi.fn();
+  const open = () => MailFollowupsService.conversation(box, source, new AbortController().signal, undefined, newer);
+  await open();
+  await later();
+  expect(threads()).toBe(1);
+  // A while later: read again, and nothing said when it is the same.
+  vi.setSystemTime(Date.now() + 6_000);
+  await open();
+  await later();
+  expect(threads()).toBe(2);
+  expect(newer).not.toHaveBeenCalled();
+
+  vi.setSystemTime(Date.now() + 6_000);
+  const grown = { ...page(source), items: [...page(source).items, ...page(sid("reply")).items] };
+  pod.mockImplementation(async () => Response.json(grown));
+  await expect(open()).resolves.toMatchObject({ items: [{ source }] });
+  await vi.waitFor(() => expect(newer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ items: [expect.objectContaining({ source }), expect.objectContaining({ source: sid("reply") })] })));
 });
 
 it("never keeps a read that was under way when the vault locked", async () => {
