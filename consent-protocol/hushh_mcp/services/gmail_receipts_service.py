@@ -3113,17 +3113,10 @@ class GmailReceiptsService:
                     )
                     missing_count += 1
                     continue
-                # Unlike list_personal_inbox_monitor_history_page, this page
-                # has no checkpoint to protect -- it is a one-shot scan over
-                # Gmail's own nextPageToken pagination, not a resumable
-                # cursor. Skip a message that failed to fetch (rate limit, a
-                # transient 5xx, a timeout) instead of discarding this whole
-                # page's other successfully-fetched messages: aborting here
-                # previously meant a single transient failure among up to 30
-                # concurrent fetches could permanently block the mandatory
-                # initial scan from ever completing, since a failed attempt
-                # never marks the scan done and every retry re-rolls the
-                # same odds against the same 30-way concurrent fetch.
+                # Unlike list_personal_inbox_monitor_history_page, this one-shot
+                # scan has no checkpoint to protect. Skip a message that failed
+                # to fetch: stopping here would let one transient failure among
+                # up to 30 fetches keep the initial scan from ever completing.
                 logger.warning(
                     "gmail.personal_information_request.message_fetch_failed message_id=%s reason=%s",
                     message_id,

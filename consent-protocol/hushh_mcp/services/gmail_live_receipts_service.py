@@ -200,7 +200,7 @@ _EXTRACTOR_RETRIES = 1
 # an invalid result fails it too. A well-formed answer whose evidence still
 # doesn't verify against its own message is not a verified receipt: it is
 # counted with extractor_not_receipt instead of failing every other receipt on
-# the page. One such message used to block an owner's whole sync (UAT, Oct 22-29).
+# the page, which would block the owner's whole sync.
 _UNVERIFIED = "GMAIL_RECEIPT_EXTRACTION_UNVERIFIED"
 # One answer the model gave for one message could not be used (cut off, not
 # JSON, or off-schema). It is permanent for that answer, so it is never replayed,
