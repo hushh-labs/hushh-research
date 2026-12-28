@@ -1,6 +1,7 @@
 "use client";
 
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
+import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { createNativeWorkspaceHandles } from "@/lib/capacitor/use-native-workspace-handoff";
 
 
@@ -37,7 +38,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ConnectCircleHeading, ConnectCircleRow } from "./connect-circle-row";
+import { ConnectCircleRow } from "./connect-circle-row";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "../connect-workspace.module.css";
 
@@ -139,11 +140,9 @@ function systemKindOf(circle: OneLocationCircleSummary): string | null {
  */
 export function circleRowDescription(circle: OneLocationCircleSummary): string {
   const count = Math.max(0, Number(circle.memberCount || 0));
-  const system = systemCircleDetails(circle, count);
-  if (system) return system.description;
   if (count <= 0) return "No members yet";
-  if (count === 1) return circle.role === "owner" ? "Only you — tap to add people" : "1 person";
-  return `${count} people`;
+  if (count === 1) return "Only you";
+  return `${count} members`;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */
@@ -858,7 +857,7 @@ export function ConnectCirclesTab({
     (vaultOwnerToken && actions && action === "create-circle")
   ) {
     const form = actions ? (
-      <CreateCircleFlowBody model={creation} />
+      <CreateCircleFlowBody model={creation} onCancel={() => closeFlow(false)} />
     ) : (
       <p className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
         {vaultUnlockPrompt("to create a Circle.")}
@@ -902,6 +901,7 @@ export function ConnectCirclesTab({
         pathname={ROUTES.CONNECT}
         busy={busy}
         initialCode={joinCode}
+        onCancel={() => closeFlow(false)}
         // Wrapped, like `onJoin` on the next line. Handed raw, the Preview
         // button never disabled or spun for the whole round trip, so a person
         // tapped it again -- and resolve shares the 10-per-minute bucket with
@@ -935,24 +935,19 @@ export function ConnectCirclesTab({
         memberSetup={searchParams.get("circleSetup") === "1"}
         onMemberSetupComplete={finishMemberSetup}
         chatIntent={searchParams.get("circleChat") === "1"}
-        renderChat={
+        onStartChat={
           chatSession
-            ? (circle, { active, readingBlocked }) => (
-                <CircleChat
-                  key={`${chatSession.userId}:${chatSession.circleId}:${chatSession.vaultOwnerToken}`}
-                  session={chatSession}
-                  circleName={circle.name}
-                  initialOpen
-                  active={active}
-                  readingBlocked={readingBlocked}
-                  collapsible={false}
-                  onOpenIntentConsumed={
-                    searchParams.get("circleChat") === "1"
-                      ? consumeChatIntent
-                      : undefined
-                  }
-                />
-              )
+            ? (targetCircle) => {
+                if (currentUserId) {
+                  writeLastMessagesSelection(currentUserId, {
+                    lane: "circles",
+                    circleId: targetCircle.id,
+                  });
+                }
+                router.push(
+                  `${ROUTES.ONE_MESSAGES}?lane=circles&circleId=${encodeURIComponent(targetCircle.id)}`,
+                );
+              }
             : undefined
         }
         // A signal, not a `key`. Remounting would re-read the roster but also
@@ -1127,6 +1122,8 @@ export function ConnectCirclesTab({
         : circle.viewerCapabilities?.canLeaveCircle === true
           ? "leave"
           : null;
+    const iconKind =
+      kind === "sms" ? "sms" : kind === "trusted" ? "trusted" : "circle";
     return (
       <ConnectCircleRow
         key={`${currentUserId}:${circle.id}`}
@@ -1134,6 +1131,7 @@ export function ConnectCirclesTab({
         description={circleRowDescription(circle)}
         testId={testId}
         action={action}
+        iconKind={iconKind}
         onOpen={() => openCircle(circle.id)}
         onDestructive={() => {
           if (action) setPendingCircle({ circle, action });
@@ -1151,31 +1149,38 @@ export function ConnectCirclesTab({
     { label: "Family", circles: ordinaryOwned.filter(circle => circle.kind === "family"), custom: false },
     { label: "Friends", circles: ordinaryOwned.filter(circle => circle.kind === "friends"), custom: false },
     ...customGroups.map(group => ({ ...group, custom: true })),
+    { label: "Other", circles: untypedOwned, custom: false },
   ].filter(group => group.circles.length > 0);
+
+  const hasSearchQuery = circleQuery.trim().length > 0;
+  const noSearchMatches =
+    Boolean(vaultOwnerToken) &&
+    !error &&
+    !(loading && owned.length === 0 && joined.length === 0) &&
+    hasSearchQuery &&
+    owned.length === 0 &&
+    joined.length === 0;
 
   const searchField = (
     <ConnectSearchField
       label="Search your and joined circles"
-      placeholder="Filter circles"
+      placeholder="Search circles"
       value={circleQuery}
       onChange={setCircleQuery}
     />
   );
   const fallback = (
-    <div className="min-w-0 max-w-full space-y-4" data-profile-type-scale="circles" data-testid="connect-circles-tab">
+    <div className="min-w-0 max-w-full" data-profile-type-scale="circles" data-testid="connect-circles-tab">
       {nativePresentation?.fallbackTabs}
       {vaultOwnerToken ? (
         <>
           {searchHost === undefined ? searchField : searchHost && createPortal(searchField, searchHost)}
-          <p className="text-[13px] leading-[1.45] text-muted-foreground">
-            Choose who can see your location or get your safety alert.
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="mt-4 grid w-full grid-cols-2 gap-3">
             <Button
               type="button"
               variant="blue"
               size="compact"
-              className="min-h-11 rounded-full px-3"
+              className="h-10 min-h-10 w-full rounded-full text-[14px] font-semibold text-white"
               showRipple
               onClick={() => go({ action: "create-circle" })}
               data-testid="connect-circle-create"
@@ -1185,9 +1190,9 @@ export function ConnectCirclesTab({
             </Button>
             <Button
               type="button"
-              variant="muted"
+              variant="none"
               size="compact"
-              className="min-h-11 rounded-full px-3"
+              className="h-10 min-h-10 w-full rounded-full border border-[#D1D1D6] bg-white text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
               showRipple={false}
               onClick={() => go({ action: "join-circle" })}
               data-testid="connect-circle-join"
@@ -1196,13 +1201,6 @@ export function ConnectCirclesTab({
               <span>Join with code</span>
             </Button>
           </div>
-          <ConnectCircleHeading
-            title="Your circles"
-            count={!loading && !error ? owned.length : undefined}
-            action="create"
-            showAction={false}
-            onAction={() => go({ action: "create-circle" })}
-          />
         </>
       ) : null}
       {vaultOwnerToken === null ? (
@@ -1234,7 +1232,7 @@ export function ConnectCirclesTab({
       ) : (
         <>
           {owned.length ? (
-            <section className="space-y-4" aria-label="Your circles" data-testid="connect-circle-group-owned">
+            <section className="mt-6" aria-label="Your circles" data-testid="connect-circle-group-owned">
               {systemOwned.length ? (
                 <div className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}>
                   {systemOwned.map(renderCircleRow)}
@@ -1242,8 +1240,8 @@ export function ConnectCirclesTab({
               ) : null}
               {ownedGroups.map(group => (
                 <section key={group.label.toLocaleLowerCase()} aria-label={`${group.label} circles`}>
-                  <div className={styles.circleHeading}>
-                    <h3>{group.label} <span className={styles.count}>{group.circles.length}</span></h3>
+                  <div className={styles.circleSectionLabel}>
+                    <h3>{group.label}</h3>
                     {group.custom && customTypesSupported ? (
                       <Button type="button" variant="plain" size="icon-touch"
                         aria-label={`Delete ${group.label} type`} disabled={busy}
@@ -1257,37 +1255,40 @@ export function ConnectCirclesTab({
                   </div>
                 </section>
               ))}
-              {untypedOwned.length ? (
-                <div className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}>
-                  {untypedOwned.map(renderCircleRow)}
-                </div>
-              ) : null}
             </section>
-          ) : (
-            <div className="py-5 text-center">
-              <h3 className="text-[14px] font-semibold">
-                {circleQuery
-                  ? "No circles found"
-                  : joined.length
-                    ? "No circles created yet."
-                    : "Make a circle"}
+          ) : noSearchMatches ? (
+            <div className="mt-6 py-6 text-center" data-testid="connect-circle-no-match">
+              <h3 className="text-[15px] font-medium text-foreground">
+                No circles match
               </h3>
-              <p className="mt-1 text-one-body text-muted-foreground">
-                {circleQuery
-                  ? "Try a different name."
-                  : "Bring together people you choose."}
+              <Button
+                type="button"
+                variant="none"
+                size="compact"
+                className="mt-3 h-10 min-h-10 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                onClick={() => setCircleQuery("")}
+                data-testid="connect-circle-clear-search"
+              >
+                Clear search
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-6 py-5 text-center">
+              <h3 className="text-[14px] font-semibold">
+                {joined.length
+                  ? "No circles created yet."
+                  : "Make a circle"}
+              </h3>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                Bring together people you choose.
               </p>
             </div>
           )}
-          {joined.length ? (
+          {joined.length && !noSearchMatches ? (
             <section data-testid="connect-circle-group-joined">
-              <ConnectCircleHeading
-                title="Joined circles"
-                count={joined.length}
-                action="join"
-                showAction={false}
-                onAction={() => go({ action: "join-circle" })}
-              />
+              <div className={styles.circleSectionLabel}>
+                <h3>Joined</h3>
+              </div>
               <div
                 className={`${CONNECT_CIRCLE_GRID_CLASSNAME} ${styles.circleGroup}`}
               >
