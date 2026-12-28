@@ -159,7 +159,7 @@ describe("Calendar Insights page", () => {
     expect(screen.getByText("Release review")).toBeVisible();
     expect(screen.queryByText("Planning")).toBeNull();
     fireEvent.change(search, { target: { value: "nothing like this" } });
-    expect(screen.getByText("No meetings match those filters.")).toBeVisible();
+    expect(screen.getByText("No meetings match that search.")).toBeVisible();
   });
 
   it("shows eight past meetings first, then loads more cumulatively preserving search", async () => {
