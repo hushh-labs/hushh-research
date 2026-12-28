@@ -20,6 +20,8 @@ import {
   vaultConnections,
 } from "@/lib/finance/plaid-vault/vault-sync";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
+import { MailRowActions } from "@/components/agent/mail-answer-rows";
+import { useMailRows } from "@/components/agent/mail-rows-context";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { ConnectedSystemsAgentIcon, ExternalLink, LocationAgentIcon } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
@@ -113,6 +115,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
 }) {
+  const mail = useMailRows();
   const needsConnection = connectorReadNeedsConnection(experience.status);
   const drive = experience.connector === "drive";
   const liveMailSources = !drive && experience.liveSources?.length ? experience.liveSources : null;
@@ -170,7 +173,8 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                         <span className="shrink-0 text-xs text-muted-foreground">{when}</span>
                       ) : null}
                     </div>
-                    {onMailQuickAction || source.gmailUrl ? (
+                    {mail?.rows.has(source.ordinal) ? <MailRowActions number={source.ordinal} onAction={onMailQuickAction} />
+                      : onMailQuickAction || source.gmailUrl ? (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {onMailQuickAction ? (
                           <>

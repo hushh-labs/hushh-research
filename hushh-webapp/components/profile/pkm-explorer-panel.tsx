@@ -6,7 +6,6 @@ import {
   TreeStructureIcon as FolderTree,
   KeyIcon as KeyRound,
   SpinnerGapIcon as Loader2,
-  ArrowsClockwiseIcon as RefreshCw,
   ShieldWarningIcon as ShieldAlert,
   VaultIcon as Vault,
 } from "@/components/icons";
@@ -258,9 +257,7 @@ export function PkmExplorerPanel() {
           >
             {bootstrapLoading ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <RefreshCw className="mr-2 h-4 w-4" />
-            )}
+            ) : null}
             Refresh saved PKM
           </Button>
         </div>

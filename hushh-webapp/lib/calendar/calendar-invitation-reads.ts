@@ -6,6 +6,7 @@ import {
 import { ApiService } from "@/lib/services/api-service";
 import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
+import { uncheckedAccountNames } from "./calendar-invitation-model";
 import type { InvitationAccountRead, InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
 import type { InvitationDayColumn, InvitationDayView, NamedMeeting } from "./calendar-invitation-day";
 import type { ScheduleInterval } from "./calendar-schedule-model";
@@ -218,6 +219,7 @@ export async function readInvitationCheck(params: ReadAuth & InvitationWindow & 
     state: availability.state, complete: availability.complete === true, clashes,
     calendars: availability.accounts.flatMap(account => account.calendars.map(calendar => ({ name: name(calendar), email: account.account_email }))),
     unchecked: availability.accounts.flatMap(account => account.unchecked_calendars.map(calendar => ({ name: name(calendar), email: account.account_email }))),
+    uncheckedNames: uncheckedAccountNames(availability.accounts),
     openings: availability.suggested_openings,
   };
 }

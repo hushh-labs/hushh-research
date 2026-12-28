@@ -16,6 +16,7 @@ import {
   type Selection,
 } from "@/lib/calendar/invitation-review";
 import { readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
+import { repeatLabel } from "@/lib/calendar/invitation-series";
 import {
   draftEmail,
   sendEmailReply,
@@ -223,7 +224,7 @@ export function CalendarSeriesReview({
               <strong>{r.event.title}</strong>
               <span aria-hidden>›</span>
             </span>
-            <span>{[r.event.recurrence_summary, r.event.next_time].filter(Boolean).join(" · ")}</span>
+            <span>{[repeatLabel(r.event.recurrence_summary), r.event.next_time].filter(Boolean).join(" · ")}</span>
             <span>
               Organised by{" "}
               {invitationPersonName(undefined, r.event.organizer?.displayName, r.event.organizer?.email) ||

@@ -111,7 +111,7 @@ function GoalProgress({
         ) : null}
       </div>
       {overdueTasks.length > 0 ? (
-        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-one-caption font-medium text-amber-800 dark:text-amber-300">
+        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-[color:var(--app-warning-border)] bg-[color:var(--app-warning-tint)] px-3 py-2 text-one-caption font-medium text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
@@ -147,7 +147,7 @@ function GoalProgress({
                     </div>
                   </div>
                   {isDone ? (
-                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-one-caption font-medium text-emerald-800 dark:text-emerald-300">
+                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-[color:var(--app-success-tint)] px-2.5 py-0.5 text-one-caption font-medium text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
                       Done
                     </span>
                   ) : goal.status === "active" && onCompleteStep ? (
@@ -520,7 +520,7 @@ export function ChatSavedGoalsCard({
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
                   <span className="flex w-full items-center justify-between gap-2">
                     <span className="min-w-0 flex-1 font-medium text-foreground">{item.title}</span>
-                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-foreground/75">{itemDetail(item)}</span>}
+                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-[color:var(--app-secondary-label)]">{itemDetail(item)}</span>}
                   </span>
                 </Button>
               ))}

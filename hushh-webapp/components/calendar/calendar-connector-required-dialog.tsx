@@ -1,36 +1,26 @@
 "use client";
 
-import Link from "next/link";
-import { FileText, Mail, X } from "@/components/icons";
+import { Mail, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
+import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import styles from "./calendar-connector-required-dialog.module.css";
 
-export type CalendarRequiredConnector = "mail" | "drive";
+export type CalendarRequiredConnector = "mail";
 
-const COPY: Record<
-  CalendarRequiredConnector,
-  { title: string; body: string; cta: string; route: string }
-> = {
+const COPY: Record<CalendarRequiredConnector, { title: string; body: string; cta: string; connectorId: string }> = {
   mail: {
     title: "Connect Gmail",
     body: "Connect your Gmail account in Connectors so Calendar can draft follow-ups, decline notes, and rescheduling emails automatically.",
     cta: "Connect Gmail",
-    route: "/one/connected-systems",
-  },
-  drive: {
-    title: "Connect Google Drive",
-    body: "Connect your Google Drive account in Connectors so Calendar can load meeting recordings, transcripts, and notes docs.",
-    cta: "Connect Google Drive",
-    route: "/one/connected-systems",
+    connectorId: "gmail",
   },
 };
 
 /**
- * Clean Apple-HIG popup shown ONLY when a user who has not yet connected Mail or Drive
- * taps a Mail- or Drive-dependent control inside `/one/calendar`. Routes directly to
- * Hushh's existing Connectors page (`/one/connected-systems`) so zero OAuth scopes are
- * ever added to Calendar.
+ * Popup shown only when someone who has not connected Gmail taps a control inside `/one/calendar`
+ * that needs it. It opens Gmail in Connectors over this screen, so no OAuth scope is ever added to
+ * Calendar. Drive says the same thing in one short notice: see `calendar-drive-notice`.
  */
 export function CalendarConnectorRequiredDialog({
   open,
@@ -69,11 +59,7 @@ export function CalendarConnectorRequiredDialog({
         <div className={styles.shell}>
           <div className={styles.topRow}>
             <span className={styles.badge} data-connector={connector} aria-hidden="true">
-              {connector === "mail" ? (
-                <Mail size={22} strokeWidth={1.85} />
-              ) : (
-                <FileText size={22} strokeWidth={1.85} />
-              )}
+              <Mail size={22} strokeWidth={1.85} />
             </span>
             <button
               type="button"
@@ -92,13 +78,13 @@ export function CalendarConnectorRequiredDialog({
           </div>
 
           <div className={styles.actions}>
-            <Link
-              href={spec.route}
+            <ProfileConnectorsLink
+              connectorId={spec.connectorId}
               className={styles.primaryBtn}
               onClick={onClose}
             >
               {spec.cta}
-            </Link>
+            </ProfileConnectorsLink>
             <button
               type="button"
               className={styles.secondaryBtn}

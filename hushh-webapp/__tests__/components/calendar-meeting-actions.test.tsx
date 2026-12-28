@@ -32,7 +32,7 @@ import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/cale
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { dedupeOccurrences } from "@/lib/calendar/calendar-schedule-model";
 import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
-import { dismissReminder, dueReminder, forgetMeeting, forgetReminders, rememberMeetings, setReminderChoice } from "@/lib/calendar/calendar-reminders";
+import { dismissReminder, dueReminder, forgetKeptReminderChoices, forgetMeeting, forgetReminders, rememberMeetings, reminderChoice, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 
 const event = (id: string, title: string, start: string, end: string, over: Partial<CalendarEventSummary> = {}): CalendarEventSummary => ({
@@ -364,6 +364,25 @@ describe("meeting reminders", () => {
     expect(dueReminder("someone-else", start - 5 * 60_000)).toBeNull();
     dismissReminder(meeting);
     expect(dueReminder("owner", start - 5 * 60_000)).toBeNull();
+  });
+
+  it("keeps the chosen time through a refresh, for its owner only, with no meeting name or address in storage", () => {
+    const planned = { ...meeting, key: ["work", "me@example.com", "a"].join("\u001f"), startAt: Date.now() + 3 * 60 * 60_000 };
+    setReminderChoice("owner", planned, "30");
+    forgetReminders(); // What a refresh or a locked vault leaves behind.
+    expect(reminderChoice(planned.key, "someone-else")).toBe("default-10");
+    expect(reminderChoice(planned.key, "owner")).toBe("30");
+    rememberMeetings("owner", [planned]);
+    expect(dueReminder("owner", planned.startAt - 29 * 60_000)).toEqual(planned);
+    const stored = window.localStorage.getItem("one:calendar-reminders:owner")!;
+    expect(stored).not.toMatch(/Planning|example\.com|work/);
+    setReminderChoice("owner", planned, "default-10");
+    expect(window.localStorage.getItem("one:calendar-reminders:owner")).toBeNull();
+    // A broken store falls back to the default instead of failing.
+    forgetReminders();
+    window.localStorage.setItem("one:calendar-reminders:owner", "{not json");
+    expect(reminderChoice(planned.key, "owner")).toBe("default-10");
+    forgetKeptReminderChoices("owner");
   });
 
   it("follows the chosen lead time, and says nothing when turned off or the meeting is gone", () => {

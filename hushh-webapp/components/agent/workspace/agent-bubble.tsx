@@ -57,6 +57,7 @@ import {
   AgentActivityMark,
   type AgentActivityIcon,
 } from "@/components/agent/agent-turn-stream-panel";
+import { MailRowsProvider, mailRowsOf } from "@/components/agent/mail-answer-rows";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
@@ -584,6 +585,7 @@ export const AgentBubble = memo(function AgentBubble({
     (event) => event.label !== "Memory" && event.label !== "Add to Memory",
   );
   const structuredExperiences = chatStructuredExperienceItems(message);
+  const mailRows = isUser ? undefined : mailRowsOf(structuredExperiences);
   // Use the activity surface only while a turn is active or when the settled
   // turn has safe, inspectable activity. Plain completed answers stay readable.
   const hasStreamContent =
@@ -1203,6 +1205,7 @@ export const AgentBubble = memo(function AgentBubble({
             </p>
           ))}
           {renderThoughtDisclosure()}
+          <MailRowsProvider rows={mailRows} onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}>
           {shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
               showAgentTrace={showAgentTrace}
@@ -1316,6 +1319,7 @@ export const AgentBubble = memo(function AgentBubble({
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
             <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
+          </MailRowsProvider>
           {!isUser && message.calendarReplyLookup && conversationId ? <CalendarReplyHistory locator={message.calendarReplyLookup} chat={conversationId}/> : null}
           {!isUser && isError && message.errorNotice ? (
             <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-2.5">

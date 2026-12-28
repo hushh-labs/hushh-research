@@ -143,6 +143,30 @@ export function summarizeDay(events: CalendarEventSummary[], bounds: ScheduleInt
   return { count: intervals.length, bookedMinutes: mergedMinutes(intervals, bounds) };
 }
 
+/**
+ * How many meetings a day has, the one figure for the banner and the day buttons: the ones that take
+ * up time or, when there are none, the ones shown as free. All-day items are never counted.
+ */
+export function dayMeetingCount(events: CalendarEventSummary[], bounds: ScheduleInterval): number {
+  return summarizeDay(events, bounds).count || events.filter(event => {
+    const interval = isCountedBoardEvent(event) && !isAllDayEvent(event) ? eventInterval(event) : null;
+    return interval !== null && interval.start < bounds.end && interval.end > bounds.start;
+  }).length;
+}
+
+/**
+ * The one line under the day's count. On today it names the next meeting still to start, never one that
+ * has begun or ended; on any other day it names the first. Null when the day has no meeting to name.
+ */
+export function nextMeetingLine(starts: readonly number[], options: { now: number; today: boolean; zone: string }): string | null {
+  const ordered = [...starts].sort((a, b) => a - b);
+  if (!ordered.length) return null;
+  const at = (instant: number) => clockLabel(instant, options.zone).replace(/\b(am|pm)\b/i, half => half.toUpperCase());
+  if (!options.today || ordered[0]! > options.now) return `First at ${at(ordered[0]!)}`;
+  const next = ordered.find(start => start > options.now);
+  return next === undefined ? "No more today" : `Next at ${at(next)}`;
+}
+
 export function bookedLabel(minutes: number): string {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60), rest = minutes % 60;
@@ -291,11 +315,15 @@ export function rangeLabel(start: number, end: number, zone: string): string {
 /** The hours free time is offered in until someone asks for the rest of the day: weekdays, 9 am to 6 pm. */
 const WORKDAY_OPENS = 9 * 60, WORKDAY_CLOSES = 18 * 60;
 
+/** The least warning a slot offered for a meeting gives. The same 15 minutes a booking link keeps by default. */
+export const SLOT_LEAD_MINUTES = 15;
+
 /**
  * Slots of `minutes` inside free openings: the first quarter hour, then half-hour marks, so a start is
- * never an odd minute such as 6:29. Weekday working hours only, unless `allHours` is asked for.
+ * never an odd minute such as 6:29, and never sooner than `lead` minutes from now. Weekday working hours
+ * only, unless `allHours` is asked for.
  */
-export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string, allHours = false): ScheduleInterval[] {
+export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string, allHours = false, lead = SLOT_LEAD_MINUTES): ScheduleInterval[] {
   const minute = 60_000, length = minutes * minute, quarter = 15 * minute, half = 30 * minute;
   const format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const wall = (instant: number) => {
@@ -315,7 +343,7 @@ export function openingSlots(openings: CalendarOpening[], minutes: number, now: 
   };
   const result: ScheduleInterval[] = [];
   for (const opening of openings) {
-    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / minute) * minute), to = Date.parse(opening.end_at);
+    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / minute + lead) * minute), to = Date.parse(opening.end_at);
     if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
     const first = align(from, quarter), marks = align(from, half);
     const add = (start: number) => { if (start + length <= to && offered(start)) result.push({ start, end: start + length }); };

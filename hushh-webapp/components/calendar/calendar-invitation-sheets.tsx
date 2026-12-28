@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
@@ -9,7 +9,7 @@ import {
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, intervalOf, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, formatList, intervalOf, splitClashes, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
@@ -41,7 +41,7 @@ function Stamp({ text }: { text: string }) {
 function ClashList({ clashes, zone }: { clashes: InvitationClash[]; zone: string }) {
   return <ul className={styles.evidence}>{clashes.map((clash, index) => {
     const span = intervalOf(clash.start, clash.end);
-    return <li key={`${clash.title}:${index}`}><strong>{clash.title}</strong>{span ? <span>{dayLabel(span.start, zone)} · {compactRange(span, zone)}</span> : null}</li>;
+    return <li key={`${clash.title}:${index}`}><strong>{clash.title}</strong>{span ? <span>{dayLabel(span.start, zone)} · {compactRange(span, zone)}</span> : clash.start?.date ? <span>All day</span> : null}</li>;
   })}</ul>;
 }
 
@@ -52,13 +52,42 @@ export function OverlapSheet({ title, when, clashes, zone, onClose }: { title: s
   </Sheet>;
 }
 
-export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose }: { clashes: InvitationClash[]; unchecked: boolean; zone: string; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+/** How long **Check again** rests after a check, so tapping it cannot flood Google or the owner's agent. */
+export const RECHECK_REST_MS = 10_000;
+
+/**
+ * What accepting would run into, before it is sent: the meetings at that time, anything lasting the whole
+ * day, and exactly which calendars could not be read. **Check again** reads them once more and never replies.
+ */
+export function AcceptSheet({ clashes, unchecked, uncheckedNames = [], zone, busy, onConfirm, onRecheck, onClose }: {
+  clashes: InvitationClash[]; unchecked: boolean; uncheckedNames?: string[]; zone: string; busy: boolean;
+  onConfirm: () => void; onRecheck?: () => Promise<void>; onClose: () => void;
+}) {
+  const [step, setStep] = useState<"idle" | "checking" | "resting">("idle");
+  const rest = useRef<number | null>(null);
+  useEffect(() => () => { if (rest.current !== null) window.clearTimeout(rest.current); }, []);
+  const recheck = async () => {
+    if (!onRecheck || step !== "idle" || busy) return;
+    setStep("checking");
+    await onRecheck();
+    setStep("resting");
+    rest.current = window.setTimeout(() => setStep("idle"), RECHECK_REST_MS);
+  };
+  const { timed, allDay } = splitClashes(clashes);
+  const clear = !clashes.length && !unchecked;
+  const checking = step === "checking";
   return <Sheet title="Accept this invitation?" onClose={onClose} busy={busy}
-    footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy ? "Accepting…" : "Accept anyway"}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
-    {clashes.length
-      ? <><p className={styles.sheetCopy}>{`You already have ${clashes.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={clashes} zone={zone} /></>
+    footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy && !checking ? "Accepting…" : clear ? "Accept" : "Accept anyway"}</button>
+      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
+    {timed.length
+      ? <><p className={styles.sheetCopy}>{`You already have ${timed.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={timed} zone={zone} /></>
       : null}
-    {unchecked ? <p className={styles.sheetCopy}>Some calendars couldn’t be checked, so this time may already be booked.</p> : null}
+    {allDay.length
+      ? <><p className={styles.sheetCopy}>{`${allDay.length === 1 ? "This lasts" : "These last"} all day.`}</p><ClashList clashes={allDay} zone={zone} /></>
+      : null}
+    {unchecked ? <p className={styles.sheetCopy} role="status">{uncheckedNames.length ? `Couldn’t check ${formatList(uncheckedNames)}, so this time may already be booked.` : "Some calendars couldn’t be checked, so this time may already be booked."}</p> : null}
+    {unchecked && onRecheck ? <div><button type="button" className={styles.link} disabled={busy || step !== "idle"} onClick={() => void recheck()}>{checking ? "Checking…" : "Check again"}</button></div> : null}
+    {clear ? <p className={styles.sheetCopy} role="status">All your calendars were checked. This time is free.</p> : null}
   </Sheet>;
 }
 
