@@ -3,6 +3,8 @@ export interface TopShellTab {
   label: string;
   /** Optional tighter visual label rendered below `sm` while preserving full accessible label. */
   compactLabel?: string;
+  /** Optional numeric badge count (e.g. pending invitations) rendered beside the tab label. */
+  badge?: number;
   href: string;
   voiceControlId?: string;
 }

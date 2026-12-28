@@ -12,6 +12,7 @@ import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
 import { seriesSummary } from "@/lib/calendar/invitation-series";
+import { Clock, X } from "@/components/icons";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -23,6 +24,8 @@ export type InvitationCardProps = {
   canOffer: boolean; busy: boolean;
   /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;
+  /** Resolved organizer display name (from Hussh profile or Google Calendar). */
+  organizerName?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
@@ -31,7 +34,7 @@ export type InvitationCardProps = {
   onDetail: () => void;
   onSchedule: (date: string) => void; onOverlaps: () => void; onRetry: () => void;
   /** Offer another time, starting on the suggested one when the card has one. */
-  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onOpenDecline: () => void; onWithdraw: () => void;
+  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onMaybe?: () => void; onOpenDecline: () => void; onWithdraw: () => void;
   /** One tap can answer every date of this repeating meeting. */
   series?: boolean;
 };
@@ -107,12 +110,16 @@ export function InvitationCard(props: InvitationCardProps) {
     </div>
   ) : reply === "done" ? (
     <div className={styles.outcome} data-response={status}>
-      <span className={styles.replyState}><InvitationGlyph name="check" size={16} />{OUTCOME[status!]}</span>
-      {status === "accepted" && day ? (
-        <div className={styles.rsvp}>
+      <span className={styles.replyState}>
+        {status === "declined" ? <X aria-hidden size={15} /> : status === "tentative" ? <Clock aria-hidden size={15} /> : <InvitationGlyph name="check" size={16} />}
+        {OUTCOME[status!]}
+      </span>
+      <div className={styles.rsvp}>
+        {status === "accepted" && day ? (
           <button type="button" className={styles.accept} onClick={() => props.onSchedule(day)}>View in Schedule</button>
-        </div>
-      ) : null}
+        ) : null}
+        <button type="button" className={styles.maybe} disabled={busy} onClick={props.onDetail}>Change</button>
+      </div>
     </div>
   ) : canRespond ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -128,6 +135,18 @@ export function InvitationCard(props: InvitationCardProps) {
       >
         Decline
       </button>
+      {props.onMaybe ? (
+        <button
+          type="button"
+          className={styles.maybe}
+          disabled={busy}
+          aria-label={`Maybe ${event.title}`}
+          aria-haspopup="dialog"
+          onClick={props.onMaybe}
+        >
+          Maybe
+        </button>
+      ) : null}
       {!started || props.series ? (
         <button
           type="button"
@@ -160,7 +179,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.rowGrid} data-reply={reply}>
           {/* Who and when. The title's button covers the whole card, so a click anywhere opens it. */}
           <header className={styles.zoneInfo}>
-            <PersonAvatar fallback="initials" className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
+            <PersonAvatar fallback="initials" className={styles.avatar} name={props.organizerName || name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
                 <h3 id={titleId}>
@@ -173,6 +192,7 @@ export function InvitationCard(props: InvitationCardProps) {
                 <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
                 <span className={styles.when}>{when}</span>
               </p>
+              {(props.organizerName || name) ? <p className={styles.organizer}>From {props.organizerName || name}</p> : null}
               {repeats ? <p className={styles.facts}><span className={styles.when}>{repeats}</span></p> : null}
             </div>
           </header>

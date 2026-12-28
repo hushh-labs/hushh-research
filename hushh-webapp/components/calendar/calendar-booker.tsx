@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import Link from "next/link";
+import { CalendarJoinLink } from "./calendar-join-link";
 import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ROUTES } from "@/lib/navigation/routes";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
@@ -32,8 +34,6 @@ const pill =
   "inline-flex min-h-11 items-center justify-center rounded-full border px-4 py-2 text-[14px] font-medium leading-5 hover:bg-muted disabled:opacity-40";
 const primary =
   "inline-flex min-h-[50px] items-center justify-center rounded-full bg-primary text-primary-foreground px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
-const join =
-  "inline-flex min-h-11 items-center justify-center rounded-full bg-[color:var(--app-accent-deep)] [html[data-accent=gold]:not(.dark)_&]:bg-[color:color-mix(in_oklab,var(--app-accent-deep)_76%,black)] dark:bg-[color:color-mix(in_srgb,var(--app-accent-deep)_90%,black)] px-5 py-2 text-[14px] font-semibold leading-5 text-[color:var(--app-accent-fg)] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1 text-[16px] leading-6";
 const title = "text-[16px] font-semibold leading-6";
 /** Saturday, 19 December 2026 · 7:30–8:15 PM, in the guest's own zone. */
@@ -55,6 +55,24 @@ function whenLine(start: string, end: string, zone: string) {
 function zoneName(zone: string) {
   return new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "longGeneric" })
     .formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value ?? zone.replaceAll("_", " ");
+}
+/** Short timezone badge ("IST") for prominent display. */
+function shortZone(zone: string) {
+  return new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" })
+    .formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value ?? zone;
+}
+function slotRange(start: string, end: string, zone: string) {
+  const clock = new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true });
+  const parts = (iso: string) => {
+    const found = clock.formatToParts(new Date(iso));
+    const get = (type: string) => found.find((part) => part.type === type)?.value ?? "";
+    return { time: `${get("hour")}:${get("minute")}`, period: get("dayPeriod").toUpperCase() };
+  };
+  const from = parts(start), to = parts(end);
+  return from.period === to.period ? `${from.time}–${to.time} ${to.period}` : `${from.time} ${from.period}–${to.time} ${to.period}`;
+}
+function hostInitials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(w => w[0] ?? "").join("").toUpperCase() || "H";
 }
 function calendarUrl(r: Receipt) {
   const stamp = (s: string) =>
@@ -336,11 +354,7 @@ export function CalendarBooker() {
             {receipt.status !== "cancelled" && (
               <>
                 <div className="flex flex-wrap gap-2">
-                  {meet && (
-                    <a className={join} rel="noreferrer" href={meet}>
-                      Join Google Meet
-                    </a>
-                  )}
+                  {meet && <CalendarJoinLink url={meet} label="Join Google Meet" sameTab />}
                   {pendingMeetToken && (
                     <button className={pill} onClick={() => setMeetRetry(value => value + 1)}>
                       Check for Google Meet link
@@ -418,21 +432,36 @@ export function CalendarBooker() {
           !error && <p role="status" className="text-[14px] leading-5">Checking availability…</p>
         ) : (
           <>
-            <header className="space-y-1">
-              <p className="text-[12px] leading-4 text-muted-foreground">
-                {page.event.duration_minutes} min ·{" "}
-                {page.location_kind === "google_meet"
-                  ? "Google Meet"
-                  : page.location_kind.replace("_", " ")}
-              </p>
+            <header className="space-y-2">
+              {page.host?.name ? (
+                <div className="flex items-center gap-2.5">
+                  <Avatar className="h-9 w-9 shrink-0">
+                    {page.host.photo_url ? <AvatarImage src={page.host.photo_url} alt={page.host.name} referrerPolicy="no-referrer" /> : null}
+                    <AvatarFallback className="bg-[color:var(--app-accent-surface)] text-[13px] font-semibold text-[color:var(--app-accent-deep)]">
+                      {hostInitials(page.host.name)}
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="text-[14px] font-semibold text-foreground">Book with {page.host.name}</span>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[12px] leading-4 text-muted-foreground">
+                  {page.event.duration_minutes} min ·{" "}
+                  {page.location_kind === "google_meet"
+                    ? "Google Meet"
+                    : page.location_kind.replace("_", " ")}
+                </p>
+                <span data-booking-zone={zone} className="inline-flex items-center rounded-full border border-[color:var(--app-separator)] bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground" title={`Times shown in ${zoneName(zone)}`}>
+                  {shortZone(zone)} · {zoneName(zone)}
+                </span>
+              </div>
               <h1 className={title + " [overflow-wrap:anywhere]"}>{page.event.title}</h1>
               {page.event.description && <p className="text-[14px] leading-5">{page.event.description}</p>}
               {page.event.requires_owner_confirmation && (
                 <p className="text-[14px] leading-5">Each request needs host approval.</p>
               )}
-              <p data-booking-zone={zone} className="text-[12px] leading-4 text-muted-foreground">Times shown in {zoneName(zone)}</p>
             </header>
-            <div className="grid gap-5 sm:grid-cols-[1fr_11rem]">
+            <div className="grid gap-5 sm:grid-cols-[1fr_14rem]">
               <section>
                 <div className="flex items-center justify-between">
                   {[-1, 0, 1].map((n) =>
@@ -495,9 +524,17 @@ export function CalendarBooker() {
                 </div>
               </section>
               <div
-                className="-m-1 grid max-h-64 grid-cols-2 content-start gap-2 overflow-y-auto p-1 sm:grid-cols-1"
+                className="-m-1 grid max-h-72 grid-cols-1 content-start gap-2 overflow-y-auto p-1"
                 aria-busy={!ready}
               >
+                {day ? (
+                  <div className="sticky top-0 z-10 flex items-center justify-between rounded-lg bg-background/95 py-1.5 backdrop-blur">
+                    <strong className="text-[13px] font-semibold text-foreground">
+                      {new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`))}
+                    </strong>
+                    <span className="text-[11px] font-medium text-muted-foreground">{shortZone(zone)}</span>
+                  </div>
+                ) : null}
                 {!ready ? (
                   [0, 1, 2, 3].map((n) => (
                     <span
@@ -540,14 +577,14 @@ export function CalendarBooker() {
                       <button
                         className={
                           pill +
-                          " aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                          " whitespace-nowrap aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                         }
                         disabled={busy || confirmationPending}
                         key={s.start_at}
                         aria-pressed={s.start_at === slot?.start_at}
                         onClick={() => reserve(s)}
                       >
-                        {local(s.start_at)}
+                        {slotRange(s.start_at, s.end_at, zone)}
                       </button>
                     ))
                 ) : (
