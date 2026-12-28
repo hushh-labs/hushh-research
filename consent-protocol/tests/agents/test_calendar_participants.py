@@ -397,15 +397,16 @@ def two_lists(monkeypatch):
     return Chat(monkeypatch, [row for row in rows if row["email"] != "jhumma@example.com"])
 
 
-async def test_choices_are_numbered_once_across_everyone(two_lists):
+async def test_every_choice_across_everyone_is_one_button_in_order(two_lists):
     asked = await two_lists.say("meet Jhumma and Bo", attendee_names=["Jhumma", "Bo"])
-    numbers = {c["number"]: c["email"] for p in asked["people"] for c in p["choices"]}
-    assert numbers == {
-        1: "jhumma1101@mail.example",
-        2: "jdas@hussh.example",
-        3: "bo.home@example.com",
-        4: "bo@studio.example",
-    }
+    assert [step["label"] for step in asked["next_steps"]] == [
+        "Jhumma Das, j… (mail.example)",
+        "Jhumma Das, j… (hussh.example)",
+        "Bo Reed, b… (example.com)",
+        "Bo Reed, b… (studio.example)",
+    ]
+    # With buttons there is no number to say, and one typed anyway still counts from the top.
+    assert not any("number" in choice for one in asked["people"] for choice in one["choices"])
     two_lists.reader.chosen["2 and 4"] = ["2", "4"]
     done = await two_lists.say(
         "2 and 4", attendees=["Jhumma <jdas@hussh.example>", "Bo <bo@studio.example>"]
@@ -418,8 +419,7 @@ async def test_numbers_stay_the_same_while_some_are_still_open(two_lists):
     await two_lists.say("meet Jhumma and Bo", attendee_names=["Jhumma", "Bo"])
     two_lists.reader.chosen["2"] = ["2"]
     left = await two_lists.say("2", attendees=["Jhumma <jdas@hussh.example>"])
-    bo = next(p for p in left["people"] if p["name"] == "Bo")
-    assert [choice["number"] for choice in bo["choices"]] == [3, 4]
+    assert [step["label"][:7] for step in left["next_steps"]] == ["Bo Reed", "Bo Reed"]
     two_lists.reader.chosen["4 please"] = ["4"]
     done = await two_lists.say("4 please", attendees=["Bo <bo@studio.example>"])
     assert done["status"] == "confirmation_required"

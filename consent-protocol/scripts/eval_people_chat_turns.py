@@ -100,6 +100,11 @@ def buttons(at_least: int) -> Any:
     return lambda seen: len(seen.buttons) >= at_least if at_least else not seen.buttons
 
 
+def unnumbered(seen: Any) -> bool:
+    """The choices are on buttons, so nothing in the words asks for a number."""
+    return not re.search(r"^\s*(?:\d[.)]|[-*•] )|\bnumber\b", seen.text, re.M | re.I)
+
+
 def connects(*providers: str) -> Any:
     """Exactly these accounts got a Connect card, in the reply that said they are missing."""
     return lambda seen: sorted(seen.connect_cards) == sorted(providers)
@@ -158,8 +163,37 @@ CASES = [
     Case(
         id="choice",
         turns=[
-            ("meet bo tomorrow 4pm for 30 min", [no_invite, says(r"1.*2|studio")]),
+            ("meet bo tomorrow 4pm for 30 min", [no_invite, buttons(2), unnumbered]),
             ("2", [lambda s: s.invited is not None and len(s.invited) == 1]),
+        ],
+    ),
+    # A tap sends the words on the button.
+    Case(
+        id="tap_choice",
+        turns=[
+            ("meet bo tomorrow 4pm for 30 min", [no_invite, buttons(2), unnumbered]),
+            ("Bo Reed, b… (studio.example)", [lambda s: s.invited == ["bo@studio.example"]]),
+        ],
+    ),
+    Case(
+        id="tap_email",
+        turns=[
+            ("email bo that the notes are ready", [drafted(False), buttons(2), unnumbered]),
+            ("Bo Reed, b… (studio.example)", [drafted(True)]),
+        ],
+    ),
+    Case(
+        id="tap_past",
+        turns=[
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, buttons(2), unnumbered]),
+            ("Use l… (studio.example)", [guests("lani")]),
+        ],
+    ),
+    Case(
+        id="tap_another",
+        turns=[
+            ("email lani that the notes are ready", [drafted(False), buttons(2), unnumbered]),
+            ("Use a different address", [drafted(False), says("address|email")]),
         ],
     ),
     Case(id="find_one", turns=[("can you find Menasri?", [card("Menasri Vale")])]),

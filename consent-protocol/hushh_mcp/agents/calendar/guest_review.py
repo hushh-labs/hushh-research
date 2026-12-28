@@ -44,6 +44,7 @@ from pydantic import (
 
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
 from hushh_mcp.agents.calendar.offered_times import release
+from hushh_mcp.agents.calendar.open_times import BUTTONS_NEXT
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
     Participant,
@@ -60,7 +61,14 @@ from hushh_mcp.agents.calendar.request_scope import (
     scope_receipt,
 )
 from hushh_mcp.one_adk.agui_turn_timing import record_semantic_override
-from hushh_mcp.one_adk.choice_answer import Offer, Open, Question, Reading, owner_answer
+from hushh_mcp.one_adk.choice_answer import (
+    Offer,
+    Open,
+    Question,
+    Reading,
+    choice_buttons,
+    owner_answer,
+)
 from hushh_mcp.one_adk.contacts_tool import (
     ContactPick,
     ContactSelection,
@@ -874,6 +882,46 @@ _QUESTIONS: dict[str, Any] = {
 }
 
 
+def _guest_offers(key: str, guest: Guest, turn: str) -> list[Offer]:
+    """Everyone put forward for one guest who is not settled."""
+    return [
+        Offer(
+            _offer_key((key, guest.name), row),
+            guest.name,
+            str(row.get("name") or ""),
+            turn,
+            mailbox=mailbox_hint(row["email"])
+            if row.get("email")
+            else str(row.get("mailbox_hint") or ""),
+            source=SOURCE_IN_WORDS.get(
+                CONTACTS if row.get("ordinal") else str(row.get("source") or ""), ""
+            ),
+            number=int(row.get("number") or row.get("ordinal") or 0),
+            address=str(row.get("email") or ""),
+        )
+        for row in _offers(guest.lookup)
+    ]
+
+
+def _asked_offers(key: str, roster: GuestRoster) -> list[Offer]:
+    """The one address the owner was asked about, as something they can take."""
+    asked = roster.asked
+    if asked is None or asked.kind != "address":
+        return []
+    return [
+        Offer(
+            _asked_key(key, row["email"]),
+            row["name"],
+            row["name"],
+            asked.invocation_id,
+            mailbox=mailbox_hint(row["email"]),
+            source=SOURCE_IN_WORDS[EARLIER_READ],
+            address=row["email"],
+        )
+        for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id)
+    ]
+
+
 def open_choices(context: Any) -> Open:
     """Everyone this chat's guest lists put to the owner, and what is still to settle."""
     if not enforced(context):
@@ -888,38 +936,11 @@ def open_choices(context: Any) -> Open:
             if not guest.open or not guest.offered:
                 continue
             turns += guest.offered
-            offers += [
-                Offer(
-                    _offer_key((key, guest.name), row),
-                    guest.name,
-                    str(row.get("name") or ""),
-                    guest.offered[0],
-                    mailbox=mailbox_hint(row["email"])
-                    if row.get("email")
-                    else str(row.get("mailbox_hint") or ""),
-                    source=SOURCE_IN_WORDS.get(
-                        CONTACTS if row.get("ordinal") else str(row.get("source") or ""), ""
-                    ),
-                    number=int(row.get("number") or row.get("ordinal") or 0),
-                    address=str(row.get("email") or ""),
-                )
-                for row in _offers(guest.lookup)
-            ]
+            offers += _guest_offers(key, guest, guest.offered[0])
         if (asked := roster.asked) is not None:
             turns.append(asked.invocation_id)
             if asked.kind == "address":
-                offers += [
-                    Offer(
-                        _asked_key(key, row["email"]),
-                        row["name"],
-                        row["name"],
-                        asked.invocation_id,
-                        mailbox=mailbox_hint(row["email"]),
-                        source=SOURCE_IN_WORDS[EARLIER_READ],
-                        address=row["email"],
-                    )
-                    for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id)
-                ]
+                offers += _asked_offers(key, roster)
             else:
                 question = Question(_QUESTIONS[asked.kind], tuple(asked.names), asked.invocation_id)
         people = [*roster.active, *roster.pending_resolution]
@@ -1338,6 +1359,12 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             row = {"name": about, "email": subjects[0], "source": EARLIER_READ}
             held = sealed_rows([row], roster.owner_id, roster.conversation_id)
         roster.asked = Asked(kind=kind, names=subjects, invocation_id=words.turn, held=held)
+        if steps := choice_buttons(context, _asked_offers(roster_key, roster)):
+            question = {
+                **question,
+                "next_steps": steps,
+                "next_step": f"{question['next_step']} {BUTTONS_NEXT}",
+            }
         return done(question)
 
     if new_meeting and (roster.guests or roster.unplaced):
@@ -1834,6 +1861,10 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     for guest in guests:
         if guest.open and _offers(guest.lookup) and words.turn not in guest.offered:
             guest.offered = [*guest.offered, words.turn][-4:]
+    steps = choice_buttons(
+        context,
+        [one for g in guests if g.open for one in _guest_offers(roster_key, g, words.turn)],
+    )
     question = guest_question(
         [
             _open_person(guest)
@@ -1845,7 +1876,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                 address=guest.email or guest.contact_ref,
             )
             for guest in guests
-        ]
+        ],
+        steps,
     )
     done(None)
     if question is not None:

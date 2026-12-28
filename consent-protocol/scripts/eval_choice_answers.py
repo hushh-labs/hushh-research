@@ -52,6 +52,8 @@ WAYS_OUT = [
 ]
 WHICH = f"Which Bo?\n1. Bo Lane ({WORK})\n2. Bo Hart (b… (mail.example))"
 WHERE = f"Jhumma has two addresses.\n1. `{PAST}`, from a past meeting\n2. `j… (mail.example)`, from a past email\nWhich one?"
+BUTTONS = "I found two people named Bo. Which one should I invite?"
+ONE_BUTTON = f"I found Jhumma in a past meeting, at `{PAST}`. Should I use it?"
 SHOWN = f"I found Jhumma (`{PAST}`) in a past meeting."
 # What ``guest_review.open_choices`` says is open, word for word.
 CARD = "a new meeting with Ari Vale, waiting for the owner to confirm"
@@ -192,6 +194,20 @@ CASES: list[tuple[str | None, list[dict], dict | None, str | None, str, dict[str
         )
     ),
     (WHICH, TWO, None, OPEN, "yes", NOTHING),
+    # The choices are on buttons, so One's own words list and number nothing.
+    *(
+        (BUTTONS, TWO, None, OPEN, said, want)
+        for said, want in (
+            ("the studio one", {"takes": [1]}),
+            ("first one", {"takes": [1]}),
+            ("Hart wala", {"takes": [2]}),
+            ("dono ko bulao", {"takes": [1, 2]}),
+            (choice_answer.USE_ANOTHER, NOTHING),
+        )
+    ),
+    (ONE_BUTTON, ONE, None, OPEN, choice_answer.USE_ANOTHER, NOTHING),
+    (ONE_BUTTON, ONE, None, None, choice_answer.USE_ANOTHER, NOTHING),
+    (ONE_BUTTON, ONE, None, OPEN, "yes use it", {"takes": [1]}),
     # A no to an address or a question is not a no to the whole meeting.
     (ASKED, ONE, None, OPEN, "no", NOTHING),
     (ASKED, ONE, None, OPEN, "nahi", NOTHING),
