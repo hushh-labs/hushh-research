@@ -19,6 +19,13 @@ from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurren
 OFFER_PATH = "/api/one/pod/schedule-delivery/offer"
 WORKER_PATH = "/api/one/pod/tasks/worker"
 DISPATCH_DEADLINE_SECONDS = 1000
+#: For you: the sandbox books its next morning run; the Hub turns it into one signed task.
+FEED_WAKE_OFFER_PATH = "/api/one/pod/feed/for-you/wake-offer"
+FEED_WAKE_PATH = "/api/one/pod/feed/for-you/wake"
+FEED_WAKE_DEADLINE_SECONDS = 300
+FEED_WAKE_MAX_AHEAD_SECONDS = 36 * 3600
+#: The only owner paths a signed Cloud Task may call through the edge.
+SANDBOX_WORKER_PATHS = frozenset({WORKER_PATH, FEED_WAKE_PATH})
 WORKER_EMAIL_ENV = "HUSSH_SANDBOX_TASK_WORKER_EMAIL"
 QUEUE_ENV = "HUSSH_SANDBOX_TASK_QUEUE"
 SCHEDULED_DELIVERY_ENABLED_ENV = "HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED"
@@ -219,12 +226,67 @@ def sandbox_cloud_task(offer: SandboxScheduleOffer, *, placement, now: int) -> t
     }
 
 
+class FeedWakeOffer(BaseModel):
+    """A due time and nothing else: the wake carries no owner content."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    due_at: int = Field(gt=0, le=253402300799)
+
+
+def feed_wake_cloud_task(offer: FeedWakeOffer, *, placement, now: int) -> tuple[str, dict]:
+    """One task per owner and due time to the owner's own For you wake route."""
+    from hushh_mcp.services.pooled_sandbox_cutover import _edge_public_base_url
+
+    lane = _normalized_sandbox_lane()
+    project = _PROJECT_BY_LANE.get(lane, "")
+    worker = sandbox_worker_email()
+    queue = os.getenv(QUEUE_ENV, "")
+    if not project or not re.fullmatch(
+        rf"projects/{re.escape(project)}/locations/us-central1/queues/[a-zA-Z0-9_-]+", queue
+    ):
+        raise ScheduleRefused("SCHEDULE_DELIVERY_NOT_CONFIGURED")
+    base = _edge_public_base_url()
+    placement_env = normalize_sandbox_environment(getattr(placement, "environment", ""))
+    if (
+        not base
+        or placement_env != lane
+        or placement.url != f"{base}/u/{quote(placement.hushh_id, safe='')}"
+        or offer.due_at <= now
+        or offer.due_at > now + FEED_WAKE_MAX_AHEAD_SECONDS
+    ):
+        raise ScheduleRefused("SCHEDULE_DELIVERY_REFUSED")
+    owner_tag = hashlib.sha256(placement.hushh_id.encode()).hexdigest()[:32]
+    return queue, {
+        # The same owner and time always names the same task, so repeat offers collapse.
+        "name": f"{queue}/tasks/feed-{owner_tag}-{offer.due_at}",
+        "scheduleTime": datetime.fromtimestamp(offer.due_at, UTC).isoformat(),
+        "dispatchDeadline": f"{FEED_WAKE_DEADLINE_SECONDS}s",
+        "httpRequest": {
+            "httpMethod": "POST",
+            "url": placement.url + FEED_WAKE_PATH,
+            "headers": {"Content-Type": "application/json"},
+            "oidcToken": {"serviceAccountEmail": worker, "audience": placement.url},
+            "body": base64.b64encode(b"{}").decode(),
+        },
+    }
+
+
+def enqueue_feed_wake(offer: FeedWakeOffer, *, placement) -> None:
+    """Run in the Hub's thread pool with the Hub runtime's ambient identity."""
+    queue, task = feed_wake_cloud_task(offer, placement=placement, now=int(time.time()))
+    _create_cloud_task(queue, task)
+
+
 def enqueue_sandbox_schedule(offer: SandboxScheduleOffer, *, placement) -> None:
     """Run in the Hub's thread pool with the Hub runtime's ambient identity."""
+    queue, task = sandbox_cloud_task(offer, placement=placement, now=int(time.time()))
+    _create_cloud_task(queue, task)
+
+
+def _create_cloud_task(queue: str, task: dict) -> None:
     import google.auth
     from google.auth.transport.requests import AuthorizedSession
 
-    queue, task = sandbox_cloud_task(offer, placement=placement, now=int(time.time()))
     try:
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
