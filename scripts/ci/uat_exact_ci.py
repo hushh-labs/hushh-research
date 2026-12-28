@@ -166,16 +166,17 @@ PRE_SHARDED_PROTOCOL_JOBS = {
     and not name.startswith("Web Targeted Contracts (browser-")
 } | {UNIT_JOB}
 PRE_BROWSER_REMOVAL_JOBS = PRE_SHARDED_PROTOCOL_JOBS | {"Web Targeted Contracts (browser)", "Protected Document WebKit (macOS)"}
+EIGHT_SHARD_DB_REQUIRED_JOBS = (
+    {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
+    | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
+    | {f"Protocol Database ({index}/8)" for index in range(1, 9)}
+)
 FOUR_SHARD_DB_REQUIRED_JOBS = (
     {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
     | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
     | {f"Protocol Database ({index}/4)" for index in (1, 2, 3, 4)}
 )
-REQUIRED_JOBS = (
-    {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
-    | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
-    | {f"Protocol Database ({index}/8)" for index in range(1, 9)}
-)
+REQUIRED_JOBS = FOUR_SHARD_DB_REQUIRED_JOBS
 IOS_WEB_EXPORT_JOB = "iOS Web Export (Linux)"
 OPTIONAL_NATIVE = {IOS_WEB_EXPORT_JOB, "iOS Native (Xcode)", "Android Native (Gradle)"}
 AGGREGATE_JOBS = {"Preflight Gate", "Branch Validation Gate"}
@@ -522,7 +523,7 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
     elif historical_browser:
         required_jobs = PRE_BROWSER_REMOVAL_JOBS
     elif database != _database_names(REQUIRED_JOBS):
-        for prior in (PRE_SHARDED_PROTOCOL_JOBS, FOUR_SHARD_DB_REQUIRED_JOBS):
+        for prior in (PRE_SHARDED_PROTOCOL_JOBS, EIGHT_SHARD_DB_REQUIRED_JOBS):
             if database == _database_names(prior):
                 if not current or (
                     not isolated_candidate and _matches_prior_database_workflow(candidate, database)

@@ -26,8 +26,6 @@ WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
 @pytest.mark.parametrize(
     "job,package",
     [
-        ("web-full-suite-check", "zsh"),
-        ("protocol-check", "postgresql-16-pgvector=0.6.0-1"),
         ("protocol-database-check", "postgresql-16-pgvector=0.6.0-1"),
     ],
 )
@@ -117,10 +115,6 @@ LANES = {
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
-        "protocol-database-check-five",
-        "protocol-database-check-six",
-        "protocol-database-check-seven",
-        "protocol-database-check-eight",
         "mcp-package-check",
         "integration-check",
     ),
@@ -204,10 +198,6 @@ DATABASE_SHARDS = (
     "protocol-database-check-two",
     "protocol-database-check-three",
     "protocol-database-check-four",
-    "protocol-database-check-five",
-    "protocol-database-check-six",
-    "protocol-database-check-seven",
-    "protocol-database-check-eight",
 )
 
 
@@ -572,15 +562,26 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
         ]
         assert len(selected) == 1
         assert selected[0]["env"]["PROTOCOL_TEST_PARTITION"] == phase
-        assert "@127.0.0.1:5432/command_test" in selected[0]["env"]["ONE_COMMAND_TEST_DATABASE_URL"]
-    assert jobs["protocol-check"]["services"] == jobs["protocol-database-check"]["services"]
+        if phase == "database":
+            assert (
+                "@127.0.0.1:5432/command_test"
+                in selected[0]["env"]["ONE_COMMAND_TEST_DATABASE_URL"]
+            )
+        else:
+            assert "ONE_COMMAND_TEST_DATABASE_URL" not in selected[0]["env"]
+    assert "services" not in jobs["protocol-check"]
+    assert "command-postgres" in jobs["protocol-database-check"]["services"]
     for name, index in (
         ("protocol-check", "1"),
         ("protocol-check-two", "2"),
         ("protocol-check-three", "3"),
     ):
         assert jobs[name]["env"]["CI_PROTOCOL_SHARD"] == index
-        assert jobs[name]["services"] == jobs["protocol-check"]["services"]
+        assert (
+            ("services" not in jobs[name])
+            if name.startswith("protocol-check")
+            else (jobs[name]["services"] == jobs["protocol-database-check"]["services"])
+        )
         assert jobs[name]["runs-on"] == "ubuntu-24.04"
     protocol_step = jobs["protocol-check"]["steps"][-1]
     assert protocol_step["env"]["PROTOCOL_PARALLEL_SHARD_COUNT"] == "3"
@@ -591,19 +592,19 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
         ("protocol-database-check-two", "2"),
         ("protocol-database-check-three", "3"),
         ("protocol-database-check-four", "4"),
-        ("protocol-database-check-five", "5"),
-        ("protocol-database-check-six", "6"),
-        ("protocol-database-check-seven", "7"),
-        ("protocol-database-check-eight", "8"),
     ):
         assert jobs[name]["env"]["CI_DATABASE_SHARD"] == index
-        assert jobs[name]["services"] == jobs["protocol-check"]["services"]
+        assert (
+            ("services" not in jobs[name])
+            if name.startswith("protocol-check")
+            else (jobs[name]["services"] == jobs["protocol-database-check"]["services"])
+        )
         assert jobs[name]["runs-on"] == "ubuntu-24.04"
 
     database = jobs["protocol-database-check"]["steps"][-1]
     assert database["working-directory"] == "consent-protocol"
     assert database["run"] == "bash scripts/run-test-ci.sh"
-    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "8"
+    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "4"
     assert database["env"]["PROTOCOL_DATABASE_SHARD_INDEX"] == "${{ env.CI_DATABASE_SHARD }}"
 
 
@@ -652,10 +653,6 @@ def test_recovery_gate_uses_its_own_input_and_requires_the_historical_partition(
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
-        "protocol-database-check-five",
-        "protocol-database-check-six",
-        "protocol-database-check-seven",
-        "protocol-database-check-eight",
     ):
         recovery = recovery.with_result(extra_shard, "skipped")
     passed, output = _verdict(recovery, tmp_path)

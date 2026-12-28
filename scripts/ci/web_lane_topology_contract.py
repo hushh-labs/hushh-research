@@ -19,7 +19,7 @@ def _assert_targeted_node(workflow: str) -> None:
     node = _job_block(workflow, "web-targeted-check")
     _assert_job_name(node, "Web Targeted Contracts (node)")
     assert "WEB_TARGETED_PART: node" in node
-    assert "WEB_TARGETED_FULL_SUITE_OWNED: ${{ inputs.production_recovery_sha == '' && 'static' || '0' }}" in node
+    assert "WEB_TARGETED_FULL_SUITE_OWNED: ${{ inputs.production_recovery_sha == '' && ((needs['preflight-gate'].outputs.unit_selection || 'wide') == 'wide' && '1' || 'static') || '0' }}" in node
     assert "needs['preflight-gate'].outputs.frontend == 'true'" in node
     assert "run: bash scripts/ci/orchestrate.sh web-targeted" in node
     assert "playwright install" not in workflow
@@ -60,20 +60,14 @@ def _assert_database_pair(workflow: str) -> None:
     assert 'CI_PROTOCOL_SHARD: "2"' in protocol_two
     assert 'CI_PROTOCOL_SHARD: "3"' in protocol_three
     assert 'PROTOCOL_PARALLEL_SHARD_COUNT: "3"' in protocol_one
-    assert "services: *protocol_services" in protocol_two
     assert "steps: *protocol_steps" in protocol_two
-    assert "services: *protocol_services" in protocol_three
     assert "steps: *protocol_steps" in protocol_three
 
     db_shards = (
-        ("protocol-database-check", "Protocol Database (1/8)", "1"),
-        ("protocol-database-check-two", "Protocol Database (2/8)", "2"),
-        ("protocol-database-check-three", "Protocol Database (3/8)", "3"),
-        ("protocol-database-check-four", "Protocol Database (4/8)", "4"),
-        ("protocol-database-check-five", "Protocol Database (5/8)", "5"),
-        ("protocol-database-check-six", "Protocol Database (6/8)", "6"),
-        ("protocol-database-check-seven", "Protocol Database (7/8)", "7"),
-        ("protocol-database-check-eight", "Protocol Database (8/8)", "8"),
+        ("protocol-database-check", "Protocol Database (1/4)", "1"),
+        ("protocol-database-check-two", "Protocol Database (2/4)", "2"),
+        ("protocol-database-check-three", "Protocol Database (3/4)", "3"),
+        ("protocol-database-check-four", "Protocol Database (4/4)", "4"),
     )
     blocks = [_job_block(workflow, job) for job, _, _ in db_shards]
     for block, (_, label, idx) in zip(blocks, db_shards, strict=True):
@@ -82,7 +76,7 @@ def _assert_database_pair(workflow: str) -> None:
         assert "strategy:" not in block
     first = blocks[0]
     assert "PROTOCOL_TEST_PARTITION: database" in first
-    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "8"' in first
+    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "4"' in first
     assert "run: bash scripts/run-test-ci.sh" in first
     for replica in blocks[1:]:
         assert "services: *database_services" in replica
@@ -101,10 +95,6 @@ def _assert_status_gate(workflow: str) -> None:
         "protocol-database-check-two",
         "protocol-database-check-three",
         "protocol-database-check-four",
-        "protocol-database-check-five",
-        "protocol-database-check-six",
-        "protocol-database-check-seven",
-        "protocol-database-check-eight",
     )
     needs = gate.split("    needs:\n", 1)[1].split("\n    if:", 1)[0]
     for job in required_jobs:
@@ -118,10 +108,6 @@ def _assert_status_gate(workflow: str) -> None:
         ("PROTOCOL_DATABASE_TWO", "protocol-database-check-two"),
         ("PROTOCOL_DATABASE_THREE", "protocol-database-check-three"),
         ("PROTOCOL_DATABASE_FOUR", "protocol-database-check-four"),
-        ("PROTOCOL_DATABASE_FIVE", "protocol-database-check-five"),
-        ("PROTOCOL_DATABASE_SIX", "protocol-database-check-six"),
-        ("PROTOCOL_DATABASE_SEVEN", "protocol-database-check-seven"),
-        ("PROTOCOL_DATABASE_EIGHT", "protocol-database-check-eight"),
     ):
         assert f"{var}=\"${{{{ needs['{job}'].result }}}}\"" in gate
     assert (
@@ -161,10 +147,6 @@ def _assert_status_gate(workflow: str) -> None:
         "PROTOCOL_DATABASE_TWO",
         "PROTOCOL_DATABASE_THREE",
         "PROTOCOL_DATABASE_FOUR",
-        "PROTOCOL_DATABASE_FIVE",
-        "PROTOCOL_DATABASE_SIX",
-        "PROTOCOL_DATABASE_SEVEN",
-        "PROTOCOL_DATABASE_EIGHT",
     ):
         assert (
             f'if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'

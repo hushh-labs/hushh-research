@@ -60,10 +60,6 @@ EXPECTED_JOBS = {
     "protocol-database-check-two": {"backend"},
     "protocol-database-check-three": {"backend"},
     "protocol-database-check-four": {"backend"},
-    "protocol-database-check-five": {"backend"},
-    "protocol-database-check-six": {"backend"},
-    "protocol-database-check-seven": {"backend"},
-    "protocol-database-check-eight": {"backend"},
     "mcp-package-check": {"backend"},
     "integration-check": {"frontend", "backend", "document"},
 }
@@ -747,7 +743,7 @@ def test_production_emergency_authority_test_is_controller_owned_not_backend() -
     assert backend.match_file("consent-protocol/tests/test_server_startup_guards.py")
 
     manifest = (ROOT / "consent-protocol/scripts/test-ci.manifest.txt").read_text()
-    assert "tests/test_production_emergency.py" in manifest.splitlines()
+    assert "tests/test_production_emergency.py" not in manifest.splitlines()
 
     plan = _governance_plan((path,))
     assert plan["selection_error"] is None
@@ -833,7 +829,7 @@ def test_document_delivery_ci_contract_paths_select_controller_owner_not_backend
     )
     backend = _filters()["backend"]
     manifest = (ROOT / "consent-protocol/scripts/test-ci.manifest.txt").read_text()
-    assert "tests/test_uat_deploy_parallelism.py" in manifest.splitlines()
+    assert "tests/test_uat_deploy_parallelism.py" not in manifest.splitlines()
 
     for path in paths:
         assert not backend.match_file(path), path

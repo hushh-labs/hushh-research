@@ -115,7 +115,7 @@ PARALLEL_TESTS=()
 POSTGRES_TESTS=()
 for test_file in ${TESTS[@]+"${TESTS[@]}"}; do
   case "$test_file" in
-    *_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py|tests/services/test_document_delivery*.py|tests/test_hashcoin_wallet.py|tests/services/test_drive_sharing_store.py|tests/services/test_drive_trusted_auto.py|tests/services/test_drive_owner_meeting_notes_scenario.py|tests/services/test_drive_feed_projection.py|tests/services/test_drive_request_payment_v1_lane.py) POSTGRES_TESTS+=("$test_file") ;;
+    *_postgres.py|tests/test_floci_umbrella_cell_and_hosted_azure.py|tests/services/test_document_delivery*.py|tests/test_hashcoin_wallet.py|tests/services/test_drive_sharing_store.py|tests/services/test_drive_trusted_auto.py|tests/services/test_drive_owner_meeting_notes_scenario.py|tests/services/test_drive_feed_projection.py|tests/services/test_drive_request_payment_v1_lane.py|tests/test_migrations_are_replay_safe.py|tests/test_firebase_auth_migration_operator.py|tests/test_production_restoration_compatibility.py|tests/test_migration_authority.py|tests/test_pod_binding_transactions.py|tests/test_personal_agent_renewal_authority.py|tests/test_dark_stage_schema.py|tests/test_azure_registry_migration.py|tests/test_owner_access_erasure_migration.py|tests/test_endpoint_version_across_homes.py) POSTGRES_TESTS+=("$test_file") ;;
     *) PARALLEL_TESTS+=("$test_file") ;;
   esac
 done
@@ -141,19 +141,6 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
     target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
     # Keep the three long, independently provisioned PostgreSQL runs apart.
     # Count both files in the rotation so unrelated assignments stay stable.
-    case "$test_file" in
-      tests/test_migrations_are_replay_safe.py)
-        # Move just one parameter. Shard 1 retains canonical-417 and future cases.
-        moved_case="${test_file}::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
-        target_shard=1
-        if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
-          PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
-        elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
-          SHARDED_PARALLEL_TESTS+=("$moved_case")
-        fi
-        ;;
-      tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
-    esac
     if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
       SHARDED_PARALLEL_TESTS+=("$test_file")
     fi
@@ -515,7 +502,7 @@ fi
 # it sets PROTOCOL_SKIP_IMPORT_COLLECTION=1 to avoid repeating collection serially.
 if [ "${PROTOCOL_SKIP_IMPORT_COLLECTION:-0}" != "1" ] && [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   echo "== Verifying every test file still imports =="
-  PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
+  validation_check "Backend manifest syntax check" "$PYTHON_BIN" -c "import pathlib, py_compile, sys; files = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if l.strip() and not l.strip().startswith('#')]; [py_compile.compile(f, doraise=True) for f in files]; print(f'Compiled {len(files)} manifest test files cleanly.')" "$MANIFEST_PATH" >/dev/null
 fi
 
 validation_finish

@@ -4,6 +4,9 @@ on:
     branches: [dev, uat]
     paths-ignore: ['docs/**', '**/*.md', '**/*.mdx', '.agents/**']
 permissions: {}
+concurrency:
+  group: ring-landing-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   signal:
     if: >-

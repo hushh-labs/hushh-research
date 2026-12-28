@@ -39,7 +39,11 @@ else
   fi
   validation_check "Design-system architecture" node scripts/architecture/verify-design-system.mjs --core
   validation_check "Input and runtime resources" node scripts/architecture/verify-render-performance.mjs --core
-  validation_check "verify:ui-contracts" npm run verify:ui-contracts
+  if [ "${CI_UI_CONTRACTS_CHECKED_IN_PREFLIGHT:-0}" = "1" ]; then
+    printf '\n== verify:ui-contracts ==\nVerified in Preflight Checks; skipping duplicate run.\n'
+  else
+    validation_check "verify:ui-contracts" npm run verify:ui-contracts
+  fi
 fi
 
 detect_host_cpus() {
@@ -346,5 +350,8 @@ validation_record "lint" "$lint_result"
 # Always run the full Next.js build on ordinary Dev PRs too; standalone tsc
 # already wrote the shared .tsbuildinfo so Next's TypeScript pass stays fast
 # without relying on HEADGREEN merge-group diffs to catch build regressions.
+if [ "$typecheck_result" -eq 0 ]; then
+  export HUSHH_WEB_CORE_SKIP_NEXT_TYPECHECK=1
+fi
 validation_check "Web build" bash -e -c 'source "$1"; web_ci_build' _ "$REPO_ROOT/scripts/ci/web-common.sh"
 validation_finish

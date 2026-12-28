@@ -45,7 +45,18 @@ DATABASE_TEST = re.compile(
     r"|^tests/services/test_drive_trusted_auto\.py$"
     r"|^tests/services/test_drive_owner_meeting_notes_scenario\.py$"
     r"|^tests/services/test_drive_feed_projection\.py$"
-    r"|^tests/services/test_drive_request_payment_v1_lane\.py$)"
+    r"|^tests/services/test_drive_request_payment_v1_lane\.py$"
+    r"|^tests/test_migrations_are_replay_safe\.py$"
+    r"|^tests/test_firebase_auth_migration_operator\.py$"
+    r"|^tests/test_production_restoration_compatibility\.py$"
+    r"|^tests/test_migration_authority\.py$"
+    r"|^tests/test_pod_binding_transactions\.py$"
+    r"|^tests/test_personal_agent_renewal_authority\.py$"
+    r"|^tests/test_dark_stage_schema\.py$"
+    r"|^tests/test_azure_registry_migration\.py$"
+    r"|^tests/test_owner_access_erasure_migration\.py$"
+    r"|^tests/test_endpoint_version_across_homes\.py$"
+    r")"
 )
 
 # Paths whose change always selects the database lane.

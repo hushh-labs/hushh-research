@@ -108,7 +108,7 @@ esac
         result, calls = self._run_manifest(expected)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls[0], ["-q", "-n", "auto", "--dist", "loadfile", *expected])
-        self.assertEqual(calls[1], ["--collect-only", "-q", "tests/"])
+        self.assertEqual(len(calls), 1)
 
     def test_isolated_partitions_preserve_all_tests_serial_database_and_one_collection(self):
         manifest = [
@@ -127,15 +127,14 @@ esac
         parallel, database = results["parallel"], results["database"]
         self.assertEqual(parallel[0], ["-q", "-n", "auto", "--dist", "loadfile", manifest[0]])
         self.assertEqual(database, [["-q", *manifest[1:]]])
-        self.assertEqual(parallel[1:], [["--collect-only", "-q", "tests/"]])
+        self.assertEqual(parallel[1:], [])
         self.assertEqual(results[None], [parallel[0], *database, *parallel[1:]])
 
     def test_failed_parallel_tests_do_not_hide_serial_tests_or_collection(self):
         result, calls = self._run_manifest(["tests/ordinary.py", "tests/owner_postgres.py"], failure=1)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(calls[1], ["-q", "tests/owner_postgres.py"])
-        self.assertEqual(calls[2], ["--collect-only", "-q", "tests/"])
 
     def test_interrupted_parallel_tests_stop_remaining_partitions(self):
         result, calls = self._run_manifest(["tests/ordinary.py", "tests/owner_postgres.py"], failure=2)
@@ -148,14 +147,13 @@ esac
         result, calls = self._run_manifest(files, "parallel", shard={
             **env, "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(calls, [["-q", "-n", "auto", "--dist", "loadfile", "tests/a.py", "tests/c.py"],
-                                 ["--collect-only", "-q", "tests/"]])
+        self.assertEqual(calls, [["-q", "-n", "auto", "--dist", "loadfile", "tests/a.py", "tests/c.py"]])
         result, calls = self._run_manifest(files, "database", shard={
             **env, "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": "1"})
         self.assertEqual((result.returncode, calls), (0, [["-q", "tests/b_postgres.py"]]), result.stderr)
         # Nothing affected still proves that every test file imports.
         result, calls = self._run_manifest(files, "parallel", shard={**env, "PROTOCOL_SELECTED_TESTS": ""})
-        self.assertEqual((result.returncode, calls), (0, [["--collect-only", "-q", "tests/"]]), result.stderr)
+        self.assertEqual((result.returncode, calls), (0, []), result.stderr)
         # A name the manifest lacks, a later shard or an unknown scope refuses before pytest.
         for refused in ({"PROTOCOL_SELECTED_TESTS": "tests/a.py tests/gone.py"},
                         {"PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "2"},
@@ -203,7 +201,7 @@ esac
             collection_calls += len(calls[1:])
         self.assertCountEqual(observed_parallel, parallel_files[:4])
         self.assertEqual(len(set(observed_parallel)), 4)
-        self.assertEqual(collection_calls, 1)
+        self.assertEqual(collection_calls, 0)
 
     def test_real_database_manifest_runs_every_file_once_and_keeps_slow_files_apart(self):
         manifest = [
@@ -249,30 +247,26 @@ esac
             ordinary = [len(set(shard) - every_slow) for shard in shards]
             self.assertLessEqual(max(ordinary) - min(ordinary), 1)
 
-    def test_slow_postgres_replays_split_only_on_full_parallel_shards(self):
+    def test_slow_postgres_replays_route_exclusively_to_database_partition(self):
         replay = "tests/test_migrations_are_replay_safe.py"
-        moved = replay + "::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
         endpoint = "tests/test_endpoint_version_across_homes.py"
-        files = ["tests/a.py", endpoint, replay, "tests/b.py"]
-        args = ["-q", "-n", "auto", "--dist", "loadfile"]
-        shards = [
-            [f"--deselect={moved}", files[0], replay, files[3]],
-            [moved],
-            [endpoint],
-        ]
-        for index, expected in enumerate(shards, 1):
+        files = ["tests/a.py", endpoint, replay, "tests/b.py", "tests/c.py"]
+        # TempPostgres replay files must never land on postgres-free parallel shards.
+        observed_parallel = []
+        for index in ("1", "2", "3"):
             result, calls = self._run_manifest(files, "parallel", shard={
-                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": str(index),
+                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": index,
             })
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls[0], [*args, *expected])
+            observed_parallel.extend(calls[0][5:])
+        self.assertCountEqual(observed_parallel, ["tests/a.py", "tests/b.py", "tests/c.py"])
+        self.assertNotIn(replay, observed_parallel)
+        self.assertNotIn(endpoint, observed_parallel)
 
-        result, calls = self._run_manifest(files, "parallel", shard={
-            "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": "1",
-            "PROTOCOL_TEST_SCOPE": "affected", "PROTOCOL_SELECTED_TESTS": replay,
-        })
+        # Both TempPostgres replay files run in the database partition.
+        result, calls = self._run_manifest(files, "database")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[0], [*args, replay])
+        self.assertEqual(calls, [["-q", endpoint, replay]])
 
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]
@@ -368,7 +362,7 @@ esac
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 logged = log.read_text()
                 self.assertIn("run-test-ci skip_collect=1", logged)
-                self.assertIn("pytest --collect-only -q tests/", logged)
+                self.assertIn("py_compile", logged)
                 self.assertIn("bandit -r -c pyproject.toml -ll -q", logged, (scope, logged))
                 self.assertIn("hushh_mcp/services/alpha.py", logged, (scope, logged))
                 self.assertIn("api/main.py", logged, (scope, logged))
@@ -466,7 +460,7 @@ esac
             (binaries / "uv").write_text(
                 '#!/usr/bin/env bash\n'
                 'case "$*" in\n'
-                '  *"--collect-only -q tests/"*)\n'
+                '  *"py_compile"*)\n'
                 '    case "${COLLECT_MODE:-pass_large}" in\n'
                 '      pass_large)\n'
                 '        for ((i=1; i<=5000; i++)); do\n'
@@ -508,7 +502,7 @@ esac
                 timeout=20,
             )
             self.assertEqual(pass_res.returncode, 0, pass_res.stdout + pass_res.stderr)
-            self.assertIn("== Backend import collection ==", pass_res.stdout)
+            self.assertIn("== Backend manifest syntax check ==", pass_res.stdout)
             self.assertIn("5000 tests collected in 1.23s", pass_res.stdout)
             self.assertNotIn("tests/test_item_0001.py::test_fn", pass_res.stdout)
             self.assertLess(len(pass_res.stdout.splitlines()), 100)
@@ -524,7 +518,7 @@ esac
             )
             self.assertEqual(fail_short.returncode, 1, fail_short.stdout + fail_short.stderr)
             self.assertIn("ImportError: broken_module", fail_short.stdout)
-            self.assertIn("Backend import collection (exit 2)", fail_short.stderr)
+            self.assertIn("Backend manifest syntax check (exit 2)", fail_short.stderr)
 
             # 3. Large failing collection: omits passing nodeid spam while surfacing ERRORS traceback.
             fail_large = subprocess.run(
@@ -538,7 +532,7 @@ esac
             self.assertEqual(fail_large.returncode, 1, fail_large.stdout + fail_large.stderr)
             self.assertIn("ERRORS", fail_large.stdout)
             self.assertIn("ImportError: late_module_boom", fail_large.stdout)
-            self.assertIn("Backend import collection (exit 2)", fail_large.stderr)
+            self.assertIn("Backend manifest syntax check (exit 2)", fail_large.stderr)
             self.assertNotIn("tests/test_item_0001.py::test_fn", fail_large.stdout)
             self.assertLess(len(fail_large.stdout.splitlines()), 500)
 

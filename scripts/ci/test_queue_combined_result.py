@@ -1085,11 +1085,11 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
 
     with patch.object(queue, "git", return_value="\0".join(large_paths)):
         assert queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(full_jobs))
-        last = next(job for job in full_jobs if job["name"] == "Protocol Database (8/8)")
+        last = next(job for job in full_jobs if job["name"] == "Protocol Database (4/4)")
         for invalid in (
             [job for job in full_jobs if job is not last],
             [*full_jobs, last],
-            [*full_jobs, {**last, "name": "Protocol Database (1/4)"}],
+            [*full_jobs, {**last, "name": "Protocol Database (1/8)"}],
         ):
             assert not queue._api_truncated_full_matrix_reusable(
                 truncated, state, validation, read=fake_read(invalid)
@@ -1231,7 +1231,7 @@ def test_api_truncated_release_train_reuses_verified_cloudbuild_matrix_and_fails
         # Negative control 3: missing or failed mirrored Cloud Build job or unit shard refuses reuse.
         missing_db8 = {
             **valid_payload,
-            "jobs": {k: v for k, v in valid_cb_jobs.items() if k != "protocol-database-check-eight"},
+            "jobs": {k: v for k, v in valid_cb_jobs.items() if k != "protocol-database-check-four"},
         }
         failed_shard = {
             **valid_payload,

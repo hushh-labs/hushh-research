@@ -195,7 +195,7 @@ def test_guard_rejects_a_pr_save_and_a_drifted_key() -> None:
     errors = errors_after(SPM_SAVER, 'XCODE_VERSION: "27.2"', 'XCODE_VERSION: "27.3"')
     assert any("XCODE_VERSION, part of the key" in error for error in errors), errors
 
-    errors = errors_after(SMOKE, "date -u +%Y%m%d", "date -u +%Y%W")
+    errors = errors_after(SMOKE, "date -u +%G-W%V", "date -u +%Y%W")
     assert any("step nextjs-cache-day, part of the key" in error for error in errors), errors
 
     mypy_restore = "uses: actions/cache/restore@v5\n        with:\n          path: consent-protocol/.mypy_cache"

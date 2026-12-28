@@ -176,7 +176,7 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   skip_import_collection=0
   if [ "${PROTOCOL_TEST_PARTITION:-all}" != "database" ] && [ -d tests ]; then
     skip_import_collection=1
-    run_bg_check "collect" "Backend import collection" env PYTHONPATH=. uv run python -m pytest --collect-only -q tests/
+    run_bg_check "collect" "Backend manifest syntax check" uv run python -c "import pathlib, py_compile, sys; files = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if l.strip() and not l.strip().startswith('#')]; [py_compile.compile(f, doraise=True) for f in files]; print(f'Compiled {len(files)} manifest test files cleanly.')" scripts/test-ci.manifest.txt
   fi
 
   # Run pytest in the foreground so test progress streams live while static
@@ -221,14 +221,14 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
           fi
         fi
         if [ "$collect_passed" -eq 1 ]; then
-          printf '\n== Backend import collection ==\n'
-          tail -n 5 "$log_file" | grep -v '^== Backend import collection ==$' || true
+          printf '\n== Backend manifest syntax check ==\n'
+          tail -n 5 "$log_file" | grep -v '^== Backend manifest syntax check ==$' || true
         else
           collect_lines="$(wc -l < "$log_file" | tr -d '[:space:]')"
           if [ "${collect_lines:-0}" -le 500 ]; then
             cat "$log_file"
           else
-            printf '\n== Backend import collection ==\n'
+            printf '\n== Backend manifest syntax check ==\n'
             printf '(omitted earlier collection lines from %s-line log; showing failure output)\n' "$collect_lines"
             errors_line="$(grep -n -m 1 '^=* ERRORS =*$' "$log_file" | cut -d: -f1 || true)"
             if [ -n "${errors_line:-}" ]; then

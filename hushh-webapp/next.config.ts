@@ -123,6 +123,10 @@ const config: NextConfig = {
   compress: true,
   poweredByHeader: false,
   reactStrictMode: false,
+  typescript: {
+    // Only honored when scripts/ci/web-core-check.sh already passed standalone `tsc --noEmit`.
+    ignoreBuildErrors: process.env.HUSHH_WEB_CORE_SKIP_NEXT_TYPECHECK === "1",
+  },
   productionBrowserSourceMaps: false,
   onDemandEntries: {
     maxInactiveAge: 15 * 60 * 1000,

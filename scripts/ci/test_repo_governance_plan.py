@@ -42,7 +42,7 @@ def test_hosted_protocol_ownership_removes_only_whole_module_duplicates() -> Non
     checks = _checks_for_selection(selection, env)
     reduced = next(check for check in checks if check.check_id == original.check_id)
     remaining = tuple(path for path in RELEASE_CONTROLLER_TESTS if path not in protocol)
-    assert 0 < len(remaining) < len(RELEASE_CONTROLLER_TESTS)
+    assert remaining == RELEASE_CONTROLLER_TESTS  # Governance is single owner; zero manifest duplicates
     assert reduced.argv == original.argv[:-len(RELEASE_CONTROLLER_TESTS)] + remaining
     assert reduced.groups == original.groups
     assert {check for check in checks if check.check_id != original.check_id} == {

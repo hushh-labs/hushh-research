@@ -201,10 +201,6 @@ class LaneSelectionParity(unittest.TestCase):
             "protocol-database-check-two",
             "protocol-database-check-three",
             "protocol-database-check-four",
-            "protocol-database-check-five",
-            "protocol-database-check-six",
-            "protocol-database-check-seven",
-            "protocol-database-check-eight",
             "mcp-package-check",
             "integration-check",
         ]
@@ -261,27 +257,15 @@ class DefaultGraphUnchanged(unittest.TestCase):
             self.assertEqual(condition.count("compute"), 1, job)
 
     def test_new_mirrored_lanes_bootstrap_on_github_when_base_lacks_them(self):
-        outputs = preflight(backend="true")
-        new_lanes = (
-            "repo-governance",
-            "protocol-database-check-five",
-            "protocol-database-check-six",
-            "protocol-database-check-seven",
-            "protocol-database-check-eight",
-        )
-        # Older base branch (empty or pre-Pack-2A mirrored_lanes): newly added lanes stay
-        # on GitHub while existing mirrored lanes offload to Cloud Build.
-        pre_pack2a = "," + ",".join(j for j in POLICY.lanes if j != "repo-governance") + ","
-        for job in new_lanes:
-            self.assertTrue(job_runs(job, outputs, "cloudbuild", mirrored_lanes=""), job)
+        outputs = preflight(backend="true", database="true")
+        for job in (
+            "protocol-database-check",
+            "protocol-database-check-two",
+            "protocol-database-check-three",
+            "protocol-database-check-four",
+        ):
             self.assertFalse(job_runs(job, outputs, "cloudbuild"), job)
-        self.assertTrue(job_runs("repo-governance", outputs, "cloudbuild", mirrored_lanes=pre_pack2a))
-        self.assertFalse(
-            job_runs("protocol-database-check-five", outputs, "cloudbuild", mirrored_lanes=pre_pack2a)
-        )
-        self.assertFalse(
-            job_runs("protocol-database-check", outputs, "cloudbuild", mirrored_lanes="")
-        )
+            self.assertTrue(job_runs(job, outputs, "github"), job)
 
     def test_compute_output_comes_only_from_opt_in_steps(self):
         gate = WORKFLOW["jobs"]["preflight-gate"]
@@ -1062,7 +1046,11 @@ class IdempotencyKey(unittest.TestCase):
     def test_only_env_shaping_needs_enter_the_key(self):
         self.assertEqual(
             cb.referenced_needs(WORKFLOW["jobs"]["integration-check"]),
-            [("preflight-gate", "document")],
+            [
+                ("preflight-gate", "backend"),
+                ("preflight-gate", "document"),
+                ("preflight-gate", "protocol_test_scope"),
+            ],
         )
         # The owner route widens the unit selection; Cloud Build lanes receive it too.
         self.assertEqual(
@@ -1710,7 +1698,7 @@ class LaneRunnerParity(unittest.TestCase):
             path.write_text("A=1\nB<<EOF\nx\ny\nEOF\nC=a=b\n")
             self.assertEqual(runner.parse_command_file(path), {"A": "1", "B": "x\ny", "C": "a=b"})
         health = runner.parse_service_options(
-            WORKFLOW["jobs"]["protocol-check"]["services"]["command-postgres"]["options"]
+            WORKFLOW["jobs"]["protocol-database-check"]["services"]["command-postgres"]["options"]
         )
         self.assertEqual(health["Retries"], 10)
         with self.assertRaises(runner.LaneError):
@@ -1769,10 +1757,6 @@ class LaneRunnerParity(unittest.TestCase):
             "protocol-database-check-two",
             "protocol-database-check-three",
             "protocol-database-check-four",
-            "protocol-database-check-five",
-            "protocol-database-check-six",
-            "protocol-database-check-seven",
-            "protocol-database-check-eight",
         ):
             self.assertNotIn(regional_only, POLICY.global_pool_lanes)
 

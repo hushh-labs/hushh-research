@@ -145,7 +145,7 @@ jobs:
       - name: Resolve Next.js build cache day
         id: nextjs-cache-day
         shell: bash
-        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        run: echo "day=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
       - name: Restore Next.js build cache
         id: nextjs-cache
@@ -227,6 +227,32 @@ jobs:
         with:
           path: consent-protocol/.mypy_cache
           key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
+
+      - name: Restore Gradle cache
+        if: github.ref == 'refs/heads/main' && !inputs.production_restoration
+        id: gradle-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: setup-java-${{ runner.os }}-${{ runner.arch }}-gradle-${{ hashFiles('hushh-webapp/android/**/*.gradle*', 'hushh-webapp/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            setup-java-${{ runner.os }}-${{ runner.arch }}-gradle-
+
+      - name: Warm Gradle cache on main
+        if: github.ref == 'refs/heads/main' && !inputs.production_restoration && steps.gradle-cache.outputs.cache-hit != 'true'
+        working-directory: hushh-webapp/android
+        run: ./gradlew --version --no-daemon
+
+      - name: Save Gradle cache
+        if: github.ref == 'refs/heads/main' && !inputs.production_restoration && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       - name: Upload verification-plan artifact
         if: always()

@@ -710,7 +710,7 @@ class ExactUatAttemptTest(unittest.TestCase):
             for job in jobs
             if job["name"] in {"Exact UAT Candidate", f"Exact UAT Candidate ({base})"}
         )
-        database = next(job for job in jobs if job["name"] == "Protocol Database (1/8)")
+        database = next(job for job in jobs if job["name"] == "Protocol Database (1/4)")
         runs = [run]
         check = _attempt_check(candidate)
 
@@ -979,27 +979,27 @@ class ExactUatAttemptTest(unittest.TestCase):
         run = _attempt_run(candidate)
         jobs = _attempt_jobs(candidate, base)
         other = [job for job in jobs if not job["name"].startswith("Protocol Database (")]
-        last = next(job for job in jobs if job["name"] == "Protocol Database (8/8)")
-        four = [{**last, "name": f"Protocol Database ({index}/4)"} for index in range(1, 5)]
-        workflow = "".join(f'    name: "{job["name"]}"\n' for job in four).encode()
+        last = next(job for job in jobs if job["name"] == "Protocol Database (4/4)")
+        eight = [{**last, "name": f"Protocol Database ({index}/8)"} for index in range(1, 9)]
+        workflow = "".join(f'    name: "{job["name"]}"\n' for job in eight).encode()
 
         def verify(inventory, **kwargs):
             api = _AttemptAPI(run, inventory, [run], _attempt_check(candidate))
             subject._verify_run_jobs(api, run, candidate, base, 123, 1, **kwargs)
 
         for invalid in ([job for job in jobs if job is not last], [*jobs, last],
-                        [*jobs, four[0]], [*other, *four, last]):
+                        [*jobs, eight[0]], [*other, *eight, last]):
             with self.assertRaises(subject.Refused):
                 verify(invalid)
         with patch.object(subject, "git", return_value=workflow):
-            verify(other + four)
+            verify(other + eight)
             with self.assertRaises(subject.Refused):
-                verify(other + four, isolated_candidate="d" * 40)
-        for invalid in (workflow.replace(b'    name: "Protocol Database (2/4)"', b''),
-                        workflow + b'    name: "Protocol Database (5/8)"\n'):
+                verify(other + eight, isolated_candidate="d" * 40)
+        for invalid in (workflow.replace(b'    name: "Protocol Database (2/8)"', b''),
+                        workflow + b'    name: "Protocol Database (5/4)"\n'):
             with patch.object(subject, "git", return_value=invalid), self.assertRaises(subject.Refused):
-                verify(other + four)
-        verify(other + four, current=False)
+                verify(other + eight)
+        verify(other + eight, current=False)
 
     def test_pre_sharded_candidate_workflow_qualifies_only_when_proven_in_git(self):
         candidate, base = "a" * 40, "b" * 40
