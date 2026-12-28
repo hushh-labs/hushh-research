@@ -798,10 +798,7 @@ function mailFollowupsClient() {
               if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
               const brief = accept(wire, !wire.scan.complete);
               // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
-              if (!brief || wire.scan.complete || wire.scan.paused === true) {
-                forgetConversations(); // What it found may be a newer email in one of them.
-                return brief;
-              }
+              if (!brief || wire.scan.complete || wire.scan.paused === true) return brief;
             }
           }
         } finally {

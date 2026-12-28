@@ -1,9 +1,8 @@
 /**
  * Conversations read a moment ago, or while the owner was reaching for one, so opening it finds it here.
  *
- * They are kept in memory only, for ten minutes, and are dropped
- * when the vault session or the mailbox connection changes, when mail is sent, deleted or restored,
- * and when a check finishes. A failure is never kept: opening asks again.
+ * They are kept in memory only, for ten minutes, and are dropped when the vault session or the mailbox
+ * connection changes, and when mail is sent, deleted or restored. A failure is never kept: opening asks again.
  * One that is not from this moment is shown and read again, so a reply that came since is not missed.
  */
 import type { MailConversationPage } from "@/lib/services/mail-followups-service";
