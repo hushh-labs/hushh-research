@@ -144,14 +144,17 @@ const waits = {
 };
 /** Why an email did not go out has to be readable to its end, so these notices are not cut at two lines. */
 const WHOLE = { title: "line-clamp-none!" };
-/** Finds an email whose draft the private agent did not name, in its own mailbox. Kept in memory only. */
-export const wordsOf = ({ connection }: Pick<FollowupMailbox, "connection">, { to, subject, body }: Pick<Draft, "to" | "subject" | "body">) =>
-  [connection, to, subject, body].map((text) => text.replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
-/** The emails the notices below still speak of, by notice: the draft's sealed name, or its words. */
+/** Finds an email whose draft the private agent did not name, in its own mailbox. A hash, so a notice that stays holds no mail text. */
+export async function wordsOf({ connection }: Pick<FollowupMailbox, "connection">, { to, subject, body }: Pick<Draft, "to" | "subject" | "body">) {
+  const words = [connection, to, subject, body].map((text) => text.replace(/\s+/g, " ").trim().toLowerCase()).join("\n");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(words));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** The emails the notices below still speak of, by notice: the draft's sealed name, or a hash of its words. */
 const inDrafts = new Map<string, (string | undefined)[]>();
 /** This email went out from Drafts. When it was the last one a notice spoke of, that notice is no longer true. */
-function sentFromDrafts(email: HeldSend) {
-  const names = [email.kept.draft, wordsOf(email.box, email.draft)];
+async function sentFromDrafts(email: HeldSend) {
+  const names = [email.kept.draft, await wordsOf(email.box, email.draft)];
   for (const [id, emails] of inDrafts) {
     const at = emails.findIndex((one) => one !== undefined && names.includes(one));
     if (at < 0) continue;
@@ -294,7 +297,7 @@ export function holdSend(email: HeldSend): void {
         onRestaged: (attachments: MailAttachment[]) => { now = { ...now, draft: { ...now.draft, attachments }, kept: { ...now.kept, attachments } as SavedDraft }; },
         onSent: email.onSent && ((source) => email.onSent!(email.draft, source)),
       }, new AbortController().signal);
-      if (email.fromDrafts) sentFromDrafts(email);
+      if (email.fromDrafts) void sentFromDrafts(email);
       toast(email.said);
       if (email.answering) for (const tell of replied) tell(email.box, email.answering);
     } catch (cause) {
