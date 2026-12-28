@@ -331,7 +331,8 @@ async def test_an_email_never_goes_out_without_its_files(gmail, client, agent, d
             f"{scheduled_files.PREFIX}/{stored.name}"
         )
     elif damage == "altered":
-        stored.write_bytes(stored.read_bytes()[:-1] + b"0")
+        sealed = stored.read_bytes()
+        stored.write_bytes(sealed[:-1] + bytes([sealed[-1] ^ 1]))
     else:
         stored.write_bytes(other.read_bytes())
     ended = await agent.due(task)

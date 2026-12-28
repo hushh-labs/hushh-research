@@ -390,6 +390,8 @@ describe("the 30 seconds before an email goes out", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
     expect(toast.dismiss).not.toHaveBeenCalledWith("mail-older-agent");
     otherBox.unmount();
+    // The first email's notice would answer the wait below before this one is held.
+    toast.noticeText.mockClear();
 
     drafts.openSavedDraft.mockResolvedValue(kept);
     show({ kind: "draft", box: work, source, subject: "Venue" });
