@@ -282,7 +282,7 @@ export function PortfolioSourceSwitcher({
             <SettingsRow
               icon={Trash2}
               title="Delete this statement"
-              description={statementTitle}
+              description={`Removes only "${statementTitle}". Other saved statements stay intact.`}
               onClick={() => onDeleteStatementSnapshot(activeStatementId)}
               disabled={interactionBusy}
               tone="destructive"

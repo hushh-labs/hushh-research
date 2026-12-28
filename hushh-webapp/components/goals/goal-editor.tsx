@@ -100,15 +100,15 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
   return (
     <form
       onSubmit={submit}
-      className="flex max-h-[82dvh] flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
       aria-label={editing ? "Edit goal" : "New goal"}
     >
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
       <fieldset disabled={saving || !!saveRecovery} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
-            <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name</Label>
-            <Input id={`${id}-title`} required maxLength={240} value={plan.title}
+            <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name <span aria-hidden="true">*</span></Label>
+            <Input id={`${id}-title`} aria-label="Goal name" required maxLength={240} value={plan.title}
               placeholder="e.g. Save for a new laptop"
               onChange={event => setPlan({ ...plan, title: event.target.value })} />
           </div>

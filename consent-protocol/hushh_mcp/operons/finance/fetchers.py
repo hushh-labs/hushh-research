@@ -994,12 +994,27 @@ async def _fetch_pmp_news(ticker: str) -> List[Dict[str, Any]]:
             _mark_provider_cooldown("pmp:global", res.status_code)
         res.raise_for_status()
         rows = (res.json() if res.content else []) or []
+        cutoff = datetime.now(timezone.utc) - timedelta(days=14)
         articles: list[Dict[str, Any]] = []
         for row in rows:
             title = str((row or {}).get("title") or "").strip()
             url = str((row or {}).get("url") or "").strip()
             if not title or not url:
                 continue
+            raw_pub = (row or {}).get("publishedDate")
+            pub_iso: Any = raw_pub
+            if isinstance(raw_pub, str) and raw_pub.strip():
+                try:
+                    parsed_pub = datetime.fromisoformat(raw_pub.strip().replace("Z", "+00:00"))
+                    if parsed_pub.tzinfo is None:
+                        parsed_pub = parsed_pub.replace(tzinfo=timezone.utc)
+                    else:
+                        parsed_pub = parsed_pub.astimezone(timezone.utc)
+                    if parsed_pub < cutoff:
+                        continue
+                    pub_iso = parsed_pub.isoformat()
+                except ValueError:
+                    pass
             publisher_name = (
                 str((row or {}).get("publisher") or (row or {}).get("site") or "").strip()
                 or "Financial Modeling Prep"
@@ -1011,7 +1026,7 @@ async def _fetch_pmp_news(ticker: str) -> List[Dict[str, Any]]:
                         (row or {}).get("text") or (row or {}).get("description") or ""
                     ).strip(),
                     "url": url,
-                    "publishedAt": (row or {}).get("publishedDate"),
+                    "publishedAt": pub_iso,
                     "source": {"name": publisher_name},
                     "provider": "pmp_fmp",
                     "image_url": (row or {}).get("image"),

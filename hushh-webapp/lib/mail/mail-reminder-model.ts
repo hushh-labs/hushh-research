@@ -353,16 +353,17 @@ export function reminderRows(
       signals: null,
     });
   }
-  // By when the owner is reminded, not by the date of the event: a reminder for the 20th that fires on the
-  // 6th belongs before one for the 9th that fires on the 8th.
   return rows.sort(
     (a, b) =>
-      a.effectiveAt.getTime() - b.effectiveAt.getTime() ||
-      a.date.localeCompare(b.date) ||
+      byReminderDate(a, b) ||
       a.title.localeCompare(b.title) ||
       a.key.localeCompare(b.key),
   );
 }
+
+/** By the date each row shows, then by when the owner is reminded. */
+export const byReminderDate = (a: ReminderRow, b: ReminderRow) =>
+  a.date.localeCompare(b.date) || a.effectiveAt.getTime() - b.effectiveAt.getTime();
 
 /** `YYYY-MM-DD` in the owner's own time zone. */
 export function localDay(when: Date): string {

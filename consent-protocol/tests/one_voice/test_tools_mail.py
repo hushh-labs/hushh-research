@@ -224,7 +224,7 @@ async def test_analysis_receipt_exposes_counts_but_never_mail_content(monkeypatc
     assert HOSTILE_BODY not in receipt
     assert "Review the proposal" not in receipt
     assert "Meeting findings in mail could not be analyzed" in " ".join(result.spoken_facts)
-    assert "More mail may be outside this page" in " ".join(result.spoken_facts)
+    assert "There may be more." in " ".join(result.spoken_facts)
 
 
 @pytest.mark.parametrize(

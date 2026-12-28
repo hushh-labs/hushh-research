@@ -107,5 +107,5 @@ export function draftAge({ draftedAt }: Pick<Draft, "draftedAt">): string {
   if (!draftedAt) return "Drafted earlier. The conversation may have moved on.";
   const day = new Date(draftedAt);
   if (day.toDateString() === new Date().toDateString()) return "";
-  return `Drafted ${day.toLocaleDateString(undefined, { day: "numeric", month: "long" })}. The conversation may have moved on.`;
+  return `Drafted ${day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}. The conversation may have moved on.`;
 }

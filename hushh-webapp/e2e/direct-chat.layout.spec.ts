@@ -164,7 +164,7 @@ for (const { width, height, dark } of [
 
     const cards = page.locator('[data-direct-message-page] [data-ui-role="grouped-card"]');
     await expect(cards.filter({ hasText: "No chats yet" })).toBeVisible();
-    const threadCard = cards.filter({ hasText: "Your messages" });
+    const threadCard = cards.filter({ hasText: "Start a conversation" });
     if (width >= 768) await expect(threadCard).toBeVisible();
     else await expect(threadCard).toBeHidden();
     const primary = page.getByRole("button", { name: "Start a new chat", exact: true });

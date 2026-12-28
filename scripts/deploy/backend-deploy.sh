@@ -605,6 +605,8 @@ if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]; then
   append_optional_env "PLAID_ENV" sandbox
 elif [[ "${_DEPLOY_ENV}" == uat ]]; then
   append_optional_env "PLAID_ENV" sandbox
+elif [[ "${_DEPLOY_ENV}" == production && "${PROJECT_ID}" == hushh-pda ]]; then
+  append_optional_env "PLAID_ENV" production
 fi
 # Ported from main (2026-09): the Gmail personal-information-request monitor's scheduler identity.
 append_optional_env "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED" "${_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED}"
@@ -1094,7 +1096,7 @@ fi
 # projects stay byte-identical by construction, and HUSHH_DEV_SIMULATION_ENABLED
 # stays unset.
 if [[ "${_DEPLOY_ENV}" == "uat" && "${PROJECT_ID}" == "hushh-pda-uat" && -z "${commerce_preview_prefix:-}" ]]; then
-  # No signed audit key pair is bound on UAT. Preserve the runtime default explicitly.
+  # Keep audit chaining off on UAT until both Ed25519 audit secrets exist in hushh-pda-uat.
   consent_audit_chain="false"
   _uat_ace_edge_json="$(gcloud run services describe "sandbox-edge-gateway" \
     --project="$PROJECT_ID" --region="${_REGION}" --format=json 2>/dev/null || true)"
@@ -1169,6 +1171,14 @@ sys.exit(0 if required.issubset(names) else 1)
     owner_feed_ed25519_kid="hushh-owner-feed-uat-1"
     dev_owner_feed_private_secret="OWNER_FEED_ED25519_PRIVATE_KEY"
     dev_owner_feed_public_keys_secret="OWNER_FEED_ED25519_PUBLIC_KEYS"
+    if gcloud secrets describe CONSENT_AUDIT_ED25519_PRIVATE_KEY --project="$PROJECT_ID" >/dev/null 2>&1 \
+      && gcloud secrets describe CONSENT_AUDIT_ED25519_PUBLIC_KEYS --project="$PROJECT_ID" >/dev/null 2>&1; then
+      consent_audit_chain="true"
+      consent_audit_signing_alg="ed25519"
+      consent_audit_ed25519_kid="hushh-audit-uat-1"
+      dev_consent_audit_private_secret="CONSENT_AUDIT_ED25519_PRIVATE_KEY"
+      dev_consent_audit_public_keys_secret="CONSENT_AUDIT_ED25519_PUBLIC_KEYS"
+    fi
   else
     echo "UAT ACE sandbox parity: edge gateway or custody secrets absent; skipping ACE bindings." >&2
   fi

@@ -368,7 +368,14 @@ def test_preflight_fails_closed_with_a_clear_reason(
         assert "build-from-source" in result.stderr
 
 
-def _build_step(tmp_path: Path, uat_ref: str, described_digest: str, *, serving_gate=True):
+def _build_step(
+    tmp_path: Path,
+    uat_ref: str,
+    described_digest: str,
+    *,
+    serving_gate: bool = True,
+    traffic_posture: str = "live",
+):
     labels = {"ai.hussh.push-serving-gate": "v1"} if serving_gate else {}
     image = json.dumps({"config": {"Labels": labels}})
     manifest, digest = _direct_manifest()
@@ -401,6 +408,7 @@ def _build_step(tmp_path: Path, uat_ref: str, described_digest: str, *, serving_
             "GITHUB_OUTPUT": output.as_posix(),
             "BACKEND_IMAGE_SOURCE": "promote-from-uat",
             "UAT_VERIFIED_IMAGE_REFERENCE": uat_ref,
+            "TRAFFIC_POSTURE": traffic_posture,
         }
     )
     result = subprocess.run(  # noqa: S603 - trusted workflow body, guarded commands

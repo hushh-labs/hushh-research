@@ -439,7 +439,7 @@ export function DataTable<TData, TValue>({
           <TableHeader
             className={
               stickyHeader || !paginate
-                ? "sticky top-0 z-20 border-b border-border bg-[color:var(--app-card-surface-sticky-header-solid)] [&_th]:bg-[color:var(--app-card-surface-sticky-header-solid)]"
+                ? "md:sticky md:top-0 z-20 border-b border-border bg-[color:var(--app-card-surface-sticky-header-solid)] [&_th]:bg-[color:var(--app-card-surface-sticky-header-solid)]"
                 : undefined
             }
           >
@@ -481,16 +481,18 @@ export function DataTable<TData, TValue>({
                       }
                     }}
                   >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext(),
-                        )}
-                    {{
-                      asc: " ↑",
-                      desc: " ↓",
-                    }[header.column.getIsSorted() as string] ?? null}
+                    <span className="inline-flex items-center gap-1">
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )}
+                      {{
+                        asc: "↑",
+                        desc: "↓",
+                      }[header.column.getIsSorted() as string] ?? null}
+                    </span>
                   </TableHead>
                 ))}
               </TableRow>

@@ -48,13 +48,13 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
     return ApiService.getKaiMarketCompanyFacts({ userId, symbols, signal });
   }, [userId]);
   const loadHistory = useStockHistoryLoader(active ? userId : null);
-  const historyButton = history ? <ShellActionSurface variant="pill" className="h-12 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
+  const historyButton = history ? <ShellActionSurface variant="pill" className="h-11 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
 
   const nativeStatus: NativeWorkspaceSurfaceRow[] = [
     ...(busy || error ? [{ key: "stock-status", label: busy ? rows.length ? "Updating stocks…" : "Loading stocks…" : rows.length ? "Some updates are temporarily unavailable." : "Stocks are temporarily unavailable.", pending: busy }] : []),
     ...(error ? [{ key: "retry", label: "Retry loading stocks", enabled: !busy, run: () => loadInsights({ manual: true }) }] : []),
   ];
-  const content = <section aria-label="Stocks" className={marketSurfaceVariablesClassName} data-testid="kai-stocks-browser">
+  const content = <section aria-label="US Stocks" className={`${marketSurfaceVariablesClassName} pb-[calc(var(--bottom-chrome-stack-height,148px)+40px)]`} data-testid="kai-stocks-browser">
     {browseStocks && (busy || error) ? <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
       <p role="status" className="flex min-w-0 flex-1 items-center gap-2">
         {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : null}
@@ -77,7 +77,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
       loadQuote={active ? loadPublicStockQuote : undefined}
       onSelectedSymbolChange={onSelectedSymbolChange}
       onAnalyze={onAnalyze ? symbol => onAnalyze(symbol, activePickSource) : undefined} /> : <div className="flex justify-end">{historyButton}</div>}
-    <KaiControlSurface open={isHistoryOpen} onOpenChange={open => open ? setHistoryOpen(true) : closeHistory()} title="Saved analysis" surfaceClassName={financeStyles.detail}>
+    <KaiControlSurface open={isHistoryOpen} onOpenChange={open => open ? setHistoryOpen(true) : closeHistory()} title="Saved analysis" surfaceClassName={financeStyles.detail} desktopMaxWidthClassName="sm:!max-w-[720px]">
       {isHistoryOpen ? history : null}
     </KaiControlSurface>
   </section>;

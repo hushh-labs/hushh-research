@@ -1572,7 +1572,7 @@ def _normalize_raw_holding_row(row: dict[str, Any], idx: int) -> dict[str, Any]:
             "symbol_kind": symbol_kind,
             "security_listing_status": security_listing_status,
             "is_sec_common_equity_ticker": is_sec_common_equity_ticker,
-            "name": raw_name or "Unknown",
+            "name": raw_name or normalized_symbol or "Unnamed security",
             "quantity": _first_present(row, "quantity", "shares", "units", "qty"),
             "price": _first_present(
                 row,
@@ -2445,25 +2445,20 @@ def _infer_instrument_kind_light(
     name: str,
     asset_type: str,
 ) -> tuple[str, bool]:
-    probe = f"{symbol} {name} {asset_type}".lower()
-    cash_markers = (
-        "cash",
-        "sweep",
-        "money market",
-        "settlement fund",
-        "brokerage cash",
+    from hushh_mcp.finance_import.asset_classification import classify_holding_asset_bucket
+
+    bucket = classify_holding_asset_bucket(
+        symbol=symbol,
+        name=name,
+        asset_type=asset_type,
     )
-    if any(marker in probe for marker in cash_markers):
+    if bucket == "cash_equivalent":
         return "cash_equivalent", True
-
-    fixed_income_markers = ("bond", "treasury", "municipal", "fixed income", "cd ")
-    if any(marker in probe for marker in fixed_income_markers):
+    if bucket == "fixed_income":
         return "fixed_income", False
-
-    if _REAL_ASSET_HINT_RE.search(probe):
+    if bucket == "real_assets":
         return "real_asset", False
-
-    if _PICK_TICKER_RE.match(symbol):
+    if bucket == "equities":
         return "equity", False
     return "other", False
 
@@ -2492,7 +2487,8 @@ def _normalize_import_holding_light(row: dict[str, Any], _idx: int) -> dict[str,
                 "security_description",
             )
         )
-        or "Unknown"
+        or symbol
+        or "Unnamed security"
     )
     asset_type = (
         _normalize_optional_text(

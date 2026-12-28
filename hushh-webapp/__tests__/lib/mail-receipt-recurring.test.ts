@@ -62,6 +62,16 @@ describe("a payment with little to go on", () => {
   });
 });
 
+describe("three app store payments with a month missing", () => {
+  it("may repeat when the price is the same, and not when it differs or two months are missing", () => {
+    const on = (months: string[], amounts = [299, 299, 299], shop = "Apple") => find(...months.map((month, index) => paid(shop, `2026-${month}-12`, amounts[index]!))).map(({ maybe }) => maybe);
+    expect(on(["09", "11", "12"])).toEqual([true]);
+    expect(on(["09", "11", "12"], [290, 299, 299])).toEqual([]);
+    expect(on(["08", "11", "12"])).toEqual([]);
+    expect(on(["09", "11", "12"], undefined, "Oak Barber")).toEqual([]);
+  });
+});
+
 describe("Google and Google Play", () => {
   it("find a plan billed under both names beside a Google plan in another currency", () => {
     const mixed = ["2026-08-12", "2026-09-12", "2026-11-12", "2026-12-12"].map((on, index) => paid(index ? "Google" : "Google Play", on, 199));

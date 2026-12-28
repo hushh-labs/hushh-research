@@ -162,8 +162,12 @@ export function PortfolioImportView({
   }
 
   return (
-    <div className={`app-type-compact ${finance.workspace} w-full pb-2`}>
-      <AppPageContentRegion className="mx-auto max-w-lg space-y-4">
+    <div
+      className={`app-type-compact ${finance.workspace} w-full pb-2 transition-opacity ${
+        isPlaidOverlayOpen || isPlaidBusy || plaidStage === "saving" ? "opacity-60" : ""
+      }`}
+    >
+      <AppPageContentRegion className="mx-auto w-full max-w-[var(--app-shell-agent)] space-y-4">
         <PageHeader title="Import portfolio" accent="neutral" className={finance.compactPageHeader} />
         <input
           ref={fileInputRef}
@@ -181,28 +185,25 @@ export function PortfolioImportView({
           rowSizing="uniform"
           testId="portfolio-import-source-options"
         >
+        {plaidConfigured ? (
         <SettingsRow
           icon={PlaidIcon as any}
           iconTone="blue"
           title={
-            plaidConfigured
-              ? plaidStage === "saving"
-                ? "Saving brokerage connection"
-                : isPlaidBusy
-                  ? "Preparing Plaid connection"
-                  : "Connect a bank or brokerage"
-              : "Bank connection unavailable"
+            plaidStage === "saving"
+              ? "Saving brokerage connection"
+              : isPlaidBusy
+                ? "Preparing Plaid connection"
+                : "Connect a bank or brokerage"
           }
           description={
-            plaidConfigured
-              ? plaidStage === "preparing"
-                ? "Starting secure Plaid Link…"
-                : "Read-only sync via Plaid · Credentials never shared"
-              : "Use a statement instead"
+            plaidStage === "preparing"
+              ? "Starting secure Plaid Link…"
+              : "Read-only sync via Plaid · Credentials never shared"
           }
           onClick={handleConnectPlaid}
-          disabled={!onConnectPlaid || !plaidConfigured || isBusy}
-          chevron={!isPlaidBusy && plaidConfigured}
+          disabled={!onConnectPlaid || isBusy}
+          chevron={!isPlaidBusy}
           trailing={
             plaidStage === "preparing" && onCancelPlaid ? (
               <MorphyButton
@@ -226,6 +227,7 @@ export function PortfolioImportView({
           }
           testId="portfolio-import-connect-brokerage"
         />
+        ) : null}
         <SettingsRow
           icon={FileUp}
           iconTone="accent"
