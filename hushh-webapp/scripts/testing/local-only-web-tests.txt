@@ -127,7 +127,6 @@ __tests__/components/part-b-ux-regressions.test.tsx	ghost click and layout polis
 __tests__/components/performance-cards.test.tsx	performance gain and loss cards
 __tests__/components/person-access-href.test.ts	prefilled search link for access list
 __tests__/components/person-avatar.test.tsx	cartoon avatar fallback
-__tests__/components/pkm-memory-level.test.tsx	memory tree drill-down navigation
 __tests__/components/pkm-section-preview.test.tsx	saved entry preview layout
 __tests__/components/popup-text-editor-field.test.tsx	character counter limit
 __tests__/components/portfolio-briefing.test.tsx	portfolio briefing cards
@@ -392,7 +391,6 @@ lib/agent/__tests__/one-chat-wave3-4-location-request-targets.test.ts	Request li
 lib/agent/__tests__/starting-agent-only-when-starting.test.ts	Starting indicator wording state
 lib/agent/__tests__/trace-window-plain-words.test.ts	Date wording
 lib/agent/__tests__/use-rotating-wake-line.test.tsx	Rotating loading copy
-lib/capacitor/plugins/__tests__/contacts-web.test.ts	Web contact picker reporting
 lib/contacts/__tests__/contact-phone-region.test.ts	Phone region selection heuristic
 lib/contacts/__tests__/contact-source-availability.test.ts	Contact button availability
 lib/contacts/__tests__/invitation-picker.test.ts	Contact picker field request
@@ -418,7 +416,6 @@ lib/one-location/__tests__/people-search.test.ts	People search matching
 lib/one-location/__tests__/request-expiry.test.ts	Expiry display source
 lib/one-location/__tests__/saved-location-address-round-trip.test.ts	Address line composition
 lib/one-location/__tests__/share-countdown.test.ts	Countdown formatting
-lib/one-location/__tests__/share-recipient-selection.test.ts	Recipient id resolution helper
 lib/one-location/__tests__/use-unseen-location-share-count.test.tsx	Badge refresh
 lib/todos/__tests__/chat-task-sync.test.ts	Chat task to to-do sync detail
 packages/morphy/__tests__/physics.test.ts	Animation spring physics

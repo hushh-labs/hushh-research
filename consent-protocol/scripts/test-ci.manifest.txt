@@ -242,6 +242,7 @@ tests/test_pod_workspace_providers_settled.py
 tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
+tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
 tests/test_native_receipt_context.py
@@ -1400,6 +1401,7 @@ tests/test_azure_upgrade_waits_for_ready.py
 # Azure free trial named on the setup record; registry keeps current + previous image (2026-10-06)
 tests/test_azure_registry_prune.py
 
+
 # Owner-cloud admission, connector custody and direct notification boundaries.
 tests/test_account_deletion_with_setup_intent_postgres.py
 tests/test_byoc_hub_blocked_proof.py
@@ -1601,6 +1603,7 @@ tests/services/test_drive_document_pages_postgres.py
 # Drive packet batch eval: synthetic fixtures only, fixture model and judge, no network.
 tests/eval_drive_packets/test_guard_regression_suite.py
 tests/eval_drive_packets/test_package_boundary.py
+tests/eval_drive_packets/test_privacy_boundary.py
 tests/eval_drive_packets/test_replay_no_label_leakage.py
 
 tests/services/test_drive_reusable_packets_postgres.py
@@ -1648,6 +1651,7 @@ tests/test_world_model_lifecycle.py
 tests/test_workos_enterprise_sso_flow.py
 
 tests/services/test_calendar_schedule_service.py
+tests/services/test_calendar_past_openings.py
 tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
 tests/services/test_calendar_holds.py
@@ -1891,6 +1895,7 @@ tests/test_consent_revoke_targets_one_person.py
 
 # One reports a Feed dismissal truthfully and never asks to dismiss twice.
 tests/test_feed_dismiss_tool_outcomes.py
+
 
 # An empty first model step is asked once more; nothing that ran repeats.
 tests/test_empty_reply_retry.py
