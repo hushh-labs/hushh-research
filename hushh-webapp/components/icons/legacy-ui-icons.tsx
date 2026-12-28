@@ -54,6 +54,7 @@ export const AlertTriangle = createCanonicalIcon(Phosphor.Warning);
 export const AlignCenter = createCanonicalIcon(Phosphor.TextAlignCenter);
 export const AlignLeft = createCanonicalIcon(Phosphor.AlignLeft);
 export const AlignRight = createCanonicalIcon(Phosphor.AlignRight);
+export const Tag = createCanonicalIcon(Phosphor.Tag);
 export const Archive = createCanonicalIcon(Phosphor.Archive);
 export const ArchiveRestore = createCanonicalIcon(Phosphor.TrayArrowUp);
 export const ArrowBendUpLeft = createCanonicalIcon(Phosphor.ArrowBendUpLeft, "regular");
