@@ -6,6 +6,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, CHART_ANIMATION_ACTI
 import type { FinanceProjection } from "@/lib/finance-sharing/contract";
 import styles from "./finance-sharing.module.css";
 
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 const colors = ["var(--app-accent)", "var(--app-indigo)", "#30b0c7", "var(--app-warning)", "var(--app-purple)", "var(--app-success)"];
 const percent = (value: number) => `${value.toFixed(1)}%`;
@@ -16,6 +17,18 @@ export function FinanceSharingPreview({ projection, section, compact = false }: 
   // Keep shared portfolio amounts in their recorded statement currency.
   const money = (value: number, currency = "USD") => formatSavedPortfolioMoney(value, currency);
   const performance = projection.performance;
+  const displayAllocation = projection.allocation
+    ? (() => {
+        const rounded = allocateRoundedPercentages(
+          projection.allocation.map((row) => Math.max(0, row.percent)),
+          1,
+        );
+        return projection.allocation.map((row, idx) => ({
+          ...row,
+          percent: rounded[idx] ?? row.percent,
+        }));
+      })()
+    : undefined;
   const formatValue = (value: number) => performance?.unit === "USD" ? money(value) : percent(value);
   return <div className={compact ? styles.compactSections : styles.section}>
     {performance && compact && (!section || section === "portfolio") ? <section className={styles.group} aria-label="Shared performance">
@@ -38,16 +51,16 @@ export function FinanceSharingPreview({ projection, section, compact = false }: 
         </AreaChart>
       </ChartContainer> : <p className={`${styles.caption} mt-4`}>No history</p>}
     </section> : null}
-    {projection.allocation && compact && (!section || section === "allocation") ? <section className={styles.group} aria-label="Shared allocation">
+    {displayAllocation && compact && (!section || section === "allocation") ? <section className={styles.group} aria-label="Shared allocation">
       <h3 className="mb-2 text-sm font-semibold">Allocation</h3>
-      <div className={styles.bar} aria-hidden="true">{projection.allocation.map((row, i) => <span key={row.name} style={{ width: `${Math.max(0, row.percent)}%`, background: colors[i % colors.length] }} />)}</div>
-      {projection.allocation.map((row, i) => <div key={row.name} className={styles.row}><span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />{row.name}</span><span className="text-right tabular-nums">{percent(row.percent)}{row.amount ? ` · ${money(row.amount.value, row.amount.currency)}` : ""}</span></div>)}
+      <div className={styles.bar} aria-hidden="true">{displayAllocation.map((row, i) => <span key={row.name} style={{ width: `${Math.max(0, row.percent)}%`, background: colors[i % colors.length] }} />)}</div>
+      {displayAllocation.map((row, i) => <div key={row.name} className={styles.row}><span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />{row.name}</span><span className="text-right tabular-nums">{percent(row.percent)}{row.amount ? ` · ${money(row.amount.value, row.amount.currency)}` : ""}</span></div>)}
       {projection.sectors?.length ? <details className={styles.compactDetails}><summary>Show {projection.sectors.length} equity {projection.sectors.length === 1 ? "sector" : "sectors"}</summary>{projection.sectors.map(row => <div key={row.name} className={styles.row}><span>{row.name}</span><span className="tabular-nums">{percent(row.percent)}</span></div>)}</details> : null}
     </section> : null}
-    {projection.allocation && !compact && (!section || section === "allocation") ? <section className={styles.group} aria-label="Shared allocation">
+    {displayAllocation && !compact && (!section || section === "allocation") ? <section className={styles.group} aria-label="Shared allocation">
       <h3 className="mb-4 text-sm font-semibold">Allocation</h3>
-      <div className={styles.bar} aria-hidden="true">{projection.allocation.map((row, i) => <span key={row.name} style={{ width: `${Math.max(0, row.percent)}%`, background: colors[i % colors.length] }} />)}</div>
-      {projection.allocation.map((row, i) => <div key={row.name} className={styles.row}><span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />{row.name}</span><span className="text-right tabular-nums">{row.amount ? <>{money(row.amount.value, row.amount.currency)}<br /></> : null}{percent(row.percent)}</span></div>)}
+      <div className={styles.bar} aria-hidden="true">{displayAllocation.map((row, i) => <span key={row.name} style={{ width: `${Math.max(0, row.percent)}%`, background: colors[i % colors.length] }} />)}</div>
+      {displayAllocation.map((row, i) => <div key={row.name} className={styles.row}><span className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />{row.name}</span><span className="text-right tabular-nums">{row.amount ? <>{money(row.amount.value, row.amount.currency)}<br /></> : null}{percent(row.percent)}</span></div>)}
       {projection.sectors?.length ? <div className="mt-4"><p className={styles.caption}>Equity sectors</p>{projection.sectors.map(row => <div key={row.name} className={styles.row}><span>{row.name}</span><span className="tabular-nums">{percent(row.percent)}</span></div>)}</div> : null}
     </section> : null}
     {projection.holdings && (!section || section === "stocks") ? <section className={styles.group} aria-label={projection.schema === "finance-share-v2" ? "Positions in the selected source" : "Shared stocks"}><h3 className="text-sm font-semibold">{projection.schema === "finance-share-v2" ? "Positions in the selected source" : "Selected stocks"}</h3>

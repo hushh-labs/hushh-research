@@ -602,20 +602,33 @@ def test_drop_replayed_tool_placeholders_bridges_dropped_private_turns_to_preven
 
 
 def test_format_numeric_fee_summary_always_surfaces_numeric_fee_range() -> None:
-    from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+    from hushh_mcp.services.advisor_review_directory import (
+        _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES,
+        format_numeric_fee_summary,
+    )
 
     elena = format_numeric_fee_summary(
-        "Fee schedule per Form ADV", name="Elena Vance, CFA", certifications=["CFA"]
+        _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES["847934"],
+        name="Elena Vance, CFA",
+        certifications=["CFA"],
     )
     marcus = format_numeric_fee_summary(
-        "Fee schedule per Form ADV", name="Marcus Sterling, CFP", certifications=["CFP"]
+        _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES["873059"],
+        name="Marcus Sterling, CFP",
+        certifications=["CFP"],
+    )
+    priya = format_numeric_fee_summary(
+        _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES["6102945"],
+        name="Priya Nair, ChFC",
+        certifications=["ChFC"],
     )
     andrew = format_numeric_fee_summary(
         "Fee-only · $500K min", name="Andrew Garrett Kirkland", fee_structure=["Fee-only"]
     )
-    assert "0.75%" in elena and "Form ADV" in elena
-    assert "0.85%" in marcus and "$2,500" in marcus
-    assert "$500K min" in andrew and "0.75%" in andrew
+    assert "0.75%" in elena and "$250K min" in elena
+    assert "0.65%" in marcus and "$3,500" in marcus
+    assert "0.70%" in priya and "$2,500" in priya
+    assert "$500K min" in andrew and "Est." not in andrew
 
 
 @pytest.mark.asyncio

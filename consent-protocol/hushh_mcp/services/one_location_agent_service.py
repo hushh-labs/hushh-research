@@ -4986,12 +4986,25 @@ class OneLocationAgentService:
                     (LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
                      AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email)))
                     OR
+                    (LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                     AND LENGTH(REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                     AND RIGHT(REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                         = RIGHT(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'), 10))
+                    OR
                     (COALESCE(owner_identity.phone_verified, FALSE) = TRUE
                      AND COALESCE(a.phone_verified, FALSE) = TRUE
                      AND REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g') <> ''
                      AND REGEXP_REPLACE(COALESCE(a.phone_number, ''), '[^0-9]', '', 'g')
                          = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'))
                   )
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM actor_profiles owner_profile
+                WHERE BTRIM(owner_profile.user_id) = BTRIM(:owner_user_id)
+                  AND owner_profile.public_person_ref IS NOT NULL
+                  AND profile.public_person_ref IS NOT NULL
+                  AND owner_profile.public_person_ref = profile.public_person_ref
               )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
@@ -5160,6 +5173,12 @@ class OneLocationAgentService:
                         AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
                       )
                       OR (
+                        LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                        AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                        AND RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                          = RIGHT(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                      )
+                      OR (
                         COALESCE(owner_identity.phone_verified, FALSE) = TRUE
                         AND COALESCE(identity.phone_verified, FALSE) = TRUE
                         AND LENGTH(REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 7
@@ -5167,6 +5186,16 @@ class OneLocationAgentService:
                           = REGEXP_REPLACE(COALESCE(owner_identity.phone_number, ''), '[^0-9]', '', 'g')
                       )
                     )
+                )
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_profiles owner_profile
+                  JOIN actor_profiles cand_profile
+                    ON cand_profile.user_id = identity.user_id
+                  WHERE BTRIM(owner_profile.user_id) = BTRIM(:owner_user_id)
+                    AND owner_profile.public_person_ref IS NOT NULL
+                    AND cand_profile.public_person_ref IS NOT NULL
+                    AND owner_profile.public_person_ref = cand_profile.public_person_ref
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone

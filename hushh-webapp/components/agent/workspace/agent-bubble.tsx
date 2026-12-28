@@ -438,7 +438,7 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onReplyMessage) === Boolean(next.onReplyMessage) &&
     Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
-    Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
+    Boolean(prev.showAgentTrace ?? false) === Boolean(next.showAgentTrace ?? false) &&
     areSlotNodesEqual(prev.followUpsSection, next.followUpsSection) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
     (prev.vaultOwnerToken ?? null) === (next.vaultOwnerToken ?? null)
@@ -495,7 +495,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReplyMessage,
   onDeleteMessage,
   onRefreshClient,
-  showAgentTrace = true,
+  showAgentTrace = false,
   followUpsSection,
   vaultKey = null,
   vaultOwnerToken = null,

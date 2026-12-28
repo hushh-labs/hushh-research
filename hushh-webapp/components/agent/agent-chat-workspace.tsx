@@ -84,6 +84,8 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
@@ -12704,9 +12706,16 @@ export function AgentChatWorkspace({
             lastTransition: useAgentVoiceState.getState().lastTransition,
           });
           const cachedFinancial = applicationOwnerId && isVaultUnlocked
-            ? CacheService.getInstance().get<FinancialDomain>(
+            ? (CacheService.getInstance().get<FinancialDomain>(
                 CACHE_KEYS.DOMAIN_DATA(applicationOwnerId, "financial"),
-              )
+              ) ??
+              (PkmDomainResourceService.peek({
+                userId: applicationOwnerId,
+                domain: "financial",
+              })?.data?.data as FinancialDomain | undefined) ??
+              (KaiFinancialResourceService.peek(applicationOwnerId)?.data
+                ?.financialDomain as FinancialDomain | undefined) ??
+              null)
             : null;
           const plaidCount = cachedFinancial
             ? Object.keys(vaultConnections(cachedFinancial)).length

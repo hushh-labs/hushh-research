@@ -193,10 +193,11 @@ function buildResource(params: {
 
 function primePortfolioCaches(resource: KaiFinancialResource): void {
   const cache = CacheService.getInstance();
-  if (resource.statementPortfolio) {
+  const preferredPortfolio = resource.activePortfolio ?? resource.statementPortfolio;
+  if (preferredPortfolio) {
     cache.set(
       CACHE_KEYS.PORTFOLIO_DATA(resource.userId),
-      resource.statementPortfolio,
+      preferredPortfolio,
       CACHE_TTL.SESSION
     );
   }

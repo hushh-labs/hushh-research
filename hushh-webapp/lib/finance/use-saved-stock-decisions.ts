@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   KaiHistoryService,
+  subscribeToSavedStockDecisions,
   type SavedAnalysisDecision,
 } from "@/lib/services/finance-history-service";
 
@@ -21,7 +22,8 @@ export function savedDecisionForSymbol(
 /**
  * The owner's saved stock analysis decisions, read from this device only (no
  * network). Reads once the vault is open and again whenever `refreshKey`
- * changes, keeping the last result meanwhile so an open screen never flashes.
+ * changes or a new analysis is saved, keeping the last result meanwhile so an
+ * open screen never flashes.
  */
 export function useSavedStockDecisions(
   userId: string | null | undefined,
@@ -29,6 +31,16 @@ export function useSavedStockDecisions(
   refreshKey?: unknown,
 ): SavedStockDecisions {
   const [loaded, setLoaded] = useState<{ owner: string; decisions: SavedStockDecisions } | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!userId || typeof subscribeToSavedStockDecisions !== "function") return;
+    return subscribeToSavedStockDecisions((changedUserId) => {
+      if (changedUserId === userId) {
+        setRevision((r) => r + 1);
+      }
+    });
+  }, [userId]);
 
   useEffect(() => {
     if (!userId || !vaultKey) return;
@@ -42,7 +54,7 @@ export function useSavedStockDecisions(
     return () => {
       active = false;
     };
-  }, [userId, vaultKey, refreshKey]);
+  }, [userId, vaultKey, refreshKey, revision]);
 
   return userId && vaultKey && loaded?.owner === userId ? loaded.decisions : NO_DECISIONS;
 }

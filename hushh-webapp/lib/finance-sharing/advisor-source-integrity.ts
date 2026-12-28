@@ -58,7 +58,10 @@ function ownerReviewHoldings(financial: RecordValue, holdings: RecordValue): Rec
 
 function assertLinkedSource(financial: RecordValue, portfolio: PortfolioData, ownerReview: boolean): void {
   const rawHoldings = record(financial.holdings_v1);
-  const holdings = rawHoldings && ownerReview ? ownerReviewHoldings(financial, rawHoldings) : rawHoldings;
+  // Deduplicate verified re-linked duplicate Plaid accounts canonically for both
+  // owner portfolio reviews and advisor introductions, while still validating
+  // currency, exposure, and account membership across every duplicate holding.
+  const holdings = rawHoldings ? ownerReviewHoldings(financial, rawHoldings) : rawHoldings;
   const accounts = record(financial.accounts_v1) || {};
   const securities = record(financial.securities_v1) || {};
   const rows = portfolio.holdings || [];

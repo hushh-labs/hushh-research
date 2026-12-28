@@ -107,6 +107,13 @@ export function OneVoiceControl({
   const [pendingTypedPrompt, setPendingTypedPrompt] = useState<string | null>(
     null,
   );
+  const typedTurnWatchdogRef = useRef<number | null>(null);
+  const clearTypedTurnWatchdog = useCallback(() => {
+    if (typedTurnWatchdogRef.current !== null) {
+      window.clearTimeout(typedTurnWatchdogRef.current);
+      typedTurnWatchdogRef.current = null;
+    }
+  }, []);
   const [micConsentPending, setMicConsentPending] = useState<{
     source: string;
   } | null>(null);
@@ -274,6 +281,7 @@ export function OneVoiceControl({
   }, [session, state.phase]);
 
   const closeConversation = useCallback(() => {
+    clearTypedTurnWatchdog();
     setPendingTypedPrompt(null);
     setTyping(false);
     setDraft("");
@@ -283,9 +291,10 @@ export function OneVoiceControl({
       return;
     }
     session.stop("tap");
-  }, [session, state.phase]);
+  }, [clearTypedTurnWatchdog, session, state.phase]);
 
   const handoffTypedToChat = useCallback((text: string) => {
+    clearTypedTurnWatchdog();
     setPendingTypedPrompt(null);
     setTyping(false);
     setDraft("");
@@ -297,7 +306,35 @@ export function OneVoiceControl({
       fromMail: pathname.startsWith(ROUTES.GMAIL),
     });
     navigateToAgentChat();
-  }, [pathname]);
+  }, [clearTypedTurnWatchdog, pathname]);
+
+  useEffect(() => {
+    const last = state.transcript[state.transcript.length - 1];
+    if (last?.role === "one" && last.text.trim().length > 0) {
+      clearTypedTurnWatchdog();
+    }
+  }, [clearTypedTurnWatchdog, state.transcript]);
+
+  useEffect(() => () => clearTypedTurnWatchdog(), [clearTypedTurnWatchdog]);
+
+  const armTypedTurnWatchdog = useCallback(
+    (text: string, baselineOneCount: number) => {
+      clearTypedTurnWatchdog();
+      if (typeof window === "undefined") return;
+      typedTurnWatchdogRef.current = window.setTimeout(() => {
+        typedTurnWatchdogRef.current = null;
+        const snapshot = useVoiceSessionStore.getState().state;
+        const oneReplies = snapshot.transcript.filter(
+          (item) => item.role === "one" && item.text.trim().length > 0,
+        ).length;
+        if (oneReplies <= baselineOneCount) {
+          session.stop("timeout");
+          handoffTypedToChat(text);
+        }
+      }, 12_000);
+    },
+    [clearTypedTurnWatchdog, handoffTypedToChat, session],
+  );
 
   const submitTyped = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -305,8 +342,14 @@ export function OneVoiceControl({
     if (!text) return;
     setDraft("");
     setCollapsed(false);
+    const baselineOneCount = useVoiceSessionStore
+      .getState()
+      .state.transcript.filter(
+        (item) => item.role === "one" && item.text.trim().length > 0,
+      ).length;
     if (active) {
       session.sendText(text);
+      armTypedTurnWatchdog(text, baselineOneCount);
       return;
     }
     if (!session.enabled) {
@@ -314,11 +357,12 @@ export function OneVoiceControl({
       return;
     }
     setPendingTypedPrompt(text);
+    armTypedTurnWatchdog(text, baselineOneCount);
     void session
       .start({ source: "typed" })
       .then(() => {
         const after = useVoiceSessionStore.getState().state;
-        if (after.error !== null) {
+        if (after.error !== null || after.phase === "idle") {
           handoffTypedToChat(text);
           return;
         }
