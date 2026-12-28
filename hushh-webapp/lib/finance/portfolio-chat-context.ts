@@ -451,7 +451,10 @@ export async function readPortfolioContext(
         }
       : {}),
     holdings: {
-      positions: matched.slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS),
+      // Private agents on an older image refuse a whole answer that has an unknown field.
+      positions: matched
+        .slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS)
+        .map(({ change_percent_today: _change, price_as_of: _pricedAt, ...position }) => position),
       total_count: positions.length,
       matched_count: matched.length,
       ...(request.detail === "expanded" ? {
