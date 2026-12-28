@@ -1213,6 +1213,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     async (options?: { preserveItems?: boolean }) => {
       if (!user || !userId) return;
       const generation = ++inboxLoadGeneration.current;
+      const requestSession = DirectMessagesResourceService.beginRequest(userId);
+      inboxCacheSession.current = requestSession;
       inboxHeadPending.current = true;
       setInboxRefreshOwner(userId);
       inboxPageLease.current = null;
@@ -1238,12 +1240,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               : inbox.items,
             nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
           };
-          if (inboxCacheSession.current) {
-            DirectMessagesResourceService.writeInbox(userId, inboxCacheSession.current, {
-              items: next.items,
-              nextCursor: next.nextCursor,
-            });
-          }
+          DirectMessagesResourceService.writeInbox(userId, requestSession, {
+            items: next.items,
+            nextCursor: next.nextCursor,
+          });
           return next;
         });
         if (!preserveSnapshot) setInboxPageError(null);
