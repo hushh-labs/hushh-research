@@ -13,6 +13,7 @@ from google.genai import types
 from hushh_mcp.one_adk import (
     action_tools,
     agent_tree,
+    choice_answer,
     email_draft_recipients,
     email_draft_tool,
     email_recipient_offer,
@@ -20,6 +21,7 @@ from hushh_mcp.one_adk import (
     tool_scoping,
 )
 from tests.agents.calendar_participants import ones_question, spoken
+from tests.helpers.choice_reader import ChoiceReader
 
 OWNER = "synthetic-owner"
 ROSTER = [
@@ -46,6 +48,7 @@ def world(monkeypatch):
         }
     )
     monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: ROSTER)
+    monkeypatch.setattr(choice_answer, "_ask", ChoiceReader())
     monkeypatch.setattr(
         "hushh_mcp.services.pod_information_discovery.private_information_discovery",
         lambda _owner: SimpleNamespace(client=SimpleNamespace(read=directory)),
@@ -338,10 +341,13 @@ BO = {"recipient_names": "Bo"}
 HOME, WORK = "bo.home@example.com", "bo@work.example"
 
 
-async def test_an_ambiguous_email_offers_numbers_and_the_owner_takes_one(mail):
+async def test_an_ambiguous_email_offers_buttons_and_the_owner_takes_one(mail):
     asked = await mail.say("Email Bo", BO)
     [bo] = asked["people"]
-    assert [choice["number"] for choice in bo["choices"]] == [1, 2]
+    assert [step["label"] for step in asked["next_steps"]] == [
+        f"{choice['name']}, {choice['mailbox_hint']}" for choice in bo["choices"]
+    ]
+    assert not any("number" in choice for choice in bo["choices"])
     assert len({choice["mailbox_hint"] for choice in bo["choices"]}) == 2
     done = await mail.say("2", {**BO, "recipient_choices": "2"})
     assert (done["status"], done["envelope"]["to"]) == ("draft_opened", WORK)
@@ -383,7 +389,7 @@ async def test_one_cannot_take_a_choice_for_the_owner(mail, choice):
     assert asked["status"] == "recipient_choice_needed"
     again = await mail.say("make it shorter", guess, {"recipient_choices": choice})
     assert again["status"] == "recipient_choice_needed"
-    assert [c["number"] for c in again["people"][0]["choices"]] == [1, 2]
+    assert len(again["next_steps"]) == 2
     done = await mail.say(choice, guess)
     assert done["envelope"]["to"] == (HOME if choice == "1" else WORK)
 
@@ -413,14 +419,11 @@ async def test_one_choice_from_the_owner_is_never_two_people(mail, answer, to, p
         await mail.say("Email Bo", BO)
 
 
-async def test_a_reply_that_names_both_numbers_to_refuse_one_addresses_nobody_by_mistake(mail):
+@pytest.mark.parametrize("passed", ["1,2", "2", "1"])
+async def test_a_reply_that_refuses_one_number_addresses_only_the_other(mail, passed):
+    """The owner's pick is used, whichever numbers One passes with it."""
     await mail.say("Email Bo", BO)
-    both = {**BO, "recipient_choices": "1,2"}
-    refused = await mail.say("not 2, use 1", both)
-    assert refused["status"] == "recipient_choice_needed" and "envelope" not in refused
-    # The corrected call in the same turn opens it, so the owner is not asked again.
-    await mail.say("Email Bo", BO)
-    done = await mail.say("not 2, use 1", both, {**BO, "recipient_choices": "1"})
+    done = await mail.say("not 2, use 1", {**BO, "recipient_choices": passed})
     assert (done["status"], done["envelope"]["to"]) == ("draft_opened", HOME)
 
 
@@ -443,15 +446,37 @@ async def test_two_open_people_keep_their_numbers_and_settle_one_at_a_time(monke
     monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: rows)
     both = {"recipient_names": "Bo", "cc_names": "Raj"}
     asked = await mail.say("Email Bo and copy Raj", both)
-    numbers = [[c["number"] for c in person["choices"]] for person in asked["people"]]
-    assert numbers == [[1, 2], [3, 4]]
+    assert [step["label"].split(",")[0] for step in asked["next_steps"]] == [
+        "Bo Reed",
+        "Bo Reed",
+        "Raj Rao",
+        "Raj Rao",
+    ]
     half = await mail.say("1", {**both, "recipient_choices": "1"})
     assert half["status"] == "recipient_choice_needed"
     [raj, bo] = half["people"]
-    assert [c["number"] for c in raj["choices"]] == [3, 4] and bo["status"] == "settled"
+    assert [step["label"][:7] for step in half["next_steps"]] == ["Raj Rao", "Raj Rao"]
+    assert len(raj["choices"]) == 2 and bo["status"] == "settled"
     done = await mail.say("4", {**both, "recipient_choices": "4"})
     # The copy stays a copy, and Bo is not asked about twice.
     assert (done["envelope"]["to"], done["envelope"]["cc"]) == (HOME, "raj@two.example")
+
+
+async def test_buttons_are_only_for_what_this_reply_asks(monkeypatch, mail):
+    rows = [
+        *ROSTER,
+        {"displayName": "Raj Rao", "email": "raj@one.example", "publicPersonRef": "raj1"},
+        {"displayName": "Raj Rao", "email": "raj@two.example", "publicPersonRef": "raj2"},
+    ]
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: rows)
+    await mail.say("Email Bo", BO)
+    asked = await mail.say("Email Raj", {"recipient_names": "Raj"})
+    assert [step["label"][:7] for step in asked["next_steps"]] == ["Raj Rao", "Raj Rao"]
+    # Someone on Hussh is numbered with the rest, so buttons would leave them out.
+    mixed = await mail.say("Email Bo and Dev", {"recipient_names": "Bo, Dev"})
+    assert "next_steps" not in mixed
+    [bo, dev] = mixed["people"]
+    assert dev["directory_matches"] and all(one["number"] for one in bo["choices"])
 
 
 async def test_a_choice_belongs_to_its_own_request_and_connection(monkeypatch, mail):
@@ -643,7 +668,9 @@ async def test_no_model_drafts_to_an_old_address_before_the_owner_takes_it(real_
     # The saved chat holds a reference, never an address the owner has not taken.
     assert OLD not in json.dumps(real_mail.state)
     [offered] = person["past_addresses"]
-    assert offered["number"] == 1 and offered["mailbox_hint"] == "j… (past.example)"
+    assert offered["mailbox_hint"] == "j… (past.example)"
+    labels = [step["label"] for step in asked["next_steps"]]
+    assert labels == ["Use j… (past.example)", "Use a different address"]
     # A second call in the same turn is the model answering itself.
     again = await real_mail.say("make it shorter", fields)
     assert again["status"] != "draft_opened"
@@ -668,7 +695,7 @@ async def test_the_source_can_be_named_instead_of_a_number(real_mail, past):
     rows = [*PAST["Jhumma"], {"name": "Jhumma", "email": "jh@mail.example", "source": "past_email"}]
     past.side_effect = lambda *_a: {"Jhumma": rows}
     asked = await real_mail.say("email Jhumma", JHUMMA)
-    assert [one["number"] for one in asked["people"][0]["past_addresses"]] == [1, 2]
+    assert len(asked["next_steps"]) == len(asked["people"][0]["past_addresses"]) == 2
     done = await real_mail.say("use the past meeting email", JHUMMA)
     assert done["envelope"]["to"] == OLD
 

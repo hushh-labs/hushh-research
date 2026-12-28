@@ -20,13 +20,16 @@ sealed reference goes only to the card.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import time
+from collections.abc import Hashable
 from dataclasses import replace
 from typing import Any
 
 from hushh_mcp.one_adk.approval_policy import always_allowed
+from hushh_mcp.one_adk.choice_answer import Offer, Open, names_one, owner_answer
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_lookup import PersonLookup
@@ -115,36 +118,59 @@ def _words(row: dict[str, Any]) -> set[str]:
     return set(normalize_spoken_name(f"{row['name']} {row['card'].get('role') or ''}").split())
 
 
-def _picked(
-    rows: list[dict[str, Any]], text: str, turn: str, *, only_list: bool
-) -> dict[str, Any] | None:
-    """The one row the owner's words take from choices shown in an earlier turn."""
-    from hushh_mcp.agents.calendar import owner_answer
+def _offer(row: dict[str, Any], said: str) -> Offer:
+    return Offer(
+        ("person", row["id"]),
+        said,
+        row["name"],
+        str(row.get("turn") or ""),
+        source="people on Hussh",
+        number=int(row.get("number") or 0),
+        role=str(row["card"].get("role") or ""),
+    )
 
+
+def open_choices(context: Any, owner: str) -> Open:
+    """The people numbered for the owner earlier in this chat."""
+    offers = [
+        _offer(row, said)
+        for said, one in _held(context, owner)["found"].items()
+        if one["until"] > time.time()
+        for row in one["rows"]
+        if row.get("number")
+    ]
+    return Open(offers=tuple(offers), turns=tuple(one.turn for one in offers))
+
+
+async def _taken(
+    context: Any, owner: str, names: list[str], text: str, turn: str
+) -> frozenset[Hashable]:
+    """Everyone the owner's words take: from choices shown earlier, or named in this request."""
+    reading = await owner_answer(context)
+    said = set(normalize_spoken_name(text).split())
+    found, fresh = _held(context, owner)["found"], []
+    for name in names:
+        rows = found.get(normalize_spoken_name(name), {}).get("rows", [])
+        if len(rows) < 2 or any(row.get("number") and row.get("turn") != turn for row in rows):
+            continue
+        apart = [
+            _words(row) - set().union(*(_words(other) for other in rows if other is not row))
+            for row in rows
+        ]
+        if any(said & words for words in apart):  # "Kushal Trivedi", not only "Kushal".
+            fresh.append([_offer(row, name) for row in rows])
+    named = await asyncio.gather(*(names_one(context, offers) for offers in fresh))
+    return reading.taken.union(*(one.taken for one in named))
+
+
+def _picked(rows: list[dict[str, Any]], taken: frozenset[Hashable]) -> dict[str, Any] | None:
+    """The one row the owner took, now or in an earlier message."""
     if len(rows) == 1:
         return rows[0]
-    shown = [row for row in rows if row.get("number") and row.get("turn") != turn]
-    # "Make it 2" is a time, and "is it 2?" is a question. Neither picks the second person.
-    answer = owner_answer.recipient_answer(text, [word for row in rows for word in _words(row)])
-    a_time = owner_answer.only_sets_time(text) and not text.strip(" #.").isdecimal()
-    taken = [
-        row
-        for place, row in enumerate(shown, 1)
-        if not a_time
-        and owner_answer.picks(
-            answer, row["number"], position=place if only_list else 0, last=place == len(shown)
-        )
-    ]
-    if not taken:
-        said = set(normalize_spoken_name(text).split())
-        taken = [
-            row
-            for row in rows
-            if said & (_words(row) - set().union(*(_words(o) for o in rows if o is not row)))
-        ]
-    if len(taken) == 1 and not owner_answer.declines(text):
+    mine = [row for row in rows if ("person", row["id"]) in taken]
+    if len(mine) == 1:
         for row in rows:
-            row["picked"] = row is taken[0]
+            row["picked"] = row is mine[0]
     return next((row for row in rows if row.get("picked")), None)
 
 
@@ -201,7 +227,7 @@ def note_declined(context: Any) -> None:
     write_private(context.state, _OFFERED, {**held, "declined": declined})
 
 
-def offer_cards(
+async def offer_cards(
     context: Any,
     owner: str,
     result: dict[str, Any],
@@ -221,21 +247,19 @@ def offer_cards(
 
     if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return result
-    held = _held(context, owner)
     text = "\n".join(current_user_messages(context))
     turn = str(getattr(context, "invocation_id", "") or "")
     views = [dict(view) for view in result.get("people") or ()]
+    # Every wait comes first: tools called side by side share what is read below.
+    unconnected = [v["name"] for v in views if v["status"] == "discoverable_unconnected"]
+    taken = await _taken(context, owner, unconnected, text, turn) if unconnected else frozenset()
+    held = _held(context, owner)
     used = {
         int(row.get("number") or 0)
         for view in views
         for key in ("choices", "suggestions", "past_addresses")
         for row in view.get(key) or ()
     }
-    lists = sum(
-        len(view.get(key) or ()) > 1
-        for view in views
-        for key in ("choices", "directory_matches", "past_addresses")
-    )
     cards, missing = [], []
     for view in views:
         matches = view.get("directory_matches") or []
@@ -245,7 +269,7 @@ def offer_cards(
             continue
         if known["until"] <= time.time():
             continue
-        row = _picked(rows, text, turn, only_list=lists < 2)
+        row = _picked(rows, taken)
         if row is None:
             for match, one in zip(matches, rows, strict=True):
                 if not one.get("number") or one["number"] in used:
@@ -374,7 +398,7 @@ async def offer_connection(
         ]
     note_people(context, owner, people)
     shown = [person.public() for person in people]
-    return offer_cards(
+    return await offer_cards(
         context, owner, {**result, "people": shown, "next_step": PLAIN_REPLY}, resume=True
     )
 

@@ -16,11 +16,13 @@ from typing import Any, NamedTuple
 from google.adk.tools.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from hushh_mcp.one_adk.choice_answer import Offer
 from hushh_mcp.one_adk.request_secrets import (
     _PREFIX as REQUEST_SECRET_PREFIX,
 )
 from hushh_mcp.one_adk.request_secrets import (
     consume_request_secret,
+    held_request_secret,
     resolve_request_secret,
     store_request_secret,
 )
@@ -104,6 +106,40 @@ class ContactSelection(NamedTuple):
     binding: tuple[str, ...]
     names: list[str]
     picks: tuple[ContactPick, ...]
+
+
+def contact_key(address: str) -> tuple[str, str]:
+    return ("contact", address.casefold())
+
+
+def offered_contacts(context: Any) -> list[Offer]:
+    """The contacts numbered for the owner in this chat, while that offer is still held."""
+    reference = context.state.get(STATE_CONTACT_ATTENDEE_OFFER)
+    if not (held := held_request_secret(reference)):
+        return []
+    try:
+        offer = _ContactAttendeeOffer.model_validate_json(held)
+    except ValidationError:
+        return []
+    if (
+        offer.owner_id != str(context.state.get("hussh:user_id") or "")
+        or offer.conversation_id != _conversation_id(context)
+        or len(offer.labels) != len(offer.emails)
+    ):
+        return []
+    return [
+        Offer(
+            contact_key(address),
+            _searched_name(offer, number),
+            label,
+            offer.turn,
+            mailbox=mailbox_hint(address),
+            source="their contacts",
+            number=number,
+            address=address,
+        )
+        for number, (address, label) in enumerate(zip(offer.emails, offer.labels, strict=True), 1)
+    ]
 
 
 async def resolve_calendar_contact_attendees(

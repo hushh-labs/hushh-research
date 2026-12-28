@@ -7,8 +7,11 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import {
+  answerOf,
+  canUndo,
   labels,
   submitInvitations,
+  undoReply,
   type Choice,
   type Decision,
   type ReviewSession,
@@ -30,6 +33,13 @@ import styles from "./calendar-series-review.module.css";
 
 const past = { accepted: "Accepted", declined: "Declined", tentative: "Tentative" };
 const scopes = { series: "Whole series", instance: "This one" };
+// What became of an Undo. A refused one leaves the reply standing, so its button stays too.
+const undoOutcome: Partial<Record<Result["status"], string>> = {
+  needsAction: "Undone. This invitation is waiting for your reply again.",
+  failed: "Google Calendar didn’t take the Undo. Your reply still stands.",
+  changed: "This invitation changed after that, so nothing was undone.",
+  unknown: "Google Calendar didn’t confirm the Undo. Check Calendar before trying again.",
+};
 type Props = {
   session: ReviewSession;
   events: CalendarInvitation[];
@@ -72,7 +82,10 @@ export function CalendarSeriesReview({
     ...localResults,
   };
   for (const receipt of receipts) {
-    if (Object.hasOwn(past, receipt.status)) results[receipt.ref] = receipt;
+    const known = results[receipt.ref];
+    // A saved outcome settles an open one, but an older copy never brings back an undone reply.
+    if ((Object.hasOwn(past, receipt.status) || receipt.status === "needsAction") &&
+        receipt.attempt >= (known?.attempt ?? 0)) results[receipt.ref] = receipt;
   }
   const [edits, setEdits] = useState<Record<string, Choice>>({});
   const [focus, setFocus] = useState(review.focus);
@@ -97,8 +110,10 @@ export function CalendarSeriesReview({
   const listed = asked ?? review.rows;
   const rows = listed.flatMap((row) => {
     const resolved = results[row.ref];
+    const answer = answerOf(resolved);
+    const settled = Boolean(answer || resolved?.undoes);
     const event =
-      resolved && Object.hasOwn(past, resolved.status)
+      settled
         ? initial.get(row.ref)
         : events.find((e) => e.review_ref === row.ref);
     if (!event) return [];
@@ -108,20 +123,20 @@ export function CalendarSeriesReview({
       scope: event.series_available && row.scope !== "instance" ? "series" : "instance",
       note: row.note ?? "",
     };
-    const settled = result && Object.hasOwn(past, result.status);
     const valid =
       event.can_respond && event.review_revision === row.revision && event.response_status === "needsAction";
     if (!settled && event.review_revision !== row.revision && result?.status !== "unknown") return [];
     const canAct = valid && (!result || result.status === "failed");
+    const status = answer ?? "needsAction";
     const shown: CalendarInvitation = settled
       ? {
           ...event,
-          response_status: result.response,
-          attendees: event.attendees?.map((g) => (g.self ? { ...g, response_status: result.response } : g)),
+          response_status: status,
+          attendees: event.attendees?.map((g) => (g.self ? { ...g, response_status: status } : g)),
         }
       : event;
     return [
-      { ...row, event, choice, result, shown, settled, canAct, attempt: result ? result.attempt + 1 : 0 },
+      { ...row, event, choice, result, shown, settled, answer, canAct, attempt: result ? result.attempt + 1 : 0 },
     ];
   });
   const selected = rows.find((row) => row.ref === focus);
@@ -168,6 +183,34 @@ export function CalendarSeriesReview({
       }
     }
   }
+  async function undo(result: Result) {
+    if (locked.current || !current()) return;
+    locked.current = true;
+    setBusy(true);
+    onBusyChange(true);
+    setError("");
+    try {
+      const undone = await undoReply({ ...session, current }, result);
+      if (current()) remember([undone]);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "";
+      if (!current()) return;
+      if (message === "Limited") setError("Too many replies. Try again in a minute.");
+      else if (message === "Over")
+        setError("This reply can’t be undone here any more. Ask One to change it instead.");
+      else
+        remember([{
+          ref: result.ref, scope: result.scope, response: "needsAction", status: "unknown",
+          attempt: result.attempt + 1, undoes: answerOf(result) ?? undefined,
+        }]);
+    } finally {
+      locked.current = false;
+      if (live.current) {
+        setBusy(false);
+        onBusyChange(false);
+      }
+    }
+  }
   const apply = (r: (typeof rows)[number], response: Decision) =>
     void act([{ ...r, choice: { ...r.choice, response } }]);
   const buttons = (r: (typeof rows)[number]) => (
@@ -184,7 +227,7 @@ export function CalendarSeriesReview({
       ))}
     </div>
   );
-  const settled = rows.filter((r) => r.settled);
+  const settled = rows.filter((r) => r.answer);
   return (
     <section className={styles.review} aria-label="Review invitations">
       {error && <p role="alert">{error}</p>}
@@ -199,7 +242,7 @@ export function CalendarSeriesReview({
           </strong>
           {settled.map((r) => (
             <p key={r.ref}>
-              {past[r.result!.response]} · {r.event.title} · {scopes[r.result!.scope]}
+              {past[r.answer!]} · {r.event.title} · {scopes[r.result!.scope]}
             </p>
           ))}
         </div>
@@ -234,9 +277,9 @@ export function CalendarSeriesReview({
             <span className={r.event.daily_block || r.event.conflicts.length ? styles.clash : styles.info}>
               {r.event.conflict_summary}
             </span>
-            {r.settled ? (
+            {r.answer ? (
               <strong>
-                {past[r.result!.response]} · {scopes[r.result!.scope]}
+                {past[r.answer]} · {scopes[r.result!.scope]}
               </strong>
             ) : (
               r.canAct && (
@@ -251,21 +294,37 @@ export function CalendarSeriesReview({
               )
             )}
           </button>
+          {r.result?.undoes && undoOutcome[r.result.status] && (
+            <p role={r.result.status === "needsAction" ? "status" : "alert"}>{undoOutcome[r.result.status]}</p>
+          )}
+          {canUndo(r.result) && (
+            <div className={styles.undo}>
+              <Button
+                variant="outline"
+                disabled={busy}
+                aria-label={"Undo your reply to " + r.event.title}
+                onClick={() => void undo(r.result!)}
+              >
+                Undo
+              </Button>
+              <span className={styles.info}>The organiser gets an update.</span>
+            </div>
+          )}
           {r.canAct && r.result?.status !== "failed" && buttons(r)}
-          {r.result?.status === "failed" && (
+          {r.result?.status === "failed" && !r.result.undoes && (
             <Button
               disabled={busy || !r.canAct}
               variant="outline"
               onClick={() =>
                 void act([
-                  { ...r, choice: { ...r.choice, scope: r.result!.scope, response: r.result!.response } },
+                  { ...r, choice: { ...r.choice, scope: r.result!.scope, response: r.result!.response as Decision } },
                 ])
               }
             >
-              Retry {labels[r.result.response].toLowerCase()} · {scopes[r.result.scope]}
+              Retry {labels[r.result.response as Decision].toLowerCase()} · {scopes[r.result.scope]}
             </Button>
           )}
-          {r.result?.status === "unknown" && (
+          {r.result?.status === "unknown" && !r.result.undoes && (
             <p role="alert">Reply unconfirmed. Check Calendar before trying again.</p>
           )}
           {!r.canAct && !r.settled && r.result?.status !== "unknown" && (

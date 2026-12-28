@@ -46,11 +46,12 @@ CONTACTS = "google_contacts"
 # An address One read earlier in this chat and tried to use before the owner took it.
 EARLIER_READ = "earlier_read"
 HISTORY_SOURCES = (PAST_MEETING, PAST_EMAIL, CONTACTS, EARLIER_READ)
-# How an owner names the source a suggestion came from: "use the past meeting one".
-_SPOKEN_SOURCES = {
-    PAST_MEETING: {"meeting", "meetings", "calendar", "event", "invite"},
-    CONTACTS: {"contact", "contacts"},
-    PAST_EMAIL: {"mail", "email", "emails", "gmail", "thread"},
+# How the source of a suggestion is said to the reading of the owner's answer.
+SOURCE_IN_WORDS = {
+    PAST_MEETING: "a past meeting",
+    PAST_EMAIL: "a past email",
+    CONTACTS: "their contacts",
+    EARLIER_READ: "something read earlier",
 }
 
 MAX_NAMES = 5
@@ -71,12 +72,6 @@ _SEALED = "sealed_address"
 # them matches nothing and never says which address it stood for.
 _REF_KEY = secrets.token_bytes(32)
 ADDRESS_REF_PREFIX = "pa_"
-# An owner calls a suggestion from their mail "the email one" or "the old email". "The email" by
-# itself is the draft, and picks nothing.
-_THE_MAIL_ONE = re.compile(
-    r"\b(?:gmail|threads?)\b|\be?mails? (?:one|wala|wali)\b|\b(?:past|old|previous|earlier) e?mails?\b"
-    r"|\bfrom (?:(?:the|my|an?|our) )?(?:(?:past|old|previous|earlier) )?e?mails?\b"
-)
 _ADDRESS = re.compile(r"[^\s@<>,;:\"'()\[\]{}]+@[^\s@<>,;:\"'()\[\]{}]+")
 
 
@@ -90,29 +85,6 @@ def _fits(name: str, shown: str, address: str) -> bool:
     username = " ".join(re.findall(r"[^\W\d_]+", address.rpartition("@")[0]))
     words = username.casefold().split()
     return bool(words) and all(word in words for word in normalize_spoken_name(name).split())
-
-
-def from_named_source(rows: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
-    """The suggestions from the one source these words name. "Past meeting email" is a meeting."""
-    plain = normalize_spoken_name(text)
-    said = set(plain.split())
-    if said & _SPOKEN_SOURCES[PAST_EMAIL] and not _THE_MAIL_ONE.search(plain):
-        said -= _SPOKEN_SOURCES[PAST_EMAIL]
-    if "send" in said:
-        said.discard("invite")
-    source = next((kind for kind, spoken in _SPOKEN_SOURCES.items() if spoken & said), None)
-    return [row for row in rows if row.get("source") == source] if source else []
-
-
-def offered_words(name: str, rows: Iterable[dict[str, Any]]) -> list[str]:
-    """What an owner may call these choices: a name, part of a mailbox, or where it came from."""
-    words = [name]
-    for row in rows:
-        words += [str(row.get("name") or ""), str(row.get("email") or "")]
-        words += _SPOKEN_SOURCES.get(str(row.get("source") or ""), ())
-        if row.get("source") in HISTORY_SOURCES:
-            words += ["past", "old", "previous", "earlier"]
-    return [word for word in words if word]
 
 
 def _shown_name(name: str, written: str) -> str:
@@ -483,6 +455,7 @@ async def past_addresses(
 
 
 __all__ = [
+    "SOURCE_IN_WORDS",
     "ADDRESS_REF_PREFIX",
     "CONTACTS",
     "EARLIER_READ",
@@ -491,10 +464,8 @@ __all__ = [
     "PAST_MEETING",
     "address_ref",
     "contacts_grant",
-    "from_named_source",
     "likely_address",
     "mailbox_hints",
-    "offered_words",
     "opened_rows",
     "past_addresses",
     "sealed_rows",

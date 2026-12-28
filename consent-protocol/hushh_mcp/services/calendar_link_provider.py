@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+from hushh_mcp.services import calendar_guest_notice as guest_notice
 from hushh_mcp.services.calendar_account_board_service import account_schedule
 from hushh_mcp.services.calendar_booking_store import refusal
 from hushh_mcp.services.google_calendar_account_status import (
@@ -319,14 +320,18 @@ class GoogleLinkProvider:
             if operation == "cancel":
                 await calendar._request(**options, **change, method="DELETE")
                 return {}
-            result = await calendar._request(
-                **options,
-                **change,
-                method="PATCH",
-                payload={
+            moved = guest_notice.only_changes(
+                {
                     "start": {"dateTime": record["start_at"], "timeZone": record["time_zone"]},
                     "end": {"dateTime": record["end_at"], "timeZone": record["time_zone"]},
                 },
+                current,
+            )
+            # A move to the time it already has would only email the guest about nothing.
+            result = (
+                await calendar._request(**options, **change, method="PATCH", payload=moved)
+                if moved
+                else current
             )
         if result.get("id") != key or result.get("status") != "confirmed":
             raise incomplete()

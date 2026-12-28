@@ -214,6 +214,11 @@ import {
   encryptLocationForRecipient,
   ensureVaultSyncedRecipientKey,
 } from "@/lib/one-location/encryption";
+import {
+  coarsenPoint,
+  resolvePublishPrecision,
+  type LocationPublishPrecision,
+} from "@/lib/location/coarsen";
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import {
   isOneLocationGrantUnwatched,
@@ -2657,6 +2662,7 @@ export function OneLocationAgentPageContent({
   const shareAudienceOwnerUserIdRef = useRef(auth.userId);
   const circleInviteOwnerEpochRef = useRef(0);
   const shareDeliveryAttemptRef = useRef<symbol | null>(null);
+  const pendingPrecisionUpdateRef = useRef<Promise<void> | null>(null);
   const [shareDeliveryPending, setShareDeliveryPending] = useState(false);
   const shareComposerMountedRef = useRef(true);
   useEffect(
@@ -5381,11 +5387,39 @@ export function OneLocationAgentPageContent({
           name: "AbortError",
         });
       }
+      const isSosGrant =
+        grant.shareKind === "sos" || grant.shareKind === "emergency_override";
+      const grantPrecision: LocationPublishPrecision | null =
+        grant.precision === "precise" ||
+        grant.precision === "approximate" ||
+        grant.precision === "city"
+          ? grant.precision
+          : null;
+      const storedPreference: LocationPublishPrecision =
+        LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+        "precise";
+      const effectivePrecision = resolvePublishPrecision({
+        preference: storedPreference,
+        override: grantPrecision,
+        sos: isSosGrant,
+      });
+      const publishPoint =
+        effectivePrecision === "precise"
+          ? !point.precision || point.precision === "precise"
+            ? point
+            : coarsenPoint(point, "precise", { sos: isSosGrant })
+          : point.precision === effectivePrecision
+            ? point
+            : coarsenPoint(point, effectivePrecision, { sos: isSosGrant });
       const envelope = await encryptLocationForRecipient({
-        point,
+        point: publishPoint,
         recipientPublicKeyJwk: recipient.publicKeyJwk,
         recipientKeyId: recipient.keyId,
       });
+      envelope.metadata = {
+        ...(envelope.metadata ?? {}),
+        precision: publishPoint.precision ?? effectivePrecision,
+      };
       // Eligible for the recipient's map.
       //
       // Until now `foreground_map_visible` was written in exactly one place --
@@ -5427,7 +5461,7 @@ export function OneLocationAgentPageContent({
       });
       return stored.recipientAlerted;
     },
-    [vaultOwnerToken],
+    [auth.userId, vaultOwnerToken],
   );
 
   const publishEnvelopeWithRetry = useCallback(
@@ -5793,6 +5827,9 @@ export function OneLocationAgentPageContent({
         return false;
       };
       try {
+        if (pendingPrecisionUpdateRef.current) {
+          await pendingPrecisionUpdateRef.current.catch(() => undefined);
+        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: true,
           autoOpenSettings: true,
@@ -5812,7 +5849,16 @@ export function OneLocationAgentPageContent({
             summary: "Sharing was cancelled because the audience changed.",
           };
         }
-        const point = readiness.point;
+        const sharePreference: LocationPublishPrecision =
+          LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+          "precise";
+        const sharePrecision = resolvePublishPrecision({
+          preference: sharePreference,
+        });
+        const point =
+          sharePrecision === "precise"
+            ? readiness.point
+            : coarsenPoint(readiness.point, sharePrecision);
         // Share with everyone at once rather than one after another. Sharing with
         // N people used to cost 2N round trips end to end, so picking five people
         // was five times slower than picking one for no reason the user could see
@@ -5835,6 +5881,11 @@ export function OneLocationAgentPageContent({
             try {
               if (commandContext?.operationId) {
                 const envelope = await encryptLocationForRecipient({ point, recipientPublicKeyJwk: recipient.publicKeyJwk!, recipientKeyId: recipient.keyId! });
+                envelope.metadata = {
+                  ...(envelope.metadata ?? {}),
+                  precision: point.precision ?? sharePrecision,
+                };
+                envelope.publicationContext = "foreground_map_visible";
                 if (!shareAttemptIsCurrent()) return;
                 createdGrant = (await OneLocationService.createGrantWithEnvelope({
                   vaultOwnerToken, recipientUserId: recipient.userId, recipientKeyId: recipient.keyId!, ...durationPayload,
@@ -6389,11 +6440,16 @@ export function OneLocationAgentPageContent({
           isStale,
           sendIntent,
           prepareEnvelope: async (recipient, pt) => {
+            const precisePoint = coarsenPoint(pt, "precise", { sos: true });
             const envelope = await encryptLocationForRecipient({
-              point: pt,
+              point: precisePoint,
               recipientPublicKeyJwk: recipient.publicKeyJwk,
               recipientKeyId: recipient.keyId,
             });
+            envelope.metadata = {
+              ...(envelope.metadata ?? {}),
+              precision: "precise",
+            };
             envelope.publicationContext = "foreground_map_visible";
             return envelope;
           },
@@ -6906,6 +6962,9 @@ export function OneLocationAgentPageContent({
       }
       setBusy("publish");
       try {
+        if (pendingPrecisionUpdateRef.current) {
+          await pendingPrecisionUpdateRef.current.catch(() => undefined);
+        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: true,
           autoOpenSettings: true,
@@ -7427,10 +7486,15 @@ export function OneLocationAgentPageContent({
         // Nothing measured this session. A page that says "Live" must never be
         // handed a remembered coordinate; the watch will deliver one shortly.
         if (!point || !isCurrent()) return;
+        const publicPrecision = resolvePublishPrecision({
+          preference:
+            LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+            "precise",
+        });
         await OneLocationService.refreshPublicInviteLocation({
           vaultOwnerToken,
           inviteId,
-          locationSnapshot: point,
+          locationSnapshot: coarsenPoint(point, publicPrecision),
           isEffectCurrent: isCurrent,
         });
       } catch (error) {
@@ -7887,6 +7951,9 @@ export function OneLocationAgentPageContent({
         return;
       }
       try {
+        if (pendingPrecisionUpdateRef.current) {
+          await pendingPrecisionUpdateRef.current.catch(() => undefined);
+        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: true,
           autoOpenSettings: false,
@@ -9183,13 +9250,21 @@ export function OneLocationAgentPageContent({
         announce: !context,
       });
       if (!readiness.ready || !readiness.point || !current()) return {status:"blocked",summary:"Location is not ready. Review the Location controls, then retry."};
+      if (pendingPrecisionUpdateRef.current) {
+        await pendingPrecisionUpdateRef.current.catch(() => undefined);
+      }
       const point = readiness.point;
+      const publicPrecision = resolvePublishPrecision({
+        preference:
+          LocationAccountSettingsResource.peek(owner).settings?.precision ??
+          "precise",
+      });
       const requestedDurationHours = binding?.durationHours ?? duration;
       const response = await OneLocationService.createPublicInvite({
         vaultOwnerToken,
         durationHours: requestedDurationHours,
         commandOperationId:context?.operationId, commandBinding:binding,
-        locationSnapshot: point,
+        locationSnapshot: coarsenPoint(point, publicPrecision),
       });
       if (context?.operationId) verifyPublicLinkReceipt(response.operationReceipt,context.operationId,response.invite,"create");
       if (!current()) return {status:"failed",summary:"Your account or command changed. Review the saved link after unlocking."};
@@ -11240,6 +11315,9 @@ export function OneLocationAgentPageContent({
       }
       setBusy("driveTo");
       try {
+        if (pendingPrecisionUpdateRef.current) {
+          await pendingPrecisionUpdateRef.current.catch(() => undefined);
+        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: true,
           autoOpenSettings: true,
@@ -11250,7 +11328,16 @@ export function OneLocationAgentPageContent({
           toast.error("Couldn't get your location — drive not shared.");
           return;
         }
-        const point = readiness.point;
+        const sharePreference: LocationPublishPrecision =
+          LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+          "precise";
+        const sharePrecision = resolvePublishPrecision({
+          preference: sharePreference,
+        });
+        const point =
+          sharePrecision === "precise"
+            ? readiness.point
+            : coarsenPoint(readiness.point, sharePrecision);
         const durationHoursNum = Number(durationHoursValue) || 1;
 
         // Initial ETA (best-effort; the share still works without it).
@@ -11528,6 +11615,9 @@ export function OneLocationAgentPageContent({
         (messageValue || "").trim().slice(0, 160) || undefined;
       setBusy("safeArrival");
       try {
+        if (pendingPrecisionUpdateRef.current) {
+          await pendingPrecisionUpdateRef.current.catch(() => undefined);
+        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: true,
           autoOpenSettings: true,
@@ -11540,7 +11630,16 @@ export function OneLocationAgentPageContent({
           );
           return;
         }
-        const point = readiness.point;
+        const sharePreference: LocationPublishPrecision =
+          LocationAccountSettingsResource.peek(auth.userId).settings?.precision ??
+          "precise";
+        const sharePrecision = resolvePublishPrecision({
+          preference: sharePreference,
+        });
+        const point =
+          sharePrecision === "precise"
+            ? readiness.point
+            : coarsenPoint(readiness.point, sharePrecision);
         const durationHoursNum = Number(durationHoursValue) || 1;
 
         // Initial ETA (best-effort; the share still works without it).
@@ -14396,25 +14495,45 @@ export function OneLocationAgentPageContent({
 
   const handleLocationPrecisionChange = useCallback(
     async (precision: LocationPrecision) => {
-      if (!auth.userId || !vaultOwnerToken) return;
-      setAccountSettingsBusy(true);
-      try {
-        const result = await updateLocationAccountSettings(vaultOwnerToken, {
+      const ownerId = auth.userId;
+      const token = vaultOwnerToken;
+      if (!ownerId || !token) return;
+      const previousSettings = LocationAccountSettingsResource.peek(ownerId).settings;
+      if (previousSettings) {
+        LocationAccountSettingsResource.write(ownerId, {
+          ...previousSettings,
           precision,
         });
-        LocationAccountSettingsResource.write(auth.userId, result.settings);
-        toast.success(
-          precision === "approximate"
-            ? "Location precision set to Nearby area (~1 km)."
-            : "Location precision set to Exact spot.",
-        );
-      } catch (error) {
-        toast.error(
-          oneLocationErrorMessage(error, "Could not update location precision."),
-        );
-      } finally {
-        setAccountSettingsBusy(false);
       }
+      setAccountSettingsBusy(true);
+      let updateTask: Promise<void> | null = null;
+      updateTask = (async () => {
+        try {
+          const result = await updateLocationAccountSettings(token, {
+            precision,
+          });
+          LocationAccountSettingsResource.write(ownerId, result.settings);
+          toast.success(
+            precision === "approximate"
+              ? "Location precision set to Nearby area (~1 km)."
+              : "Location precision set to Exact spot.",
+          );
+        } catch (error) {
+          if (previousSettings) {
+            LocationAccountSettingsResource.write(ownerId, previousSettings);
+          }
+          toast.error(
+            oneLocationErrorMessage(error, "Could not update location precision."),
+          );
+        } finally {
+          if (pendingPrecisionUpdateRef.current === updateTask) {
+            pendingPrecisionUpdateRef.current = null;
+          }
+          setAccountSettingsBusy(false);
+        }
+      })();
+      pendingPrecisionUpdateRef.current = updateTask;
+      await updateTask;
     },
     [auth.userId, vaultOwnerToken],
   );
