@@ -544,7 +544,7 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
         {tools}
       </div>
       {/* Its line is kept while it has nothing true to say, so the cards do not move. */}
-      {!briefLoading && shown.length > 1 ? <p className={styles.order} data-testid="attention-order">{why}</p> : null}
+      {briefLoading || reserved || shown.length > 1 ? <p className={styles.order} data-testid="attention-order">{why}</p> : null}
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
         <div className={styles.state} data-reserved={reserved || undefined} role="status" aria-label="Checking recent mail" data-testid="brief-checking">
           <p>{briefLoading && props.stage ? briefStageLine(props.stage) : `${props.agentName ?? "One"} is looking over your mail`}</p>
