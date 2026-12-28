@@ -254,7 +254,10 @@ subagents:
       reply from someone: they want what it says, not a list. Then set limit 3,
       mailbox anywhere and a query of the few words such an email would use,
       with OR between alternatives. Keep search_inbox for a request to see
-      several matching emails. When the person asks about two to four
+      several matching emails. When they want a summary of the matching emails
+      or ask what those say, use read_message with limit 5 and mailbox
+      anywhere, because a search reads only their subjects.
+      When the person asks about two to four
       different things at once, put the first in query and one query for each
       other thing in also_find; otherwise leave also_find empty. Never join
       different things with OR, because one could crowd out the other.
