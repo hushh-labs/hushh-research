@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronDown, Trash2 } from "@/components/icons";
@@ -10,6 +10,7 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
 import { mailAvatarIdentity } from "@/lib/mail/mail-avatar-identity";
 import { draftAge } from "@/lib/mail/mail-card-record";
+import { keepCaretInView } from "@/lib/mail/caret-in-view";
 import type { FollowupMailbox, MailAttachment, MailFollowup } from "@/lib/mail/mail-followup-model";
 import { deleteMailDraft, DraftRefused, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type DraftNames, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { namedGreeting } from "@/lib/mail/mail-greeting";
@@ -227,6 +228,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [opener] = useState(() => ({ from: reply?.opener ?? saved?.opener ?? document.activeElement }));
   const firstField = useRef<HTMLInputElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
+  const holdBody = useCallback((field: HTMLTextAreaElement) => {
+    bodyField.current = field;
+    const stop = keepCaretInView(field);
+    return () => { stop(); bodyField.current = null; };
+  }, []);
   const wishField = useRef<HTMLTextAreaElement>(null);
   const atField = useRef<HTMLInputElement>(null);
   const laterButton = useRef<HTMLButtonElement>(null);
@@ -775,7 +781,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   );
   const message = (
     <textarea
-      ref={bodyField}
+      ref={holdBody}
       className={styles.body}
       aria-label="Message"
       aria-busy={writing !== null}
@@ -801,6 +807,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         back.focus({ preventScroll: true });
       }}
       mobilePresentation={mobilePresentation}
+      repositionInputs={false}
       desktopMaxWidthClassName="sm:!max-w-[600px]"
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.content}
