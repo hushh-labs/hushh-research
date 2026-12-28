@@ -23,7 +23,6 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from hushh_mcp.branding import PRODUCT_NAME
 from hushh_mcp.one_adk.follow_up_suggestions import (
     A2UI_SIDECAR_TOOL_NAME,
     FILE_OFFER_TOOL_NAME,
@@ -41,8 +40,8 @@ logger = logging.getLogger(__name__)
 PENDING_WINDOW_SECONDS: float = float(MAX_BINDING_SECONDS)
 
 ONE_REPLY_NOTIFICATION_TYPE = "one_reply"
-ONE_REPLY_TITLE = PRODUCT_NAME
-ONE_REPLY_BODY = "One replied"
+ONE_REPLY_TITLE = "Your answer is ready"
+ONE_REPLY_BODY = "Tap to read what One put together for you."
 ONE_REPLY_CATEGORY = "ONE_CHAT"
 # Native-only outside Dev; web parity widens cleanly behind omnichannel rollout gate.
 ONE_REPLY_PLATFORMS = frozenset({"ios", "android"})

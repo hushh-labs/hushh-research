@@ -393,7 +393,7 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
     assert db.sent[0].data["occurrence_id"] == notice.occurrence_id
     assert db.sent[0].data["schedule_id"] == notice.schedule_id
     assert db.sent[0].data["user_id"] == owner
-    assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Scheduled run updated"
+    assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Your routine finished"
 
 
 def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_block(
