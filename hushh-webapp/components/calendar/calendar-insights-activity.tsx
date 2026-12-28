@@ -27,7 +27,7 @@ import { readCalendarActivity } from "@/lib/services/calendar-insights-activity-
 import { activityPageKey, readActivityPage, readActivityPair, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
-import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastFilter, type PastPaging } from "./calendar-insights-view";
+import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
 import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet, WeekSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
@@ -296,30 +296,10 @@ export function CalendarInsightsActivity({
   const fileIndex = useMeetingFileIndex({ enabled: connectedIds.length > 0, generation: identity, privateOwner, userId, accountIds: connectedIds, today, zone, getIdToken });
   const actions = useMemo<MeetingAction[]>(() => meetingActions(followups).filter(action =>
     scope === "all" || action.series.startsWith(scope + "\u001f")), [followups, scope]);
-  const [pastFilter, setPastFilter] = useState<PastFilter>("all");
-  const [personFilter, setPersonFilter] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAST_PREVIEW);
   const rows = useMemo(() => buildPastRows([...activityEvents, ...historyEvents], { now, zone, privateOwner, files: fileIndex.files, actions }), [activityEvents, historyEvents, now, zone, privateOwner, fileIndex.files, actions]);
-  const topPeople = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const row of rows) {
-      for (const guest of insightAttendees(row.event)) {
-        counts.set(guest.label, (counts.get(guest.label) ?? 0) + 1);
-      }
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([label]) => label);
-  }, [rows]);
-  const filtered = useMemo(() => {
-    const searched = filterRows(rows, query, zone);
-    return searched.filter(row => {
-      if (personFilter && !insightAttendees(row.event).some(g => g.label === personFilter)) return false;
-      if (pastFilter === "notes") return row.files.includes("notes");
-      if (pastFilter === "recordings") return row.files.includes("recording");
-      if (pastFilter === "cancelled") return row.cancelled;
-      return true;
-    });
-  }, [rows, query, zone, pastFilter, personFilter]);
-  const showAll = expanded || query.trim() !== "" || pastFilter !== "all" || Boolean(personFilter);
+  const filtered = useMemo(() => filterRows(rows, query, zone), [rows, query, zone]);
+  const showAll = expanded || query.trim() !== "";
   const visible = useMemo(() => filtered.slice(0, showAll ? Math.max(visibleCount, PAST_PREVIEW) : Math.min(visibleCount, PAST_PREVIEW)), [showAll, filtered, visibleCount]);
   const paging: PastPaging | null = null;
   const goToPage = () => {};
@@ -331,7 +311,7 @@ export function CalendarInsightsActivity({
       void loadEarlier();
     }
   };
-  const clearFilters = () => { setQuery(""); setPastFilter("all"); setPersonFilter(null); setVisibleCount(PAST_PREVIEW); };
+  const clearFilters = () => { setQuery(""); setVisibleCount(PAST_PREVIEW); };
   const groups = useMemo(() => groupByDay(visible, today), [visible, today]);
   const notesEntries = rowsWith(rows, "notes");
   const recordingEntries = rowsWith(rows, "recording");
@@ -570,10 +550,8 @@ export function CalendarInsightsActivity({
       notesCount={notesEntries.length} recordingsCount={recordingEntries.length} filesChecking={fileIndex.state === "loading"}
       week={week} weekMinutes={weekDays.reduce((sum, day) => sum + day.minutes, 0)} weekChecking={weekChecking} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
-      emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query || pastFilter !== "all" || personFilter ? "No meetings match those filters." : "No past meetings in this window."}
+      emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
       onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }} onLoadEarlier={() => void loadEarlier()}
-      pastFilter={pastFilter} onPastFilter={next => { setPastFilter(next); setVisibleCount(PAST_PREVIEW + PAST_PAGE); }}
-      personFilter={personFilter} topPeople={topPeople} onPersonFilter={next => { setPersonFilter(next); setVisibleCount(PAST_PREVIEW + PAST_PAGE); }}
       onLoadMore={handleLoadMore} onClearFilters={clearFilters}
       onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => openFollowups("you")}
       onOpenNotes={() => openLibrary("notes", notesEntries)} onOpenRecordings={() => openLibrary("recordings", recordingEntries)} onOpenWeek={() => setSheet({ kind: "week" })}

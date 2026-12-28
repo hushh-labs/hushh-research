@@ -29,8 +29,6 @@ export const PAST_PAGE = 10;
 /** Where the open list is, for the bar under it. `from` and `to` are 1-based and inclusive. */
 export type PastPaging = { page: number; pages: number; from: number; to: number };
 
-export type PastFilter = "all" | "notes" | "recordings" | "cancelled";
-
 function shortMeetingDate(day: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`));
@@ -71,7 +69,7 @@ export function CalendarInsightsView({
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
   period, onPeriod, onOpenTasks,
-  pastFilter = "all", onPastFilter, personFilter = null, topPeople = [], onPersonFilter, onLoadMore, onClearFilters,
+  onLoadMore, onClearFilters,
 }: {
   zone: string;
   next: NextStep | null; nextBusy: boolean; partialMail?: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
@@ -91,8 +89,6 @@ export function CalendarInsightsView({
   banner?: ReactNode;
   /** The span the banner counts over, and the list behind the count. */
   period: TaskPeriod; onPeriod: (value: TaskPeriod) => void; onOpenTasks: () => void;
-  pastFilter?: PastFilter; onPastFilter?: (next: PastFilter) => void;
-  personFilter?: string | null; topPeople?: string[]; onPersonFilter?: (name: string | null) => void;
   onLoadMore?: () => void; onClearFilters?: () => void;
 }) {
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
@@ -159,28 +155,12 @@ export function CalendarInsightsView({
         </label>
         {canToggle ? <button type="button" className={styles.seeAll} aria-expanded={expanded} onClick={onToggleAll}>{expanded ? "Show less" : "See all"}</button> : null}
       </div>
-      {onPastFilter ? (
-        <div className={styles.filterRow} role="group" aria-label="Filter past meetings">
-          {([["all", "All"], ["notes", "Notes"], ["recordings", "Recordings"], ["cancelled", "Cancelled"]] as const).map(([value, label]) => (
-            <button key={value} type="button" className={styles.filterChip} aria-pressed={pastFilter === value && !personFilter}
-              onClick={() => { onPastFilter(value); onPersonFilter?.(null); }}>
-              {label}
-            </button>
-          ))}
-          {topPeople.slice(0, 3).map(person => (
-            <button key={person} type="button" className={styles.filterChip} aria-pressed={personFilter === person}
-              onClick={() => onPersonFilter?.(personFilter === person ? null : person)}>
-              {firstName(person)}
-            </button>
-          ))}
-        </div>
-      ) : null}
       {historyChecking && !total ? <p className={styles.status} role="status">Checking past meetings…</p> : null}
       {!historyChecking && !total ? (
         <div className={styles.emptyBox}>
           <p className={styles.status}>{emptyText}</p>
-          {(query || pastFilter !== "all" || personFilter) && onClearFilters ? (
-            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} onClick={onClearFilters}>Clear filters</MorphyButton>
+          {query && onClearFilters ? (
+            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} onClick={onClearFilters}>Clear search</MorphyButton>
           ) : canLoadEarlier ? (
             <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={earlierBusy} onClick={onLoadEarlier}>Load earlier meetings</MorphyButton>
           ) : null}
