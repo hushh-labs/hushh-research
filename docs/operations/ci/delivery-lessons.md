@@ -43,6 +43,7 @@ If `iOS Native (Xcode)` has no machine after five minutes, cancel the run, wait 
 | Do this | Because |
 | --- | --- |
 | Bring UAT and Main back into Dev first. | Work that landed directly on UAT is lost or conflicts later. |
+| Cut the UAT release branch from current UAT and merge Dev into it. Never push Dev itself as that branch. | The branch policy checks the order and refuses a Dev copy, even when the content is the same. |
 | Start the UAT test run with `scope=all` and `uat_base_sha` set to the commit UAT serves. | The deploy refuses to start without that evidence. |
 | Compare each branch with the revision that is really serving. | A merged change is not a deployed change. |
 | Stage Production at 0% and keep public traffic a separate decision. | Staging proves the release without exposing anyone to it. |
