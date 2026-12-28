@@ -60,7 +60,6 @@ __tests__/components/crm-mutation-result.test.ts	CRM result classification
 __tests__/components/data-table.test.tsx	Data table pagination
 __tests__/components/day-brief-attribution.test.ts	Day brief attribution
 __tests__/components/duration-wheel-snap.test.ts	Duration wheel snapping
-__tests__/components/edit-holding-modal-acquisition-date.test.tsx	Holding editor validation
 __tests__/components/feed-drive-progress-row.test.tsx	Drive progress row
 __tests__/components/feed-sticky-header.contract.test.ts	Greps sticky header
 __tests__/components/files-content-search.test.tsx	File content search display
@@ -162,7 +161,6 @@ __tests__/components/theme-provider-session.test.tsx	theme persistence
 __tests__/components/theme-toggle.test.tsx	theme toggle
 __tests__/components/voice-error-card.test.tsx	error card rendering
 __tests__/components/voice-walkthrough-panel.test.tsx	voice step history panel
-__tests__/components/wallet-live-card-capture.test.tsx	camera stream capture fallback
 __tests__/connections/relationship-label.test.ts	connect button labels
 __tests__/consent/connection-request-entry.test.ts	entry kind predicate
 __tests__/finance/finance-dev-100pct-qa-polish.test.tsx	finance labels, logos and quote skips
@@ -376,7 +374,6 @@ lib/agent/__tests__/trace-window-plain-words.test.ts	Date wording
 lib/agent/__tests__/use-rotating-wake-line.test.tsx	Rotating loading copy
 lib/contacts/__tests__/contact-phone-region.test.ts	Phone region selection heuristic
 lib/contacts/__tests__/contact-source-availability.test.ts	Contact button availability
-lib/contacts/__tests__/invitation-picker.test.ts	Contact picker field request
 lib/files/__tests__/file-details.test.ts	File size and date formatting
 lib/mail/__tests__/mail-avatar-identity.test.ts	Avatar colour and initials
 lib/mail/__tests__/mail-grouped-check.test.ts	Polling backoff and card order

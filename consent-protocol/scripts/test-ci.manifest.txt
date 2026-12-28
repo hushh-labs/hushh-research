@@ -1633,6 +1633,7 @@ tests/eval_drive_packets/test_guard_regression_suite.py
 tests/eval_drive_packets/test_package_boundary.py
 tests/eval_drive_packets/test_privacy_boundary.py
 tests/eval_drive_packets/test_replay_no_label_leakage.py
+tests/eval_drive_packets/test_sources_read_only.py
 
 tests/services/test_drive_reusable_packets_postgres.py
 tests/services/test_drive_period_packets.py
