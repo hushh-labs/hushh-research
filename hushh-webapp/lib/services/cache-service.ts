@@ -478,7 +478,7 @@ export const CACHE_KEYS = {
   KAI_MARKET_HOME_BASELINE: (userId: string, daysBack: number) =>
     `kai_market_home_${userId}_baseline_v6_${daysBack}`,
   KAI_STOCK_HISTORY: (userId: string, market: "US" | "IN", symbol: string) =>
-    `kai_stock_history_${userId}_${market}_${symbol}_1mo`,
+    `kai_stock_history_${userId}_${market}_${symbol}_1y`,
   KAI_MARKET_FX_USD_INR: (userId: string) => `kai_market_fx_usd_inr_${userId}_v1`,
   KAI_MARKET_COMPANY_FACTS: (userId: string, market: "US" | "IN", symbol: string) =>
     `kai_market_company_facts_${userId}_${market}_${symbol}`,

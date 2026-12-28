@@ -1330,12 +1330,17 @@ def _first_money_steps(
             }
         )
     if equity_pct >= 85.0 and cash_pct + bond_pct < 10.0:
+        steady_label = (
+            "in cash or bonds"
+            if bond_pct > 0.05 and cash_pct > 0.05
+            else ("in bonds" if bond_pct > 0.05 else "in cash")
+        )
         candidates.append(
             {
                 "kind": "stock_share",
                 "text": (
                     f"{equity_pct:.1f}% of your money is in stocks, with {cash_pct + bond_pct:.1f}% "
-                    "in cash or bonds. Decide whether some of it should be somewhere steadier."
+                    f"{steady_label}. Decide whether some of it should be somewhere steadier."
                 ),
             }
         )

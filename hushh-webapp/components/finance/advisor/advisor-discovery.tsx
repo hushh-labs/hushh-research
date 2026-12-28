@@ -218,12 +218,18 @@ export function AdvisorDiscovery({
 
   const effectiveSignals = useMemo<AdvisorPortfolioSignals | undefined>(() => {
     const base = portfolioSignals ?? {};
+    const explicitRecommendCountry =
+      recommendations.appliedLocation?.country ?? (countryTouched ? recommendations.country : null);
     return {
       ...base,
       locality: recommendations.locationSummary ?? base.locality ?? null,
-      countryCode: recommending ? recommendations.country : tab === "nearby" ? nearbyCountry : base.countryCode ?? null,
+      countryCode: recommending
+        ? (explicitRecommendCountry ?? base.countryCode ?? null)
+        : tab === "nearby"
+          ? nearbyCountry
+          : base.countryCode ?? null,
     };
-  }, [nearbyCountry, portfolioSignals, recommendations.country, recommendations.locationSummary, recommending, tab]);
+  }, [countryTouched, nearbyCountry, portfolioSignals, recommendations.appliedLocation?.country, recommendations.country, recommendations.locationSummary, recommending, tab]);
 
   const rawPrimaryMatchedRows = recommending
     ? rankAdvisorsWithScores(
@@ -232,7 +238,13 @@ export function AdvisorDiscovery({
         effectiveSignals,
       ).map(({ advisor, rank, score }) => {
         const match = recommendations.matches.find(item => item.advisor.personRef === advisor.personRef);
-        return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor", rank, score };
+        return {
+          person: advisor,
+          description: match?.reason || advisor.bio || "Verified advisor",
+          rank,
+          score,
+          isServiceMatch: true,
+        };
       })
     : [];
   const activeCountryFilter = recommendations.appliedLocation?.country ?? (countryTouched ? recommendations.country : null);
@@ -263,8 +275,9 @@ export function AdvisorDiscovery({
           return {
             person: advisor,
             description: match?.reason || advisor.bio || "Verified advisor",
-            rank: primaryMatchedRows.length + remoteCountryPrimaryRows.length + rank,
+            rank,
             score,
+            isServiceMatch: false,
           };
         }),
       ]
@@ -277,6 +290,7 @@ export function AdvisorDiscovery({
     description: person.bio || "Verified advisor",
     rank,
     score,
+    isServiceMatch: false,
   }));
   const totalRenderedRows = recommending
     ? primaryMatchedRows.length + fallbackRecommendedRows.length
@@ -287,11 +301,13 @@ export function AdvisorDiscovery({
     description,
     rank,
     score,
+    isServiceMatch = false,
   }: {
     person: AdvisorCandidate;
     description: string;
     rank: number;
     score: number;
+    isServiceMatch?: boolean;
   }) => {
     const notCurrentlyRegistered = /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/i.test(
       `${person.firmName || ""} ${(person as { regulatorStatus?: string | null }).regulatorStatus || ""}`,
@@ -307,11 +323,17 @@ export function AdvisorDiscovery({
     const ratingLabel = formatAdvisorRatingState(person, notCurrentlyRegistered);
     const personaFitLine = buildAdvisorPersonaFitLine(person, persona, portfolioSignals);
     const fitBadge =
-      totalRenderedRows > 1 && rank === 1 && !notCurrentlyRegistered
-        ? `Best match · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
-        : totalRenderedRows > 1 && !notCurrentlyRegistered
-          ? `#${rank} · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
-          : null;
+      notCurrentlyRegistered
+        ? null
+        : isServiceMatch
+          ? primaryMatchedRows.length > 1
+            ? `Service match #${rank}`
+            : "Matches selected service"
+          : totalRenderedRows > 1 && rank === 1 && !recommending
+            ? `Best match · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
+            : totalRenderedRows > 1
+              ? `#${rank} · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
+              : null;
     const trustParts = [
       person.firmName || null,
       regLabel,
@@ -541,7 +563,10 @@ export function AdvisorDiscovery({
           <MorphyCombobox
             aria-label="Country"
             value={nearbyCountry}
-            onValueChange={(value) => setNearbyCountry(value as AdvisorCountryCode)}
+            onValueChange={(value) => {
+              setError(null);
+              setNearbyCountry(value as AdvisorCountryCode);
+            }}
             options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
             className="w-full"
           />
