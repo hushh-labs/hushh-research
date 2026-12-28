@@ -11173,9 +11173,6 @@ export function OneLocationAgentPageContent({
       let succeededRecipientIds: string[] = [];
       const incomplete = () => ({ succeededRecipientIds, failedRecipientIds: recipientIds.filter((id)=>!succeededRecipientIds.includes(id)) });
       try {
-        if (pendingPrecisionUpdateRef.current) {
-          await pendingPrecisionUpdateRef.current.catch(() => undefined);
-        }
         const readiness = await ensureForegroundLocationReady({
           capturePoint: false,
           autoOpenSettings: true,
