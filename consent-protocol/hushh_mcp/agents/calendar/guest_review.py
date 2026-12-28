@@ -115,6 +115,7 @@ _MAX_PRIOR_MESSAGES = 6
 _MAX_ROSTERS = 4
 _ROSTER_TTL_SECONDS = 24 * 60 * 60
 _MAX_GUESTS = 50
+_UNFINISHED = "unfinished"  # Where a list with an open question waits while another is edited.
 _MAX_TITLE = 200
 _MAX_NAMED = 8  # People named when a list is described to the reading of an answer.
 _STATE_PENDING_CARD = "hussh:pending_calendar_proposal"
@@ -249,9 +250,26 @@ def _session_id(context: Any) -> str:
     return str(getattr(getattr(context, "session", None), "id", "") or "")
 
 
+def _entries(get: Any, name: str) -> dict[str, Any]:
+    held = read_private(get, name)
+    if isinstance(held, dict):  # Saved before entries were kept as a list.
+        return held
+    return dict(held) if isinstance(held, list) else {}
+
+
+def _save_entries(context: Any, name: str, entries: dict[str, Any]) -> None:
+    """Keep the newest entries, as a list of pairs.
+
+    What side-by-side calls save is joined key by key, so in a dict an entry one call moved
+    or removed came back from the other call's copy. A list is replaced whole.
+    """
+    newest = [[key, value] for key, value in entries.items()][-_MAX_ROSTERS:]
+    had = read_private(context.state.get, name) is not None
+    write_private(context.state, name, newest if newest or had else None)
+
+
 def stored_rosters(get: Any) -> dict[str, Any]:
-    held = read_private(get, _ROSTERS)
-    return held if isinstance(held, dict) else {}
+    return _entries(get, _ROSTERS)
 
 
 def _key(action: str, target: str) -> str:
@@ -316,7 +334,7 @@ def _store(context: Any, key: str, value: dict[str, Any] | None) -> None:
     kept = {k: v for k, v in stored_rosters(context.state.get).items() if k != key}
     if value is not None:
         kept[key] = value
-    write_private(context.state, _ROSTERS, dict(list(kept.items())[-_MAX_ROSTERS:]) or None)
+    _save_entries(context, _ROSTERS, kept)
 
 
 def _may_be_saved(context: Any, roster: GuestRoster) -> set[str]:
@@ -396,7 +414,7 @@ def note_review(
         "turn": turn,
         "prepared_at": time.time(),
     }
-    write_private(context.state, _OPEN_REVIEWS, dict(list(kept.items())[-_MAX_ROSTERS:]))
+    _save_entries(context, _OPEN_REVIEWS, kept)
     roster = load_roster(context, action, target)
     if roster is not None:
         roster.proposal_id = proposal_id
@@ -405,11 +423,10 @@ def note_review(
 
 
 def _open_reviews(context: Any) -> dict[str, dict[str, Any]]:
-    held = read_private(context.state.get, _OPEN_REVIEWS)
     conversation = str(context.state.get("hussh:conversation_id") or "")
     return {
         key: review
-        for key, review in (held if isinstance(held, dict) else {}).items()
+        for key, review in _entries(context.state.get, _OPEN_REVIEWS).items()
         if isinstance(review, dict) and review.get("conversation_id") == conversation
     }
 
@@ -436,7 +453,7 @@ def reviews_of_others(context: Any, action: str, target: str) -> set[str]:
 
 def forget_open_review(context: Any, proposal_id: str) -> None:
     kept = {k: v for k, v in _open_reviews(context).items() if v["proposal_id"] != proposal_id}
-    write_private(context.state, _OPEN_REVIEWS, kept or None)
+    _save_entries(context, _OPEN_REVIEWS, kept)
     release(context, proposal_id)
 
 
@@ -449,7 +466,7 @@ def _retarget(context: Any, roster: GuestRoster, target: str) -> None:
     kept = _open_reviews(context)
     if (review := kept.pop(old, None)) is not None:
         kept[new] = review
-    write_private(context.state, _OPEN_REVIEWS, kept or None)
+    _save_entries(context, _OPEN_REVIEWS, kept)
 
 
 def set_meeting_aside(context: Any) -> None:
@@ -460,37 +477,67 @@ def set_meeting_aside(context: Any) -> None:
         _retarget(context, roster, roster.proposal_id)
 
 
-def return_to_meeting(context: Any, people: list[str], shown: str) -> None:
+def _new_meetings(context: Any) -> list[GuestRoster]:
+    """The guest lists of the new meetings this chat is preparing, the newest one first."""
+    lists = (_load(context, key) for key in stored_rosters(context.state.get))
+    return sorted((one for one in lists if one and one.action == "create"), key=lambda r: r.target)
+
+
+def _has(roster: GuestRoster, said: str) -> Guest | None:
+    """The guest on this list whom these words name, by name or by an address they may have."""
+    both = _NAMED_ADDRESS.match(said)
+    address = (both["address"] if both else said).casefold()
+    if "@" not in address:
+        return next((guest for guest in roster.guests if _covers(said, [guest.name])), None)
+    for guest in roster.guests:
+        offers = _offers(guest.lookup) if guest.open else []
+        known = (guest.email, *(str(row.get("email") or "") for row in offers))
+        if address in {one.casefold() for one in known}:
+            return guest
+    return None
+
+
+async def is_waiting_meeting(context: Any, people: list[str]) -> bool:
+    """Whether a call marked as a new meeting is for one whose card already waits.
+
+    "Make the Jhumma one 6:30" changes that card. Unless the owner asks for one more meeting,
+    exactly the people of an earlier card mean that card.
+    """
+    turn = str(getattr(context, "invocation_id", "") or "")
+    named = [one for one in people if one.strip()]
+    if not named or not enforced(context):
+        return False
+    for roster in _new_meetings(context):
+        review = open_review_by_id(context, roster.proposal_id) if roster.proposal_id else None
+        found = [_has(roster, said) for said in named]
+        everyone = {id(one) for one in found} == {id(guest) for guest in roster.guests}
+        if review and review["turn"] != turn and all(found) and everyone:
+            return not (await owner_answer(context)).separate
+    return False
+
+
+def return_to_meeting(context: Any, people: list[str], shown: str, title: str = "") -> None:
     """With several new meetings waiting, work on the one this call is about.
 
-    That is the one its people are on. With nobody named it is ``shown``, the card the owner
-    is looking at.
+    That is the one its people are on. With nobody named it is the one whose guest the title
+    names, or else ``shown``, the card the owner is looking at.
     """
-    lists = [
-        one for one in (_load(context, key) for key in stored_rosters(context.state.get)) if one
-    ]
-    aside = [one for one in lists if one.action == "create" and one.target]
-    if not aside:
+    waiting = _new_meetings(context)
+    if not any(one.target for one in waiting):
         return
-    current = load_roster(context, "create")
-    waiting = [*([current] if current else []), *aside]
-
-    def has(roster: GuestRoster, said: str) -> bool:
-        both = _NAMED_ADDRESS.match(said)
-        address = (both["address"] if both else said).casefold()
-        return any(
-            guest.email.casefold() == address if "@" in address else _covers(said, [guest.name])
-            for guest in roster.guests
-        )
-
     named = [one for one in people if one.strip()]
     if named:
-        about = [one for one in waiting if any(has(one, said) for said in named)]
+        about = [one for one in waiting if any(_has(one, said) for said in named)]
     else:
-        about = [one for one in waiting if one.proposal_id == shown]
-    if len(about) != 1 or about[0] is current:
+        about = [one for one in waiting if any(_mentions(g.name, title) for g in one.guests)]
+        if len(about) != 1:
+            about = [one for one in waiting if one.proposal_id == shown]
+    if len(about) != 1 or not about[0].target:
         return
     set_meeting_aside(context)
+    unfinished = load_roster(context, "create")
+    if unfinished and unfinished.guests and about[0].target != _UNFINISHED:
+        _retarget(context, unfinished, _UNFINISHED)  # Its question is still open.
     _retarget(context, about[0], "")
 
 
@@ -696,27 +743,51 @@ def _unplaced(phrases: list[str], guests: list[Guest]) -> list[str]:
     return _place(phrases, guests)[0]
 
 
-def _asks_again(context: Any, action: Action, target: str, items: list[str]) -> bool:
-    """Whether this call repeats one that was just sent back, for exactly the same people.
+def _asks_again(
+    context: Any, action: Action, target: str, items: list[str], reading: Reading
+) -> bool:
+    """Whether this call is for the meeting still being settled, with exactly its people.
 
-    One may add new_meeting to that second try. It is still the meeting the owner's
-    message was read for, and nothing has been prepared for it, so it does not start over.
+    One may add new_meeting when it tries again, or when the owner has just answered a
+    question about someone on it. Nothing has been prepared for that meeting yet, so it
+    does not start over.
     """
     roster = load_roster(context, action, target)
-    turn = str(getattr(context, "invocation_id", "") or "")
-    if roster is None or not (turn and roster.read == turn and roster.guests):
+    if roster is None or not roster.guests or roster.proposal_id or roster.unplaced:
         return False
-    if roster.proposal_id or roster.unplaced:
+    words = _Words(context)
+    answered = words.follows(roster.read) and any(guest.open for guest in roster.guests)
+    if not (words.turn and roster.read == words.turn) and (not answered or reading.separate):
         return False
+
     found: list[Guest | None] = []
     for item in items:
-        address = both["address"] if (both := _NAMED_ADDRESS.match(item)) else item
-        if "@" in address:
-            here = (g for g in roster.guests if g.email.casefold() == address.casefold())
-            found.append(next(here, None))
+        if "@" in item:
+            found.append(_has(roster, item))
         else:
             found.extend(_find(roster.guests, name) for name in split_spoken_names(item))
     return all(found) and {id(one) for one in found} == {id(one) for one in roster.guests}
+
+
+def _names_the_other_meeting(context: Any, items: list[str]) -> bool:
+    """Whether this call is for the second meeting of a message whose first one has its card.
+
+    The reading of that message already says who belongs to which meeting, so One need not
+    be told to mark the call.
+    """
+    ready, kept = load_roster(context, "create"), context.state.get(_STATE_INTAKE)
+    turn = str(getattr(context, "invocation_id", "") or "")
+    if not (ready and ready.proposal_id and turn and ready.read == turn):
+        return False
+    if not (items and isinstance(kept, dict)):
+        return False
+    people = ParticipantIntake.model_validate(kept["intake"]).participants
+    spoken = [both["name"] if (both := _NAMED_ADDRESS.match(item)) else item for item in items]
+    names = [name for item in spoken for name in split_spoken_names(item)]
+    asked = [next((one for one in people if _covers(one.phrase, [name])), None) for name in names]
+    on_card = [alias for guest in ready.guests for alias in _aliases(guest)]
+    first = {one.meeting for one in people if _covers(one.phrase, on_card)}
+    return all(one is not None and one.meeting not in first for one in asked)
 
 
 def _this_event(people: list[Participant], values: list[str]) -> list[Participant]:
@@ -1194,8 +1265,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     # What the owner's message settles of everything put to them earlier. Read once a turn.
     reading = await owner_answer(context)
     roster_key = _key(action, target)
-    if new_meeting and _asks_again(context, action, target, [item for item in items if item]):
+    called = [item for item in items if item]
+    if new_meeting and _asks_again(context, action, target, called, reading):
         new_meeting = False
+    elif action == "create" and not new_meeting:
+        new_meeting = _names_the_other_meeting(context, called)
     waiting_on = None if new_meeting else load_roster(context, action, target)
     if taken := _took_asked_address(waiting_on, _Words(context), reading):
         # Asked about without showing One the address, so the server puts it back in the call.

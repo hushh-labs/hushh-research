@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable, Literal, NamedTuple, cast
+from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -2378,6 +2379,30 @@ def _says_what_still_waits(propose: _Propose) -> _Propose:
     return cast(_Propose, named)
 
 
+# One reply runs in one process, so a lock here covers every call it makes. It goes with the reply.
+_NEW_MEETINGS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def _one_new_meeting_at_a_time(propose: _Propose) -> _Propose:
+    """Prepare the new meetings of one reply in the order One asked for them.
+
+    One can ask for two side by side, and both work on the same guest list. Together, the
+    second replaced the first one's list before its card was ready, and its guest was lost.
+    The owner's message is then also read once for both.
+    """
+
+    @functools.wraps(propose)
+    async def queued(tool_context: ToolContext, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        turn = str(getattr(tool_context, "invocation_id", None) or id(tool_context))
+        lock = _NEW_MEETINGS.get(turn)
+        if lock is None:
+            _NEW_MEETINGS[turn] = lock = asyncio.Lock()
+        async with lock:
+            return await propose(tool_context, *args, **kwargs)
+
+    return cast(_Propose, queued)
+
+
 async def _forget_settled_review(context: Any, review: dict[str, Any]) -> str:
     """Close the guest list of a review that ended elsewhere, such as on the card itself.
 
@@ -2574,6 +2599,7 @@ async def _open_change(
     event: dict[str, Any] | None = None,
     new_meeting: bool = False,
     people: list[str] | None = None,
+    title: str = "",
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Admit this change and retire the card it replaces, before any selection is read.
 
@@ -2612,7 +2638,8 @@ async def _open_change(
                 return None, ""
         if action == "create" and not new_meeting:
             shown = next(iter(_waiting_cards(tool_context.state)), {})
-            return_to_meeting(tool_context, people or [], str(shown.get("proposal_id") or ""))
+            on_screen = str(shown.get("proposal_id") or "")
+            return_to_meeting(tool_context, people or [], on_screen, title)
         await _retire_earlier_review(
             tool_context, action, target=target or "", new_meeting=new_meeting
         )
@@ -2723,6 +2750,7 @@ async def _checked_guests(
     return _GuestCheck(*checked)
 
 
+@_one_new_meeting_at_a_time
 @_says_what_still_waits
 async def propose_calendar_event(
     tool_context: ToolContext,
@@ -2787,11 +2815,13 @@ async def propose_calendar_event(
         return await execute_resumed_scheduled_pod_action(
             tool_context, tool_name="propose_calendar_event"
         )
+    from hushh_mcp.agents.calendar.guest_review import is_waiting_meeting
+
+    people = [str(one or "") for one in (*(attendees or ()), *(attendee_names or ()))]
+    if new_meeting and await is_waiting_meeting(tool_context, people):
+        new_meeting = False
     refused, _ = await _open_change(
-        tool_context,
-        "create",
-        new_meeting=new_meeting,
-        people=[*(attendees or ()), *(attendee_names or ())],
+        tool_context, "create", new_meeting=new_meeting, people=people, title=title
     )
     if refused is not None:
         return refused

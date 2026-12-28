@@ -7,12 +7,16 @@ real models with the same sentences.
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from google.adk.flows.llm_flows.functions import deep_merge_dicts
+from google.adk.sessions.state import State
 
 from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
@@ -183,7 +187,7 @@ def cards(chat):
     return [(one["attendees"], one["startAt"][11:13]) for one in (payload, *payload["also"])]
 
 
-ARI, JHUMMA = ["ari@example.com"], ["jhumma@example.com"]
+ARI, JHUMMA, BO = ["ari@example.com"], ["jhumma@example.com"], "bo@studio.example"
 
 
 async def test_two_guest_cards_from_one_message_both_reach_the_app(two_cards):
@@ -198,6 +202,10 @@ async def test_two_guest_cards_from_one_message_both_reach_the_app(two_cards):
         ("make Jhumma's 4", {"attendee_names": ["Jhumma"]}, JHUMMA, 0),
         # Nobody named: the card the owner is looking at, which is the first one.
         ("make it 4", {}, ARI, 1),
+        ("make the later one 4", {"title": "Meeting with Jhumma"}, JHUMMA, 0),
+        # One marked the edit as a new meeting. The owner asked for no other one.
+        ("make Jhumma's 4", {"attendee_names": ["Jhumma"], "new_meeting": True}, JHUMMA, 0),
+        ("make Ari's 4", {"attendee_names": ["Ari"], "new_meeting": True}, ARI, 1),
     ],
 )
 async def test_an_edit_changes_the_right_card_and_keeps_the_other(
@@ -215,6 +223,17 @@ async def test_an_edit_changes_the_right_card_and_keeps_the_other(
         if one.kwargs.get("expire", True)
     ]
     assert ended == [before[1 - kept]]
+
+
+async def test_another_meeting_with_the_same_person_is_not_an_edit(two_cards, monkeypatch):
+    asked = SimpleNamespace(separate=True)
+    monkeypatch.setattr(guest_review, "owner_answer", AsyncMock(return_value=asked))
+    context = two_cards.context("book one more with Jhumma")
+    assert not await guest_review.is_waiting_meeting(context, ["Jhumma"])
+    asked.separate = False
+    assert await guest_review.is_waiting_meeting(context, ["Jhumma"])
+    assert not await guest_review.is_waiting_meeting(context, ["Ari", "Jhumma"])
+    assert not await guest_review.is_waiting_meeting(context, [])
 
 
 async def test_a_second_try_at_one_meeting_is_not_a_second_card(chat):
@@ -239,6 +258,88 @@ async def test_asking_about_the_second_meeting_keeps_the_first_card(chat):
     assert done["status"] == "confirmation_required"
     assert cards(chat) == [(["bo@studio.example"], "18")]
     assert chat.state[CARD]["payload"]["stillOpen"] == [first["proposal_id"]]
+
+
+@pytest.mark.parametrize("second", ["Jhumma", "Bo"])
+async def test_two_meetings_asked_for_at_the_same_moment_do_not_mix(chat, monkeypatch, second):
+    """One sends both calls side by side, and each one waits on its own reads."""
+    text = f"Book Ari at 5 and {second} at 6"
+    chat.reader.people[text] = [{"phrase": "Ari", "meeting": 1}, {"phrase": second, "meeting": 2}]
+    read, waits = guest_review.read_participants, [0.03, 0]
+
+    async def slowly(*args, **kwargs):
+        wait = waits.pop(0)  # The first meeting's read comes back last.
+        intake = await read(*args, **kwargs)
+        await asyncio.sleep(wait)
+        return intake
+
+    monkeypatch.setattr(guest_review, "read_participants", slowly)
+    context = chat.context(text)
+    first, other = await asyncio.gather(
+        chat.call(context, attendee_names=["Ari"]),
+        chat.call(context, hour=18, attendee_names=[second], new_meeting=True),
+    )
+    assert first["status"] == "confirmation_required"
+    if second == "Bo":
+        assert other["reason_code"] == "recipient_choice_needed"
+        assert other["open_reviews"] == [first["proposal_id"]]
+        assert cards(chat) == [(ARI, "17")]
+    else:
+        assert cards(chat) == [(ARI, "17"), (JHUMMA, "18")]
+    assert len(chat.reader.requests) == 1  # One message is read once, for both.
+
+
+async def test_an_edit_to_one_card_keeps_the_question_about_the_other_meeting(chat):
+    text = "Book Ari at 5 and Bo at 6"
+    chat.reader.people[text] = [{"phrase": "Ari", "meeting": 1}, {"phrase": "Bo", "meeting": 2}]
+    context = chat.context(text)
+    await chat.call(context, attendee_names=["Ari"])
+    asked = await chat.call(context, hour=18, attendee_names=["Bo"], new_meeting=True)
+    await chat.say("make Ari's 4", hour=16, attendee_names=["Ari"])
+    assert cards(chat) == [(ARI, "16")]
+    ari = chat.state[CARD]["payload"]["proposalId"]
+    done = await chat.say(asked["next_steps"][1]["label"], hour=18, attendees=[f"Bo Reed <{BO}>"])
+    assert done["status"] == "confirmation_required" and cards(chat) == [([BO], "18")]
+    assert chat.state[CARD]["payload"]["stillOpen"] == [ari]
+
+
+async def test_what_side_by_side_calls_save_keeps_both_meetings_apart(chat):
+    """ADK joins what the calls saved key by key. A list one of them moved must not come back."""
+    text = "Book Ari at 5 and Bo at 6"
+    chat.reader.people[text] = [{"phrase": "Ari", "meeting": 1}, {"phrase": "Bo", "meeting": 2}]
+    context = chat.context(text)
+    before = copy.deepcopy(chat.state)
+    calls = [SimpleNamespace(**{**vars(context), "state": State(chat.state, {})}) for _ in "12"]
+    first, asked = await asyncio.gather(
+        chat.call(calls[0], attendee_names=["Ari"]),
+        chat.call(calls[1], hour=18, attendee_names=["Bo"], new_meeting=True),
+    )
+    saved = {}
+    for call in calls:
+        saved = deep_merge_dicts(saved, copy.deepcopy(call.state._delta))
+    chat.state = {**before, **json.loads(json.dumps(saved))}
+    # One can mark the answer as a new meeting. It is still Bo's, and Ari's card stays.
+    tapped = asked["next_steps"][1]["label"]
+    done = await chat.say(tapped, hour=18, attendees=[f"Bo Reed <{BO}>"], new_meeting=True)
+    assert done["status"] == "confirmation_required"
+    assert cards(chat) == [([BO], "18")]
+    assert chat.state[CARD]["payload"]["stillOpen"] == [first["proposal_id"]]
+    assert not [one for one in chat.supersede.await_args_list if one.kwargs.get("expire", True)]
+
+
+async def test_the_second_meeting_needs_no_mark_when_the_message_named_both(chat):
+    text = "Book Ari at 5 and Jhumma at 6"
+    chat.reader.people[text] = [
+        {"phrase": "Ari", "meeting": 1},
+        {"phrase": "Jhumma", "meeting": 2},
+    ]
+    context = chat.context(text)
+    await chat.call(context, attendee_names=["Ari"])
+    # Someone the owner never named still joins nothing.
+    refused = await chat.call(context, hour=18, attendee_names=["Bo"])
+    assert refused["reason_code"] == "calendar_guests_not_requested"
+    await chat.call(context, hour=18, attendee_names=["Jhumma"])
+    assert cards(chat) == [(ARI, "17"), (JHUMMA, "18")]
 
 
 async def test_calling_it_off_ends_every_card_and_one_answered_card_ends_alone(two_cards):
@@ -299,9 +400,10 @@ async def test_a_second_try_marked_as_new_is_still_the_same_meeting(chat, monkey
 async def test_someone_else_or_a_prepared_card_still_starts_a_new_meeting(chat):
     context = two_meetings(chat)
     await chat.call(context, attendee_names=["Ari"])
-    asked = guest_review._asks_again
     # Ari's card is prepared, so the next call is another meeting whoever is on it.
-    assert not asked(context, "create", "", ["Ari"])
+    reading = await guest_review.owner_answer(context)
+    assert not guest_review._asks_again(context, "create", "", ["Ari"], reading)
+    assert not await guest_review.is_waiting_meeting(context, ["Ari"])
     second = await chat.call(context, hour=18, attendee_names=["Jhumma"], new_meeting=True)
     assert second["status"] == "confirmation_required"
     assert chat.invited() == ["jhumma@example.com"]
