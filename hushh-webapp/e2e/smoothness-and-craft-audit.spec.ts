@@ -1,8 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { offlineShell, primaryTabs, type PrimaryTab } from "./fixtures/smoothness-and-craft";
+import {
+  calibrateRefresh, frameBudget, frameIssues, growthIssues, idleRate, launchOptions, offlineShell, primaryTabs,
+  repeatDeck, trackTransition, transitionIssues, type PrimaryTab,
+} from "./fixtures/smoothness-and-craft";
 
 // Set PLAYWRIGHT_BASE_URL to an unlocked primary view in a system-theme browser context.
 // Never replace inaccessible live routes with the offline control.
+test.use({ launchOptions });
 const target = process.env.PLAYWRIGHT_BASE_URL?.trim();
 const bar = '[data-app-top-bar] [data-testid="top-app-bar-row"], [data-app-top-bar][data-testid="top-app-bar-row"]';
 const pane = "[data-retained-tab-pane]:not([hidden]):not([inert])";
@@ -58,86 +62,6 @@ async function shape(page: Page) {
   }, { bar, pane });
 }
 
-// Browser-owned timing. Long tasks and shifts are sampled only after the shell is ready.
-function observe() {
-  const required = ["layout-shift", "longtask"];
-  if (!required.every(type => PerformanceObserver.supportedEntryTypes.includes(type)))
-    throw new Error("This audit needs Chromium layout-shift and longtask entries");
-  const shifts: number[] = [];
-  const tasks: number[] = [];
-  const frames: number[] = [];
-  let previous = 0;
-  let frame = 0;
-  let cls = 0;
-  let start = 0;
-  let last = 0;
-  let score = 0;
-  const record = (entries: PerformanceEntry[]) => {
-    for (const entry of entries) {
-      if (entry.entryType === "longtask") { tasks.push(entry.duration); continue; }
-      const shift = entry as PerformanceEntry & { hadRecentInput: boolean; value: number };
-      shifts.push(shift.value);
-      if (shift.hadRecentInput) continue;
-      if (!score || entry.startTime - last >= 1000 || entry.startTime - start >= 5000) {
-        score = 0;
-        start = entry.startTime;
-      }
-      score += shift.value;
-      cls = Math.max(cls, score);
-      last = entry.startTime;
-    }
-  };
-  const observer = new PerformanceObserver(list => record(list.getEntries()));
-  observer.observe({ entryTypes: required });
-  const tick = (now: number) => {
-    if (previous) frames.push(now - previous);
-    previous = now;
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
-  return { result: new Promise<Metrics>(resolve => {
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener("craft-stop", stop);
-      record(observer.takeRecords());
-      observer.disconnect();
-      resolve({ cls, tasks, shifts, frames });
-    };
-    document.addEventListener("craft-stop", stop);
-  }) };
-}
-
-type Metrics = { cls: number; tasks: number[]; shifts: number[]; frames: number[] };
-
-async function measure(page: Page, change: () => Promise<void>) {
-  // A handle preserves the active observer without storing state on the application.
-  const probe = await page.evaluateHandle(observe);
-  try {
-    await change();
-    await page.evaluate(() => new Promise<void>(resolve => {
-      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    }));
-    return await probe.evaluate(async obj => {
-      document.dispatchEvent(new Event("craft-stop"));
-      return obj.result;
-    });
-  } finally {
-    await probe.dispose();
-  }
-}
-
-function performanceViolations(metrics: Metrics) {
-  const issues = [];
-  if (!metrics.frames.length) issues.push("missing frames");
-  if (metrics.frames.some(ms => ms > 50)) issues.push("frame stall");
-  // Allow quantization of rAF timestamps around the 16.67 ms budget.
-  if (metrics.frames.reduce((sum, ms) => sum + ms, 0) > 16.8 * metrics.frames.length)
-    issues.push("below 60 Hz cadence");
-  if (metrics.tasks.length) issues.push("long task");
-  if (metrics.cls > 0.01) issues.push("CLS");
-  return issues;
-}
-
 async function pressTab(page: Page, key: PrimaryTab) {
   const button = page.locator(tab(key));
   await expect(button).toBeVisible();
@@ -177,8 +101,21 @@ for (const width of [390, 1280]) {
       const errors = errorsOn(page);
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ colorScheme: theme });
+      let entryTiming;
       if (target) await page.goto(target, { waitUntil: "domcontentloaded" });
-      else await page.setContent(offlineShell());
+      else {
+        await page.setContent(offlineShell());
+        await page.evaluate(() => {
+          const entry = document.createElement("button");
+          entry.textContent = "Enter fixture";
+          entry.onclick = () => entry.remove();
+          document.body.prepend(entry);
+        });
+        // Model fixture entry separately, as in the exchange unlock. Keep its
+        // raw cold frames in evidence. Do not press any tab before calibration.
+        entryTiming = await trackTransition(page, () =>
+          page.getByRole("button", { name: "Enter fixture" }).click());
+      }
       await expect(page.locator(bar)).toBeVisible();
       await expect(page.locator(pane)).toHaveCount(1);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -187,19 +124,21 @@ for (const width of [390, 1280]) {
       const active = await page.locator(pane).getAttribute("data-retained-tab-pane");
       const keys = Object.keys(primaryTabs) as PrimaryTab[];
       expect(keys).toContain(active);
+      const cadence = await calibrateRefresh(page);
       const steps = [];
       let checked = 0;
-      for (const key of [...keys.filter(k => k !== active), active as PrimaryTab]) {
-        const metrics = await measure(page, () => switchTab(page, key));
+      const order = [...keys.filter(k => k !== active), active as PrimaryTab];
+      for (const key of order) {
+        const metrics = await trackTransition(page, () => switchTab(page, key));
         const geometry = await shape(page);
         checked += geometry.pairs;
         steps.push({ key, metrics, geometry });
         expect.soft(geometry.violations, key).toEqual([]);
-        expect.soft(performanceViolations(metrics), key).toEqual([]);
+        expect.soft(transitionIssues(metrics, cadence), key).toEqual([]);
       }
       expect(checked, "No nested controls audited").toBeGreaterThan(0);
       for (const appearance of [theme === "dark" ? "light" : "dark", theme] as const) {
-        const metrics = await measure(page, async () => {
+        const metrics = await trackTransition(page, async () => {
           const feedback = await page.evaluateHandle(() => {
             const media = matchMedia("(prefers-color-scheme: dark)");
             const previous = getComputedStyle(document.body).backgroundColor;
@@ -222,9 +161,11 @@ for (const width of [390, 1280]) {
         const geometry = await shape(page);
         steps.push({ appearance, metrics, geometry });
         expect.soft(geometry.violations).toEqual([]);
-        expect.soft(performanceViolations(metrics)).toEqual([]);
+        expect.soft(transitionIssues(metrics, cadence)).toEqual([]);
       }
-      await info.attach("craft-metrics", { body: JSON.stringify(steps), contentType: "application/json" });
+      const cycles = await repeatDeck(page, cadence, key => switchTab(page, key), order);
+      await info.attach("craft-metrics", { body: JSON.stringify({ cadence, entryTiming, steps, cycles }), contentType: "application/json" });
+      expect(cycles.issues).toEqual([]);
       expect(errors).toEqual([]);
     });
   }
@@ -244,7 +185,8 @@ test("offline control rejects broken geometry, timing and browser errors", async
   });
   await page.evaluate(() => new Promise<void>(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const metrics = await measure(page, async () => {
+  const cadence = await calibrateRefresh(page);
+  const metrics = await trackTransition(page, async () => {
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => {
       document.querySelector("header")!.style.transform = "translateX(5px)";
       document.querySelector("article")!.style.borderRadius = "4px";
@@ -259,7 +201,8 @@ test("offline control rejects broken geometry, timing and browser errors", async
   });
   await page.evaluate(() => { document.body.style.width = "150vw"; });
   expect((await shape(page)).violations).toEqual(expect.arrayContaining(["overflow", "native select", "asymmetry", "inner radius"]));
-  expect(performanceViolations(metrics)).toEqual(expect.arrayContaining(["long task", "CLS"]));
+  expect(metrics.tasks.some(ms => ms >= 50)).toBe(true);
+  expect(transitionIssues(metrics, cadence)).toEqual(expect.arrayContaining(["long task", "frame hitch", "CLS"]));
   expect(errors.sort()).toEqual(["console", "pageerror"]);
 });
 
@@ -269,4 +212,80 @@ test("offline control rejects a tab with no pressed feedback", async ({ page }) 
   expect(await pressTab(page, "feed")).toBe(false);
   // A successful navigation alone cannot satisfy the feedback check.
   await expect(page.locator(tab("feed"))).toHaveAttribute("aria-checked", "true");
+});
+
+test("refresh controls exercise clean and faulty transitions without claiming panel speed", async ({ page }) => {
+  await page.setContent(offlineShell());
+  const cadence = await calibrateRefresh(page);
+  const { budget } = cadence;
+  // Run an actual transition. Evaluate the same timing contract at exact virtual
+  // cadences independently of whatever callback rate this runner delivered.
+  const animate = (frames: Keyframe[]) => trackTransition(page, async () => {
+    await page.locator("header").evaluate(async (el, keys) => {
+      await el.animate(keys, { duration: 120 }).finished;
+    }, frames);
+  });
+  const clean = await animate([
+    { transform: "translateY(2px)", opacity: 0.8 }, { transform: "translateY(0)", opacity: 1 },
+  ]);
+  expect(clean.seen.sort()).toEqual(["opacity", "transform"]);
+  expect(clean.properties).toEqual([]);
+  expect(clean.clockChecks).toBeGreaterThan(0);
+  expect(clean.clockDriftMs).toBeLessThanOrEqual(1);
+  const fixedStep = await trackTransition(page, async () => {
+    await page.locator("header").evaluate(async el => {
+      const animation = el.animate([{ opacity: 0.9 }, { opacity: 1 }], 1000);
+      await animation.ready;
+      for (let i = 1; i <= 5; i++) {
+        await new Promise(requestAnimationFrame);
+        animation.currentTime = i; // Intentionally advance one ms per callback.
+      }
+      animation.cancel();
+    });
+  });
+  expect(transitionIssues(fixedStep, cadence)).toContain("animation clock drift");
+  const rates = new Set([60, 90, 120, 144, 165, 240, budget.hz]);
+  for (const hz of rates) {
+    const limit = frameBudget(hz);
+    const frames = Array.from({ length: 60 }, () => 1000 / hz);
+    const idle = [...frames];
+    idle[0] = 3 * limit.period;
+    expect(idleRate(idle)).toBeCloseTo(hz);
+    expect(transitionIssues({ ...clean, frames }, { ...cadence, budget: limit })).toEqual([]);
+    expect(frameIssues([...frames, limit.hitch + 1], limit)).toContain("frame hitch");
+  }
+  const mixed = [...Array<number>(60).fill(1000 / 120), 12];
+  expect(frameIssues(mixed, frameBudget(60))).toEqual([]);
+  const ci = frameBudget(120, false);
+  const strict = frameBudget(120, true);
+  expect(frameIssues(mixed, ci)).toEqual(["frame burst"]);
+  expect(frameIssues(mixed, strict)).toContain("missed frame budget");
+  const isolated = [...mixed.slice(0, 60), 10.3];
+  expect(frameIssues(isolated, ci)).toEqual([]);
+  expect(frameIssues(isolated, strict)).toEqual(["missed frame budget"]);
+  expect(frameIssues([6.7, 10, 6.7, 10], ci)).toEqual([]);
+  expect(frameIssues([...mixed.slice(0, 60), 10, 10], ci)).toEqual(["frame burst"]);
+  const tail = [...mixed.slice(0, 48), ...Array<number[]>(4).fill([7, 11, 7]).flat()];
+  expect(frameIssues(tail, ci)).toEqual(["p95 interval"]);
+  expect(transitionIssues({ ...clean, forcedLayoutMs: 2 }, cadence)).toContain("forced layout in long frame");
+  expect(transitionIssues({ ...clean, shifts: [0.001] }, cadence)).toContain("layout shift");
+  expect(frameIssues([16.81], frameBudget(60))).toContain("mean interval");
+  expect(frameIssues([8.51], frameBudget(120))).toContain("mean interval");
+  expect(frameIssues([], budget)).toContain("invalid frame sample");
+  expect(frameIssues([NaN], budget)).toContain("invalid frame sample");
+  for (const hz of [NaN, Infinity, 0, -1]) expect(() => frameBudget(hz)).toThrow("Invalid refresh");
+  const bad = await animate([
+    { width: "120px", height: "44px", top: "0px", left: "0px" },
+    { width: "140px", height: "48px", top: "3px", left: "2px" },
+  ]);
+  expect(transitionIssues(bad, cadence)).toContain("non-compositor animation");
+  expect(bad.properties).toEqual(["height", "left", "top", "width"]);
+  const counts = [bad.nodes];
+  for (let i = 0; i < 2; i++) {
+    const sample = await trackTransition(page, async () => {
+      await page.evaluate(() => { document.body.append(document.createElement("template")); });
+    });
+    counts.push(sample.nodes);
+  }
+  expect(growthIssues(counts)).toEqual(["retained DOM growth"]);
 });

@@ -37,19 +37,24 @@ async def perform_action(
         case "hover":
             await page.mouse.move(_argument(action.x), _argument(action.y))
         case "type":
-            if not action.focus_existing:
-                await page.mouse.click(_argument(action.x), _argument(action.y))
+            # Validate every required argument before touching mouse/keyboard so
+            # BROWSER_ACTION_INVALID is strictly a pre-dispatch refusal.
+            text = _argument(action.text)
+            click_xy = None if action.focus_existing else (_argument(action.x), _argument(action.y))
+            if click_xy is not None:
+                await page.mouse.click(click_xy[0], click_xy[1])
             if action.clear_before_typing:
                 await page.keyboard.press("ControlOrMeta+A")
                 await page.keyboard.press("Backspace")
-            await page.keyboard.insert_text(_argument(action.text))
+            await page.keyboard.insert_text(text)
             if action.press_enter:
                 await page.keyboard.press("Enter")
         case "scroll":
             if action.magnitude is None or action.direction is None:
                 raise BrowserRefused("BROWSER_ACTION_INVALID")
-            if action.x is not None:
-                await page.mouse.move(action.x, _argument(action.y))
+            scroll_xy = (action.x, _argument(action.y)) if action.x is not None else None
+            if scroll_xy is not None:
+                await page.mouse.move(scroll_xy[0], scroll_xy[1])
             x, y = {
                 "up": (0, -action.magnitude),
                 "down": (0, action.magnitude),
@@ -72,14 +77,16 @@ async def perform_action(
         case "keys":
             await page.keyboard.press("+".join(action.keys))
         case "drag":
-            await page.mouse.move(_argument(action.x), _argument(action.y))
+            # Validate all drag endpoints before pressing the mouse button so
+            # BROWSER_ACTION_INVALID is strictly a pre-dispatch refusal.
+            start_x = _argument(action.x)
+            start_y = _argument(action.y)
+            end_x = _argument(action.destination_x)
+            end_y = _argument(action.destination_y)
+            await page.mouse.move(start_x, start_y)
             await page.mouse.down()
             try:
-                await page.mouse.move(
-                    _argument(action.destination_x),
-                    _argument(action.destination_y),
-                    steps=5,
-                )
+                await page.mouse.move(end_x, end_y, steps=5)
             finally:
                 await page.mouse.up()
         case "observe":

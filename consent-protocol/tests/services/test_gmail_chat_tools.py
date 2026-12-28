@@ -2713,4 +2713,4 @@ def test_an_email_not_checked_for_files_is_never_counted_as_having_none():
     ],
 )
 def test_only_a_search_for_files_proves_every_result_has_one(query, expected):
-    assert chat_tools._asks_for_files(query) is expected
+    assert chat_tools.asks_for_files(query) is expected

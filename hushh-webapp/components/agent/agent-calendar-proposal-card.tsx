@@ -250,10 +250,10 @@ export function AgentCalendarProposalCard({
           <div className="flex items-start gap-2.5 text-foreground">
             <CameraIcon className="mt-0.5 size-4 shrink-0 text-[color:var(--app-accent)]" />
             <p>
-              <span className="font-semibold">Google Meet link will be included</span>
+              <span className="font-semibold">Request a Google Meet link</span>
               <span className="text-muted-foreground">
                 {" "}
-                · created and shared in the Calendar invite after scheduling
+                · Google receives the request after you confirm
               </span>
             </p>
           </div>

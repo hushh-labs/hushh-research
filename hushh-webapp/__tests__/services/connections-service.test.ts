@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockApiFetch } = vi.hoisted(() => ({ mockApiFetch: vi.fn() }));
 vi.mock("@/lib/pkm/live-activity/live-activity-journal", () => ({ recordLiveActivity: vi.fn(), snapshotLiveActivityOwner: () => null }));
@@ -7,6 +7,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { apiFetch: mockApiFetch },
 }));
 
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import {
   ConnectionsService,
   ConnectionsServiceRequestError,
@@ -278,6 +279,40 @@ describe("ConnectionsService", () => {
       expect(out.items[0].userId).toBe("u2");
     },
   );
+
+  describe("directory identities", () => {
+    const ownerId = "acct_0123456789abcdef0123456789abcdef";
+    beforeEach(() => publishValidatedAuthSessionPrincipal({ ownerId, firebaseUid: "me", accountGeneration: 1 }));
+    afterEach(() => publishValidatedAuthSessionPrincipal(null));
+
+    it("filters both viewer identifiers, keeps server order and distinguishes namesakes by public profile", async () => {
+      const first = { userId: "a", displayName: "Sharukhan", publicPersonRef: "00000000-1111-4222-8333-444444aaa111" };
+      const second = { userId: "b", displayName: "Sharu Khan", publicPersonRef: "00000000-1111-4222-8333-444444bbb222" };
+      mockApiFetch.mockResolvedValue(jsonResponse({
+        items: [{ userId: ownerId }, first, { userId: "me" }, first, second],
+      }));
+      const page = await ConnectionsService.searchDirectory({ idToken: "tok" });
+      expect(page.items).toEqual([
+        { ...first, profileHint: "Profile · AAA111" },
+        { ...second, profileHint: "Profile · BBB222" },
+      ]);
+    });
+
+    it("never falls back to an account or contact identifier for missing public profiles", async () => {
+      const shared = { displayName: "Sam", email: "private@example.test", profileHint: "private@example.test" };
+      mockApiFetch.mockResolvedValue(jsonResponse({
+        items: [{ ...shared, userId: "a" }, { ...shared, userId: "b" }],
+      }));
+      const page = await ConnectionsService.searchDirectory({ idToken: "tok" });
+      expect(page.items.map(person => person.profileHint)).toEqual(["Match 1 of 2", "Match 2 of 2"]);
+    });
+
+    it.each([ownerId, " me "])("rejects direct requests to the viewer before POST (%s)", async addresseeUserId => {
+      await expect(ConnectionsService.sendRequest({ idToken: "tok", addresseeUserId }))
+        .rejects.toMatchObject({ status: 422 });
+      expect(mockApiFetch).not.toHaveBeenCalled();
+    });
+  });
 
   it("restricts person resolution to names before the server paginates", async () => {
     mockApiFetch.mockResolvedValue(jsonResponse({ items: [], page: 1, hasMore: false }));
