@@ -123,7 +123,7 @@ function Invitations({ review, workspaceLayout = false, calendarPeople, userId, 
   const openInvitation = (event: CalendarInvitation, from: HTMLButtonElement | null) => { trigger.current = from; setSelectedId(`${event.calendar_id}:${event.id}`); };
   const epoch=snapshotVaultSessionEpoch();
   if (review && data?.custody && !workspaceLayout && queryStart && queryEnd) {
-    return <CalendarSeriesReview session={{owner:userId,custody:data.custody,getIdToken,review,account:accountId,zone,start:queryStart,end:queryEnd,
+    return <CalendarSeriesReview key={review.asked?.map(ref=>ref+review.rows.find(row=>row.ref===ref)?.decision).join()} session={{owner:userId,custody:data.custody,getIdToken,review,account:accountId,zone,start:queryStart,end:queryEnd,
       current:()=>Boolean(owner && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && controller.current && !controller.current.signal.aborted)}}
       receipts={data.receipts} events={data.events} complete={data.complete} accountEmail={accountEmail} getIdToken={getIdToken} onBusyChange={updateBusy}/>;
   }

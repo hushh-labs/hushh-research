@@ -397,6 +397,9 @@ export async function confirmPrivateGoogleAction(proposalId: string, kind: 'cale
     if (code === 'calendar_cancelled_requires_review' || code === 'calendar_diverged_requires_review') {
       throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
     }
+    if (code === 'calendar_undo_out_of_date') {
+      throw Object.assign(new Error('This event changed after that, so nothing was undone.'), { reasonCode: code });
+    }
   }
   if (!response.ok) {
     throw new Error(`Could not save this ${serviceLabel} change right now. Check ${serviceLabel} before trying again.`);
