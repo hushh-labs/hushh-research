@@ -58,6 +58,17 @@
   background: var(--app-accent-surface);
   border-color: currentColor;
 }
+.undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.undo button {
+  min-width: 88px;
+  min-height: 44px;
+  border-radius: 10px;
+}
 .info,
 .open > span:not(.line, .advice, .clash) {
   color: var(--app-secondary-label);

@@ -987,11 +987,14 @@ async def test_a_number_never_offered_takes_nothing(history):
     assert (await history.say("2"))["status"] == "input_required"
 
 
-async def test_several_old_addresses_are_numbered(history):
+async def test_several_old_addresses_are_each_a_button(history):
     second = {"name": "Jhumma", "email": "jroy@mail.example", "source": "past_email"}
     history.history = [*history.history, second]
     asked = await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
-    assert [row["number"] for row in _jhumma(asked)["past_addresses"]] == [1, 2]
+    assert [step["label"] for step in asked["next_steps"]] == [
+        "Jhumma Roy, j… (past.example)",
+        "Jhumma, j… (mail.example)",
+    ]
     still = await history.say("yes")
     assert still["status"] == "input_required"  # A yes does not say which one.
     done = await history.say("the second one")

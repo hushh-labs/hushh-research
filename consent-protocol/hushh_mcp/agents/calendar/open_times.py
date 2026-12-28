@@ -65,7 +65,7 @@ class SearchPeople:
         return list(self.names.values())
 
 
-def _plain_name(name: str) -> str:
+def plain_name(name: str) -> str:
     """The name when it can only be read as a name. A button sends it as the owner's words."""
     name = " ".join(name.split())
     readable = all(unicodedata.category(c)[0] in "LM" or c in " .'’-" for c in name)
@@ -112,7 +112,7 @@ async def search_people(
         found.names[email.casefold()] = name or mailbox_hint(email)
         if name:
             found.connected.add(email.casefold())
-        buttons.append(_plain_name(name))
+        buttons.append(plain_name(name))
     if wanted:
         people = await lookup_people(owner, wanted, rows=rows, **reach(context, owner, wanted))
         note_people(context, owner, people)
@@ -122,7 +122,7 @@ async def search_people(
                 key = person.address.casefold()
                 if key not in found.names:
                     found.emails.append(person.address)
-                    buttons.append(_plain_name(_as_said(person.name, person.matched_name)))
+                    buttons.append(plain_name(_as_said(person.name, person.matched_name)))
                 found.names[key] = person.matched_name
                 if key in known:
                     found.connected.add(key)
@@ -133,7 +133,7 @@ async def search_people(
                 if key not in found.names:
                     found.emails.append(likely["email"])
                     found.names[key] = likely["name"]
-                    buttons.append(_plain_name(_as_said(person.name, likely["name"])))
+                    buttons.append(plain_name(_as_said(person.name, likely["name"])))
                 found.looked_at.append({**shown_rows([likely])[0], "why": "used most recently"})
                 looked_up.add(person.name)
                 settled = settled and bool(buttons[-1])
@@ -143,8 +143,8 @@ async def search_people(
                 nobody = True
                 continue
             only = person.suggestions[0]["name"] if len(person.suggestions) == 1 else ""
-            settled = settled and bool(only and _plain_name(only))
-            buttons.append(_plain_name(only))
+            settled = settled and bool(only and plain_name(only))
+            buttons.append(plain_name(only))
         question = guest_question([one for one in people if one.name not in looked_up])
         if question is not None:
             question = await offer_cards(context, owner, question, resume=True)
@@ -389,6 +389,7 @@ __all__ = [
     "is_typed_chat",
     "kept_free",
     "next_steps",
+    "plain_name",
     "search_people",
     "shown_attendees",
     "spoken_clock",
