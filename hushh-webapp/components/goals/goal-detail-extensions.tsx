@@ -184,6 +184,11 @@ export function GoalDetailExtensions({
                       type="button"
                       size="compact"
                       variant={entryKind === kind ? undefined : "plain"}
+                      className={
+                        entryKind === kind
+                          ? "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full px-3"
+                          : "min-h-9 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3 text-foreground hover:bg-muted"
+                      }
                       aria-pressed={entryKind === kind}
                       disabled={saving}
                       onClick={() => {
@@ -195,31 +200,50 @@ export function GoalDetailExtensions({
                     </Button>
                   ))}
                 </div>
+                <HelperText as="p">
+                  {entryKind === "progress"
+                    ? "Log a number or milestone toward this goal."
+                    : entryKind === "boundary"
+                      ? "Save a personal rule or limit to stay on track (for example, max 30 min on weekdays)."
+                      : "Add a quick note or reflection for this goal."}
+                </HelperText>
                 {entryKind === "progress" ? (
                   <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      aria-label="Progress value"
-                      type="number"
-                      min={0}
-                      max={isPercentUnit(entryUnit) ? 100 : undefined}
-                      step="any"
-                      placeholder="Value (optional)"
-                      value={entryValue}
-                      onChange={(event) => {
-                        setEntryValue(event.target.value);
-                        setEntryError(null);
-                      }}
-                    />
-                    <Input
-                      aria-label="Unit"
-                      placeholder="Unit (kg, $, hrs, %)"
-                      maxLength={32}
-                      value={entryUnit}
-                      onChange={(event) => {
-                        setEntryUnit(event.target.value);
-                        setEntryError(null);
-                      }}
-                    />
+                    <div className="space-y-1">
+                      <label htmlFor="goal-entry-value" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                        Value (optional)
+                      </label>
+                      <Input
+                        id="goal-entry-value"
+                        aria-label="Progress value"
+                        type="number"
+                        min={0}
+                        max={isPercentUnit(entryUnit) ? 100 : undefined}
+                        step="any"
+                        placeholder="e.g. 500 or 20"
+                        value={entryValue}
+                        onChange={(event) => {
+                          setEntryValue(event.target.value);
+                          setEntryError(null);
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="goal-entry-unit" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                        Unit (optional)
+                      </label>
+                      <Input
+                        id="goal-entry-unit"
+                        aria-label="Unit"
+                        placeholder="kg, $, hrs, %"
+                        maxLength={32}
+                        value={entryUnit}
+                        onChange={(event) => {
+                          setEntryUnit(event.target.value);
+                          setEntryError(null);
+                        }}
+                      />
+                    </div>
                   </div>
                 ) : null}
                 {entryError ? (
@@ -227,31 +251,44 @@ export function GoalDetailExtensions({
                     {entryError}
                   </HelperText>
                 ) : null}
-                <Input
-                  aria-label="Entry note"
-                  required
-                  maxLength={500}
-                  placeholder={
-                    entryKind === "boundary"
-                      ? "e.g. Home workouts only, max 30 min on weekdays"
-                      : "Write a quick update..."
-                  }
-                  value={entryNote}
-                  onChange={(event) => setEntryNote(event.target.value)}
-                />
-                <div className="flex justify-end gap-2">
-                  <ActionButton
-                    type="button"
-                    size="compact"
-                    variant="secondary"
-                    disabled={saving}
-                    onClick={() => setAddingEntry(false)}
-                  >
-                    Cancel
-                  </ActionButton>
-                  <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
-                    Save entry
-                  </ActionButton>
+                <div className="space-y-1">
+                  <label htmlFor="goal-entry-note" data-one-type-role="caption" className="block text-one-caption font-medium text-[color:var(--app-secondary-label)]">
+                    {entryKind === "boundary" ? "Rule or limit" : "Update note"} <span aria-hidden="true">*</span>
+                  </label>
+                  <Input
+                    id="goal-entry-note"
+                    aria-label="Entry note"
+                    required
+                    maxLength={500}
+                    placeholder={
+                      entryKind === "boundary"
+                        ? "e.g. Home workouts only, max 30 min on weekdays"
+                        : "Write a quick update..."
+                    }
+                    value={entryNote}
+                    onChange={(event) => setEntryNote(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!entryNote.trim() ? (
+                    <HelperText as="p">
+                      Add a short note above to enable Save entry.
+                    </HelperText>
+                  ) : <span />}
+                  <div className="flex justify-end gap-2">
+                    <ActionButton
+                      type="button"
+                      size="compact"
+                      variant="secondary"
+                      disabled={saving}
+                      onClick={() => setAddingEntry(false)}
+                    >
+                      Cancel
+                    </ActionButton>
+                    <ActionButton type="submit" size="compact" disabled={saving || !entryNote.trim()}>
+                      Save entry
+                    </ActionButton>
+                  </div>
                 </div>
               </form>
             </SurfaceCard>

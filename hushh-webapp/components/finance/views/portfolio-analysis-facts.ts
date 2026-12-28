@@ -5,13 +5,19 @@ export function topPortfolioWeights(model: DashboardViewModel) {
   if (!(total > 0) || !Number.isFinite(total)) return [];
   const weights = new Map<string, { name: string; value: number }>();
   for (const position of model.canonicalModel.positions) {
+    if (position.isCashEquivalent) continue;
     if (!Number.isFinite(position.marketValue) || position.marketValue <= 0)
       continue;
-    const name = position.name || position.displaySymbol || "Unnamed holding";
-    const key = position.displaySymbol || name;
+    const rawSym = String(position.displaySymbol || position.tickerSymbol || "").trim().toUpperCase();
+    const rawName = String(position.name || "").trim();
+    const label =
+      rawSym && rawName && !rawName.toUpperCase().includes(rawSym)
+        ? `${rawSym} (${rawName})`.slice(0, 58)
+        : (rawSym || rawName || "Holding").slice(0, 58);
+    const key = rawSym || rawName || label;
     const previous = weights.get(key);
     weights.set(key, {
-      name,
+      name: label,
       value: (previous?.value ?? 0) + position.marketValue,
     });
   }

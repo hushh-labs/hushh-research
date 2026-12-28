@@ -12,7 +12,7 @@ export function PortfolioDashboardEmpty({
   return (
     <div className={financeStyles.workspace + " mx-auto w-full min-w-0 max-w-[880px] space-y-4"}>
       <PortfolioImportView {...props} presentation="dashboard" />
-      {showSharing ? <FinancePortfolioSharing /> : null}
+      {showSharing ? <FinancePortfolioSharing hideWhenNoShares /> : null}
     </div>
   );
 }

@@ -222,8 +222,8 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
       : null;
 
   return (
-    <section className="grid gap-3 md:grid-cols-2" aria-label="Portfolio analysis" data-testid="portfolio-analysis">
-      <SurfaceCard className={styles.reviewInsight}>
+    <section className="grid items-stretch gap-3 md:grid-cols-2" aria-label="Portfolio analysis" data-testid="portfolio-analysis">
+      <SurfaceCard className={`${styles.reviewInsight} h-full`}>
         <SurfaceCardContent className="flex h-full flex-col gap-3 p-4">
           <h3 className="ui-text-section-label">Portfolio mix</h3>
           {showMix ? (
@@ -255,8 +255,8 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
         </SurfaceCardContent>
       </SurfaceCard>
       {showScenario ? (
-        <SurfaceCard className={styles.reviewInsight}>
-          <SurfaceCardContent className="space-y-2 p-4">
+        <SurfaceCard className={`${styles.reviewInsight} h-full`}>
+          <SurfaceCardContent className="flex h-full flex-col gap-2 p-4">
             <div>
               <h3 className="ui-text-section-label">{scenarioTitle}</h3>
               <p className="ui-text-row-description truncate" title={scenarioSubject}>
@@ -283,13 +283,13 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
           </SurfaceCardContent>
         </SurfaceCard>
       ) : showHistory && model ? (
-        <SurfaceCard><SurfaceCardContent className="space-y-2.5 p-4">
+        <SurfaceCard className="h-full"><SurfaceCardContent className="flex h-full flex-col gap-2.5 p-4">
           <h3 className="ui-text-section-label">Balance history</h3>
           <PortfolioHistoryChart data={model.history} height={180} />
           <p className={styles.description}>Balances include deposits and withdrawals.</p>
         </SurfaceCardContent></SurfaceCard>
       ) : (
-        <SurfaceCard><SurfaceCardContent className="space-y-2.5 p-4">
+        <SurfaceCard className="h-full"><SurfaceCardContent className="flex h-full flex-col gap-2.5 p-4">
           <h3 className="ui-text-section-label">Portfolio insights</h3>
           <p className={styles.description}>{loading ? "Loading portfolio insights…"
             : hasCompleteBalances && cash >= total && investedValue === 0 ? "This snapshot only shows cash."

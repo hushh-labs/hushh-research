@@ -32,9 +32,9 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
     expect(classifyConcentration(11.9).badgeLabel).toBe("Diversified");
   });
 
-  it("BUG-10: removes negative 'No client reviews yet' copy on verified advisors with 0 reviews", () => {
+  it("BUG-10: never fabricates SEC/FINRA verification when an advisor has 0 client reviews and no regulator", () => {
     expect(formatAdvisorRatingState({ rating: null, reviewCount: 0 }, false)).toBe(
-      "SEC/FINRA verified",
+      "No client reviews yet",
     );
     expect(formatAdvisorRatingState({ rating: null, reviewCount: 0 }, true)).toBe(
       "IAPD record only",

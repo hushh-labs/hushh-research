@@ -241,12 +241,12 @@ describe("Jhumma Dec 16 Live UAT Retest — all 9 items regression suite", () =>
     expect(carefulOrder[0]).toBe("Marcus Sterling, CFP");
   });
 
-  it("Item 5: every advisor card displays numeric fee rate/range, CRD, New advisor state, and one persona fit line", () => {
+  it("Item 5: every advisor card displays honest fee terms, CRD, honest rating state, and one persona fit line", () => {
     for (const advisor of UAT_ADVISORS) {
       const fee = formatAdvisorNumericFee(advisor);
-      expect(fee).toMatch(/\d+(?:\.\d+)?%|\$\d/);
+      expect(fee).not.toMatch(/Est\.\s*0\.85%/i);
       const ratingState = formatAdvisorRatingState(advisor, false);
-      expect(ratingState).toBe("SEC/FINRA verified");
+      expect(ratingState).toBe("No client reviews yet");
       const fit = buildAdvisorPersonaFitLine(advisor, "careful");
       expect(fit).toContain("Careful fit:");
     }
@@ -269,8 +269,8 @@ describe("Jhumma Dec 16 Live UAT Retest — all 9 items regression suite", () =>
 
     const trustText = screen.getByTestId("advisor-profile-trust-summary").textContent ?? "";
     expect(trustText).toContain("CRD 847934");
-    expect(trustText).toMatch(/\d+\.\d+%/);
-    expect(trustText).toContain("SEC/FINRA verified");
+    expect(trustText).not.toMatch(/Est\.\s*0\.85%/i);
+    expect(trustText).toContain("No client reviews yet");
     expect(screen.getByTestId("advisor-profile-fit-line")).toBeTruthy();
   });
 

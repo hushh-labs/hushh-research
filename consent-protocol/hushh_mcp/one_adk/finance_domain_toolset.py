@@ -190,10 +190,12 @@ async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None
 
 
 def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
-    sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
-    if not sym:
-        return None
+    raw_sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+    raw_name = str(row.get("name") or "").strip()
     mv = _safe_float(row.get("market_value"))
+    if not raw_sym and not raw_name:
+        return None
+    sym = raw_sym or raw_name[:24].upper()
     cost_basis = _safe_float(row.get("cost_basis"))
     gain_loss = _safe_float(row.get("unrealized_gain_loss"))
     if gain_loss is None:
@@ -203,9 +205,9 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         gain_pct = _safe_float(row.get("unrealized_gain_pct"))
     if gain_pct is None and gain_loss is not None and cost_basis is not None and cost_basis > 0:
         gain_pct = round((gain_loss / cost_basis) * 100.0, 2)
-    return {
+    out: dict[str, Any] = {
         "symbol": sym,
-        "name": str(row.get("name") or sym)[:80],
+        "name": (raw_name or sym)[:80],
         "currency": str(row.get("currency") or "").strip().upper() or None,
         "market_value": mv,
         "cost_basis": cost_basis,
@@ -213,6 +215,13 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "unrealized_gain_loss_pct": gain_pct,
         "quantity": _safe_float(row.get("quantity") or row.get("shares")),
     }
+    if row.get("is_cash_equivalent") is not None:
+        out["is_cash_equivalent"] = bool(row.get("is_cash_equivalent"))
+    for meta_key in ("asset_bucket", "asset_type", "asset_class", "sector", "price_basis"):
+        meta_val = row.get(meta_key)
+        if isinstance(meta_val, str) and meta_val.strip():
+            out[meta_key] = meta_val.strip()
+    return out
 
 
 def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
@@ -515,7 +524,8 @@ _BOND_HINT_TOKENS: tuple[str, ...] = (
     "total return",
     "debt",
     "debenture",
-    "cd ",
+    "certificate of deposit",
+    "brokered cd",
 )
 _INTL_HINT_TOKENS: tuple[str, ...] = (
     "international",
@@ -641,21 +651,37 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
 
         weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
         weights.append((sym, weight))
+        from hushh_mcp.finance_import.asset_classification import classify_holding_asset_bucket
+
+        canonical_bucket = classify_holding_asset_bucket(
+            symbol=sym,
+            name=str(row.get("name") or ""),
+            asset_type=str(row.get("asset_type") or ""),
+            asset_class=str(row.get("asset_class") or ""),
+            sector=str(row.get("sector") or ""),
+            is_cash_equivalent=bool(row.get("is_cash_equivalent")),
+        )
         row_hint = " ".join(
             str(row.get(k) or "")
             for k in ("asset_bucket", "asset_type", "asset_class", "sector", "name")
         ).lower()
-        is_bond_holding = sym in _BOND_ETFS or any(tok in row_hint for tok in _BOND_HINT_TOKENS)
+        is_bond_holding = (
+            canonical_bucket == "fixed_income"
+            or sym in _BOND_ETFS
+            or any(tok in row_hint for tok in _BOND_HINT_TOKENS)
+        )
         is_intl_holding = sym in _INTERNATIONAL_ETFS or any(
             tok in row_hint for tok in _INTL_HINT_TOKENS
         )
         if is_bond_holding:
             bond_val += mv
-            etf_val += mv
         elif is_intl_holding:
             intl_val += mv
-            etf_val += mv
-        elif sym in _KNOWN_EQUITY_ETFS:
+            if sym in _INTERNATIONAL_ETFS or "etf" in row_hint or "fund" in row_hint:
+                etf_val += mv
+            else:
+                single_stock_val += mv
+        elif sym in _KNOWN_EQUITY_ETFS or "etf" in row_hint or "index fund" in row_hint:
             etf_val += mv
             etf_lookthrough_tech_val += mv * _ETF_TECH_OVERLAP_WEIGHT.get(sym, 0.0)
         else:
@@ -812,7 +838,17 @@ async def read_portfolio_snapshot(
             "section": section,
             "message": "No encrypted portfolio mirror is available yet.",
         }
-    holdings = [row for row in (mirror.get("holdings") or []) if isinstance(row, dict)]
+    holdings = sorted(
+        [row for row in (mirror.get("holdings") or []) if isinstance(row, dict)],
+        key=lambda row: (
+            1
+            if bool(row.get("is_cash_equivalent"))
+            or str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+            in _CASH_EQUIVALENT_SYMBOLS
+            else 0,
+            -(_safe_float(row.get("market_value")) or 0.0),
+        ),
+    )
     analytics = compute_portfolio_analytics(mirror)
     return {
         "status": "ok",
@@ -1121,11 +1157,24 @@ def _compute_portfolio_optimizer_payload(
         if (not has_bonds and not has_international)
         else f"{position_count} holdings · {'no bonds' if not has_bonds else 'no international'}"
     )
-    conc_detail = (
-        f"Top {top_weight:.1f}% · Top 5 {top5_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% total tech (with ETFs)"
-        if lookthrough_tech_pct >= 20.0
-        else f"Top position {top_weight:.1f}% · Top 3 {top3_weight:.1f}%"
-    )
+    if position_count <= 2:
+        conc_detail = (
+            f"All {position_count} holdings · Top {top_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% total tech"
+            if lookthrough_tech_pct >= 20.0
+            else f"All {position_count} holdings · Top position {top_weight:.1f}%"
+        )
+    elif position_count < 5:
+        conc_detail = (
+            f"Top {top_weight:.1f}% · All {position_count} holdings · ~{lookthrough_tech_pct:.0f}% total tech (with ETFs)"
+            if lookthrough_tech_pct >= 20.0
+            else f"Top position {top_weight:.1f}% · Top {min(3, position_count)} {top3_weight:.1f}%"
+        )
+    else:
+        conc_detail = (
+            f"Top {top_weight:.1f}% · Top 5 {top5_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% total tech (with ETFs)"
+            if lookthrough_tech_pct >= 20.0
+            else f"Top position {top_weight:.1f}% · Top 3 {top3_weight:.1f}%"
+        )
     health_radar = [
         {
             "dimension": "Diversification",

@@ -135,8 +135,10 @@ def build_india_sectors(
 ) -> tuple[list[dict[str, Any]], str]:
     """Sector rows in the US sector-rotation shape: last session and five-session returns."""
 
+    ist_tz = ZoneInfo("Asia/Kolkata")
+
     def day(point: dict[str, float]) -> str:
-        return datetime.fromtimestamp(point["t"], tz=UTC).date().isoformat()
+        return datetime.fromtimestamp(point["t"], tz=ist_tz).date().isoformat()
 
     rows: list[dict[str, Any]] = []
     for sector, symbol in INDIA_SECTORS.items():
@@ -158,7 +160,7 @@ def build_india_sectors(
                 as_of = index_quoted_at.strip()
                 try:
                     parsed_idx = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
-                    period_end = parsed_idx.astimezone(UTC).date().isoformat()
+                    period_end = parsed_idx.astimezone(ist_tz).date().isoformat()
                 except ValueError:
                     pass
         rows.append(
@@ -183,7 +185,7 @@ def build_india_sectors(
     return rows, "ok" if len(rows) == len(INDIA_SECTORS) else "partial"
 
 
-def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
+def parse_india_news(xml_text: str, *, max_age_days: int | None = None) -> list[dict[str, Any]]:
     """Newest first, one row per headline, publisher suffix removed from the title."""
     try:
         root = DefusedET.fromstring(xml_text)
@@ -191,6 +193,7 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
         return []
     rows: list[tuple[datetime, dict[str, Any]]] = []
     seen: set[str] = set()
+    cutoff = datetime.now(UTC) - timedelta(days=max_age_days) if max_age_days is not None else None
     for item in root.findall(".//item"):
         raw_title = (item.findtext("title") or "").strip()
         url = (item.findtext("link") or "").strip()
@@ -208,7 +211,12 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
             published = parsedate_to_datetime((item.findtext("pubDate") or "").strip())
             published = published if published.tzinfo else published.replace(tzinfo=UTC)
         except (TypeError, ValueError):
-            published = datetime.fromtimestamp(0, tz=UTC)
+            continue
+        published_utc = published.astimezone(UTC)
+        if published_utc.year < 2000:
+            continue
+        if cutoff is not None and published_utc < cutoff:
+            continue
         rows.append(
             (
                 published,
@@ -221,7 +229,8 @@ def parse_india_news(xml_text: str) -> list[dict[str, Any]]:
                     "published_at": published.astimezone(UTC).isoformat(),
                     "source_name": source_name or "Google News",
                     "source_logo_url": publisher_logo_url(
-                        source_node.get("url") if source_node is not None else None
+                        source_node.get("url") if source_node is not None else None,
+                        source_name=source_name,
                     ),
                     "provider": "google_news_rss",
                     "image_url": None,
@@ -257,7 +266,7 @@ async def fetch_india_news(
     ) as client:
         response = await client.get(url)
         response.raise_for_status()
-    rows = parse_india_news(response.text or "")
+    rows = parse_india_news(response.text or "", max_age_days=max(14, days_back))
     return [{**row, "symbol": symbol} for row in rows] if symbol else rows
 
 
