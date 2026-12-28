@@ -38,7 +38,7 @@ export function useTopChromeClearancePx(
     }
 
     let resizeObserver: ResizeObserver | null = null;
-    let mutationObserver: MutationObserver | null = null;
+    let rafId: number | null = null;
 
     const measure = () => {
       const layout = document.querySelector<HTMLElement>(TOP_SHELL_SELECTOR);
@@ -79,20 +79,19 @@ export function useTopChromeClearancePx(
       return true;
     };
 
-    if (!attachResizeObserver() && typeof MutationObserver !== "undefined" && document.body) {
-      mutationObserver = new MutationObserver(() => {
-        if (attachResizeObserver()) {
-          mutationObserver?.disconnect();
-          mutationObserver = null;
-        }
+    if (!attachResizeObserver() && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        attachResizeObserver();
       });
-      mutationObserver.observe(document.body, { childList: true, subtree: true });
     }
 
     window.addEventListener("resize", measure);
     return () => {
       resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
+      if (rafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener("resize", measure);
     };
   }, [active, gapPx, refreshKey]);
