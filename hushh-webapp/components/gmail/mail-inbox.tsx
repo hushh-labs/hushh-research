@@ -63,7 +63,7 @@ const FRESH_MS = 2 * 60_000;
 /** Deleting this many at once asks first. Fewer are one Undo away. */
 const ASK_BEFORE_DELETING = 10;
 /** How many emails at the top of a list are read before one is opened, once the list has been still this long. */
-const READ_AHEAD = 6;
+const READ_AHEAD = 10;
 const STILL_MS = 300;
 /** Coming back to Mail within this time shows the Inbox as it was left. */
 const LEFT_MS = 10 * 60_000;

@@ -80,9 +80,9 @@ it("reads an email ahead when the owner reaches for its row", async () => {
   expect(mail.conversationAhead).not.toHaveBeenCalled();
   fireEvent.pointerDown(first);
   expect(mail.conversationAhead).toHaveBeenCalledExactlyOnceWith(work, expect.stringContaining("ms1.work-"));
-  // Without being reached for, the first six are read once the list is still.
+  // Without being reached for, the first ten are read once the list is still.
   mail.conversationAhead.mockClear();
-  await waitFor(() => expect(mail.conversationAhead.mock.calls).toEqual(rowsOf("work", 6).map(({ source }) => [work, source, true])));
+  await waitFor(() => expect(mail.conversationAhead.mock.calls).toEqual(rowsOf("work", 10).map(({ source }) => [work, source, true])));
 });
 
 describe("Coming back to Mail", () => {
