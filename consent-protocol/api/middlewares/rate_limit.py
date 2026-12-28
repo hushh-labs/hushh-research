@@ -213,6 +213,7 @@ class RateLimits:
     # Agent chat - moderate limit
     AGENT_CHAT = "30/minute"  # noqa: S105
     IDENTITY_VERIFICATION_SESSION = "10/minute"  # noqa: S105
+    IDENTITY_VERIFICATION_RESET = "5/minute"  # noqa: S105
     IDENTITY_VERIFICATION_STATUS = "60/minute"  # noqa: S105
 
     # Public person identity is intentionally tiny, but it is also an anonymous

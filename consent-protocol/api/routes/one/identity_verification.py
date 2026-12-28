@@ -20,6 +20,7 @@ from hushh_mcp.services.stripe_identity_verification import (
     VerificationRefusal,
     identity_config,
     receive_webhook,
+    reset_verification,
     start_verification,
     verification_status,
 )
@@ -42,6 +43,8 @@ class VerificationStatus(PodVerificationStatus):
     recovery_action: str | None
     retryable: bool
     can_resume_existing_session: bool
+    # Shared UAT only: lets testers clear their own result and verify again.
+    resetAvailable: bool = False
 
 
 class VerificationSession(BaseModel):
@@ -82,8 +85,9 @@ async def owner_status(
         if SIGNATURE_HEADER in request.headers or POD_IDENTITY_HEADER in request.headers:
             return await _pod_status(request, authorization)
         uid = await require_firebase_auth_read_only(authorization)
+        cfg = await identity_config()
         return VerificationStatus.model_validate(
-            await verification_status(uid, await identity_config())
+            {**await verification_status(uid, cfg), "resetAvailable": cfg.shared_uat}
         )
     except IdentityVerificationError as exc:
         raise _failure(exc) from None
@@ -106,6 +110,25 @@ async def begin_session(
     if isinstance(url, VerificationRefusal):
         raise _failure(IdentityVerificationError(url.value, 409))
     return VerificationSession(url=url)
+
+
+@router.post("/reset", response_model=VerificationStatus)
+@limiter.limit(RateLimits.IDENTITY_VERIFICATION_RESET)
+async def reset_owner_verification(
+    request: Request, response: Response, uid: str = Depends(require_firebase_auth_read_only)
+):
+    """Shared UAT testing only. Every other environment answers 404."""
+    response.headers.update(_NO_STORE)
+    try:
+        cfg = await identity_config()
+        await reset_verification(uid, cfg)
+        return VerificationStatus.model_validate(
+            {**await verification_status(uid, cfg), "resetAvailable": cfg.shared_uat}
+        )
+    except IdentityVerificationError as exc:
+        raise _failure(exc) from None
+    except (asyncpg.PostgresError, TimeoutError):
+        raise _failure(IdentityVerificationError("identity_unavailable", 503)) from None
 
 
 @router.post("/webhook", status_code=204)
