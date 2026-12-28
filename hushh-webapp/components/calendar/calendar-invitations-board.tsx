@@ -500,11 +500,11 @@ export function CalendarInvitationsBoard(props: Props) {
     if (view === "failed") return "failed";
     return availabilityFor(view, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) });
   };
-  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} organizerPhoto={photoOf(row.event.organizer?.email)} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
+  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} organizerPhoto={photoOf(row.event.organizer?.email)} organizerName={organizerName(row.event.organizer)} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
     onSchedule={onSchedule} onDetail={() => setSheet({ kind: "detail", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
     onOffer={opening => setSheet({ kind: "suggest", event: row.event, ...(opening ? { again: { opening } } : {}) })}
     onOpenDecline={() => setSheet({ kind: "decline", event: row.event, reason: "" })}
-    series={isSeries(row.event)} onAccept={() => startAccept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
+    series={isSeries(row.event)} onAccept={() => startAccept(row.event)} onMaybe={() => startMaybe(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
   const group = (title: string, items: typeof rows, extra?: React.ReactNode) => items.length ? <section className={styles.group} aria-label={title}>
     {title === "Needs your reply" && hideNeedsTitle ? null : <h2 className={styles.groupTitle}>{title}</h2>}
     <ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;

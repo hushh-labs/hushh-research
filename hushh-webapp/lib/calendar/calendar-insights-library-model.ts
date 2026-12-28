@@ -153,8 +153,10 @@ export function organisationName(domain: string): string {
 
 export function firstName(label: string): string {
   const base = label.includes("@") ? label.split("@")[0]!.replace(/[._-]+/g, " ") : label;
-  const first = base.trim().split(/\s+/)[0] ?? "";
-  return first ? first[0]!.toLocaleUpperCase() + first.slice(1) : label;
+  const tokens = base.trim().split(/\s+/).map(t => t.replace(/[.,]+$/g, "")).filter(Boolean);
+  if (!tokens.length) return label;
+  const candidate = tokens[0]!.length === 1 && tokens.length > 1 ? tokens[1]! : tokens[0]!;
+  return candidate[0]!.toLocaleUpperCase() + candidate.slice(1);
 }
 
 /** Guests who are not on the owner's own domain. A personal mailbox is one person, not an organisation. */
