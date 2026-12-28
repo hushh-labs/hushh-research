@@ -309,6 +309,24 @@ export function ChatSavedGoalsCard({
     }), "Goal updated.", editor.goal.id, savedTitle);
   }
 
+  function applyProposedUpdates(goal: Goal) {
+    if (!offer.updates || updatesApplied) return;
+    const proposedSteps = (offer.updates.steps ?? []).map(step => step.trim()).filter(Boolean);
+    const nextPlan: GoalPlanInput = {
+      ...goal,
+      ...offer.updates,
+      title: (offer.updates.title ?? goal.title).trim(),
+      outcome: (offer.updates.outcome ?? goal.outcome).trim(),
+      category: (offer.updates.category !== undefined ? offer.updates.category : goal.category)?.trim() || null,
+      targetDate: offer.updates.targetDate !== undefined ? offer.updates.targetDate : goal.targetDate,
+      ...(proposedSteps.length > 0 ? { steps: proposedSteps } : {}),
+    };
+    void confirm(() => GoalsPkmService.savePlan({
+      ...credentials, isCurrent, confirmedByUser: true, goalId: goal.id,
+      expectedRevision: goal.revision, plan: nextPlan,
+    }), proposedSteps.length > 0 ? (proposedSteps.length === 1 ? "Step added to goal." : "Steps added to goal.") : "Goal updated.", goal.id, nextPlan.title);
+  }
+
   function setTaskStatus(task: TodoItem, next: "pending" | "done", ranFor?: string) {
     void confirm(async () => {
       const result = await TodoListPkmService.setStatus({
@@ -354,6 +372,16 @@ export function ChatSavedGoalsCard({
   const linkedGoal = linkedGoals?.length === 1 ? linkedGoals[0] : undefined;
   const offerSteps = selected && isGoal(selected) && selected.status === "active" &&
     !selected.taskIds.length && offer.intent === "view";
+  const proposedSteps = (offer.updates?.steps ?? []).map(step => step.trim()).filter(Boolean);
+  const hasProposedUpdates = Boolean(
+    selected && isGoal(selected) && !updatesApplied && offer.updates && (
+      proposedSteps.length > 0 ||
+      (offer.updates.title && offer.updates.title.trim() !== selected.title) ||
+      (offer.updates.outcome && offer.updates.outcome.trim() !== selected.outcome) ||
+      (offer.updates.targetDate !== undefined && offer.updates.targetDate !== selected.targetDate) ||
+      (offer.updates.category !== undefined && offer.updates.category !== selected.category)
+    ),
+  );
   const completeLabel = selected && isGoal(selected) ? "Mark goal complete" : "Mark task complete";
   const heading = offer.target === "goal" ? "Saved goals" : "Saved tasks";
   const controlsDisabled = busy || saving || status !== "ready";
@@ -445,6 +473,46 @@ export function ChatSavedGoalsCard({
                     busy={controlsDisabled}
                     onCompleteStep={(task) => completeLinkedStep(selected.id, task)}
                   />
+                  {hasProposedUpdates && offer.updates ? (
+                    <div
+                      aria-label="Proposed changes"
+                      className="space-y-2 rounded-[8px] border border-[color:var(--app-accent)]/30 bg-[color:var(--app-accent-tint)]/35 px-3.5 py-3"
+                    >
+                      <p data-one-type-role="caption" className="text-one-caption font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                        {proposedSteps.length > 0 && !offer.updates.title && !offer.updates.outcome && offer.updates.targetDate === undefined
+                          ? (proposedSteps.length === 1 ? "Proposed step to add" : "Proposed steps to add")
+                          : "Proposed changes"}
+                      </p>
+                      {offer.updates.title && offer.updates.title.trim() !== selected.title ? (
+                        <p className="text-one-body text-foreground">
+                          <span className="font-medium text-[color:var(--app-secondary-label)]">Title: </span>
+                          {offer.updates.title}
+                        </p>
+                      ) : null}
+                      {offer.updates.outcome && offer.updates.outcome.trim() !== selected.outcome ? (
+                        <p className="text-one-body text-foreground">
+                          <span className="font-medium text-[color:var(--app-secondary-label)]">Outcome: </span>
+                          {offer.updates.outcome}
+                        </p>
+                      ) : null}
+                      {offer.updates.targetDate !== undefined && offer.updates.targetDate !== selected.targetDate ? (
+                        <p className="text-one-body text-foreground">
+                          <span className="font-medium text-[color:var(--app-secondary-label)]">Target date: </span>
+                          {offer.updates.targetDate ? formatDetailDate(offer.updates.targetDate) : "Cleared"}
+                        </p>
+                      ) : null}
+                      {proposedSteps.length > 0 ? (
+                        <ul aria-label="Proposed steps" className="space-y-1.5 text-one-body text-foreground">
+                          {proposedSteps.map((step, index) => (
+                            <li key={`${step}-${index}`} className="flex items-start gap-2 break-words">
+                              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </>
               )}
               {linkedGoal && (
@@ -476,15 +544,25 @@ export function ChatSavedGoalsCard({
                     Undo
                   </Button>
                 )}
+                {isGoal(selected) && hasProposedUpdates && (
+                  <Button
+                    className="h-auto min-h-11 rounded-full px-4 py-2"
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={() => applyProposedUpdates(selected)}
+                  >
+                    {saving ? "Saving…" : "Confirm"}
+                  </Button>
+                )}
                 {isGoal(selected) && offer.intent !== "complete" && (
                   <Button
                     className={
-                      offerSteps
+                      offerSteps && !hasProposedUpdates
                         ? "h-auto min-h-11 rounded-full px-4 py-2"
                         : "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
                     }
                     type="button"
-                    variant={offerSteps ? undefined : "plain"}
+                    variant={offerSteps && !hasProposedUpdates ? undefined : "plain"}
                     disabled={controlsDisabled}
                     onClick={() => {
                       if (isCurrent()) {
@@ -498,12 +576,12 @@ export function ChatSavedGoalsCard({
                 {(selected.status === "active" || selected.status === "pending") && (
                   <Button
                     className={
-                      offerSteps
+                      offerSteps || hasProposedUpdates
                         ? "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
                         : "h-auto min-h-11 rounded-full px-4 py-2"
                     }
                     type="button"
-                    variant={offerSteps ? "plain" : undefined}
+                    variant={offerSteps || hasProposedUpdates ? "plain" : undefined}
                     disabled={controlsDisabled}
                     onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}
                   >

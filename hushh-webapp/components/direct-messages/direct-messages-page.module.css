@@ -1758,8 +1758,8 @@ article[data-message-role="peer"] .messageCluster {
   color: var(--chat-accent);
   background: var(--chat-row-active);
 }
-.inboxSearch { padding: 4px var(--messages-pane-inset) 10px; }
-.inboxLaneSwitcher { min-width: 0; padding: 0 var(--messages-pane-inset) 12px; }
+.inboxSearch { padding: 4px 18px 0; }
+.inboxLaneSwitcher { min-width: 0; margin: 10px 0; padding: 0 18px; }
 .selectThread {
   width: min(100% - 2 * var(--messages-pane-inset), 24rem);
   margin: auto;
@@ -1822,17 +1822,83 @@ article[data-message-role="peer"] .messageCluster {
   margin: 0 calc(var(--messages-pane-inset) - var(--messages-list-inset));
 }
 .inboxSearchField {
+  --type-input-value-size: 16px;
+  height: 40px;
   min-height: 40px;
+  gap: 12px;
+  padding: 0 16px;
   border: 1px solid var(--chat-line);
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--chat-surface);
   color: var(--chat-muted);
 }
-.inboxSearchField input { font-size: var(--one-type-body-size); }
+.inboxSearchField > svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.inboxSearchField input { font-size: 16px; }
 .inboxSearchField input::placeholder { color: var(--chat-muted); opacity: 0.9; }
-.inboxLaneSwitcher :global([role="tab"] span:last-child) {
+.inboxLaneSwitcher :global([role="tablist"]) {
+  height: auto;
+  padding: 3px;
+  border-radius: 999px;
+}
+.inboxLaneSwitcher :global([data-testid="segmented-tabs-indicator"]) {
+  top: 3px;
+  bottom: 3px;
+}
+.inboxLaneSwitcher :global([data-testid="segmented-tabs-indicator"] > span) {
+  width: calc(100% - 6px);
+  border-radius: 999px;
+}
+.inboxLaneSwitcher :global([role="tab"]) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: 999px;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.inboxLaneSwitcher :global([role="tab"] span[aria-hidden="true"]) {
+  min-width: 19px;
+  padding: 1px 5px;
+  border-radius: 999px;
   background: color-mix(in oklab, var(--chat-text) 10%, transparent);
   color: var(--chat-text);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.inboxFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 18px 12px;
+}
+.inboxFilterChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+@media (pointer: coarse) {
+  .inboxFilterChip::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
 }
 .laneSwitcher {
   display: grid;
@@ -2032,7 +2098,9 @@ article[data-message-role] .messageActions .messageActionButton {
 .fileMessageCard span { overflow-wrap: anywhere; }
 .recordingControls { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-end; gap: 4px; }
 .recordingControls > span { margin-inline-end: auto; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recordingDiscardButton { min-height: var(--messages-control-size); padding: 0 8px; border: 0; background: transparent; color: var(--chat-muted); font-size: 12px; }
+.recordingDiscardButton { display: grid; place-items: center; width: var(--messages-control-size); height: var(--messages-control-size); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--chat-muted); }
+.recordingDiscardButton:hover { color: var(--app-destructive); }
+.recordingDiscardIcon { width: 14px; height: 14px; }
 .recordingPauseButton:hover:not(:focus-visible) { outline: none; }
 .recordingStopIcon { width: 14px; height: 14px; }
 .recordingSendIcon { width: 20px; height: 20px; transform: rotate(180deg); }
@@ -2239,7 +2307,7 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 
 /* Messages owns these roles in both the list and the selected thread. Keep
    content, receipts and the two bubble palettes separate from navigation UI. */
-.page .inboxSearchField input,
+.page .inboxSearchField input { font-family: var(--font-app-body); font-size: 16px; line-height: 22px; font-weight: 400; }
 .page .threadSearchField input { font-family: var(--font-app-body); font-size: 14px; line-height: 22px; font-weight: 400; }
 .page :is(.loading, .emptyInbox p, .emptyThread p, .threadError p, .errorState p, .readOnlyNotice, .composerError, .messageActionError) {
   font-family: var(--font-app-body);

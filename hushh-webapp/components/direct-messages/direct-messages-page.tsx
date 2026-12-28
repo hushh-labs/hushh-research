@@ -138,9 +138,6 @@ import {
   Send,
   Smile,
   Star,
-  DesktopIcon,
-  MoonIcon,
-  SunIcon,
   Plus,
   Image as ImageIcon,
   FilePenLine,
@@ -531,7 +528,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const profileAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const ownerId = userId;
   const vault = useContext(VaultContext);
-  const { activeTheme, isDark, selectTheme } = useStableThemeSelection();
+  const { isDark } = useStableThemeSelection();
   const router = useRouter();
   const requestedPersonRef = selection?.kind === "person" ? selection.ref : "";
   const requestedConversationId = selection?.kind === "conversation" ? selection.ref : "";
@@ -3015,7 +3012,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
         variant="compact"
-        className="h-9"
         value={lane}
         onValueChange={(next) => chooseLane(next as "people" | "circles")}
         ariaLabel="Message lanes"
@@ -3036,31 +3032,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       />
     </div>
   ), [lane, chooseLane, peopleCountLabel, peopleBadge, circleCount]);
-  const normalizedThemeMode: "light" | "system" | "dark" =
-    activeTheme ?? "system";
-  const nextThemeMode: "light" | "system" | "dark" =
-    normalizedThemeMode === "light"
-      ? "system"
-      : normalizedThemeMode === "system"
-        ? "dark"
-        : "light";
-  const themeToggle = useMemo(() => (
-    <button
-      type="button"
-      className={styles.refreshButton}
-      aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      title={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => selectTheme(nextThemeMode)}
-    >
-      {normalizedThemeMode === "light" ? (
-        <SunIcon className="h-5 w-5" aria-hidden="true" />
-      ) : normalizedThemeMode === "dark" ? (
-        <MoonIcon className="h-5 w-5" aria-hidden="true" />
-      ) : (
-        <DesktopIcon className="h-5 w-5" aria-hidden="true" />
-      )}
-    </button>
-  ), [normalizedThemeMode, nextThemeMode, selectTheme]);
   const profileDisplayName = user?.displayName;
   const hasSignedInUser = Boolean(user);
   const profileAction = useMemo(
@@ -3113,21 +3084,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <h1>Messages</h1>
             </div>
             <div className={styles.inboxHeaderActions}>
-              {themeToggle}
               <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
-              <button type="button" className={styles.refreshButton}
-                aria-label="Refresh conversations" title="Refresh conversations" aria-busy={listRefreshing}
-                onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
-                <RefreshCw className={cn("h-5 w-5", listRefreshing && "animate-spin motion-reduce:animate-none")}
-                  aria-hidden="true" />
-              </button>
               <span className="sr-only" role="status">{listRefreshing ? "Refreshing conversations…" : ""}</span>
               {profileAction}
             </div>
           </header>
           <div className={styles.inboxSearch}>
             <label className={styles.inboxSearchField}>
-              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Search className="size-[18px] shrink-0" aria-hidden="true" />
               <span className="sr-only">Search conversations</span>
               <input
                 ref={inboxSearchInputRef}
@@ -3153,14 +3117,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </label>
           </div>
           {laneSwitcher}
-          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-1">
+          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className={styles.inboxFilterBar}>
             {(["all", "unread", "favorites"] as const).map(value => <button key={value} type="button"
               aria-pressed={inboxFilter === value}
               className={cn(
-                "min-h-11 min-w-11 rounded-full border px-3.5 text-xs transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
+                styles.inboxFilterChip,
+                "border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
                 inboxFilter === value
-                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] font-semibold text-[color:var(--chat-accent-ink,var(--chat-accent))]"
-                  : "border-border/70 bg-background/80 font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                  : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
@@ -4554,7 +4519,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
           onThreadOpenChange={setCircleThreadOpen} onCircleCountChange={setCircleCount}
           initialCircleId={restoredSelection?.lane === "circles" ? restoredSelection.circleId : null}
-          laneSwitcher={laneSwitcher} headerActions={themeToggle} profileAction={profileAction} />
+          laneSwitcher={laneSwitcher} profileAction={profileAction} />
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>

@@ -821,7 +821,7 @@ def test_a2ui_surface_fixes_cost_basis_four_indices_and_no_card_tier_jargon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
-    # 1. Portfolio overview uses "Cost basis" instead of "Invested".
+    # 1. Portfolio overview uses "Cost basis" bound to /portfolio/costBasisValue instead of "Invested".
     port = a2ui.build_finance_portfolio_surface(section="holdings")
     metrics = next(
         c for c in port["createSurface"]["components"] if c["component"] == "MetricStrip"
@@ -829,6 +829,8 @@ def test_a2ui_surface_fixes_cost_basis_four_indices_and_no_card_tier_jargon(
     labels = [item["label"] for item in metrics["items"]]
     assert "Cost basis" in labels
     assert "Invested" not in labels
+    cost_item = next(item for item in metrics["items"] if item["label"] == "Cost basis")
+    assert cost_item["value"] == {"@path": "/portfolio/costBasisValue"}
 
     # 2. Live market quotes shows all 4 broad US indices (SPY, QQQ, DIA, IWM).
     quotes_surface = a2ui.build_market_quotes_surface(
@@ -1499,3 +1501,41 @@ async def test_trailing_adk_request_confirmation_and_out_of_order_mixed_id_sibli
     assert len(kept_frs) == 1
     assert kept_frs[0].id is None
     assert kept_frs[0].response["status"] == "interrupted_read"
+
+
+def test_uat_live_qa_fixes_bonds_copy_india_status_staleness_and_mojibake() -> None:
+    from api.routes.finance import market_insights
+
+    # 1. Zero-bond portfolios say "in cash", never "in cash or bonds".
+    step_no_bonds, _ = fdt._first_money_steps(
+        {"single_stock_pct": 80.0, "etf_pct": 16.4, "bond_pct": 0.0},
+        top_symbol="VOO",
+        top_weight=17.2,
+        cash_pct=3.6,
+        losers=[],
+        is_stale=False,
+        observation_date="2026-11-30",
+    )
+    assert "in cash." in step_no_bonds["text"]
+    assert "bonds" not in step_no_bonds["text"].lower()
+
+    step_with_bonds, _ = fdt._first_money_steps(
+        {"single_stock_pct": 80.0, "etf_pct": 12.0, "bond_pct": 2.5},
+        top_symbol="VOO",
+        top_weight=17.2,
+        cash_pct=3.5,
+        losers=[],
+        is_stale=False,
+        observation_date="2026-11-30",
+    )
+    assert "in cash or bonds." in step_with_bonds["text"]
+
+    # 2. Mojibake from third-party news feeds is repaired cleanly.
+    assert market_insights._repair_mojibake("Thursdayâ€™s surge") == "Thursday’s surge"
+    assert market_insights._repair_mojibake("Clean headline") == "Clean headline"
+
+    # 3. Stale prior-day / weekend market status is rejected for NSE.
+    assert market_insights._market_status_is_stale_for_exchange(
+        {"value": "Closed (weekend)", "as_of": "2020-01-05T10:00:00Z"},
+        "NS",
+    )

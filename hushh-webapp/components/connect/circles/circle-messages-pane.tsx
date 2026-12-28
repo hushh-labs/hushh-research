@@ -24,7 +24,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -522,17 +522,12 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             className={peopleStyles.refreshButton} aria-label="Create circle" title="Create circle">
             <Plus aria-hidden="true" className="size-5" />
           </button>
-          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles" title="Refresh circles"
-            disabled={loading || !token || !ownerId || !vaultKey} aria-busy={loading}
-            onClick={() => setRefreshRevision(current => current + 1)}>
-            <RefreshCw aria-hidden="true" className={`size-5${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
-          </button>
           {profileAction}
         </div>
       </header>
       <div className={peopleStyles.inboxSearch}>
         <label className={peopleStyles.inboxSearchField}>
-          <Search className="size-4 shrink-0" aria-hidden="true" />
+          <Search className="size-[18px] shrink-0" aria-hidden="true" />
           <span className="sr-only">Search circles</span>
           <input ref={searchInputRef} className={styles.searchInput} type="search" value={search} onChange={event => setSearch(event.target.value)}
             placeholder="Search circles" aria-label="Search circles" />
@@ -552,13 +547,13 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         </label>
       </div>
       {laneSwitcher}
-      <div role="group" aria-label="Filter Circles chats" className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-1">
+      <div role="group" aria-label="Filter Circles chats" className={peopleStyles.inboxFilterBar}>
         {(["all", "unread", "favorites"] as const).map((value) => (
           <button
             key={value}
             type="button"
             aria-pressed={circleFilter === value}
-            className={`min-h-11 min-w-11 rounded-full border px-3.5 text-xs transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] font-semibold text-[color:var(--chat-accent-ink,var(--chat-accent))]" : "border-border/70 bg-background/80 font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
+            className={`${peopleStyles.inboxFilterChip} border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]" : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
             onClick={() => setCircleFilter(value)}
           >
             {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
