@@ -5,8 +5,11 @@ import { usePathname } from "next/navigation";
 import { ScheduledRunActions, ScheduledRunInformation, runSummary, type useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunApprovalDialog } from "@/components/scheduled-tasks/scheduled-run-approval-dialog";
-import { CalendarClock, CalendarDays, ChevronLeft, ClipboardList, RefreshCw } from "@/components/icons";
+import { CalendarClock, CalendarDays, Check, ChevronLeft, ClipboardList, Pencil, RefreshCw, Trash2 } from "@/components/icons";
+import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Button } from "@/components/ui/button";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
+import { cn } from "@/lib/utils";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { ONE_TASK_TEMPLATE, areScheduledTasksAvailable, type ScheduledRun, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
@@ -41,30 +44,154 @@ export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, 
     onDetailBackChange?.(back);
     return () => onDetailBackChange?.(null);
   }, [onDetailBackChange, back]);
-  return <section aria-label="Task details" data-one-type-scale="16-14-12" className={styles.detail}>
-    <header className={styles.detailHeader}><button type="button" data-one-type-role="action" className={styles.back} disabled={busy} onClick={onBack} aria-label="Back to tasks"><ChevronLeft aria-hidden /> To-do</button></header>
-    <div className={styles.detailBody}>
-      {renaming && onRename ? <form className="space-y-2" onSubmit={event => {
-        event.preventDefault();
-        if (!busy && name.trim()) void onRename(task, name.trim()).then(saved => { if (saved) setRenaming(false); });
-      }}>
-        <Input autoFocus aria-label="Task name" maxLength={240} value={name} disabled={busy} onChange={event => setName(event.target.value)} />
-        <div className="flex gap-2"><Button type="submit" disabled={busy || !name.trim()}>Save</Button>
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => setRenaming(false)}>Cancel</Button></div>
-      </form> : <h3 data-one-type-role="title" className={styles.detailTitle}>{task.title}</h3>}
-      {date || time ? <p data-one-type-role="caption" className={styles.detailMeta}>{[date, time].filter(Boolean).join(" · ")}</p> : null}
-      {task.sourceAgent ? <div data-one-type-role="caption" className={styles.sourceLabels}><span>{task.sourceAgent === "calendar" ? <CalendarDays aria-hidden /> : <ClipboardList aria-hidden />}{TODO_SOURCE_LABELS[task.sourceAgent]}</span></div> : null}
-      <div className={styles.divider} />
-      <p role="status" className="sr-only">{task.status === "done" ? "Completed" : "To do"}</p>
-      {task.notes ? <div className={styles.information}><h4 data-one-type-role="heading">{task.sourceAgent === "calendar" ? "About the meeting" : "About this task"}</h4><p data-one-type-role="body">{task.notes}</p></div> : null}
-    </div>
-    <footer className={styles.detailFooter}>
-      {error ? <p role="alert" data-one-type-role="caption" className="text-one-caption text-destructive">{error}</p> : null}
-      <button type="button" data-one-type-role="action" className={styles.primary} disabled={busy} onClick={() => onToggle(task, task.status !== "done")}>{task.status === "done" ? "Mark as not completed" : "Mark as completed"}</button>
-      {onRename && task.type === "manual" ? <Button variant="ghost" disabled={busy} onClick={() => { setName(task.title); setRenaming(true); }}>Rename</Button> : null}
-      <button type="button" data-one-type-role="action" className={styles.remove} disabled={busy} onClick={() => onRemove(task)}>Remove task</button>
-    </footer>
-  </section>;
+  const isDone = task.status === "done";
+  return (
+    <section
+      aria-label="Task details"
+      data-one-type-scale="16-14-12"
+      className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 pb-36 pt-2 sm:px-6"
+    >
+      <header className="flex items-center">
+        <button
+          type="button"
+          data-one-type-role="action"
+          className="inline-flex min-h-11 items-center gap-1 rounded-[8px] px-1 text-one-action font-medium text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+          disabled={busy}
+          onClick={onBack}
+          aria-label="Back to tasks"
+        >
+          <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
+          Tasks
+        </button>
+      </header>
+
+      <SurfaceCard className="space-y-3 p-5 sm:p-6">
+        {renaming && onRename ? (
+          <form
+            className="space-y-3"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!busy && name.trim()) void onRename(task, name.trim()).then(saved => { if (saved) setRenaming(false); });
+            }}
+          >
+            <Input
+              autoFocus
+              aria-label="Task name"
+              className="h-11"
+              maxLength={240}
+              value={name}
+              disabled={busy}
+              onChange={event => setName(event.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="action" variant="secondary" disabled={busy} onClick={() => setRenaming(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="flow" disabled={busy || !name.trim()}>
+                Save
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex items-start justify-between gap-3">
+            <h3 data-one-type-role="title" className="min-w-0 flex-1 break-words text-one-title font-semibold tracking-[-0.018em] text-foreground">
+              {task.title}
+            </h3>
+            <span
+              data-one-type-role="caption"
+              className={cn(
+                "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-one-caption font-semibold",
+                isDone
+                  ? "bg-[color:var(--app-success-tint)] text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]"
+                  : "bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 rounded-full",
+                  isDone
+                    ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
+                    : "bg-[color:var(--app-accent)]",
+                )}
+              />
+              {isDone ? "Completed" : "To do"}
+            </span>
+          </div>
+        )}
+
+        {date || time || task.sourceAgent ? (
+          <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-one-caption text-[color:var(--app-secondary-label)]">
+            {date || time ? <span>{[date, time].filter(Boolean).join(" · ")}</span> : null}
+            {task.sourceAgent ? (
+              <span className="inline-flex items-center gap-1.5">
+                {task.sourceAgent === "calendar"
+                  ? <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+                  : <ClipboardList className="size-3.5 shrink-0" aria-hidden="true" />}
+                {TODO_SOURCE_LABELS[task.sourceAgent]}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <p role="status" className="sr-only">{isDone ? "Completed" : "To do"}</p>
+
+        {task.notes ? (
+          <div className="space-y-1.5 border-t border-border/70 pt-3">
+            <h4 data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
+              {task.sourceAgent === "calendar" ? "About the meeting" : "About this task"}
+            </h4>
+            <p data-one-type-role="body" className="whitespace-pre-wrap break-words text-one-body text-[color:var(--app-secondary-label)]">
+              {task.notes}
+            </p>
+          </div>
+        ) : null}
+      </SurfaceCard>
+
+      <footer className="space-y-2.5">
+        {error ? <p role="alert" data-one-type-role="caption" className="text-one-caption text-destructive">{error}</p> : null}
+        <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
+          <Button
+            type="button"
+            size="flow"
+            className="min-h-11 flex-1 justify-center rounded-full"
+            disabled={busy}
+            onClick={() => onToggle(task, !isDone)}
+          >
+            <Check className="size-4 shrink-0" aria-hidden="true" />
+            {isDone ? "Mark as not completed" : "Mark as completed"}
+          </Button>
+          {onRename && task.type === "manual" ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="flow"
+              className="min-h-11 flex-1 justify-center rounded-full bg-[color:var(--app-card-surface-default-solid)]"
+              disabled={busy}
+              onClick={() => { setName(task.title); setRenaming(true); }}
+            >
+              <Pencil className="size-4 shrink-0" aria-hidden="true" />
+              Rename
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="flow"
+            disabled={busy}
+            onClick={() => onRemove(task)}
+            className={cn(
+              CARD_SURFACE,
+              "ui-text-button-label h-11 min-h-11 flex-1 justify-center rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive",
+            )}
+          >
+            <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+            Remove task
+          </Button>
+        </div>
+      </footer>
+    </section>
+  );
 }
 
 export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerToken, onBack }: {
