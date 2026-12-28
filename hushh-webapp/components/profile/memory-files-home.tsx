@@ -183,7 +183,7 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
 
   const pagesPending = memoryFormat === "v2" && loading;
   const pagesFailed = memoryFormat === "v2" && failed;
-  // The same Update with One chat as the Personal wiki: describe a change, One edits the files.
+  // Edit Files opens the Personal wiki's Update with One chat: describe a change, One edits the files.
   const canEdit = memoryFormat === "v2" && Boolean(ownerId && vaultKey && vaultOwnerToken);
   const selectTab = (value: string, commit: boolean) => {
     const selected = MEMORY_TABS.tabs.find((item) => item.value === value);
@@ -257,7 +257,7 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
                       disabled={pagesPending || pagesFailed} aria-haspopup="dialog"
                       data-testid="memory-files-update-with-one" onClick={() => setEditing(true)}>
                       <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                      Update with One
+                      Edit Files
                     </Button>
                   ) : null}
                 </div>

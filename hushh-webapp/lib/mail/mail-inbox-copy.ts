@@ -22,12 +22,12 @@ export function toLine(to: string, own: string): string {
 const NOTHING: Record<MailSection, string> = {
   inbox: "Your inbox is empty.", receipts: "No receipts in your mail.",
   sent: "No sent emails.", drafts: "No drafts.",
-  starred: "No starred emails.", spam: "No spam.", trash: "Trash is empty.",
+  starred: "No starred emails.", spam: "No spam.", trash: "Trash is empty.", label: "No emails with this label.",
 };
 
 /** What a section says while it has no rows to show. */
 export function sectionCopy(section: MailSection) {
-  const name = section === "inbox" ? "your inbox" : mailSection(section)!.label;
+  const name = section === "inbox" ? "your inbox" : section === "label" ? "this label" : mailSection(section)!.label;
   return {
     loading: `Loading ${name}`, empty: NOTHING[section], failed: `Couldn’t load ${name}.`,
     outdated: `Your agent needs an update to show ${name}.`,

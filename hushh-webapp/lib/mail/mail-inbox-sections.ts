@@ -17,11 +17,14 @@ export const mailSections = [
   gmail: string;
 }[];
 
-export type MailSection = (typeof mailSections)[number]["value"];
+/** One of the owner's own labels. Which one is kept beside the place, because it is Gmail's and not a list of ours. */
+const labelSection = { value: "label", label: "Label", list: { folder: "label" }, gmail: "inbox" } as const;
+
+export type MailSection = (typeof mailSections)[number]["value"] | "label";
 /** Everywhere Mail can be: a section, the Overview, or Follow-ups. */
 export type MailPlace = MailSection | "overview" | "followups";
 
-export const mailSection = (value: string) => mailSections.find((section) => section.value === value);
+export const mailSection = (value: string) => [...mailSections, labelSection].find((section) => section.value === value);
 export const mailList = (place: MailPlace): MailSection | null => mailSection(place)?.value ?? null;
 /** Where archiving removes a conversation and a snooze hides one. */
 export const inInbox = (place: MailPlace) => place === "inbox";

@@ -865,6 +865,8 @@ function mailFollowupsClient() {
         counts: z.object({
           inbox: count.nullable(),
           drafts: count,
+          /** Conversations with sent mail. An older agent does not say. */
+          sent: count.nullish(),
           inbox_after: count.positive().optional(),
           inbox_days: count.positive().nullish(),
         }),

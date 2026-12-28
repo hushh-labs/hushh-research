@@ -6,8 +6,11 @@ import { calendarNoticeSchema, withCalendarNotice } from "@/lib/mail/calendar-no
 export const MAIL_PAGE_SIZE = 50;
 
 /** Important and Promotions are parts of the Inbox, which itself always lists everything in it. */
-export const mailFolders = ["inbox", "important", "promotions", "receipts", "sent", "all"] as const;
+export const mailFolders = ["inbox", "important", "promotions", "receipts", "sent", "all", "label"] as const;
 export type MailFolder = (typeof mailFolders)[number];
+
+/** The most conversations one choice reaches, whatever the list holds. */
+export const MAIL_CHOICE_MAX = 500;
 
 /** Every action is reversible: Trash is recoverable in Gmail, and nothing here deletes for good. */
 export const mailInboxActions = [
@@ -57,6 +60,8 @@ export const mailInboxRowSchema = z.object({
   message_count: z.number().int().positive(),
   /** The message shown is the owner's own draft. An older agent does not say. */
   draft: z.boolean().optional(),
+  /** The same mark on every draft to exactly the same people. An older agent does not say. */
+  recipients: z.string().optional(),
 });
 export type MailInboxRow = Omit<z.infer<typeof mailInboxRowSchema>, "notice">;
 
@@ -69,6 +74,22 @@ export const mailInboxPageSchema = z.object({
   /** Unread conversations in the whole Inbox. Null for every other list, absent from an older agent. */
   unread: z.number().int().nonnegative().nullish(),
 });
+/** The newest conversations of a list by name alone, for one change to all of them. */
+export const mailChoiceSchema = z.object({
+  items: z.array(z.object({ source: z.string().min(16).max(2048), thread_ref: z.string().min(1), unread: z.boolean() })).max(MAIL_CHOICE_MAX),
+  /** The list holds more than were named. */
+  more: z.boolean(),
+});
+export type MailChoice = z.infer<typeof mailChoiceSchema>;
+
+const count = z.number().int().nonnegative();
+/** What the menu of lists shows for one mailbox. Null is a part Gmail did not give. */
+export const mailMenuSchema = z.object({
+  receipts: z.object({ count, /** There are more than were counted. */ more: z.boolean() }).nullable(),
+  labels: z.array(z.object({ id: z.string().regex(/^Label_[A-Za-z0-9_-]{1,190}$/), name: z.string().min(1), count: count.nullable() })).nullable(),
+});
+export type MailMenu = z.infer<typeof mailMenuSchema>;
+
 export type MailInboxPage = z.infer<typeof mailInboxPageSchema>;
 
 export const mailInboxActionResultSchema = z.object({

@@ -412,3 +412,116 @@ async def test_processing_is_already_submitted_and_never_starts_again(owner_flow
     result = await identity.start_verification("owner", cfg)
     assert result is identity.VerificationRefusal.ALREADY_SUBMITTED
     sessions.create_async.assert_not_awaited()
+
+
+def _live_session(*, session_id="vs_owner", status="verified", redacted=False):
+    return stripe.identity.VerificationSession.construct_from(
+        {
+            "id": session_id,
+            "type": "document",
+            "livemode": True,
+            "status": status,
+            "url": "https://verify.stripe.com/start/fresh" if status == "requires_input" else None,
+            "last_error": None,
+            "redaction": {"status": "redacted"} if redacted else None,
+            "options": {"document": {"require_matching_selfie": True, "require_id_number": True}},
+        },
+        None,
+    )
+
+
+@pytest.fixture
+def uat_reset(monkeypatch):
+    row = {"session_id": "vs_owner"}
+    conn = SimpleNamespace(
+        fetchrow=AsyncMock(return_value=row),
+        transaction=_context,
+        execute=AsyncMock(return_value="UPDATE 1"),
+    )
+    pool = SimpleNamespace(acquire=lambda: _context(conn))
+    sessions = SimpleNamespace(
+        retrieve_async=AsyncMock(return_value=_live_session()),
+        redact_async=AsyncMock(),
+    )
+    client = SimpleNamespace(
+        v1=SimpleNamespace(identity=SimpleNamespace(verification_sessions=sessions))
+    )
+    monkeypatch.setattr(identity, "get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(identity, "_stripe_client", lambda _config: _context(client))
+    return IdentityConfig("", None, "live", ""), conn, sessions
+
+
+@pytest.mark.asyncio
+async def test_reset_is_refused_outside_shared_uat(uat_reset):
+    _, conn, sessions = uat_reset
+    for cfg in (
+        IdentityConfig("", "whsec_fixture", "live", ""),
+        IdentityConfig("", "whsec_fixture", "test", ""),
+    ):
+        with pytest.raises(IdentityVerificationError) as error:
+            await identity.reset_verification("owner", cfg)
+        assert (error.value.code, error.value.status_code) == ("identity_reset_unavailable", 404)
+    conn.fetchrow.assert_not_awaited()
+    sessions.redact_async.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reset_redacts_the_owners_bound_session_and_keeps_it_canceled(uat_reset):
+    cfg, conn, sessions = uat_reset
+    await identity.reset_verification("owner", cfg)
+    assert conn.fetchrow.await_args.args[1:] == ("owner", "live")
+    sessions.redact_async.assert_awaited_once_with("vs_owner")
+    assert conn.execute.await_args.args[1:] == ("owner", "vs_owner", "live", "canceled", None)
+
+
+@pytest.mark.asyncio
+async def test_reset_of_an_already_redacted_session_does_not_redact_again(uat_reset):
+    cfg, conn, sessions = uat_reset
+    sessions.retrieve_async.return_value = _live_session(redacted=True)
+    await identity.reset_verification("owner", cfg)
+    sessions.redact_async.assert_not_awaited()
+    assert conn.execute.await_args.args[1:] == ("owner", "vs_owner", "live", "canceled", None)
+
+
+@pytest.mark.asyncio
+async def test_reset_waits_while_stripe_is_processing(uat_reset):
+    cfg, conn, sessions = uat_reset
+    sessions.retrieve_async.return_value = _live_session(status="processing")
+    with pytest.raises(IdentityVerificationError) as error:
+        await identity.reset_verification("owner", cfg)
+    assert (error.value.code, error.value.status_code) == ("identity_processing", 409)
+    sessions.redact_async.assert_not_awaited()
+    conn.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reset_without_a_session_touches_nothing(uat_reset):
+    cfg, conn, sessions = uat_reset
+    conn.fetchrow.return_value = None
+    await identity.reset_verification("owner", cfg)
+    sessions.retrieve_async.assert_not_awaited()
+    sessions.redact_async.assert_not_awaited()
+    conn.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_start_after_reset_opens_a_fresh_session_with_a_new_key(uat_reset):
+    cfg, conn, sessions = uat_reset
+    conn.fetchrow.return_value = {
+        "mode": "live",
+        "session_id": "vs_owner",
+        "status": "canceled",
+        "error_code": None,
+    }
+    conn.fetchval = AsyncMock(return_value=False)
+    sessions.retrieve_async.return_value = _live_session(redacted=True)
+    sessions.create_async = AsyncMock(
+        return_value=_live_session(session_id="vs_fresh", status="requires_input")
+    )
+    url = await identity.start_verification("owner", cfg)
+    assert url == "https://verify.stripe.com/start/fresh"
+    key = sessions.create_async.await_args.kwargs["options"]["idempotency_key"]
+    first = identity.hashlib.sha256(b"live:owner:first").hexdigest()
+    assert key == f"hussh-identity-{identity.hashlib.sha256(b'live:owner:vs_owner').hexdigest()}"
+    assert first not in key
+    assert conn.execute.await_args.args[1:] == ("owner", "vs_fresh", "live", "requires_input", None)
