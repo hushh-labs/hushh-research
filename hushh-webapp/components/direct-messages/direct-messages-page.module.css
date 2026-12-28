@@ -1769,6 +1769,9 @@ article[data-message-role="peer"] .messageCluster {
   padding: 18px;
 }
 .emptyCard {
+  --one-type-heading-size: var(--one-type-title-size);
+  --one-type-heading-line: var(--one-type-title-line);
+  --one-type-heading-tracking: var(--one-type-title-tracking);
   border: 0;
   background: transparent;
   box-shadow: none;
