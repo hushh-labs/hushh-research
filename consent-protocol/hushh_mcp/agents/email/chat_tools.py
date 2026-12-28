@@ -1306,7 +1306,7 @@ async def gmail_search_mail(
                 account_email=primary_email_hint,
                 code=primary_error_code,
             )
-        if primary_error_code and not any_extra_succeeded:
+        if (primary_error_code or not include_primary) and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
             # Name the mailbox that lost access, not a main one with another fault.
             lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
@@ -1314,13 +1314,6 @@ async def gmail_search_mail(
                 chosen,
                 tool_context,
                 account_email=lost_email if chosen == "reconnect_required" else None,
-            )
-        if not include_primary and not any_extra_succeeded:
-            chosen = _preferred_failure_code(extra_error_codes)
-            return _error_payload(
-                chosen,
-                tool_context,
-                account_email=extra_reauth_email if chosen == "reconnect_required" else None,
             )
         if len(merged_entries) > bounded_limit or (primary_succeeded and any_extra_succeeded):
             merged_entries.sort(
@@ -2022,7 +2015,7 @@ async def gmail_scan_receipts(
                 account_email=primary_email_hint,
                 code=primary_error_code,
             )
-        if primary_error_code and not any_extra_succeeded:
+        if (primary_error_code or not include_primary) and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
             # Name the mailbox that lost access, not a main one with another fault.
             lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
@@ -2030,13 +2023,6 @@ async def gmail_scan_receipts(
                 chosen,
                 tool_context,
                 account_email=lost_email if chosen == "reconnect_required" else None,
-            )
-        if not include_primary and not any_extra_succeeded:
-            chosen = _preferred_failure_code(extra_error_codes)
-            return _error_payload(
-                chosen,
-                tool_context,
-                account_email=extra_reauth_email if chosen == "reconnect_required" else None,
             )
 
     # Collapse duplicate alias/mailing-list deliveries before extracting receipts
