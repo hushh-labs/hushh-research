@@ -839,13 +839,20 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
           CHANGED_FILES: ${{ runner.temp }}/owner-route-selection.json
         run: |
           cat > "$CHANGED_FILES" <<'HUSSH_OWNER_ROUTE_JSON'
           ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
           HUSSH_OWNER_ROUTE_JSON
+          rm -f "$BASE_MANIFEST"
+          if [ "$BASE_REF" = "dev" ] && [ -n "$BASE_SHA" ] && (git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"); then
+            git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
+          fi
           python3 scripts/ci/owner_route_selection.py --event pull_request \
-            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" \
+            --base-manifest "$BASE_MANIFEST" >> "$GITHUB_OUTPUT"
 
       # Preserve explicit frontend/backend diagnostics and default-branch auto.
       # Release scope=all uses the filter's native ownership instead.
@@ -969,7 +976,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_LANE: ${{ steps.database.outputs.database }}
         run: |
-          if git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"; then
+          if [ ! -f "$BASE_MANIFEST" ] && [ -n "$BASE_SHA" ] && (git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"); then
             git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
           fi
           python3 scripts/ci/backend_test_selection.py --event pull_request --base-ref dev \
@@ -1073,6 +1080,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
           CHANGED_FILES: ${{ runner.temp }}/unit-owner-route.json
         run: |
           if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
@@ -1083,7 +1091,8 @@ jobs:
             : > "$CHANGED_FILES"
           fi
           python3 scripts/ci/owner_route_selection.py --event "$EVENT_NAME" \
-            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" \
+            --base-manifest "$BASE_MANIFEST" >> "$GITHUB_OUTPUT"
 
       - name: Plan unit concurrency
         id: unit-plan
