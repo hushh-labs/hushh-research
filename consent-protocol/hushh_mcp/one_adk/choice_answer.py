@@ -264,7 +264,16 @@ async def _read(
 ) -> Reading:
     grouped = _grouped(offers)
     views, keys = [view for view, _ in grouped], [keys for _, keys in grouped]
-    shown = [found for view, found in grouped if str(view.get("shown_as")) == owner.strip(" #.")]
+    reply_number = owner.strip(" #.")
+    shown = (
+        [
+            found
+            for view, found in grouped
+            if view.get("shown_as") is not None and str(view.get("shown_as")) == reply_number
+        ]
+        if reply_number.isdecimal()
+        else []
+    )
     if len(shown) == 1:  # The whole reply is a number beside one choice.
         return Reading(taken=frozenset(shown[0]), points=(owner.strip(),))
     if _usable_address(owner) == owner.casefold():  # Or one address, which speaks for itself.

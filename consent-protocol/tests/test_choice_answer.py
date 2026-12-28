@@ -323,3 +323,40 @@ async def test_a_slow_or_failed_call_gets_a_second_one(monkeypatch, first, secon
     await asyncio.sleep(0)
     assert len(seen) == calls and seen[-1] <= 1.2
     assert stopped == (["hangs"] if (first, second) == ("hangs", "answers") else [])
+
+
+@pytest.mark.parametrize("reply", ["None", "None."])
+async def test_unnumbered_offer_does_not_short_circuit_on_none_reply(monkeypatch, reply):
+    """An unnumbered offer (number=0) must never match a literal 'None' reply."""
+    sent = []
+
+    async def ask(_context, request):
+        sent.append(request)
+        return choice_answer.ChoiceAnswer.model_validate({**READING, "called_off": True})
+
+    monkeypatch.setattr(choice_answer, "_ask", ask)
+    offer = choice_answer.Offer(
+        "only", "Bo", "Bo Home", "t", "b… (example.com)", address=HOME, number=0
+    )
+    reading = await choice_answer._read({}, reply, None, [offer])
+    assert not reading.taken
+    assert reading.called_off is True
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("reply", ["1", "#1", "1."])
+async def test_numbered_offer_still_short_circuits_without_calling_model(monkeypatch, reply):
+    """A numeric reply matching an explicit shown_as number still short-circuits cleanly."""
+    sent = []
+
+    async def ask(_context, request):
+        sent.append(request)
+        return choice_answer.ChoiceAnswer.model_validate(READING)
+
+    monkeypatch.setattr(choice_answer, "_ask", ask)
+    offer = choice_answer.Offer(
+        "only", "Bo", "Bo Home", "t", "b… (example.com)", address=HOME, number=1
+    )
+    reading = await choice_answer._read({}, reply, None, [offer])
+    assert reading.taken == frozenset({"only"})
+    assert not sent
