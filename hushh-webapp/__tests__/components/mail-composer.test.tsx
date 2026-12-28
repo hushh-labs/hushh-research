@@ -696,6 +696,8 @@ describe("what is asked before an email goes out", () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     expect(new Date((await screen.findByLabelText<HTMLInputElement>("Send at")).value).toDateString()).toBe(tomorrow.toDateString());
+    // On a phone, focus in the time field opens the phone's own picker.
+    await waitFor(() => expect(field("Send at").parentElement).toHaveFocus());
   });
 
   it("says why a time that has passed cannot be used", async () => {

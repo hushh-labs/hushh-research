@@ -234,7 +234,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     return () => { stop(); bodyField.current = null; };
   }, []);
   const wishField = useRef<HTMLTextAreaElement>(null);
-  const atField = useRef<HTMLInputElement>(null);
+  const atField = useRef<HTMLDivElement>(null);
   const laterButton = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
@@ -867,9 +867,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 </label>
               ) : null}
               {sendAt ? (
-                <div className={styles.when}>
+                // Focus comes here after a time is picked. In the time field itself, a phone would open its own picker.
+                <div ref={atField} className={styles.when} tabIndex={-1}>
                   <label htmlFor={`${id}-at`}>Send at</label>
-                  <input ref={atField} id={`${id}-at`} type="datetime-local" aria-describedby={`${id}-zone`} value={sendAt} min={localInput(new Date())} disabled={still}
+                  <input id={`${id}-at`} type="datetime-local" aria-describedby={`${id}-zone`} value={sendAt} min={localInput(new Date())} disabled={still}
                     onChange={(event) => { if (event.target.value) { setSendAt(event.target.value); setError(""); } }} />
                   <span id={`${id}-zone`}>{zoneName(Number.isFinite(when) ? new Date(when!) : new Date())}</span>
                 </div>
