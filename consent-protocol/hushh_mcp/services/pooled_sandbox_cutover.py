@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import time
 import urllib.parse
@@ -51,6 +52,8 @@ from hushh_mcp.services.pod_upgrade_handoff import (
 )
 
 logger = logging.getLogger(__name__)
+
+_DARK_EDGE_TAG = re.compile(r"^https://dark-[1-9][0-9]*-[1-9][0-9]*---")
 
 _TRUTHY = frozenset({"1", "true", "yes"})
 _ALLOWED_LANES = frozenset({"dev", "uat", "production"})
@@ -238,6 +241,28 @@ def _should_preserve_existing_row(
     return False
 
 
+def _is_on_replaced_dark_edge(
+    row: Mapping[str, Any], *, pod_url: str, keys: Mapping[str, str]
+) -> bool:
+    """True when an active sandbox still points at another staging deploy's gateway.
+
+    Each staging deploy removes the previous deploy's gateway, so that address stops
+    working. A permanent address never matches: staging shares production's rows and
+    must not move a live owner onto a temporary gateway.
+    """
+    placement = retained_hosted_ace_placement(row)
+    if placement is None or placement.url == pod_url or not _DARK_EDGE_TAG.match(placement.url):
+        return False
+    return (
+        _DARK_EDGE_TAG.sub("https://", placement.url) == _DARK_EDGE_TAG.sub("https://", pod_url)
+        and str(row.get("status") or "") == "provisioned"
+        and (row.get("backend_metadata") or {}).get("ready") is True
+        and str(row.get("pod_pubkey") or "") == keys["pod_pubkey"]
+        and str(row.get("pod_signing_pubkey") or "") == keys["pod_signing_pubkey"]
+        and not _should_preserve_existing_row(row, allow_non_ace_hosted_cutover=True)
+    )
+
+
 class PooledSandboxGrantRefused(PermissionError):
     """Standing read authority could not be established for this placement."""
 
@@ -299,6 +324,23 @@ async def ensure_pooled_sandbox_placement(
     tombstone_check = getattr(repo, "tombstone_exists", None)
     if callable(tombstone_check) and await tombstone_check(user_id):
         return row
+    edge_base = _edge_public_base_url()
+    seed = _identity_master_seed()
+    existing_hushh_id = str((row or {}).get("hushh_id") or "").strip()
+    hushh_id = existing_hushh_id or mint_pooled_hushh_id(user_id)
+    pod_url = f"{edge_base}/u/{urllib.parse.quote(hushh_id, safe='')}"
+    keys = derive_pooled_owner_public_keys(seed, hushh_id)
+    if row is not None and _is_on_replaced_dark_edge(row, pod_url=pod_url, keys=keys):
+        # Only the address changes. When another request got there first, its row is used as it is.
+        await repo.move_hosted_address(
+            user_id=user_id,
+            hushh_id=hushh_id,
+            pod_pubkey=keys["pod_pubkey"],
+            old_url=str(row["backend_metadata"]["url"]).rstrip("/"),
+            new_url=pod_url,
+        )
+        row = await repo.get(user_id)
+
     if _should_preserve_existing_row(
         row, allow_non_ace_hosted_cutover=allow_non_ace_hosted_cutover
     ):
@@ -320,13 +362,6 @@ async def ensure_pooled_sandbox_placement(
         and await has_blocking_byoc_setup_job(user_id, job_repo=job_repo)
     ):
         return row
-
-    edge_base = _edge_public_base_url()
-    seed = _identity_master_seed()
-    existing_hushh_id = str((row or {}).get("hushh_id") or "").strip()
-    hushh_id = existing_hushh_id or mint_pooled_hushh_id(user_id)
-    pod_url = f"{edge_base}/u/{urllib.parse.quote(hushh_id, safe='')}"
-    keys = derive_pooled_owner_public_keys(seed, hushh_id)
 
     if (
         not extra_source_retirements

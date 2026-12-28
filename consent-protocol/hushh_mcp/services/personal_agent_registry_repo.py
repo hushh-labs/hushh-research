@@ -1546,6 +1546,47 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         rows = list(getattr(response, "data", None) or [])
         return rows[0]["selection"] if rows else None
 
+    async def move_hosted_address(
+        self, *, user_id: str, hushh_id: str, pod_pubkey: str, old_url: str, new_url: str
+    ) -> bool:
+        """Replace only the address of an active hosted agent, while it still has the old one.
+
+        One statement on the live row, so whatever another request saved since the
+        caller's read stays, and a deletion that has started is never undone.
+        """
+        response = await asyncio.to_thread(
+            self._db().execute_raw,
+            """
+            UPDATE personal_agent_registry
+            SET a2a_route = :new_url,
+                updated_at = now(),
+                backend_metadata = backend_metadata
+                    || jsonb_build_object('url', CAST(:new_url AS text))
+                    || CASE WHEN jsonb_typeof(backend_metadata->'directReadiness') = 'object'
+                        THEN jsonb_build_object('directReadiness', backend_metadata->'directReadiness'
+                            || jsonb_build_object('url', CAST(:new_url AS text)))
+                        ELSE '{}'::jsonb END
+                    || CASE WHEN jsonb_typeof(backend_metadata->'hostedAceAdmission') = 'object'
+                        THEN jsonb_build_object('hostedAceAdmission', backend_metadata->'hostedAceAdmission'
+                            || jsonb_build_object('url', CAST(:new_url AS text)))
+                        ELSE '{}'::jsonb END
+            WHERE user_id = :user_id AND hushh_id = :hushh_id
+              AND status = 'provisioned' AND backend = 'ace' AND deployment_target = 'ace'
+              AND pod_pubkey = :pod_pubkey
+              AND rtrim(backend_metadata->>'url', '/') = :old_url
+              AND NOT (backend_metadata ? 'erasure')
+            RETURNING user_id
+            """,
+            {
+                "user_id": user_id,
+                "hushh_id": hushh_id,
+                "pod_pubkey": pod_pubkey,
+                "old_url": old_url,
+                "new_url": new_url,
+            },
+        )
+        return bool(getattr(response, "data", None))
+
     async def record_direct_readiness(
         self,
         *,
