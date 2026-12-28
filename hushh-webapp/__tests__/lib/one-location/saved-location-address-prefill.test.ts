@@ -49,6 +49,16 @@ describe("prefilling the entrance form from a detected address", () => {
         ),
       ).toBe("Teliarganj, Prayagraj, Uttar Pradesh 211004, India");
       expect(
+        stripPlusCodeSegment(
+          "5VPC+27H Gopal Vihar-2, Kota, Rajasthan 324001, India",
+        ),
+      ).toBe("Gopal Vihar-2, Kota, Rajasthan 324001, India");
+      expect(
+        stripPlusCodeSegment(
+          "5VJJ+RR8 Bad and Pipal tree, Kota",
+        ),
+      ).toBe("Bad and Pipal tree, Kota");
+      expect(
         buildSavedLocationAddress(
           "FVJ7+JR2, Teliarganj, Prayagraj, Uttar Pradesh 211004, India",
           EMPTY_SAVED_LOCATION_ADDRESS_DETAILS,

@@ -8,6 +8,7 @@ import type { MainLocationContinuation, MainLocationProposal } from "@/lib/agent
 import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { readLastKnownFix } from "@/lib/one-location/location-grant-memory";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
+import { stripPlusCodeSegment } from "@/lib/one-location/saved-location-address";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationNearbyPlaceSuggestion,
@@ -1296,7 +1297,7 @@ function NearbyReview({
                   label: place.name || place.text,
                   detail:
                     [
-                      place.address,
+                      stripPlusCodeSegment(place.address) || place.address,
                       typeof place.distanceMeters === "number" ? `${Math.round(place.distanceMeters)}m away` : null,
                     ]
                       .filter(Boolean)
