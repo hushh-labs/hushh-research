@@ -239,7 +239,9 @@ substituted for one another:
 - Physical-device tests use a separately authorised test session and terminate
   their launched app even when an XCTest assertion fails.
 
-The anonymous account-recovery CI smoke leaves final termination to its host.
+The CI iPhone lane runs one test suite on a discarded runner and ends with that
+suite's result. The anonymous account-recovery smoke runs locally and leaves
+final termination to its host.
 `hushh-webapp/scripts/native/ios-simulator-cleanup.py` requires an explicit simulator UUID,
 bounds termination and process checks, and verifies absence of the exact app's
 launchd label or a freshly observed shutdown of that exact simulator. A failed

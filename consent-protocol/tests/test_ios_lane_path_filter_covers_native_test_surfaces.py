@@ -49,7 +49,7 @@ PORTABLE_WEB_INPUTS = (
 )
 EDITOR_LOCAL_SCRIPT = "test:layout-editor-performance"
 MARKER_RE = re.compile(r"native-route-[a-z0-9-]+")
-ONLY_TESTING_RE = re.compile(r"-only-testing:AppUITests/AppUITests/(\w+)")
+ONLY_TESTING_RE = re.compile(r"-only-testing:([A-Za-z0-9_/]+)")
 SWIFT_FUNC_BOUNDARY_RE = re.compile(r"\n    (?:private |fileprivate )?func ")
 GLOB_CHARS = set("*?[")
 
@@ -189,14 +189,14 @@ def _ios_spec() -> _Filter:
     return _Filter(_ios_filter_patterns())
 
 
-def _ci_run_ui_test_names() -> list[str]:
+def _ci_run_test_targets() -> list[str]:
     for step in _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check"):
         run = str(step.get("run") or "")
         if "xcodebuild test" not in run:
             continue
-        names = ONLY_TESTING_RE.findall(run)
-        assert names, "The xcodebuild step names no AppUITests test to run"
-        return names
+        targets = ONLY_TESTING_RE.findall(run)
+        assert targets, "The xcodebuild step names no XCTest target to run"
+        return targets
     raise AssertionError("ios-native-check has no xcodebuild test step")
 
 
@@ -207,12 +207,12 @@ def _swift_function_body(source: str, name: str) -> str:
     return source[start : boundary.start()] if boundary else source[start:]
 
 
-def _ci_run_markers() -> set[str]:
+def _local_login_probe_markers() -> set[str]:
     source = UI_TESTS_PATH.read_text(encoding="utf-8")
-    markers: set[str] = set()
-    for name in _ci_run_ui_test_names():
-        markers.update(MARKER_RE.findall(_swift_function_body(source, name)))
-    assert markers, "The CI-run XCUITest references no native-route marker"
+    markers = set(
+        MARKER_RE.findall(_swift_function_body(source, "testAccountNotFoundRecoveryReturnsToLogin"))
+    )
+    assert markers, "The local XCUITest recovery probe references no native-route marker"
     return markers
 
 
@@ -286,9 +286,9 @@ def test_ios_filter_keeps_native_build_inputs_and_shared_auth_contracts() -> Non
 
 
 def test_native_login_probe_keeps_ui_in_web_lane_and_auth_in_native_lane() -> None:
-    names = _ci_run_ui_test_names()
-    assert names == ["testAccountNotFoundRecoveryReturnsToLogin"]
-    assert "native-route-login" in _ci_run_markers()
+    targets = _ci_run_test_targets()
+    assert targets == ["AppTests"]
+    assert "native-route-login" in _local_login_probe_markers()
     rendered = set(_rendering_files("native-route-login"))
     assert {
         "hushh-webapp/app/login/page.tsx",
@@ -483,40 +483,40 @@ def test_simulator_boots_after_package_resolution() -> None:
 @pytest.mark.parametrize(
     ("failure", "expected", "calls"),
     [
-        ("none", 0, ["unit", "cleanup", "ui", "cleanup"]),
-        ("unit", 65, ["unit", "cleanup"]),
-        ("cleanup", 1, ["unit", "cleanup"]),
-        ("ui", 65, ["unit", "cleanup", "ui", "cleanup"]),
+        ("none", 0, ["build", "unit"]),
+        ("build", 65, ["build"]),
+        ("unit", 65, ["build", "unit"]),
     ],
 )
-def test_ios_ci_verifies_host_exit_before_ui_launch(tmp_path, failure, expected, calls):
+def test_ios_ci_builds_once_and_ends_with_the_test_result(tmp_path, failure, expected, calls):
     """Execute the workflow shell, with no Xcode or simulator side effects."""
     steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
     run = _step_running(steps, "xcodebuild test")["run"]
+    assert "AppUITests" not in run
+    upload_step = _first_step_using(steps, "actions/upload-artifact")
+    assert "AppUITests.xcresult" not in str(upload_step.get("with", {}).get("path") or "")
     device = "12345678-1234-1234-1234-123456789abc"
-    for tool in ("python3", "xcodebuild"):
-        stub = tmp_path / tool
-        stub.write_text(
-            """#!/bin/bash
+    stub = tmp_path / "xcodebuild"
+    stub.write_text(
+        """#!/bin/bash
 set -eu
 echo "$0 $*" >> "$RUNNER_TEMP/commands"
-if [[ "$0" == */python3 ]]; then
-    [[ "$1" == hushh-webapp/scripts/native/ios-simulator-cleanup.py && "$2" == "$SIMULATOR_ID" ]]
-    stage=cleanup
-elif [[ "$*" == *"-only-testing:AppTests"* ]]; then
+if [[ "${1:-}" == "build-for-testing" ]]; then
+    stage=build
+elif [[ "${1:-}" == "test-without-building" && "$*" == *"-only-testing:AppTests"* ]]; then
     stage=unit
 else
-    stage=ui
+    echo "unexpected xcodebuild invocation: $*" >&2
+    exit 99
 fi
 echo "$stage" >> "$RUNNER_TEMP/stages"
 echo "$stage"
 if [[ "$FAIL_STAGE" == "$stage" ]]; then
-    if [[ "$stage" == cleanup ]]; then exit 1; fi
     exit 65
 fi
 """
-        )
-        stub.chmod(0o700)
+    )
+    stub.chmod(0o700)
     result = subprocess.run(  # noqa: S603 - repository workflow step with stub tools
         ["bash", "--noprofile", "--norc", "-c", run],
         cwd=tmp_path,
@@ -536,14 +536,18 @@ fi
     assert (tmp_path / "stages").read_text().splitlines() == calls
     commands = (tmp_path / "commands").read_text().splitlines()
     for stage, command in zip(calls, commands, strict=True):
-        if stage == "cleanup":
-            continue
-        assert command.count("-only-testing:") == 1
         assert f"platform=iOS Simulator,id={device}" in command
         assert f"-derivedDataPath {tmp_path}/derived-data" in command
-        suite = "AppTests" if stage == "unit" else "AppUITests"
-        assert f"-resultBundlePath {tmp_path}/{suite}.xcresult" in command
+        assert "-disableAutomaticPackageResolution" in command
         assert stage in (tmp_path / "xcodebuild-ios-tests.log").read_text().splitlines()
+        if stage == "build":
+            # Nothing restores a compilation cache, so writing one only costs time.
+            assert "COMPILATION_CACHE" not in command
+            assert "-only-testing:" not in command and "-skip-testing:" not in command
+        else:
+            assert command.count("-only-testing:") == 1
+            assert "-only-testing:AppTests" in command
+            assert f"-resultBundlePath {tmp_path}/AppTests.xcresult" in command
 
 
 def test_editor_performance_stays_local_without_an_automatic_job() -> None:

@@ -60,6 +60,8 @@ Frontend unit tests follow the same rule: see [CI](./ci.md). A pull request to `
 
 The MCP Package and Integration lanes follow the same rule: a pull request to `dev` runs them only when it touches their own inputs (the `mcp_input` and `integration_input` filters in `ci.yml`), and the merge queue always runs them when the product changed. iOS uses the narrower `ios_native` filter for work landing on `dev`, in the pull request and in the queue; pull requests to `uat` and `main` keep the wider `ios` filter, so a package or bridge change is built before a release. Destination sync guidance and Merge Fidelity are advisory and no longer run on ordinary pull requests to `dev`; Merge Fidelity still runs there for `ops/` sync branches.
 
+A release train runs its full core set on the exact `uat` commit. A `train/*` pull request to `uat` runs the authority checks and Governance only, because `deploy-uat` accepts nothing but a green `scope=all` run on that commit. Its owner receipt therefore proves the selected lanes, not the product lanes. Hotfixes to `uat` and every pull request to `main` run their product lanes.
+
 `test_ci_path_filters_cover_lane_scripts.py` checks the script-to-lane joins
 through Governance as well as its existing Protocol owner. The iOS path guard
 checks the web/native inputs actually reached by its scenarios; unrelated web
