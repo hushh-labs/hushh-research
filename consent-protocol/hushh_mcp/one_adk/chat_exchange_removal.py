@@ -26,6 +26,7 @@ from google.adk.sessions import Session
 from google.genai import types
 
 from hushh_mcp.one_adk.chat_memory import CHECKPOINT_KEY
+from hushh_mcp.one_adk.conversation_titles import GENERATED_TITLE, TITLE_ATTEMPTS
 from hushh_mcp.one_adk.rolling_horizon import (
     ROLLING_DIGEST_MEMORY_EPOCH_KEY,
     ROLLING_DIGEST_TURN_COUNT_KEY,
@@ -35,7 +36,6 @@ from hushh_mcp.one_adk.rolling_horizon import (
 REMOVED_NOTE = "Message deleted."
 # The request a turn came from, and a message that joined a running turn.
 _APP_IDS = ("runId", "clientMessageId")
-_SUMMARY_TITLE = "hussh:thread_summary_title"
 # State that names or guards the conversation outlives any one exchange. Dropping
 # a guard could show shared or private information again.
 _LASTING_STATE = frozenset(
@@ -44,7 +44,8 @@ _LASTING_STATE = frozenset(
         ROLLING_THREAD_DIGEST_STATE_KEY,
         ROLLING_DIGEST_TURN_COUNT_KEY,
         ROLLING_DIGEST_MEMORY_EPOCH_KEY,
-        _SUMMARY_TITLE,
+        GENERATED_TITLE,
+        TITLE_ATTEMPTS,
         "hussh:thread_title",
         "hussh:thread_category",
         "hussh:rename_receipt",
@@ -167,9 +168,22 @@ def _forget_derived_state(session: Session, state: dict[str, Any], touched: list
             ROLLING_DIGEST_MEMORY_EPOCH_KEY,
         ):
             state.pop(key, None)
-    if turns_before == 0:
-        # A generated title is written from the opening message. The owner's own title stays.
-        state.pop(_SUMMARY_TITLE, None)
+    attempt = state.get(TITLE_ATTEMPTS) or {}
+    source_ids = attempt.get("source_ids")
+    title_source = (
+        any(events[index].id in source_ids for index in touched)
+        if source_ids is not None
+        else turns_before == 0
+    )
+    if title_source:
+        state.pop(GENERATED_TITLE, None)
+    if attempt:
+        # A pending evaluation also checks the visible sources before committing.
+        state[TITLE_ATTEMPTS] = {
+            **attempt,
+            "active": None,
+            "source_ids": [] if title_source else source_ids,
+        }
 
 
 def _undo_left_behind_state(

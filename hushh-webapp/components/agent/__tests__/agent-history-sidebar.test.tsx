@@ -10,7 +10,7 @@ import { useChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import { AgentChatSearchUnavailableError, searchAgentChatHistory } from "@/lib/services/agent-chat-client";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
+import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT, dispatchAgentChatTitlesChanged } from "@/lib/agent/agent-chat-history-events";
 vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.fn(), AgentChatSearchUnavailableError: class extends Error {} }));
 
 const conversations: [AgentChatConversation] = [
@@ -720,6 +720,27 @@ describe("memory-only history search lifecycle", () => {
     expect(hook.result.current.results).toEqual([hit]);
     act(() => window.dispatchEvent(new CustomEvent(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, { detail: { userId: "search-owner" } })));
     expect(hook.result.current.results).toEqual([]);
+    hook.unmount();
+  });
+  it("keeps visible matches while replacing stale titles for the same query", async () => {
+    vi.useFakeTimers(); publishValidatedAuthSessionOwner("search-owner");
+    const old = { conversation: { ...conversations[0], title: "Day Brief Reminders" },
+      messageId: null, excerpt: "", createdAt: null };
+    const updated = { ...old, conversation: { ...old.conversation, title: "Day Brief Preferences" } };
+    const refreshed = Promise.withResolvers<{ results: (typeof updated)[]; nextCursor: null; incomplete: boolean }>();
+    vi.mocked(searchAgentChatHistory).mockReset()
+      .mockResolvedValueOnce({ results: [old], nextCursor: null, incomplete: false })
+      .mockReturnValueOnce(refreshed.promise);
+    const hook = renderHook(() => useChatHistorySearch({ owner: "search-owner", epoch: snapshotVaultSessionEpoch(),
+      enabled: true, open: true, token: () => "synthetic-owner-token", vaultKey: "0f".repeat(32) }));
+    act(() => hook.result.current.setQuery("day brief"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    act(() => dispatchAgentChatTitlesChanged("search-owner"));
+    expect(hook.result.current.results).toEqual([old]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    await act(async () => { refreshed.resolve({ results: [updated], nextCursor: null, incomplete: false }); });
+    expect(hook.result.current.query).toBe("day brief");
+    expect(hook.result.current.results).toEqual([updated]);
     hook.unmount();
   });
   it("follows empty scan pages and rejects private results after an owner change", async () => {

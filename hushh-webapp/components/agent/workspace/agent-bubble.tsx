@@ -1657,12 +1657,14 @@ export function chatHeaderSubtitle(input: {
   activeToolCalls: readonly ActiveToolCall[];
   statusText: string | null;
   nonDefaultModelLabel?: string | null;
+  conversationTitle?: string | null;
 }): string {
   if (input.isPuppySurface) return "";
   const current = input.activeToolCalls.at(-1);
   if (current) return `${current.activity || current.label}…`;
-  if (input.statusText === "Ready" && input.nonDefaultModelLabel) {
-    return `Ready · ${input.nonDefaultModelLabel}`;
+  if (input.statusText === "Ready") {
+    const label = input.conversationTitle || "Ready";
+    return input.nonDefaultModelLabel ? `${label} · ${input.nonDefaultModelLabel}` : label;
   }
   return input.statusText || IDLE_AGENT_SUBTITLE;
 }

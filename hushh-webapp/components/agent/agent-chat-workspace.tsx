@@ -46,6 +46,7 @@ import {
   FormEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useTransition,
@@ -577,7 +578,7 @@ import {
   createChatFinalizationWatchdog,
   type ChatFinalizationWatchdog,
 } from "@/lib/agent/chat-finalization-watchdog";
-import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
+import { dispatchAgentChatHistoryInvalidated, dispatchAgentChatTitlesChanged } from "@/lib/agent/agent-chat-history-events";
 import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { executeConfirmedFinanceAnalysis } from "@/lib/agent/finance-chat-confirmation";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
@@ -649,6 +650,7 @@ import {
   attachPodChatLiveStream,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
+  type PodChatRunEvent,
 } from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { createMailReplyBindings, isMailSourceId } from "@/lib/mail/mail-reply-binding";
@@ -7764,16 +7766,21 @@ export function AgentChatWorkspace({
         typeof peekAgentChatHistoryCache === "function"
           ? peekAgentChatHistoryCache(applicationOwnerId)
           : null;
-      if (memCached && memCached.conversations.length > 0) {
-        historyListOwner.current = { auth: owner, epoch };
-        setConversations(memCached.conversations);
-        setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
-        setIsLoadingHistory(false);
-      } else {
-        setIsLoadingHistory(true);
+      const currentList = historyListOwner.current;
+      const preserveVisibleList = force && currentList?.auth.userId === owner.userId &&
+        currentList.epoch === epoch && isValidatedAuthSessionOwnerCurrent(currentList.auth);
+      if (!preserveVisibleList) {
+        if (memCached && memCached.conversations.length > 0) {
+          historyListOwner.current = { auth: owner, epoch };
+          setConversations(memCached.conversations);
+          setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
+          setIsLoadingHistory(false);
+        } else {
+          setIsLoadingHistory(true);
+        }
       }
       try {
-        if (!memCached || memCached.conversations.length === 0) {
+        if (!preserveVisibleList && (!memCached || memCached.conversations.length === 0)) {
           if (typeof hydrateAgentChatHistoryFromEncryptedCache === "function") {
             const hydrated = await hydrateAgentChatHistoryFromEncryptedCache({
               userId: applicationOwnerId,
@@ -8214,6 +8221,8 @@ export function AgentChatWorkspace({
             });
             if (!current() || previousRequest !== historyActionRequest.current.get(id)) return;
             setConversations(rows => rows.map(row => row.id === id ? restored : row));
+            const owner = workspaceOwnerIdRef.current;
+            if (owner) dispatchAgentChatTitlesChanged(owner);
             toast.success("Chat name restored.", { className: CHAT_RENAME_NOTICE });
           } catch {
             if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.", { className: CHAT_RENAME_NOTICE });
@@ -8256,6 +8265,7 @@ export function AgentChatWorkspace({
             conversation.id === targetConversationId ? renamed : conversation,
           ),
         );
+        dispatchAgentChatTitlesChanged(owner.userId);
         if (refreshHistory) void loadConversationList(true).catch(() => undefined);
         const revision = titleRevision(renamed.title_revision);
         if (revision && renamed.is_main_chat === false && renamed.undoable === true) {
@@ -12166,9 +12176,7 @@ export function AgentChatWorkspace({
             finalConversationId,
           ),
           isMainChat: isMainChatTurn ? true : undefined,
-          title: isMainChatTurn
-            ? "One"
-            : userMessages[0]?.text?.trim().slice(0, 64) || undefined,
+          title: isMainChatTurn ? "One" : undefined,
           vaultKey: vaultKeyRef.current ?? undefined,
         });
         const updatedCache = peekAgentChatHistoryCache(userId);
@@ -13629,6 +13637,7 @@ export function AgentChatWorkspace({
               reportUnverified();
               break;
             }
+            dispatchAgentChatTitlesChanged(userId);
             if (revision && chat.is_main_chat === false) offerRenameUndo(id, revision, reviewIsCurrent);
           }
         }).catch(reportUnverified);
@@ -17788,6 +17797,61 @@ export function AgentChatWorkspace({
     ],
   );
 
+  const onOwnerChatEvent = useEffectEvent((
+    event: PodChatRunEvent,
+    ownerId: string,
+    stillCurrent: () => boolean,
+  ) => {
+    if (!stillCurrent()) return;
+    if (event.type === "snapshot") {
+      activeRemoteRunsRef.current = new Set(event.active.map((item) => item.conversationId));
+      const currentConv = conversationIdRef.current;
+      if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
+      // A title change may have committed before this subscription or while it reconnected.
+      dispatchAgentChatTitlesChanged(ownerId);
+      void loadConversationList(true).catch(() => undefined);
+      return;
+    }
+    if (event.type === "conversation_title_changed") {
+      dispatchAgentChatTitlesChanged(ownerId);
+      void loadConversationList(true).catch(() => undefined);
+      return;
+    }
+    if (event.type === "run_started") {
+      activeRemoteRunsRef.current.add(event.conversationId);
+      if (event.conversationId === conversationIdRef.current) {
+        attachRemoteLiveTurn(event.conversationId);
+      } else {
+        void loadConversationList(true).catch(() => undefined);
+      }
+      return;
+    }
+    const wasRemoteRun = activeRemoteRunsRef.current.delete(event.conversationId);
+    const finishedLocallyAt = localTurnFinishedAtRef.current.get(event.conversationId) ?? 0;
+    const isRecentLocalTurn = Date.now() - finishedLocallyAt < 8_000;
+    if (
+      event.conversationId === conversationIdRef.current &&
+      !isLocalTurnBusyRef.current &&
+      activeMirrorRef.current?.conversationId !== event.conversationId &&
+      wasRemoteRun &&
+      !isRecentLocalTurn
+    ) {
+      const latestToken = getVaultOwnerToken();
+      if (latestToken) {
+        const chatEpoch = chatSessionRef.current.value;
+        dispatchAgentChatHistoryInvalidated(ownerId);
+        void restoreConversationMessages(
+          event.conversationId,
+          latestToken,
+          () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
+            conversationIdRef.current === event.conversationId && !isLocalTurnBusyRef.current,
+          true,
+        ).catch(() => undefined);
+      }
+    }
+    void loadConversationList(true).catch(() => undefined);
+  });
+
   useEffect(() => {
     if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken) {
       activeMirrorRef.current?.controller.abort();
@@ -17795,69 +17859,21 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.clear();
       return;
     }
+    const owner = snapshotValidatedAuthSessionOwner();
+    if (!owner || owner.userId !== applicationOwnerId) return;
     const controller = new AbortController();
-    const ownerId = applicationOwnerId;
-    const chatEpoch = chatSessionRef.current.value;
     const stillCurrent = () =>
       isWorkspaceMountedRef.current &&
       !controller.signal.aborted &&
-      chatSessionRef.current.isCurrent(chatEpoch) &&
-      workspaceOwnerIdRef.current === ownerId;
+      isValidatedAuthSessionOwnerCurrent(owner) &&
+      isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      workspaceOwnerIdRef.current === owner.userId;
 
     void subscribePodChatRunEvents({
       vaultOwnerToken,
       isCurrent: stillCurrent,
       signal: controller.signal,
-      onEvent: (event) => {
-        if (!stillCurrent()) return;
-        if (event.type === "snapshot") {
-          activeRemoteRunsRef.current = new Set(
-            event.active.map((item) => item.conversationId),
-          );
-          const currentConv = conversationIdRef.current;
-          if (currentConv && activeRemoteRunsRef.current.has(currentConv)) {
-            attachRemoteLiveTurn(currentConv);
-          }
-          return;
-        }
-        if (event.type === "run_started") {
-          activeRemoteRunsRef.current.add(event.conversationId);
-          if (event.conversationId === conversationIdRef.current) {
-            attachRemoteLiveTurn(event.conversationId);
-          } else {
-            void loadConversationList(true).catch(() => undefined);
-          }
-          return;
-        }
-        if (event.type === "run_finished") {
-          const wasRemoteRun = activeRemoteRunsRef.current.delete(event.conversationId);
-          const finishedLocallyAt =
-            localTurnFinishedAtRef.current.get(event.conversationId) ?? 0;
-          const isRecentLocalTurn = Date.now() - finishedLocallyAt < 8_000;
-          if (
-            event.conversationId === conversationIdRef.current &&
-            !isLocalTurnBusyRef.current &&
-            activeMirrorRef.current?.conversationId !== event.conversationId &&
-            wasRemoteRun &&
-            !isRecentLocalTurn
-          ) {
-            const latestToken = getVaultOwnerToken();
-            if (latestToken) {
-              dispatchAgentChatHistoryInvalidated(ownerId);
-              void restoreConversationMessages(
-                event.conversationId,
-                latestToken,
-                () =>
-                  stillCurrent() &&
-                  conversationIdRef.current === event.conversationId &&
-                  !isLocalTurnBusyRef.current,
-                true,
-              ).catch(() => undefined);
-            }
-          }
-          void loadConversationList(true).catch(() => undefined);
-        }
-      },
+      onEvent: (event) => onOwnerChatEvent(event, owner.userId, stillCurrent),
     });
 
     return () => {
@@ -17865,16 +17881,7 @@ export function AgentChatWorkspace({
       activeMirrorRef.current?.controller.abort();
       activeMirrorRef.current = null;
     };
-  }, [
-    applicationOwnerId,
-    attachRemoteLiveTurn,
-    getVaultOwnerToken,
-    hasChatAccess,
-    isPuppySurface,
-    loadConversationList,
-    restoreConversationMessages,
-    vaultOwnerToken,
-  ]);
+  }, [applicationOwnerId, hasChatAccess, isPuppySurface, vaultOwnerToken, vaultSessionEpoch]);
 
   useEffect(() => {
     if (
@@ -19526,6 +19533,9 @@ export function AgentChatWorkspace({
                     activeToolCalls: headerToolCalls,
                     statusText,
                     nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
+                    conversationTitle: nativeHistoryPort.conversations.find(
+                      (chat) => chat.id === conversationId && chat.is_main_chat === false,
+                    )?.title,
                   })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                     icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
                     id={agentHeaderStatusId} />

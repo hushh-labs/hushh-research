@@ -365,9 +365,9 @@ async def test_discovery_filters_encrypted_rows_before_search_and_title_inferenc
             assert (await search_chats("restricted", _context()))["count"] == 0
             assert (await switch_chat("B", _context()))["directive"]["payload"][
                 "title"
-            ] == "Weekend plans"
+            ] == "New chat"
             listed = await list_chats(_context())
-            assert listed["chats"][0]["title"] == "Weekend plans"
+            assert listed["chats"][0]["title"] == "New chat"
             assert listed["chats"][0]["message_count"] == 2
             assert listed["chats"][0]["category"] == "Personal"
             found = await search_chats("lighthouse", _context())
@@ -489,7 +489,7 @@ async def test_discovery_never_shows_a_deleted_fact_in_titles_or_rows(tmp_path):
             assert "zephyrine" not in json.dumps(result).casefold()
         chat = listed["chats"][0]
         assert chat["message_count"] == 2
-        assert chat["title"] == "Weekend plans at the lighthouse"
+        assert chat["title"] == "New chat"
         assert found["matches"][0]["excerpt"] == "Visit the lighthouse"
     finally:
         memory.clear_deletion_fence_cache()
