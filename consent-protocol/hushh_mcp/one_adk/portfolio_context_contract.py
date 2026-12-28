@@ -105,6 +105,8 @@ class _Holding(_Closed):
     asset_type: Label | None = None
     sector: Label | None = None
     price_basis: Literal["live", "statement"] | None = None
+    change_percent_today: FiniteFloat | None = None
+    price_as_of: Annotated[str, StringConstraints(min_length=1, max_length=40)] | None = None
     statement_price: FiniteFloat | None = None
     statement_unrealized_gain: FiniteFloat | None = None
     statement_unrealized_gain_pct: FiniteFloat | None = None

@@ -75,7 +75,7 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
           aria-controls={contentId}
           onClick={toggle}
         >
-          Circle ideas <span className={styles.optional}>Optional</span>
+          Circle ideas
           <ChevronDown
             aria-hidden="true"
             className={`size-4 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}

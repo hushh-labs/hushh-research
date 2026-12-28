@@ -80,8 +80,9 @@ function HomeContent() {
   // browser is restoring a prior session (or arriving via an invitation /
   // explicit deep link). Fresh signed-out visitors land straight on IntroStep
   // with zero agent-wake delay.
+  const isReturningUser = Boolean(user) || hasSessionHint;
   const shouldHoldSessionBoot =
-    isOneInvitation || hasExplicitRedirect || hasSessionHint;
+    isOneInvitation || hasExplicitRedirect || isReturningUser;
   // The admission read remains authoritative and continues in the background,
   // but an already-unlocked owner OR a returning locked owner with cached
   // positive vault presence does not need to stare at a full-screen loader
@@ -190,7 +191,7 @@ function HomeContent() {
       return (
         <HushhLoader
           stage="session"
-          label="Preparing welcome…"
+          label={isReturningUser ? "Opening One…" : "Preparing welcome…"}
         />
       );
     }

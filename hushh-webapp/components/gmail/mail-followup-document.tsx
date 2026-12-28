@@ -2,6 +2,7 @@
 
 import { FileText, Mail } from "@/components/icons";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
+import { MailboxFullName } from "./mailbox-name";
 import styles from "./mail-followup-dialog.module.css";
 
 /**
@@ -43,7 +44,7 @@ export function MailFollowupDocument({
     <div className={styles.body}>
       <p className={styles.mailbox}>
         <Mail aria-hidden="true" className="size-4 shrink-0" />
-        <span>{address}</span>
+        <MailboxFullName address={address} />
       </p>
       <h3 className={styles.heading}>{title}</h3>
       <p className={styles.sub}>

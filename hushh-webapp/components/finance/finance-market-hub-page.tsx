@@ -221,7 +221,7 @@ export function KaiMarketHubPage() {
         viewportMinHeight="fill"
         className="mt-[var(--page-header-section-gap)]"
       >
-        <div className={`w-full min-w-0 max-w-full ${marketBriefingStyles.typography}`}>
+        <div className={`w-full min-w-0 max-w-full ${marketBriefingStyles.typography} ${financeStyles.workspace}`}>
           <AppPageContentRegion>
             <KaiPreviewRouter />
           </AppPageContentRegion>

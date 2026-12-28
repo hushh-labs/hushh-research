@@ -395,6 +395,8 @@ type Observation = PwmAuthority & {
   onPartial?: (facts: PwmValidatedFact[]) => void;
   /** A read or stream failed; the service keeps retrying on its own. */
   onInterrupted?: () => void;
+  /** The hub refused Personal World Model routes because this owner uses a private runtime (e.g. BYOC). */
+  onPlacementUnavailable?: () => void;
   ownerDecisions?: PwmOwnerDecisions;
   researchContext?: { confirmed: readonly string[]; permitted_public_research: true };
   publicProfileUrls?: readonly string[];
@@ -436,6 +438,44 @@ function retryAfterMs(error: ApiError, fallback: number) {
   return Number.isFinite(seconds) && seconds > 0
     ? Math.max(fallback, Math.min(seconds * 1000, 3_600_000))
     : fallback;
+}
+
+const PRIVATE_RUNTIME = "AGENT_PRIVATE_RUNTIME_REQUIRED";
+
+function placementCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.code === "string" && record.code.trim()) {
+    const code = record.code.trim();
+    if (code === PRIVATE_RUNTIME && typeof record.hostingMode === "string") {
+      return `${code}:${record.hostingMode}`;
+    }
+    return code;
+  }
+  return placementCode(record.detail) ?? placementCode(record.error);
+}
+
+// owner_placement_guard uses the same 409 while provisioning and for BYOC.
+// Only an explicit byoc placement is terminal. Never infer it from a bare code.
+export function worldModelPlacementRefusal(error: unknown): "byoc" | "retry" | null {
+  if (!error || typeof error !== "object" || !("status" in error) || error.status !== 409) return null;
+  const code = placementCode("payload" in error ? error.payload : null)
+    ?? (error instanceof Error ? error.message.trim() : "");
+  if (code === `${PRIVATE_RUNTIME}:byoc`) return "byoc";
+  return code === PRIVATE_RUNTIME || code.startsWith(`${PRIVATE_RUNTIME}:`) ? "retry" : null;
+}
+
+function settlePlacementUnavailable(
+  input: Observation,
+  session: Session,
+): "done" {
+  session.failures = 0;
+  session.startFailureAt = null;
+  if (input.onPlacementUnavailable) {
+    input.onPlacementUnavailable();
+    return "done";
+  }
+  return settle(input, session, { status: "disabled", pkm_written: false }) as "done";
 }
 
 const canStream = (session: Session) =>
@@ -501,6 +541,9 @@ async function streamStep(
     });
   } catch (error) {
     if (input.signal.aborted) throw error;
+    if (worldModelPlacementRefusal(error) === "byoc") {
+      return settlePlacementUnavailable(input, session);
+    }
     if (!local.signal.aborted) {
       session.streamFailures += 1;
       input.onInterrupted?.();
@@ -585,6 +628,10 @@ async function step(
     return settle(input, session, result);
   } catch (error) {
     if (input.signal.aborted) throw error;
+    const placement = worldModelPlacementRefusal(error);
+    if (placement === "byoc") {
+      return settlePlacementUnavailable(input, session);
+    }
     input.onInterrupted?.();
     if (error instanceof ApiError && error.status === 429) {
       // Rate limits are not failures: keep reading, never give up on them.
@@ -595,12 +642,14 @@ async function step(
       }
       return retryAfterMs(error, RATE_LIMITED_READ_MS);
     }
-    if (error instanceof ApiError && error.status < 500) throw error;
+    if (placement !== "retry" && error instanceof ApiError && error.status < 500) throw error;
     if (method === "POST" && session.startFailureAt === null)
       session.startFailureAt = Date.now();
     if (++session.failures >= MAX_FAILURES) throw error;
-    // A lost response can already have started research; read before retrying.
-    session.next = { path: "jobs", method: "GET" };
+    // A placement refusal never started the job. Keep the original intent so
+    // a stale unavailable GET cannot consume it during the POST cooldown.
+    // Other lost responses may have started work, so read before retrying.
+    if (placement !== "retry") session.next = { path: "jobs", method: "GET" };
     return Math.min(30_000, 3000 * 2 ** session.failures);
   }
 }

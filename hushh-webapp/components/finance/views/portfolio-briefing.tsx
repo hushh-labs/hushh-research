@@ -37,6 +37,43 @@ export function portfolioBriefingFacts(model?: DashboardViewModel, portfolio?: P
   return { largest, leadingSector, cashShare, ringReady };
 }
 
+function reconcileTakeawayWithLiveModel(
+  rawTakeaway: string | undefined,
+  model?: DashboardViewModel,
+): string | undefined {
+  if (!rawTakeaway) return undefined;
+  if (!model || model.hero.totalValue <= 0) return rawTakeaway;
+  const allocations = model.allocation.filter((item) => Number.isFinite(item.value) && item.value > 0);
+  if (!allocations.length) return rawTakeaway;
+  const denom = model.hero.totalValue;
+  const cashItem = allocations.find((item) => item.name.toLowerCase().includes("cash"));
+  const equityItem = allocations.find((item) => item.name.toLowerCase().includes("equit"));
+  const liveCashPct = cashItem ? Math.round((cashItem.value / denom) * 100) : null;
+  const liveEquityPct = equityItem ? Math.round((equityItem.value / denom) * 100) : null;
+  let synced = rawTakeaway;
+  if (liveCashPct !== null) {
+    synced = synced.replace(
+      /\b(\d{1,3}(?:\.\d+)?)\s*%\s*(?:in\s+)?cash\b/gi,
+      (match, numStr) => {
+        const parsed = Number.parseFloat(numStr);
+        if (!Number.isFinite(parsed) || Math.abs(parsed - liveCashPct) <= 1) return match;
+        return match.replace(numStr, String(liveCashPct));
+      },
+    );
+  }
+  if (liveEquityPct !== null) {
+    synced = synced.replace(
+      /\b(\d{1,3}(?:\.\d+)?)\s*%\s*(?:in\s+)?(?:equities|stocks)\b/gi,
+      (match, numStr) => {
+        const parsed = Number.parseFloat(numStr);
+        if (!Number.isFinite(parsed) || Math.abs(parsed - liveEquityPct) <= 1) return match;
+        return match.replace(numStr, String(liveEquityPct));
+      },
+    );
+  }
+  return synced;
+}
+
 export function PortfolioBriefing({ review, preferences, model, netDeposits, onOpen, missing, reviewing }: {
   review?: Pick<PortfolioReviewResponse, "takeaway">;
   preferences?: PersonaPreferences;
@@ -46,7 +83,11 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
   missing?: string;
   reviewing?: boolean;
 }) {
-  const takeaway = typeof review?.takeaway === "string" ? review.takeaway.trim() : undefined;
+  const rawTakeaway = typeof review?.takeaway === "string" ? review.takeaway.trim() : undefined;
+  const takeaway = useMemo(
+    () => reconcileTakeawayWithLiveModel(rawTakeaway, model),
+    [model, rawTakeaway],
+  );
   return (
     <SurfaceCard data-testid="portfolio-briefing" className={styles.portfolioBriefingCard}>
       <section className={styles.portfolioBriefingContent} aria-label="Portfolio review">
@@ -181,8 +222,8 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
       : null;
 
   return (
-    <section className="grid gap-3 md:grid-cols-2" aria-label="Portfolio analysis" data-testid="portfolio-analysis">
-      <SurfaceCard className={styles.reviewInsight}>
+    <section className="grid items-stretch gap-3 md:grid-cols-2" aria-label="Portfolio analysis" data-testid="portfolio-analysis">
+      <SurfaceCard className={`${styles.reviewInsight} h-full`}>
         <SurfaceCardContent className="flex h-full flex-col gap-3 p-4">
           <h3 className="ui-text-section-label">Portfolio mix</h3>
           {showMix ? (
@@ -214,8 +255,8 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
         </SurfaceCardContent>
       </SurfaceCard>
       {showScenario ? (
-        <SurfaceCard className={styles.reviewInsight}>
-          <SurfaceCardContent className="space-y-2 p-4">
+        <SurfaceCard className={`${styles.reviewInsight} h-full`}>
+          <SurfaceCardContent className="flex h-full flex-col gap-2 p-4">
             <div>
               <h3 className="ui-text-section-label">{scenarioTitle}</h3>
               <p className="ui-text-row-description truncate" title={scenarioSubject}>
@@ -242,13 +283,13 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
           </SurfaceCardContent>
         </SurfaceCard>
       ) : showHistory && model ? (
-        <SurfaceCard><SurfaceCardContent className="space-y-2.5 p-4">
+        <SurfaceCard className="h-full"><SurfaceCardContent className="flex h-full flex-col gap-2.5 p-4">
           <h3 className="ui-text-section-label">Balance history</h3>
           <PortfolioHistoryChart data={model.history} height={180} />
           <p className={styles.description}>Balances include deposits and withdrawals.</p>
         </SurfaceCardContent></SurfaceCard>
       ) : (
-        <SurfaceCard><SurfaceCardContent className="space-y-2.5 p-4">
+        <SurfaceCard className="h-full"><SurfaceCardContent className="flex h-full flex-col gap-2.5 p-4">
           <h3 className="ui-text-section-label">Portfolio insights</h3>
           <p className={styles.description}>{loading ? "Loading portfolio insights…"
             : hasCompleteBalances && cash >= total && investedValue === 0 ? "This snapshot only shows cash."

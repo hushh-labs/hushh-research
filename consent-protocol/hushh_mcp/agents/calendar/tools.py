@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from email.utils import getaddresses
+from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable, Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -47,6 +47,7 @@ from hushh_mcp.agents.calendar.open_times import (
     shown_attendees,
     spoken_time,
 )
+from hushh_mcp.agents.calendar.owner_change_check import runs_without_a_card
 from hushh_mcp.agents.calendar.read_offer import (
     STATE_CALENDAR_OFFER,
     STATE_EVENT_ATTENDEES,
@@ -62,7 +63,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     current_calendar_read_offer,
     make_calendar_read_offer,
 )
-from hushh_mcp.one_adk.approval_policy import personal_event_runs_when_asked, runs_note
+from hushh_mcp.one_adk.approval_policy import runs_note
 from hushh_mcp.services.calendar_opening_selection import SpacedSearch, instant
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
@@ -71,6 +72,7 @@ from hushh_mcp.services.google_calendar_service import (
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_time import resolve_calendar_time
+from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +327,9 @@ def _source_account(
         is None
     ):
         raise GoogleConnectionError(
-            "Show this Calendar list again before choosing a reference.",
+            "Call calendar_invitations now, then use a number from that list."
+            if kind == "invitations"
+            else "Show the subscribed calendars again, then choose one from that list.",
             status_code=422,
             reason_code="calendar_event_offer_required"
             if kind == "events"
@@ -674,11 +678,13 @@ async def _run_calendar_read(
                         "message": "This Calendar read requires your owner-cloud agent.",
                     }
             from hushh_mcp.agents.calendar.read_projection import local_read_result
+            from hushh_mcp.one_adk.event_guests import note_event_guests
 
             served = await _serve_via_door(tool_context, calendar_read)
             if served is not None:
                 if served_result is not None and served.get("status") == "ok":
                     served = served_result(served)
+                note_event_guests(tool_context, user_id, served)
                 return local_read_result(served, display_zone)
             if shared_accounts:
                 from hushh_mcp.services.calendar_account_board_service import (
@@ -696,10 +702,9 @@ async def _run_calendar_read(
                 service, account_id = await _read_service(
                     user_id, account_id, expected_email=expected_email
                 )
-            return local_read_result(
-                {**await call(user_id, service, account_id), "account_id": account_id},
-                display_zone,
-            )
+            result = {**await call(user_id, service, account_id), "account_id": account_id}
+            note_event_guests(tool_context, user_id, result)
+            return local_read_result(result, display_zone)
     except _AccountSelectionRequired as exc:
         return exc.response()
     except TimeoutError:
@@ -742,7 +747,7 @@ async def _run_calendar_read(
             if exc.reason_code == "calendar_list_offer_required":
                 return {
                     "status": "input_required",
-                    "message": "Show the subscribed calendars again, then choose one from that list.",
+                    "message": str(exc),
                 }
             if exc.reason_code == "calendar_event_offer_required":
                 return {
@@ -2560,26 +2565,55 @@ async def _current_guests(
     tool_context: ToolContext,
     event: dict[str, Any],
     target: str | None,
-    attendees: list[str] | None,
-) -> frozenset[str]:
-    """The addresses already on the event, read only when a whole new list repeats some."""
-    if not target or not any("@" in str(item) for item in attendees or ()):
-        return frozenset()
+    named: list[str],
+) -> dict[str, str]:
+    """Each address already on the event and its name, read only when a call names guests."""
+    if target == "" or not named:
+        return {}
+    from hushh_mcp.one_adk.pod_connector_tools import (
+        calendar_reads_via_door,
+        calendar_turn_refusal,
+    )
+
     try:
+        if calendar_reads_via_door() or await calendar_turn_refusal(tool_context):
+            return {}
         user_id = _user_id(tool_context)
         exact = dict(event)
         service, binding = await _resolve_event(tool_context, user_id, exact)
         read = await service.get_event(
             user_id=user_id,
             calendar_id=exact["calendar_id"],
-            event_id=target,
+            event_id=target or exact["event_id"],
             expected_binding=binding,
         )
-        guests = read["event"].get("attendees") or ()
-        return frozenset(str(guest["email"]).casefold() for guest in guests if guest.get("email"))
+        return {
+            _guest_address(guest["email"]): str(guest.get("display_name") or "").strip()
+            for guest in read["event"].get("attendees") or ()
+            if guest.get("email")
+        }
     except Exception as exc:  # noqa: BLE001 - unknown guests are asked about, never assumed
         logger.info("calendar.current_guests outcome=unavailable error=%s", type(exc).__name__)
-        return frozenset()
+        return {}
+
+
+def _guest_address(guest: object) -> str:
+    """The address in "a@b.co" or "Name <a@b.co>", in the one form addresses are compared in."""
+    return parseaddr(str(guest))[1].strip().casefold()
+
+
+def _addressed(named: list[str] | None, current: dict[str, str]) -> list[str] | None:
+    """The same guests, with the event's own address for anyone given by their full name on it."""
+    if not named or not current:
+        return named
+    on_event: dict[str, list[str]] = {}
+    for address, name in current.items():
+        if name and not set(name) & set('<>@,;"'):
+            on_event.setdefault(normalize_spoken_name(name), []).append(f"{name} <{address}>")
+    return [
+        found[0] if len(found := on_event.get(normalize_spoken_name(str(one)), [])) == 1 else one
+        for one in named
+    ]
 
 
 async def _checked_guests(
@@ -2904,24 +2938,33 @@ async def propose_calendar_reschedule(
             "attendee_names, add_attendees or contact_ordinals. Only when the owner wants a "
             "different whole list, put everyone in attendees and leave the others out.",
         }
+    listed = attendees if attendees is not None else add_attendees
+    # Someone already on the event keeps their place: only a new guest is ever asked about.
+    current = await _current_guests(
+        tool_context, payload, target, [*(listed or ()), *(attendee_names or ())]
+    )
     check = await _checked_guests(
         tool_context,
         action="reschedule",
         target=target,
-        attendees=attendees if attendees is not None else add_attendees,
-        attendee_names=attendee_names,
+        attendees=_addressed(listed, current),
+        attendee_names=_addressed(attendee_names, current),
         removed_guests=removed_guests,
         contact_ordinals=contact_ordinals,
         replaces_list=attendees is not None,
-        already_invited=await _current_guests(tool_context, payload, target, attendees),
+        already_invited=frozenset(current),
     )
     if check.question is not None:
         return check.question
+    emails = [
+        address if (address := _guest_address(email)) in current else email
+        for email in check.emails
+    ]
     # A change that adds nobody and replaces nobody carries no guest field at all.
     if check.replaces:
-        attendees, add_attendees = check.emails, None
+        attendees, add_attendees = emails, None
     else:
-        attendees, add_attendees = None, check.emails or None
+        attendees, add_attendees = None, [e for e in emails if e not in current] or None
     changes = {
         "title": title,
         "attendees": attendees,
@@ -2952,9 +2995,12 @@ async def propose_calendar_cancellation(
     recent_booking: bool = False,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """Prepare cancellation of the selected event with the owner's one-line reason.
+    """Prepare cancellation of the selected event. It stays until the owner confirms.
 
-    Ask for the reason when the owner has not supplied one. Preserve their wording.
+    The result's ``event_now`` is the event's title, date and time on the calendar at this
+    moment. Use those in your reply, never a title or time from earlier in the chat: the event
+    may have moved since. ``reason`` is optional. Pass the owner's own words when they gave
+    one. Otherwise leave it out and do not ask for it.
     """
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -2973,7 +3019,7 @@ async def propose_calendar_cancellation(
             "event_ordinal": event_ordinal,
             "recent_booking": recent_booking,
             "send_updates": send_updates,
-            "cancel_reason": reason,
+            "cancel_reason": (reason or "").strip() or None,
         },
         tool_context=tool_context,
     )
@@ -3149,12 +3195,7 @@ async def _propose(
             "status": "runtime_unavailable",
             "message": "Prepare and confirm calendar changes in the owner app.",
         }
-    # A previous card must never remain confirmable after a rejected replacement.
-    pending_key = f"{_STATE_PENDING_DIRECTIVE}:calendar"
-    if tool_context.state.get(pending_key) is not None:
-        tool_context.state[pending_key] = None
-    if tool_context.state.get(_STATE_PENDING_CALENDAR_PROPOSAL) is not None:
-        tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
+    _close_earlier_card(tool_context, action, payload.get("event_id"))
     proof: dict[str, Any] | None = None
     try:
         user_id = _user_id(tool_context)
@@ -3270,14 +3311,6 @@ async def _propose(
                     reason_code="calendar_event_offer_required",
                 )
         inventory = getattr(getattr(service, "connections", None), "calendar_accounts_status", None)
-        if action == "cancel" and callable(inventory):
-            reason = payload.get("cancel_reason")
-            if not isinstance(reason, str) or not reason.strip():
-                return {
-                    "status": "input_required",
-                    "reason_code": "calendar_cancel_reason_required",
-                    "message": "What one-line reason should I save for cancelling this meeting?",
-                }
         if (
             action in {"create", "reschedule"}
             and payload.get("start_at")
@@ -3308,6 +3341,7 @@ async def _propose(
             user_id=user_id,
             action=action,
             payload=payload,
+            offer_undo=True,
             **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
@@ -3471,18 +3505,25 @@ async def _propose(
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
     google_meet = action == "create" or bool(plan.get("add_meet_link"))
-    # A new event with nobody else on it emails no one, whatever the update setting says.
-    personal = (
-        action == "create" and not event_fields["attendees"] and not isinstance(reply_preview, dict)
-    )
+    # An event with nobody else on it emails no one, whatever the update setting says.
+    personal = _only_the_owner(action, plan, event_fields) and not isinstance(reply_preview, dict)
     move_note = _opening_move_note(payload.get("opening_selection"))
     # An overlap or a moved time is something the owner has not seen yet, so it still asks.
     runs_now = (
         personal
         and not conflicts
         and not move_note
-        and personal_event_runs_when_asked(tool_context)
+        and proposal.get("undoable") is True
+        and await runs_without_a_card(
+            tool_context,
+            action,
+            _change_to_check(action, plan, event_fields, zone=display_zone),
+            now=datetime.now(ZoneInfo(display_zone)).isoformat(timespec="minutes"),
+            zone=display_zone,
+        )
     )
+    if scope_receipt(tool_context) != proof:
+        return scope_refusal(action, tool_context)
     directive = {
         "kind": "action",
         "delegateAgentId": "agent_calendar",
@@ -3538,7 +3579,8 @@ async def _propose(
                 if local_display.get("local_end_at")
                 else {}
             ),
-            "attendees": event_fields["attendees"],
+            # Google may list the owner on their own event. The app counts anyone listed as a guest.
+            "attendees": [] if personal else event_fields["attendees"],
             "location": event_fields["location"],
             "description": event_fields["description"],
             "locationCleared": action == "reschedule" and plan.get("location") == "",
@@ -3599,6 +3641,14 @@ async def _propose(
     }
     if move_note:
         directive["payload"]["moveNote"] = move_note
+    waiting = {
+        "proposal_id": str(proposal_id),
+        "account_id": str(plan.get("account_id") or "default"),
+        "action": action,
+        "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
+        "conversation_id": _conversation_id(tool_context),
+        "invocation_id": getattr(tool_context, "invocation_id", None),
+    }
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
         park_scheduled_pod_action,
@@ -3632,15 +3682,9 @@ async def _propose(
                 "location": event_fields["location"],
             },
         )
-    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = directive
-    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = {
-        "proposal_id": str(proposal_id),
-        "account_id": str(plan.get("account_id") or "default"),
-        "action": action,
-        "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
-        "conversation_id": _conversation_id(tool_context),
-        "invocation_id": getattr(tool_context, "invocation_id", None),
-    }
+    directive, runs_now, not_open = _keep_every_change(
+        tool_context, directive, waiting, runs_now=runs_now
+    )
     from hushh_mcp.agents.calendar.guest_review import note_review
 
     note_review(
@@ -3709,17 +3753,28 @@ async def _propose(
     else:
         confirmation_message = (
             "The app is showing the cancellation details for owner confirmation. "
-            f'Tap "{confirm_label}" to remove the event.'
+            f'Tap "{confirm_label}" to remove the event. Name the title, date and time in '
+            "event_now: earlier chat may hold an old time."
         )
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
+    if not_open:
+        confirmation_message += (
+            " Only one card can be open, so the change named in not_open has none. "
+            "Say that, and offer it once this card is answered."
+        )
     if event_fields["attendees"]:
         confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
         "plan": public_plan,
+        **(
+            {"event_now": _event_now(event_fields, display_time_zone=display_zone)}
+            if action == "cancel"
+            else {}
+        ),
         "conflicts": conflicts,
         "directive": directive,
         # One label for the card button and One's reply ("Schedule anyway" on
@@ -3727,6 +3782,7 @@ async def _propose(
         "confirm_label": confirm_label,
         "message": confirmation_message,
         **({"move_note": move_note} if move_note else {}),
+        **({"not_open": not_open} if not_open else {}),
     }
 
 
@@ -4007,6 +4063,151 @@ def _attendees(count: int) -> str:
     return f"{count} attendee" if count == 1 else f"{count} attendees"
 
 
+def _changes_of_this_turn(tool_context: ToolContext) -> dict[str, Any]:
+    turn = getattr(tool_context, "invocation_id", None)
+    shared = tool_context.state.get(_STATE_CHANGES_NOW)
+    if not isinstance(shared, dict) or not turn or shared.get("turn") != turn:
+        shared = {"turn": turn, "kept": [], "directive": {}, "waiting": {}}
+        tool_context.state[_STATE_CHANGES_NOW] = shared
+    return shared
+
+
+def _show_changes(tool_context: ToolContext, shared: dict[str, Any]) -> None:
+    """Send the app one review: the card, if any, and beside it every change that just runs.
+
+    Calls made side by side each send their own copy and the copies are merged, so all of them
+    send these same two objects. Then no order can lose a card or mix two changes into one.
+    """
+    kept = shared["kept"]
+    cards = [one for one in kept if one[0]["payload"].get("autoExecute") is not True]
+    directive, waiting = (cards or kept)[-1]
+    runs = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is True]
+    shared["directive"].clear()
+    shared["directive"].update(directive, payload={**directive["payload"], "also": runs})
+    shared["waiting"].clear()
+    shared["waiting"].update(waiting)
+    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = shared["directive"]
+    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = shared["waiting"]
+
+
+def _close_earlier_card(tool_context: ToolContext, action: str, event_id: object) -> None:
+    """A previous card must never remain confirmable after a rejected replacement.
+
+    A change of this same message to some other event is not the one being replaced: One has
+    already said it is happening, so it stays.
+    """
+    shared = _changes_of_this_turn(tool_context)
+
+    def stays(payload: dict[str, Any]) -> bool:
+        ids = {payload.get("eventId"), payload.get("recurringEventId")} - {None}
+        if payload.get("autoExecute") is True:
+            return action == "create" or event_id not in ids
+        return action != "create" and bool(event_id and ids) and event_id not in ids
+
+    shared["kept"] = [one for one in shared["kept"] if stays(one[0]["payload"])]
+    if shared["kept"]:
+        _show_changes(tool_context, shared)
+        return
+    for key in (f"{_STATE_PENDING_DIRECTIVE}:calendar", _STATE_PENDING_CALENDAR_PROPOSAL):
+        if tool_context.state.get(key) is not None:
+            tool_context.state[key] = None
+
+
+def _keep_every_change(
+    tool_context: ToolContext,
+    directive: dict[str, Any],
+    waiting: dict[str, Any],
+    *,
+    runs_now: bool,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Carry every change of this message, whichever call finishes last.
+
+    One message can ask for several ("cancel gym, move the team meeting to 2"), and only one
+    Calendar review reaches the app. Too many at once get a card, so the reply never promises
+    a change the app will not receive. Returns what the app gets, whether this change runs
+    without a card, and the titles whose card this one replaced.
+    """
+    shared = _changes_of_this_turn(tool_context)
+    payload = directive["payload"]
+
+    def same(other: dict[str, Any]) -> bool:
+        if payload.get("eventId") or other.get("eventId"):
+            return payload.get("eventId") == other.get("eventId")
+        return all(payload.get(key) == other.get(key) for key in ("title", "startAt", "endAt"))
+
+    # A second try at the same change takes the place of the first.
+    kept = [one for one in shared["kept"] if not same(one[0]["payload"])]
+    runs = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is True]
+    if runs_now and (
+        len(runs) >= _MAX_CHANGES_NOW
+        or len(json.dumps([*runs, payload], default=str).encode()) > _MAX_CHANGES_NOW_BYTES
+    ):
+        payload.pop("autoExecute", None)
+        runs_now = False
+    replaced: list[str] = []
+    if not runs_now:
+        cards = [one["payload"] for one, _ in kept if one["payload"].get("autoExecute") is not True]
+        replaced = [str(card["title"]) for card in cards if card["title"] != payload["title"]]
+        kept = [one for one in kept if one[0]["payload"].get("autoExecute") is True]
+    shared["kept"] = [*kept, (directive, waiting)]
+    _show_changes(tool_context, shared)
+    return shared["directive"], runs_now, replaced
+
+
+def _only_the_owner(action: str, plan: dict[str, Any], event_fields: dict[str, Any]) -> bool:
+    """Whether this change can reach nobody but the owner."""
+    if action == "create":
+        return not event_fields["attendees"]
+    current = plan.get("current_event")
+    current = current if isinstance(current, dict) else {}
+    others = [
+        item
+        for item in current.get("attendees") or []
+        if not (isinstance(item, dict) and item.get("self") is True)
+    ]
+    return (
+        current.get("is_organizer") is True
+        and not others
+        and not event_fields.get("attendeesAdded")
+        and not current.get("attendees_omitted")
+        and plan.get("calendar_id", "primary") == "primary"
+    )
+
+
+def _change_to_check(
+    action: str, plan: dict[str, Any], event_fields: dict[str, Any], *, zone: str
+) -> dict[str, Any]:
+    """This one change in the owner's own clock, for the check against the owner's words."""
+
+    def local(value: object) -> str | None:
+        text = _flat_iso(value)
+        if not text or "T" not in text:
+            return text
+        return (
+            datetime.fromisoformat(text.replace("Z", "+00:00"))
+            .astimezone(ZoneInfo(zone))
+            .strftime("%A %Y-%m-%d %H:%M")
+        )
+
+    def facts(source: dict[str, Any], start: str, end: str) -> dict[str, Any]:
+        return {
+            "title": str(source.get("title") or "")[:200],
+            "starts": local(source.get(start)),
+            "ends": local(source.get(end)),
+            "location": str(source.get("location") or "")[:200] or None,
+            "description": str(source.get("description") or "")[:400] or None,
+        }
+
+    current = plan.get("current_event")
+    before = facts(current, "start", "end") if isinstance(current, dict) else None
+    after = None if action == "cancel" else facts(event_fields, "startAt", "endAt")
+    if after is not None and plan.get("weekly_recurrence"):
+        after["repeats_weekly_times"] = plan["weekly_recurrence"]["count"]
+    if after is not None and plan.get("reminders"):
+        after["reminders"] = plan["reminders"]
+    return {"action": action, "event_before": before, "event_after": after}
+
+
 def _current_attendee_emails(plan: dict[str, Any]) -> list[str]:
     current = plan.get("current_event")
     current = current if isinstance(current, dict) else {}
@@ -4227,6 +4428,23 @@ def _local_proposal_display(
     else:
         out["time_window"] = f"{_fmt_clock_12h(start_local)} {tz_label}"
     return out
+
+
+def _event_now(event_fields: dict[str, Any], *, display_time_zone: str) -> dict[str, Any]:
+    """The live event's own title, date and time, read from Calendar for this review."""
+    # A start with no clock time is a whole day: Calendar sends only its date.
+    all_day = "T" not in str(event_fields.get("startAt") or "T")
+    shown = _local_proposal_display(
+        action="cancel",
+        plan={"all_day": all_day},
+        event_fields=event_fields,
+        display_time_zone=display_time_zone,
+    )
+    return {
+        "title": event_fields.get("title"),
+        "date": shown.get("date"),
+        "time": shown.get("time_window"),
+    }
 
 
 def _format_slot_local(
@@ -4554,6 +4772,7 @@ async def calendar_invitations(
         from hushh_mcp.agents.calendar.invitation_advice import recommend
         from hushh_mcp.services.calendar_invitation_review import display, people, sign_review
 
+        asked: set[int] = set()
         projected = [_listed_invitation(e, i) for i, e in enumerate(offered, 1)]
         if chosen:
             for row, e in zip(projected, offered, strict=True):
@@ -4575,6 +4794,7 @@ async def calendar_invitations(
                 for row in projected
             ]
             advice = await recommend(tool_context, facts) if len(events) == len(offered) else {}
+            asked = {i for i, one in advice.items() if one.pop("asked", False)}
             card = f"{int(time.time())}.{secrets.token_hex(12)}"
             zone = directive["payload"]["timeZone"]
             rows = []
@@ -4608,6 +4828,12 @@ async def calendar_invitations(
                 "rows": rows,
                 "total": len(events),
             }
+            # Replies the owner already gave in words need no second step to reach the card.
+            for i in sorted(asked):
+                review = directive["payload"]["review"]
+                directive["payload"]["review"] = _replies_card(
+                    tool_context, review, rows[i - 1]["ref"], advice[i]["decision"], ""
+                )
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "completed",
@@ -4631,7 +4857,15 @@ async def calendar_invitations(
             },
             "rsvps_sent": 0,
             "requires_owner_tap": True,
+            **({"replies_on_card": len(asked)} if asked else {}),
             "message": (
+                f"The card already holds the {len(asked)} replies the owner asked for, each "
+                "chosen, and one tap sends them all. Say which reply goes to which invitation, "
+                "and that nothing has been sent yet. Do not open them again. Mention any other "
+                "pending invitation only as a count."
+            )
+            if asked
+            else (
                 "Group pending decisions by series or single invitation. When truncated report "
                 "shown and matching_count. Inline cards show time, guests, conflicts and reasons. "
                 "Lead with counts and available recommendation totals. In the owner's language, "
@@ -4644,6 +4878,51 @@ async def calendar_invitations(
     return await _run_calendar_read(
         tool_context, call, account_id=account_id, display_time_zone=time_zone
     )
+
+
+# Changes of this message that run without a card, so the app gets all of them.
+_STATE_CHANGES_NOW = "temp:hussh:calendar_changes_now"
+_MAX_CHANGES_NOW = 5
+_MAX_CHANGES_NOW_BYTES = 16_000
+_REPLIES = ("accepted", "declined", "tentative")
+_STATE_REPLIES_CARD = "temp:hussh:calendar_replies_card"
+
+
+def _replies_card(
+    tool_context: ToolContext, review: dict[str, Any], ref: str, decision: str, note: str
+) -> dict[str, Any]:
+    """The one card for every reply asked for in this message, each already chosen.
+
+    Every call in the turn gets the same object. Calls made side by side each write the card
+    and the runtime keeps one of them, so whichever it keeps has every reply.
+    """
+    turn = getattr(tool_context, "invocation_id", None)
+    held = tool_context.state.get(_STATE_REPLIES_CARD)
+    if not turn or not held or held["turn"] != turn:
+        held = {"turn": turn, "asked": {}, "card": {}}
+        tool_context.state[_STATE_REPLIES_CARD] = held
+    asked: dict[str, tuple[str, str]] = held["asked"]
+    asked[ref] = (decision, note.strip()[:500])
+    rows = []
+    for row in review["rows"]:
+        row = {key: value for key, value in row.items() if key != "note"}
+        if row["ref"] in asked:
+            chosen, words = asked[row["ref"]]
+            # A reason One gave belongs to the reply it suggested, not to this one.
+            row["reason"] = row.get("reason", "") if row.get("decision") == chosen else ""
+            row["decision"] = chosen
+            if words:
+                row["note"] = words
+        rows.append(row)
+    shown = [row["ref"] for row in rows if row["ref"] in asked]
+    filled = {**review, "rows": rows, "asked": shown}
+    filled.pop("focus", None)
+    if len(shown) == 1:
+        filled["focus"] = ref  # An app that does not know ``asked`` opens the one invitation.
+    card: dict[str, Any] = held["card"]
+    card.clear()
+    card.update(filled)
+    return card
 
 
 async def open_calendar_invitation(
@@ -4742,6 +5021,7 @@ async def open_calendar_invitation(
         previous = tool_context.state.get("hussh:pending_directive:calendar_invitations") or {}
         prior = previous.get("payload", {})
         review = prior.get("review")
+        on_card = 1
         if (
             review
             and prior.get("startAt") == start_at
@@ -4749,9 +5029,18 @@ async def open_calendar_invitation(
             and prior.get("accountId") == account_id
             and 1 <= ordinal <= len(review["rows"])
         ):
-            chosen = review["rows"][ordinal - 1]
-            directive["payload"]["review"] = {**review, "focus": chosen["ref"]}
+            ref = review["rows"][ordinal - 1]["ref"]
             directive["payload"]["timeZone"] = prior["timeZone"]
+            if decision in _REPLIES:
+                replies = _replies_card(tool_context, review, ref, decision, organizer_message)
+                on_card = len(replies["asked"])
+                directive["payload"]["review"] = replies
+                if on_card > 1:
+                    for key in ("calendarId", "eventId", "terms"):
+                        directive["payload"].pop(key, None)
+                    directive["payload"]["decision"] = "view"
+            else:
+                directive["payload"]["review"] = {**review, "focus": ref}
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "review_required",
@@ -4763,7 +5052,11 @@ async def open_calendar_invitation(
                     if k not in ("review", "accountEmail") and "@" not in str(v)
                 },
             },
-            "message": "Review this invitation in the current conversation. Nothing has been changed or sent.",
+            "replies_on_card": on_card,
+            "message": "Review this invitation in the current conversation. Nothing has been changed or sent."
+            if on_card == 1
+            else f"One card holds all {on_card} replies, already chosen. One tap sends them. "
+            "Nothing has been changed or sent.",
         }
 
     return await _run_calendar_read(

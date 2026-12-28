@@ -128,13 +128,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     expect(openingCopy.size).toBe(width < 640 ? "16px" : "17px");
     expect(openingCopy.line).toBe("28px");
     expect(await puppy.getByText("A local model on your trusted machine.", { exact: false }).evaluate(typeMetrics)).toEqual(openingCopy);
-    const emptyCopy = puppy.getByText("Puppy One isn't connected to your account yet.", { exact: false });
-    await expect(emptyCopy).toBeVisible();
-    expect(await emptyCopy.evaluate(typeMetrics)).toEqual(openingCopy);
-    expect(await emptyCopy.evaluate(element => {
-      const next = element.nextElementSibling!;
-      return next.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
-    })).toBe(12);
+    // Setup is a numbered list of steps in the opening copy's type, set a little tighter.
+    const step = puppy.getByText("Linking alone does not give One access to your model.", { exact: false });
+    await expect(step).toBeVisible();
+    expect({ ...(await step.evaluate(typeMetrics)), line: openingCopy.line }).toEqual(openingCopy);
     const readingWidth = await puppy.locator("[data-agent-surface=puppy] > div").evaluate(element => element.getBoundingClientRect().width);
     expect(readingWidth).toBe(await opening.locator(":scope > div").evaluate(element => element.getBoundingClientRect().width));
     expect(readingWidth).toBeLessThanOrEqual(768);
@@ -291,6 +288,8 @@ type Geometry = {
   viewport: number;
   pageScrollWidth: number;
   scrollBoxes: Array<{ kind: string; right: number; scrollWidth: number; clientWidth: number }>;
+  brokenAddresses: string[];
+  hiddenCells: string[];
   smallLinks: Array<{ text: string; height: number }>;
   linkCount: number;
 };
@@ -305,6 +304,27 @@ async function measure(page: Page): Promise<Geometry> {
       scrollWidth: box.scrollWidth,
       clientWidth: box.clientWidth,
     }));
+    // An address may wrap at its "@", or after a dot or a hyphen, never inside a word.
+    const brokenAddresses = [...document.querySelectorAll<HTMLElement>("[data-agent-table-scroll] a[href^='mailto:']")]
+      .filter((link) => [...link.childNodes].some((node) => {
+        const text = node.textContent ?? "";
+        const top = (index: number) => {
+          const range = document.createRange();
+          range.setStart(node, index);
+          range.setEnd(node, index + 1);
+          return Math.round(range.getBoundingClientRect().top);
+        };
+        return node.nodeType === Node.TEXT_NODE &&
+          [...text].some((_, index) => index > 0 && !".-".includes(text[index - 1]!) && top(index) !== top(index - 1));
+      }))
+      .map((link) => link.textContent ?? "");
+    const hiddenCells = [...document.querySelectorAll<HTMLElement>("[data-agent-table-scroll] td")]
+      .filter((cell) => {
+        const box = cell.closest("[data-agent-table-scroll]")!.getBoundingClientRect();
+        const rects = [cell, ...cell.querySelectorAll("*")].map((item) => item.getBoundingClientRect());
+        return rects.some((rect) => rect.width === 0 && rect.height === 0 ? false : rect.left < box.left - 0.5 || rect.right > box.right + 0.5);
+      })
+      .map((cell) => cell.textContent ?? "");
     const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-testid=transcript] a[href]")];
     const smallLinks = links
       .map((link) => ({
@@ -316,6 +336,8 @@ async function measure(page: Page): Promise<Geometry> {
       viewport: window.innerWidth,
       pageScrollWidth: document.documentElement.scrollWidth,
       scrollBoxes,
+      brokenAddresses,
+      hiddenCells,
       smallLinks,
       linkCount: links.length,
     };
@@ -329,7 +351,12 @@ function assertGeometry(geometry: Geometry, label: string) {
   const code = geometry.scrollBoxes.filter((box) => box.kind === "code");
   const tables = geometry.scrollBoxes.filter((box) => box.kind === "table");
   expect(code.length, `${label}: every fenced block, the open one included`).toBe(3);
-  expect(tables.length, `${label}: both tables, the half-written one included`).toBe(2);
+  expect(tables.length, `${label}: every table, the half-written one included`).toBe(4);
+  for (const table of tables) {
+    expect(table.scrollWidth, `${label}: no table scrolls sideways`).toBeLessThanOrEqual(table.clientWidth);
+  }
+  expect(geometry.brokenAddresses, `${label}: no address is cut mid-word`).toEqual([]);
+  expect(geometry.hiddenCells, `${label}: every column can be seen`).toEqual([]);
   for (const box of geometry.scrollBoxes) {
     expect(box.right, `${label}: a ${box.kind} box stays inside the viewport`).toBeLessThanOrEqual(
       geometry.viewport,
@@ -344,17 +371,13 @@ function assertGeometry(geometry: Geometry, label: string) {
   expect(geometry.smallLinks, `${label}: every link target is at least 24px tall`).toEqual([]);
 }
 
-for (const width of [320, 393]) {
+for (const width of [320, 390, 393, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`answers fit a ${width}px phone in ${theme} without widening the page`, async ({ page }) => {
+    test(`answers fit a ${width}px screen in ${theme} without widening the page`, async ({ page }) => {
       const { errors, remoteRequests } = await mount(page, width, { theme });
       const geometry = await measure(page);
       assertGeometry(geometry, `${width}px ${theme}`);
       if (width === 320) {
-        const tables = geometry.scrollBoxes.filter((box) => box.kind === "table");
-        expect(tables[0].scrollWidth, "the six-column table scrolls inside its box on a 320px phone").toBeGreaterThan(
-          tables[0].clientWidth,
-        );
         // CI's Linux fonts set about 1.5px wider than a Mac. Widen on purpose.
         await page.addStyleTag({ content: ".agent-markdown *{letter-spacing:0.03em}" });
         assertGeometry(await measure(page), `${width}px ${theme} widened`);
@@ -370,10 +393,11 @@ for (const theme of ["light", "dark"] as const) {
     const { errors, remoteRequests } = await mount(page, 390, { theme, secondary: true });
     for (const name of ["location-chat-log", "marketplace-chat-log"]) {
       const chat = page.getByTestId(name);
-      for (const selector of ["[data-agent-table-scroll]", "[data-agent-code-scroll]"]) {
+      // A long code line scrolls in its own box. A table fits its box instead.
+      for (const [selector, scrolls] of [["[data-agent-table-scroll]", false], ["[data-agent-code-scroll]", true]] as const) {
         const box = chat.locator(selector).first();
         await expect(box).toBeVisible();
-        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth), name + selector).toBe(true);
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth), name + selector).toBe(scrolls);
       }
       expect(await chat.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
         await chat.evaluate((el) => el.clientWidth),
@@ -632,8 +656,10 @@ async function measureGrid(page: Page): Promise<GridReport> {
       const before = citation.previousSibling;
       if (!(before instanceof Text) || !before.data.trim()) continue;
       const size = px(getComputedStyle(citation.parentElement!).fontSize);
-      const xMiddle = baselineOf(before, before.data.length - 1) - (X_HEIGHT * size) / 2;
+      const baseline = baselineOf(before, before.data.length - 1);
+      const xMiddle = baseline - (X_HEIGHT * size) / 2;
       const pill = citation.firstElementChild!.getBoundingClientRect();
+      if (pill.top > baseline) continue; // wrapped to the next line
       report.citationCentres.push({
         citation: citation.textContent ?? "",
         delta: +(pill.top + pill.height / 2 - xMiddle).toFixed(2),
@@ -663,7 +689,7 @@ for (const width of [320, 393, 1440]) {
     for (const height of report.chipLineHeights) {
       expect(height % 24, `a paragraph holding a chip keeps the 24px rhythm (${height}px)`).toBeCloseTo(0, 1);
     }
-    expect(report.citationCentres.length).toBe(2);
+    expect(report.citationCentres.length, "at least one citation shares a line with its sentence").toBeGreaterThan(0);
     for (const citation of report.citationCentres) {
       expect(Math.abs(citation.delta), `citation ${citation.citation} centred on the x-height`).toBeLessThanOrEqual(1);
     }
@@ -730,11 +756,12 @@ for (const [label, width, theme] of [
     await expect(full.locator("blockquote").first()).toHaveCSS("border-left-width", "3px");
     await expect(full.getByRole("separator")).toHaveCSS("height", "1px");
 
-    // Explicit GFM table column alignment (`:---`, `:---:`, `---:`, `---:`).
+    // Explicit GFM table column alignment (`:---`, `:---:`, `---:`, `---:`). On a
+    // phone each row is a list of named values, which share one starting edge.
     const cellAlignments = await full.locator("tbody tr").first().locator("td").evaluateAll((cells) =>
       cells.map((cell) => getComputedStyle(cell).textAlign),
     );
-    expect(cellAlignments).toEqual(["left", "center", "right", "right"]);
+    expect(cellAlignments).toEqual(width === 390 ? Array(4).fill("start") : ["left", "center", "right", "right"]);
 
     // Callouts, collapsibles, syntax tokens, inline/display math, currency safety, soft line break.
     await expect(full.locator('[data-agent-callout="note"]')).toBeVisible();

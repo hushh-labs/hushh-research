@@ -1,7 +1,6 @@
 "use client";
 
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { MapPin } from "@/components/icons";
 import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -9,7 +8,6 @@ import { RowLabel } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { locationStatusLabel } from "@/lib/one-location/location-readiness";
 import type { LocationHubViewModel } from "./location-redesign-hub";
-import { TaskFlowHeader } from "./primitives";
 import { LOCATION_HEADER_ACTIONS_CLASSNAME, LOCATION_HEADER_STATUS_CLASSNAME, LOCATION_HEADER_SWITCH_CLASSNAME, LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME } from "./location-header-layout";
 
 type LocationHeaderViewModel = Pick<LocationHubViewModel,
@@ -30,11 +28,16 @@ export function LocationRequestDurationHeader({
   description?: string;
 } = {}) {
   return (
-    <div className="location-request-duration-header [&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]">
-      <TaskFlowHeader
-        title="How long should they share?"
-        description={description}
-      />
+    <div className="location-request-duration-header space-y-1">
+      <h1 className="sr-only">How long should they share?</h1>
+      {description ? (
+        <p
+          data-location-type-role="task-description"
+          className="text-[14px] leading-5 text-[color:var(--app-secondary-label)]"
+        >
+          {description}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -126,7 +129,6 @@ const LOCATION_INTERACTIVE_SURFACE =
 
 export function LocationPrimaryShareCard({
   onClick,
-  locationAddress,
 }: {
   onClick: () => void;
   locationAddress?: string | null;
@@ -143,20 +145,11 @@ export function LocationPrimaryShareCard({
         <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-4">
           <LocationSharePulseIcon />
           <span className="min-w-0 self-center">
-            {/* The same row role as the Ask / Check In tiles beneath it, so the
+            {/* The same row role as the Ask / Check in tiles beneath it, so the
                 card title and the tile labels share one Connect v14 size. */}
             <RowLabel as="span" className="block">
               You&apos;re not sharing
             </RowLabel>
-            {locationAddress ? (
-              <span
-                data-testid="one-location-now-current-address"
-                className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
-              >
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
-                <span className="min-w-0 truncate">{locationAddress}</span>
-              </span>
-            ) : null}
           </span>
         </div>
         <Button

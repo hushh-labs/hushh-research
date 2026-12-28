@@ -4,6 +4,7 @@ import {
   LEGACY_PUBLIC_LOCATION_REQUEST_PREFIX,
   PUBLIC_LOCATION_VIEW_PREFIX,
   canonicalPublicInvitePath,
+  formatCircleInviteDisplayUrl,
   publicInviteUrlLabel,
 } from "@/lib/one-location/public-invite-url";
 
@@ -83,5 +84,16 @@ describe("publicInviteUrlLabel", () => {
 
   it("returns an empty string for nothing", () => {
     expect(publicInviteUrlLabel("")).toBe("");
+  });
+});
+
+describe("formatCircleInviteDisplayUrl", () => {
+  it("shortens a connection invite link for display while keeping the domain readable", () => {
+    const formatted = formatCircleInviteDisplayUrl(
+      "https://uat.one.hussh.ai/one/location/invite/ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+    );
+    expect(formatted).toContain("uat.one.hussh.ai");
+    expect(formatted).not.toContain("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890");
+    expect(formatCircleInviteDisplayUrl("")).toBe("");
   });
 });

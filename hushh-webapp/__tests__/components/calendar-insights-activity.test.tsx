@@ -9,8 +9,16 @@ import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(),
-  session: vi.fn(), people: vi.fn(),
+  session: vi.fn(), people: vi.fn(), info: vi.fn(), dismiss: vi.fn(),
 }));
+vi.mock("@hushh/morphy/ui/morphy", async importOriginal => {
+  const actual = await importOriginal<typeof import("@hushh/morphy/ui/morphy")>();
+  return { ...actual, morphyToast: { ...actual.morphyToast, info: mocks.info } };
+});
+vi.mock("sonner", async importOriginal => {
+  const actual = await importOriginal<typeof import("sonner")>();
+  return { ...actual, toast: Object.assign((...args: Parameters<typeof actual.toast>) => actual.toast(...args), actual.toast, { dismiss: mocks.dismiss }) };
+});
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => mocks.session() ?? null }));
 vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(),
@@ -79,6 +87,7 @@ function workspace(props: Partial<React.ComponentProps<typeof CalendarInsightsAc
 describe("Calendar Insights page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.info.mockReturnValue("notice-1");
     CacheService.getInstance().clear();
     vi.stubGlobal("open", mocks.open);
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
@@ -106,7 +115,7 @@ describe("Calendar Insights page", () => {
     expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^0 missed/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^This week ?\d+ meetings? · / })).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search meetings" })).toBeVisible();
     const fromOne = screen.getByRole("region", { name: "From One" });
     const brandMark = fromOne.querySelector("[data-hushh-mark] img");
@@ -144,16 +153,16 @@ describe("Calendar Insights page", () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
     expect(screen.getByRole("heading", { level: 3, name: "Yesterday" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^Weekly review, 2:00.*with Manish, Chris/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Weekly review, .*2:00.*with Manish, Chris/ })).toBeVisible();
     const search = screen.getByRole("searchbox", { name: "Search meetings" });
     fireEvent.change(search, { target: { value: "Maya" } });
     expect(screen.getByText("Release review")).toBeVisible();
     expect(screen.queryByText("Planning")).toBeNull();
     fireEvent.change(search, { target: { value: "nothing like this" } });
-    expect(screen.getByText("No meetings match that search.")).toBeVisible();
+    expect(screen.getByText("No meetings match those filters.")).toBeVisible();
   });
 
-  it("shows eight past meetings first, then opens the full list ten to a page", async () => {
+  it("shows eight past meetings first, then loads more cumulatively preserving search", async () => {
     const many = Array.from({ length: 23 }, (_, index) => meeting(`m${index}`, `Sync ${index}`, "default",
       `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z`, `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z`,
       { attendees: [{ email: "lin@example.com", display_name: "Lin" }] }));
@@ -165,25 +174,12 @@ describe("Calendar Insights page", () => {
     const cards = () => screen.getAllByRole("button", { name: /^Sync \d+, / });
     expect(cards()).toHaveLength(8);
     expect(screen.queryByRole("navigation", { name: "Past meetings pages" })).toBeNull();
-    // The static "more meetings in See all" line is a real button now, and says how many there are.
-    fireEvent.click(screen.getByRole("button", { name: "View all meetings (23)" }));
-    expect(cards()).toHaveLength(10);
-    const firstPage = new Set(cards().map(card => card.getAttribute("aria-label")));
-    expect(screen.getByText("Showing 1–10 of 23 meetings")).toBeVisible();
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("Showing 11–20 of 23 meetings")).toBeVisible();
-    // Each page holds different meetings: nothing repeats from the page before.
-    expect(cards()).toHaveLength(10);
-    expect(cards().some(card => firstPage.has(card.getAttribute("aria-label")))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(cards()).toHaveLength(3);
-    expect(screen.getByText("Showing 21–23 of 23 meetings")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-    // A new search starts again on the first page, and closing the list returns to the preview.
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "Sync" } });
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Load more (15 remaining)" }));
+    expect(cards()).toHaveLength(18);
+    fireEvent.click(screen.getByRole("button", { name: "Load more (5 remaining)" }));
+    expect(cards()).toHaveLength(23);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "Sync 1" } });
+    expect(screen.getAllByRole("button", { name: /^Sync 1/ }).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(cards()).toHaveLength(8);
@@ -272,16 +268,16 @@ describe("Calendar Insights page", () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it("opens This week with what Calendar can confirm and what was closed", async () => {
+  it("opens This week with the week's meetings by day and what was closed", async () => {
     workspace({ followups: [{ ...followup(true), item: { date: today, completedAt: "2026-10-14T07:00:00Z", meetingFollowup: { series: "s", occurrenceRef: "", date: "2026-10-13" } } } as unknown as FollowupTask] });
-    fireEvent.click(await screen.findByRole("button", { name: /^\d+ missed/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^This week ?\d/ }));
     const dialog = await screen.findByRole("dialog", { name: "This week" });
-    expect(within(dialog).getByText(/Recovery never removes a miss\./)).toBeVisible();
-    expect(within(dialog).getByRole("heading", { name: "Scheduling time" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Daily sync" }));
-    expect(within(dialog).getByRole("heading", { name: "Daily sync" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Attendance" }));
-    expect(within(dialog).getByRole("heading", { name: "Attendance" })).toBeVisible();
+    expect(within(dialog).getByText("In meetings")).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "By day" })).toBeVisible();
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(dialog).getByRole("heading", { name: "Follow-ups done" })).toBeVisible();
+    // No guesses about attendance or time saved.
+    expect(within(dialog).queryByText(/missed|saved|unknown/i)).toBeNull();
   });
 
   it("counts recordings and notes only from accounts that already allowed them", async () => {
@@ -299,6 +295,14 @@ describe("Calendar Insights page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /^Weekly review/ }));
     expect(await screen.findByTestId("meeting-files-recording")).toBeVisible();
     expect(screen.queryByLabelText("Recording playback")).toBeNull();
+  });
+
+  it("names the page while its count is on the way, with no placeholder where the number will be", async () => {
+    mocks.mail.mockReturnValue(new Promise(() => undefined));
+    workspace({ followupsAvailable: true });
+    const heading = screen.getByRole("button", { name: "Tasks for you" });
+    expect(heading.closest("[data-calendar-summary]")).toHaveTextContent("Tasks for you" + "Checking…");
+    expect(heading.closest("[data-calendar-summary]")!.querySelector('[role="status"]')).toBeNull();
   });
 
   it("does not claim there is nothing to do while Mail is still catching up", async () => {
@@ -326,7 +330,7 @@ describe("Calendar Insights page", () => {
     expect(onOpenMailRequest).toHaveBeenCalledWith("second", "two");
   });
 
-  it("offers Drive only on demand and never counts unverified attachment labels", async () => {
+  it("says to connect Drive in one notice, only when a Drive item is opened, and never counts unverified attachment labels", async () => {
     mocks.read.mockResolvedValue({ complete: true, next_offset: null, events: [
       { ...review, attachments: [{ kind: "recording" }, { kind: "notes" }] },
     ] });
@@ -334,8 +338,16 @@ describe("Calendar Insights page", () => {
     await screen.findByText("Weekly review");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Notes, No meetings yet" })).toBeVisible();
+    // Opening Insights says nothing on its own.
+    expect(mocks.info).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Recordings, No meetings yet" }));
-    expect(await screen.findByRole("link", { name: "Connect Google Drive" })).toBeVisible();
+    const notice = ["Please connect your Drive connector.", expect.objectContaining({ action: expect.objectContaining({ label: "Connect" }) })];
+    expect(mocks.info.mock.calls).toEqual([notice]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A second tap answers again, by replacing the first notice.
+    fireEvent.click(screen.getByRole("button", { name: "Notes, No meetings yet" }));
+    expect(mocks.info.mock.calls).toEqual([notice, notice]);
+    expect(mocks.dismiss).toHaveBeenCalledWith("notice-1");
     expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
   });
 
@@ -367,7 +379,7 @@ describe("Calendar Insights page", () => {
     const detail = await screen.findByRole("dialog", { name: "Weekly review" });
     fireEvent.click(await within(detail).findByRole("button", { name: "Ask organiser" }));
     const mailPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
-    expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
+    expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", expect.stringContaining("connector%3Agmail"));
   });
 
   it("shows each guest's Hussh name and photo, asking about only this meeting's guests", async () => {

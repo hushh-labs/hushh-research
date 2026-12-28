@@ -72,7 +72,8 @@ describe("header wiring", () => {
 
   it("drives the pill from the resolver and names the subtitle as its description", () => {
     expect(workspace).toContain("data-agent-state={agentEdgeState ?? undefined}");
-    expect(workspace).toContain("aria-describedby={isPuppySurface ? undefined : agentHeaderStatusId}");
+    expect(workspace).toContain("aria-describedby={agentHeaderStatusId}");
+    expect(workspace).toMatch(/isPuppySurface \? \(\s*<p id=\{agentHeaderStatusId\} aria-live="polite"[^>]*>\s*\{puppyConnectionLabel\(/);
     expect(workspace).toContain("id={agentHeaderStatusId} />");
     expect(workspace).toContain(
       'const wakeStatus = useRotatingWakeLine(\n    isConfirmedStart || (!isPuppySurface && hasChatAccess && !agentFault && chatWake.livePresence === "unknown"),\n  );',

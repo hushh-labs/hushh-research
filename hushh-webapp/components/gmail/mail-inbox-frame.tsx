@@ -6,7 +6,7 @@ import { CheckCircle2, PencilLine, RefreshCw, Search } from "@/components/icons"
 import { mailList, mailSection, placeLabel, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { gmailUrl, MailComposeButton } from "./mail-compose-button";
-import { MailHero } from "./mail-hero";
+import { MailLine } from "./mail-hero";
 import { openGmailInbox } from "./mail-inbox-gmail";
 import { MailMessageListSkeleton } from "./mail-message-list";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
@@ -15,10 +15,12 @@ import search from "./mail-search.module.css";
 
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-/** The Inbox's banner: what Gmail counted as unread, or which other list is open, and when that was read. */
-export function MailInboxBanner({ place = "inbox", heading, unread = null, checkedAt = null, checking = false, onCheck }: {
+/** The line above a list: what Gmail counted as unread, or which other list is open, and when that was read. */
+export function MailInboxBanner({ place = "inbox", label, heading, unread = null, checkedAt = null, checking = false, onCheck }: {
   /** The list on screen, or null for the results of a search. */
   place?: MailPlace | null;
+  /** The name of the owner's label that is open. */
+  label?: string | null;
   heading?: Ref<HTMLHeadingElement>;
   /** Null when Gmail or an older agent gave no number. */
   unread?: number | null;
@@ -27,13 +29,13 @@ export function MailInboxBanner({ place = "inbox", heading, unread = null, check
   onCheck?: () => void;
 }) {
   return (
-    <MailHero variant="inbox" chip={checkedAt ? <p>Checked {clock(checkedAt)}</p> : null} action={
+    <MailLine variant="inbox" chip={checkedAt ? <p>Checked {clock(checkedAt)}</p> : null} action={
       <button type="button" disabled={checking || !onCheck} onClick={onCheck}>
         Check for new mail <RefreshCw aria-hidden="true" className={`size-4 ${checking ? "motion-safe:animate-spin" : ""}`} />
       </button>
     }>
-      <h2 ref={heading} tabIndex={-1} className="outline-none">{place !== "inbox" ? place ? placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
-    </MailHero>
+      <h2 ref={heading} tabIndex={-1} title={(place === "label" && label) || undefined} className="line-clamp-1 break-all outline-none">{place !== "inbox" ? place ? (place === "label" && label) || placeLabel(place) : "Search results" : unread === null ? "Your inbox" : unread ? `${unread.toLocaleString()} unread in your inbox` : "Nothing unread in your inbox"}</h2>
+    </MailLine>
   );
 }
 
@@ -60,7 +62,7 @@ export function MailInboxLoading({ place, onPlace }: { place: MailPlace; onPlace
         tools={<MailControl label="Select" icon={CheckCircle2} disabled />}>
         <div className={search.field} aria-hidden="true" />
       </MailControls>
-      {list === "sent" || list === "drafts" ? <div className={styles.bar} /> : null}
+      {list === "sent" || list === "drafts" || list === "label" ? <div className={styles.bar} /> : null}
       <div className={styles.card}><MailMessageListSkeleton message={`Loading ${placeLabel(place)}`} /></div>
     </MailFrame>
   );
@@ -78,7 +80,7 @@ export function MailInboxInGmail({ address, place, onPlace, onCompose }: {
   const list = mailList(place);
   return (
     <MailFrame place={place} onPlace={onPlace}>
-      <MailHero variant="inbox"><h2>{list === "inbox" ? "Your inbox" : placeLabel(place)}</h2></MailHero>
+      <MailLine variant="inbox"><h2>{list === "inbox" ? "Your inbox" : placeLabel(place)}</h2></MailLine>
       <MailControls value={list} onChange={onPlace}
         compose={<MailComposeButton boxes={[]} address={address} onCompose={onCompose} className={styles.compose} />}>
         <form role="search" className={search.field} onSubmit={(event) => {

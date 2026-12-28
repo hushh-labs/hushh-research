@@ -1,0 +1,467 @@
+.workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 560px;
+  margin-inline: auto;
+  padding-block: 4px 36px;
+}
+
+.statusBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in oklab, var(--app-success-deep) 24%, transparent);
+  border-radius: 14px;
+  background: var(--app-success-tint);
+  color: var(--app-success-deep);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+:global(.dark) .statusBanner {
+  border-color: color-mix(in oklab, var(--app-success-bright) 28%, transparent);
+  color: var(--app-success-bright);
+}
+
+.dropSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: clamp(186px, 23dvh, 206px);
+  padding: 20px 16px;
+  border: 1px dashed color-mix(in oklab, var(--foreground) 24%, transparent);
+  border-radius: 14px;
+  background: var(--card);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.dropzone:hover,
+.dropzoneActive {
+  border-color: var(--app-accent);
+  background: color-mix(in oklab, var(--app-accent) 4%, var(--card));
+}
+
+.dropzone:focus-within {
+  outline: 2px solid var(--app-accent-ring);
+  outline-offset: 2px;
+}
+
+.fileInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.stack {
+  position: relative;
+  display: block;
+  width: 108px;
+  height: 76px;
+  pointer-events: none;
+}
+
+.cardLeft,
+.cardRight,
+.cardFront {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 48px;
+  height: 59px;
+  margin-left: -24px;
+  border-radius: 7px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+
+.cardLeft {
+  transform: translate(-18px, 4px) rotate(-16deg);
+  background: linear-gradient(145deg, #ecb1db, #b779b8);
+}
+
+.cardRight {
+  transform: translate(18px, 3px) rotate(16deg);
+  background: linear-gradient(135deg, #ffd08f, #ee935b);
+}
+
+.cardFront {
+  display: grid;
+  place-items: center;
+  transform: translateY(-2px);
+  background: linear-gradient(155deg, #93d9ff, #087af5);
+  color: #ffffff;
+}
+
+.cardLines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 9px 0;
+}
+
+.cardLines span {
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.cardLines span:last-child {
+  width: 65%;
+}
+
+.plusCircle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.dropCopy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.desktopDrop {
+  display: none;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+@media (hover: hover) and (min-width: 640px) {
+  .desktopDrop {
+    display: inline;
+  }
+}
+
+.chooseLabel {
+  color: var(--app-accent);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.selectedFileBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--app-separator);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.selectedFileInfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.selectedFileName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.selectedFileMeta {
+  color: var(--app-secondary-label);
+  font-size: 12px;
+}
+
+.removeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.typeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.typeLabel {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.limitsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.noteText {
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.sectionTitle {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.25px;
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--app-separator);
+}
+
+.checklistRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--app-separator);
+}
+
+.rowIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--app-neutral-fill);
+  color: var(--foreground);
+}
+
+.rowBody {
+  min-width: 0;
+  flex: 1;
+}
+
+.rowTitle {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.rowSubtitle {
+  margin: 2px 0 0;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.verifiedChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--app-success-tint);
+  color: var(--app-success-deep);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(.dark) .verifiedChip {
+  color: var(--app-success-bright);
+}
+
+.monitoringCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 20px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse 65% 55% at 30% 25%, rgba(255, 224, 238, 0.35), transparent 72%),
+    radial-gradient(ellipse 65% 55% at 72% 30%, rgba(255, 229, 204, 0.35), transparent 72%),
+    var(--card);
+  text-align: center;
+}
+
+:global(.dark) .monitoringCard {
+  background:
+    radial-gradient(ellipse 65% 55% at 30% 25%, color-mix(in oklab, var(--app-accent) 12%, transparent), transparent 72%),
+    radial-gradient(ellipse 65% 55% at 72% 30%, rgba(255, 168, 112, 0.08), transparent 72%),
+    var(--card);
+}
+
+.monitoringIcon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--app-success-tint);
+  color: var(--app-success-deep);
+}
+
+:global(.dark) .monitoringIcon {
+  color: var(--app-success-bright);
+}
+
+.monitoringTitle {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.monitoringSubtitle {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.countsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.countCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 8px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.countValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--foreground);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.countLabel {
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.dotAmber,
+.dotBlue,
+.dotGreen {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.dotAmber {
+  background: #f59e0b;
+}
+
+.dotBlue {
+  background: var(--app-accent);
+}
+
+.dotGreen {
+  background: #10b981;
+}
+
+.footerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.footerLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--app-accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.footerLink:hover {
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dropzone {
+    transition: none;
+  }
+}

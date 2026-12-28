@@ -21,7 +21,8 @@ import { toHoldingViewModel } from "@/components/finance/holdings/holding-view-m
 import { HoldingAcquisitionDateField } from "@/components/finance/holdings/holding-acquisition-date-field";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
-import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
+import { formatReviewMoney } from "@/lib/finance/import/review-currency";
 import { Button } from "@/components/ui/button";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import {
@@ -75,18 +76,19 @@ function normalizeEditableAssetType(
   cashLike: boolean,
 ): "equity" | "fixed_income" | "cash_equivalent" | "real_asset" | "other" {
   if (cashLike) return "cash_equivalent";
-  const raw = String(holding.asset_type || holding.asset_class || "").trim().toLowerCase();
-  if (raw === "cash_equivalent" || raw.includes("cash") || raw.includes("money market") || raw.includes("sweep")) {
-    return "cash_equivalent";
-  }
-  if (raw === "fixed_income" || raw.includes("fixed income") || raw.includes("bond") || raw.includes("treasury") || raw.includes("municipal")) {
-    return "fixed_income";
-  }
-  if (raw === "real_asset" || raw.includes("real asset") || raw.includes("real estate") || raw.includes("reit") || raw.includes("commod") || raw.includes("gold")) {
-    return "real_asset";
-  }
-  if (raw === "other") return "other";
-  return "equity";
+  const bucket = classifyHoldingAssetBucket({
+    symbol: holding.symbol,
+    name: holding.name,
+    asset_type: holding.asset_type,
+    asset_class: holding.asset_class,
+    sector: holding.sector,
+    is_cash_equivalent: holding.is_cash_equivalent,
+  });
+  if (bucket === "cash_equivalent") return "cash_equivalent";
+  if (bucket === "fixed_income") return "fixed_income";
+  if (bucket === "real_assets") return "real_asset";
+  if (bucket === "equities") return "equity";
+  return "other";
 }
 
 function getTickerMetadataLabel(row: TickerUniverseRow): string {
@@ -634,7 +636,7 @@ export function EditHoldingModal({
               aria-invalid={Boolean(errors.market_value)}
               aria-describedby={errors.market_value ? "holding-market-value-error" : undefined}
               type={cashLike ? "number" : "text"}
-              value={cashLike ? (Number.isFinite(formData.market_value) ? formData.market_value : "") : formatCurrency(formData.market_value)}
+              value={cashLike ? (Number.isFinite(formData.market_value) ? formData.market_value : "") : formatReviewMoney(formData.market_value, formData.currency || formData.iso_currency_code)}
               onChange={cashLike ? event => handleChange("market_value", Number(event.target.value)) : undefined}
               step={cashLike ? "0.01" : undefined}
               readOnly={!cashLike}
@@ -678,23 +680,25 @@ export function EditHoldingModal({
             onCalendarOpenChange={setCalendarOpen}
             onChange={(value) => handleChange("acquisition_date", value)}
           />
+        </div>
 
-          {/* Gain/Loss Preview */}
+        <DrawerFooter className="shrink-0 space-y-2.5 border-t bg-background/95 pb-[max(1rem,var(--app-safe-area-bottom-effective))]">
+          {/* Keep Gain/Loss summary pinned above the fold right next to Save */}
           {!cashLike && (gainPreview.gainLossValue !== null || gainPreview.gainLossPct !== null) && (
-            <div className="p-4 rounded-2xl bg-muted/30 border border-border/50">
-              <p className="ui-text-row-description text-muted-foreground">Unrealized gain / loss</p>
-              <HoldingGainLoss holding={gainPreview} showPercentage className="ui-text-row-label-emphasized mt-1 block tabular-nums" />
+            <div
+              data-testid="edit-holding-gain-preview"
+              className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2"
+            >
+              <span className="ui-text-row-description text-muted-foreground">Unrealized gain / loss</span>
+              <HoldingGainLoss holding={gainPreview} showPercentage formatAmount={formatReviewMoney} className="ui-text-row-label-emphasized tabular-nums" />
             </div>
           )}
-        </div>
- 
-        <DrawerFooter className="shrink-0 border-t bg-background/80 pb-[max(1rem,var(--app-safe-area-bottom-effective))]">
           <div className="grid w-full grid-cols-2 gap-3">
             <DrawerClose asChild>
               <Button
                 type="button"
                 variant="outline"
-                className="h-12"
+                className="h-11"
               >
                 Cancel
               </Button>

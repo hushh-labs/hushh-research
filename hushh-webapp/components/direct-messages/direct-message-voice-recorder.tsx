@@ -10,13 +10,33 @@ import styles from "./direct-messages-page.module.css";
 
 const STARTUP_TIMEOUT_MS = 8_000;
 
-export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingChange }: {
+export type VoicePermissionNotice = {
+  message: string;
+  retry: () => void;
+  dismiss: () => void;
+};
+
+function isPermissionDeniedError(message: string): boolean {
+  return /(permission|denied|blocked|notallowed|allow microphone|enable microphone)/i.test(message)
+    && !message.includes("Microphone permission updated");
+}
+
+function formatPermissionGuidance(message: string): string {
+  if (/settings/i.test(message)) return message;
+  return "Microphone access is blocked. Allow the microphone in your browser or device settings, then try again.";
+}
+
+export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingChange, onPermissionNotice }: {
   disabled: boolean;
   onRecorded: (file: File) => void;
   onRecordingChange: (recording: boolean) => void;
+  onPermissionNotice?: (notice: VoicePermissionNotice | null) => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "pausing" | "paused" | "finishing">("idle");
   const [elapsed, setElapsed] = useState(0);
+  const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
+  const onPermissionNoticeRef = useRef(onPermissionNotice);
+  onPermissionNoticeRef.current = onPermissionNotice;
   const active = useRef(true);
   const generation = useRef(0);
   const capture = useRef<CommandCapture | null>(null);
@@ -33,7 +53,13 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     cancel: () => void;
   } | null>(null);
   const onLimit = useRef<() => void>(() => undefined);
+  const startRef = useRef<(resuming?: boolean) => Promise<void>>(async () => undefined);
   useEffect(() => { onRecordingChange(phase !== "idle"); }, [onRecordingChange, phase]);
+
+  const clearPermissionNotice = useCallback(() => {
+    setPermissionMessage(null);
+    onPermissionNoticeRef.current?.(null);
+  }, []);
 
   const cancel = useCallback(() => {
     generation.current += 1;
@@ -53,8 +79,13 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     capture.current = null;
     lease.current?.release("recording_cancelled");
     lease.current = null;
-    if (active.current) { onRecordingChange(false); setPhase("idle"); setElapsed(0); }
-  }, [onRecordingChange]);
+    if (active.current) {
+      clearPermissionNotice();
+      onRecordingChange(false);
+      setPhase("idle");
+      setElapsed(0);
+    }
+  }, [clearPermissionNotice, onRecordingChange]);
 
   useEffect(() => {
     active.current = true;
@@ -64,11 +95,18 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     return () => {
       active.current = false;
       cancel();
+      onPermissionNoticeRef.current?.(null);
       document.removeEventListener("visibilitychange", onVisibility);
       unsubscribe();
     };
   }, [cancel]);
-  useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
+
+  useEffect(() => {
+    if (disabled) {
+      cancel();
+      clearPermissionNotice();
+    }
+  }, [disabled, cancel, clearPermissionNotice]);
   useEffect(() => {
     if (phase !== "recording") return;
     const timer = setInterval(() => setElapsed(Math.min(MAX_VOICE_MESSAGE_MS,
@@ -100,10 +138,20 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       setPhase("paused");
     } else cancel();
     if (message.includes("Microphone permission updated")) {
+      clearPermissionNotice();
       reusableCapture.current = recorder;
       morphyToast.error(recorded.current
         ? "Microphone enabled. Tap resume to continue recording."
         : "Microphone enabled. Tap the mic again to record.");
+    } else if (isPermissionDeniedError(message)) {
+      const guidance = formatPermissionGuidance(message);
+      setPermissionMessage(guidance);
+      onPermissionNoticeRef.current?.({
+        message: guidance,
+        retry: () => { void startRef.current(Boolean(recorded.current)); },
+        dismiss: clearPermissionNotice,
+      });
+      morphyToast.error(guidance);
     } else morphyToast.error(message);
   };
 
@@ -173,6 +221,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       ? phase !== "paused" || capture.current || recordedDuration.current >= MAX_VOICE_MESSAGE_MS
       : busy.current)) return;
     if (resuming && !lease.current?.isCurrent()) return;
+    clearPermissionNotice();
     busy.current = true;
     const current = ++generation.current;
     // Keep granted web permission across retries on browsers without the
@@ -215,11 +264,30 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       if (startup.current === pendingStartup) startup.current = null;
     }
   };
+  startRef.current = start;
 
-  return phase === "idle" ? <button type="button" className={styles.voiceButton}
-    disabled={disabled} aria-label="Record voice message" onClick={() => void start()}>
-    <Mic className="h-5 w-5" aria-hidden="true" />
-  </button> : <div className={styles.recordingControls} role="group" aria-label="Voice recording">
+  return phase === "idle" ? <>
+    {permissionMessage && !onPermissionNotice ? (
+      <span role="alert" className="mr-1 inline-flex items-center gap-1.5 text-xs text-destructive">
+        <span>{permissionMessage}</span>
+        <button type="button" className="font-medium text-foreground underline underline-offset-2 hover:opacity-80" onClick={() => void startRef.current(Boolean(recorded.current))}>
+          Try again
+        </button>
+      </span>
+    ) : null}
+    <button type="button" className={styles.voiceButton}
+      disabled={disabled} aria-label="Record voice message" onClick={() => void start()}>
+      <Mic className="h-5 w-5" aria-hidden="true" />
+    </button>
+  </> : <div className={styles.recordingControls} role="group" aria-label="Voice recording">
+    {permissionMessage && !onPermissionNotice ? (
+      <span role="alert" className="mr-1 inline-flex items-center gap-1.5 text-xs text-destructive">
+        <span>{permissionMessage}</span>
+        <button type="button" className="font-medium text-foreground underline underline-offset-2 hover:opacity-80" onClick={() => void startRef.current(Boolean(recorded.current))}>
+          Try again
+        </button>
+      </span>
+    ) : null}
     <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
     <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>
     <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}

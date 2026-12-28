@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyPrebuiltNativeEnvironment, isSharedDevSimulatorBuild, nativeProfileMetadata, resolveNativeBuildEnvironment } from "../../scripts/native/native-build-environment.mjs";
+import { resolveAndroidNativeEnv } from "../../scripts/native/with-android-native-env.mjs";
 
 const directories: string[] = [];
 it("enables the shared Dev simulator features only for the ordinary app on the pinned backend", () => {
@@ -91,6 +92,59 @@ describe("native build profile authority", () => {
     const appRoot = fixture();
     writeProfile(appRoot, ".env.dev.local", dev);
     expect(() => resolveNativeBuildEnvironment({ appRoot, env: { APP_RUNTIME_PROFILE: "dev", NEXT_PUBLIC_BACKEND_URL: backend }, audit: true })).toThrow("remote HTTPS backend without embedded credentials");
+  });
+
+  it("fails closed when a stale iOS native overlay disagrees with .env.local Firebase project", () => {
+    const appRoot = fixture();
+    writeProfile(appRoot, ".env.local", {
+      APP_RUNTIME_PROFILE: "local",
+      NEXT_PUBLIC_BACKEND_URL: "http://localhost:8000",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-dev",
+    });
+    writeProfile(appRoot, ".env.native.ios.local", {
+      APP_RUNTIME_PROFILE: "uat",
+      NEXT_PUBLIC_BACKEND_URL: "https://uat.example",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda",
+    });
+    expect(() => resolveNativeBuildEnvironment({ appRoot, env: {} })).toThrow(/Stale \.env\.native\.ios\.local.*hushh-pda.*hushh-pda-dev/);
+  });
+
+  it("loads .env.local when unprofiled and no saved native overlay exists", () => {
+    const appRoot = fixture();
+    writeProfile(appRoot, ".env.local", {
+      APP_RUNTIME_PROFILE: "local",
+      NEXT_PUBLIC_BACKEND_URL: "http://localhost:8000",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-dev",
+      NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "621416509462",
+    });
+    const resolved = resolveNativeBuildEnvironment({ appRoot, env: {} });
+    expect(resolved.NEXT_PUBLIC_FIREBASE_PROJECT_ID).toBe("hushh-pda-dev");
+    expect(resolved.NEXT_PUBLIC_BACKEND_URL).toBe("http://localhost:8000");
+  });
+
+  it("switches Android native profiles cleanly, forwards Google Web Client ID, and rejects stale overlay drift", () => {
+    const appRoot = fixture();
+    writeProfile(appRoot, ".env.dev.local", {
+      ...dev,
+      NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID: "1006304528804-3dnrnqrga1nrv9p823bos2itrg5bra1c.apps.googleusercontent.com",
+    });
+    writeProfile(appRoot, ".env.local", {
+      APP_RUNTIME_PROFILE: "local",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-dev",
+    });
+    writeProfile(appRoot, ".env.native.ios.local", {
+      APP_RUNTIME_PROFILE: "uat",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda",
+    });
+    expect(() => resolveAndroidNativeEnv({}, { appRoot })).toThrow(/Stale \.env\.native\.ios\.local/);
+
+    const explicit = resolveAndroidNativeEnv({ APP_RUNTIME_PROFILE: "dev" }, { appRoot });
+    expect(explicit.sourceFile).toBe(".env.dev.local");
+    expect(explicit.env.NEXT_DIST_DIR).toBe(".next-native-android");
+    expect(explicit.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID).toBe("dev-fixture");
+    expect(explicit.env.NEXT_PUBLIC_FIREBASE_GOOGLE_WEB_CLIENT_ID).toBe(
+      "1006304528804-3dnrnqrga1nrv9p823bos2itrg5bra1c.apps.googleusercontent.com",
+    );
   });
 });
 

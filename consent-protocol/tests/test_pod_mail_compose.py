@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
@@ -17,6 +18,7 @@ from hushh_mcp.agents.email.draft_compose import (
     EmailDraftComposeError,
     compose_email_draft_from_instruction,
 )
+from hushh_mcp.hushh_adk.single_turn import decode_single_turn_output
 
 
 @pytest.mark.asyncio
@@ -56,6 +58,33 @@ async def test_compose_email_draft_from_instruction_normalizes_structured_output
     assert captured["model"] == "fake-pod-model"
     assert "Kushal" in captured["prompt"]
     assert "Email Pat about launch notes" in captured["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_compose_says_which_field_a_missing_address_belongs_in():
+    lee = {"field": "bcc", "name": "Lee", "question": "What is Lee's address?"}
+
+    async def fake_runner(**kwargs: Any) -> dict[str, Any]:
+        value = {
+            "to": [],
+            "cc": [],
+            "bcc": [],
+            "subject": "Venue",
+            "body": "Hi Pat",
+            "missing_details": ["Which day?"],
+            "missing_recipients": [lee, {"field": "to", "name": "", "question": " "}],
+        }
+        return decode_single_turn_output(json.dumps(value), kwargs["output_schema"])
+
+    draft = await compose_email_draft_from_instruction(
+        instruction="Email Pat and bcc Lee",
+        user_id="owner-1",
+        consent_token="local-consent-ref",  # noqa: S106
+        runner=fake_runner,
+    )
+    assert draft["missing_recipients"] == [lee]
+    # An older app shows only these, so the question is among them too.
+    assert draft["missing_details"] == ["Which day?", "What is Lee's address?"]
 
 
 @pytest.mark.asyncio

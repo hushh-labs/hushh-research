@@ -606,3 +606,24 @@ async def test_only_unbounded_daily_blocks_can_hide_a_busy_overlap(recurrence, b
     conflicts = conflicts_for(invite, events, "owner@example.test", "UTC")
     assert [c["title"] for c in conflicts] == (["Annual leave"] if busy else [])
     assert bool(conflicts_for(leave, events, "owner@example.test", "UTC")) is busy
+
+
+@pytest.mark.parametrize(
+    ("rules", "words"),
+    [
+        (["RRULE:FREQ=DAILY;UNTIL=20270111T182959Z"], "Daily"),
+        (["RRULE:FREQ=WEEKLY;WKST=SU;UNTIL=20270111T182959Z;BYDAY=MO,TU,WE,TH,FR"], "Weekdays"),
+        (["RRULE:FREQ=WEEKLY;BYDAY=FR,MO"], "Weekly on Mon, Fri"),
+        (["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"], "Every 2 weeks on Mon"),
+        (["RRULE:FREQ=MONTHLY;BYDAY=2TU"], "Monthly"),
+        (["EXDATE:20270101T000000Z", "RRULE:FREQ=YEARLY;COUNT=3"], "Yearly"),
+        (["RRULE:FREQ=HOURLY;INTERVAL=6"], "Recurring"),
+        (["RRULE:FREQ=DAILY;INTERVAL=x"], "Recurring"),
+        (["RDATE:20270101T000000Z"], "Recurring"),
+        ([], "Recurring"),
+    ],
+)
+def test_a_repeat_is_always_plain_words_and_never_the_rule_itself(rules, words):
+    from hushh_mcp.services.calendar_invitation_review import recurrence_label
+
+    assert recurrence_label(rules) == words

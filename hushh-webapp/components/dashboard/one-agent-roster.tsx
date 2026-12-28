@@ -42,6 +42,10 @@ import {
   peekMarkdownMemory,
   subscribeMarkdownMemory,
 } from "@/lib/pkm/markdown-memory";
+import {
+  hasQueuedLocationStop,
+  subscribeLocationStopQueue,
+} from "@/lib/location/pending-stops";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -79,16 +83,56 @@ type AgentRosterView = "grid" | "list";
 type AgentMetricTone = "default" | "positive" | "accent" | "warning" | "muted";
 
 /**
+ * Counts distinct live outbound location recipients for this owner.
+ * Excludes self-shares, expired grants, received grants, and locally queued stops
+ * so the Dashboard Location tile never shows phantom or self shares.
+ */
+function countLiveOutboundLocationShares(
+  location: OneLocationState | null | undefined,
+  userId?: string | null,
+): number {
+  const grants = location?.ownerGrants ?? [];
+  if (!grants.length) return 0;
+  const nowMs = Date.now();
+  const activeKeys = new Set<string>();
+  grants.forEach((grant, index) => {
+    if (!/^(active|shared|granted)$/i.test(String(grant.status).trim())) return;
+    if (
+      grant.ownerUserId &&
+      grant.recipientUserId &&
+      grant.ownerUserId === grant.recipientUserId
+    ) {
+      return;
+    }
+    if (userId && grant.recipientUserId && grant.recipientUserId === userId) {
+      return;
+    }
+    if (grant.expiresAt) {
+      const expiresMs = Date.parse(grant.expiresAt);
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return;
+    }
+    if (userId && grant.id && hasQueuedLocationStop(userId, grant.id)) {
+      return;
+    }
+    const dedupeKey =
+      (grant.recipientUserId && grant.recipientUserId.trim()) ||
+      (grant.id && grant.id.trim()) ||
+      `grant-${index}`;
+    activeKeys.add(dedupeKey);
+  });
+  return activeKeys.size;
+}
+
+/**
  * Returns true only when this person is actively sharing their location.
  * Received grants describe someone else's share and must not light up the
  * owner's roster entry as if the owner had an active outbound share.
  */
 export function hasActiveLocationActivity(
   location: OneLocationState | null | undefined,
+  userId?: string | null,
 ): boolean {
-  return (location?.ownerGrants ?? []).some(
-    (grant) => /^(active|shared|granted)$/i.test(String(grant.status).trim()),
-  );
+  return countLiveOutboundLocationShares(location, userId) > 0;
 }
 
 const AGENT_ROSTER_VIEW_STORAGE_KEY = "hushh:one-agent-roster-view";
@@ -232,9 +276,7 @@ export function resolveCachedAgentMetrics(
     CACHE_KEYS.ONE_LOCATION_STATE(userId),
   )?.data;
   if (location) {
-    const liveShares = location.ownerGrants.filter((grant) =>
-      /^(active|shared|granted)$/i.test(String(grant.status).trim()),
-    ).length;
+    const liveShares = countLiveOutboundLocationShares(location, userId);
     metrics.location = {
       value: String(liveShares),
       label: liveShares === 1 ? "live" : "live",
@@ -303,9 +345,13 @@ function useCachedAgentMetrics(
         setRevision((current) => current + 1);
       }
     });
+    const unsubscribeStops = subscribeLocationStopQueue(() =>
+      setRevision((current) => current + 1),
+    );
     return () => {
       unsubscribeMemory();
       unsubscribeCache();
+      unsubscribeStops();
     };
   }, [userId]);
 
@@ -774,42 +820,43 @@ export function useOneAgentRosterModel({
         label: normalized === 1 ? "action" : "actions",
       };
     }
+    const checking = { value: "—", label: "checking" };
+    // Which mailboxes are connected is still being read, so there is no number yet.
+    if (privateMail?.owner && privateMail.resolving && ["completed", "in-progress"].includes(capabilityStatusById.gmail?.state ?? ""))
+      return checking;
     if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
+    // The mailboxes Mail shows. With none it can read, Mail asks for sign-in, or for another choice when the
+    // chosen one was removed.
+    const shownMailboxes = connectedPrivateMailboxes.filter((account) => privateMail.shown.includes(account.accountId));
+    if (shownMailboxes.length === 0) return { value: "—", label: privateMail.reconnectMailbox ? "sign in" : "choose mailbox" };
     // The number is the one Mail shows on its own header. Follow-ups are already in hand and have their own
     // count there, so they are named, and only when nothing needs the owner.
     const openFollowups = privateMail.mailItems.filter(
       (item) =>
         item.mailFollowup &&
         item.status === "pending" &&
-        connectedPrivateMailboxes.some(
+        shownMailboxes.some(
           (account) =>
             account.accountId === item.mailFollowup?.account &&
             account.credentialId === item.mailFollowup?.connection,
         ),
     ).length;
-    const countedMailboxes = connectedPrivateMailboxes.filter((account) =>
-      Object.prototype.hasOwnProperty.call(privateMail.attentionCounts, account.accountId),
-    );
-    if (countedMailboxes.length > 0) {
-      const overviewCount = countedMailboxes.reduce(
-        (sum, account) => sum + (privateMail.attentionCounts[account.accountId] ?? 0),
-        0,
-      );
-      if (overviewCount > 0 || openFollowups === 0) {
-        return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
-      }
+    // A sum without one of them would be too low, so there is no number until each has its own.
+    const uncounted = shownMailboxes.filter((account) => privateMail.attentionCounts[account.accountId] === undefined);
+    if (uncounted.length > 0) {
+      const failed = privateMail.decisionsFailed || uncounted.some((account) => privateMail.readableLanes.some((lane) =>
+        lane.mailbox.accountId === account.accountId && lane.error && !lane.brief));
+      return failed ? { value: "—", label: "not checked" } : checking;
     }
-    if (openFollowups > 0) {
+    const overviewCount = shownMailboxes.reduce((sum, account) => sum + privateMail.attentionCounts[account.accountId]!, 0);
+    if (overviewCount === 0 && openFollowups > 0) {
       return {
         value: String(openFollowups),
         label: openFollowups === 1 ? "follow-up" : "follow-ups",
       };
     }
-    if (privateMail.briefUpdating) {
-      return { value: "—", label: "checking" };
-    }
-    return { value: "0", label: "actions" };
-  }, [connectedPrivateMailboxes, mailAttentionCount, privateMail]);
+    return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
+  }, [capabilityStatusById.gmail?.state, connectedPrivateMailboxes, mailAttentionCount, privateMail]);
   const effectiveStatusById = useMemo(() => {
     if (connectedPrivateMailboxes.length === 0) return capabilityStatusById;
     const currentGmail = capabilityStatusById.gmail;

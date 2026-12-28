@@ -170,18 +170,48 @@ export function historyCategories(conversations: readonly AgentChatConversation[
   return { counts, ordered, customNames };
 }
 
+const CONVERSATION_TITLE_MAX_CHARS = 52;
+
+/** Strip raw markdown formatting from chat search excerpts and auto-generated titles. */
+export function stripSearchExcerptMarkdown(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^()\s]*\))*\)/gu, "$1")
+    .replace(/`([^`]+)`/gu, "$1")
+    .replace(/\*\*([^*]+)\*\*/gu, "$1")
+    .replace(/(^|[\s(])__([^_]+)__(?=$|[\s).,!?:;])/gu, "$1$2")
+    .replace(/~~([^~]+)~~/gu, "$1")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/gu, "$1$2")
+    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/gu, "$1$2")
+    .replace(/(^|\n)\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+)/gu, "$1")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function clipTitleAtWord(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const room = Math.max(1, maxChars - 1);
+  const cut = text.slice(0, room + 1);
+  const boundary = cut.lastIndexOf(" ");
+  const head = boundary >= Math.floor(room * 0.5) ? cut.slice(0, boundary) : text.slice(0, room);
+  return `${head.replace(/[.,;:!?-]+$/u, "").trimEnd()}…`;
+}
+
 function conversationLabel(conversation: AgentChatConversation): string {
-  const title = normalizeTitle(conversation.title);
+  const title = stripSearchExcerptMarkdown(normalizeTitle(conversation.title));
   return title || "New chat";
 }
 
-export function displayConversationLabel(conversation: AgentChatConversation): string {
+export function fullConversationLabel(conversation: AgentChatConversation): string {
   const label = conversationLabel(conversation)
     .replace(/\bpkm\b/giu, "personal details")
     .replace(/\s+/g, " ")
     .trim();
 
   return label ? `${label.slice(0, 1).toUpperCase()}${label.slice(1)}` : "New chat";
+}
+
+export function displayConversationLabel(conversation: AgentChatConversation): string {
+  return clipTitleAtWord(fullConversationLabel(conversation), CONVERSATION_TITLE_MAX_CHARS);
 }
 
 export function conversationTimestamp(conversation: AgentChatConversation): number {
@@ -502,6 +532,7 @@ export function AgentHistorySidebar({
 
   const renderConversationItem = (conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
+    const fullTitle = fullConversationLabel(conversation);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
     const isRenaming = renameAllowed && renamingId === conversation.id;
@@ -525,7 +556,7 @@ export function AgentHistorySidebar({
             onClick={() => onSelectConversation(conversation.id)}
             disabled={disabled || pending}
             aria-current={active ? "page" : undefined}
-            title={title}
+            title={fullTitle}
           >
             <MessageSquare className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -605,7 +636,7 @@ export function AgentHistorySidebar({
               onClick={() => onSelectConversation(conversation.id)}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
-              title={title}
+              title={fullTitle}
             >
               <span className="flex min-w-0 items-center gap-2">
               <span data-agent-history-row-title className={cn(
@@ -766,6 +797,14 @@ export function AgentHistorySidebar({
     railMode ? "justify-center px-0 sm:px-0" : "justify-start gap-3 px-3 sm:gap-3 sm:px-3",
   );
 
+  const visibleChatCount = Math.max(
+    chatConversations.length,
+    typeof totalFocusedCount === "number" && Number.isFinite(totalFocusedCount)
+      ? Math.max(0, Math.trunc(totalFocusedCount))
+      : chatConversations.length,
+  );
+  const showFocusedCountBadge = !searchingMessages && visibleChatCount > 0;
+
   return (
     <>
       <aside
@@ -796,22 +835,14 @@ export function AgentHistorySidebar({
                 <h2 data-agent-history-title className="truncate text-one-title font-semibold text-foreground">
                   {listTitle}
                 </h2>
-                {(() => {
-                  const visibleChatCount = Math.max(
-                    chatConversations.length,
-                    typeof totalFocusedCount === "number" && Number.isFinite(totalFocusedCount)
-                      ? Math.max(0, Math.trunc(totalFocusedCount))
-                      : chatConversations.length,
-                  );
-                  return !searchingMessages && visibleChatCount > 0 ? (
-                    <span
-                      data-testid="agent-history-chat-count"
-                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
-                    >
-                      {visibleChatCount}
-                    </span>
-                  ) : null;
-                })()}
+                {!showPinnedOneStream && showFocusedCountBadge ? (
+                  <span
+                    data-testid="agent-history-chat-count"
+                    className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                  >
+                    {visibleChatCount}
+                  </span>
+                ) : null}
               </div>
           </div>
         ) : null}
@@ -863,6 +894,17 @@ export function AgentHistorySidebar({
                   </button>
                   {renderPinnedOneActions(true)}
                 </div>
+                {showFocusedCountBadge ? (
+                  <div className="mt-2.5 flex items-center justify-between px-1 text-one-caption font-medium text-[color:var(--one-chat-meta)]">
+                    <span>Other chats</span>
+                    <span
+                      data-testid="agent-history-chat-count"
+                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                    >
+                      {visibleChatCount}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             ) : showPinnedPuppyStream ? (
               <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-transparent px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
@@ -1012,9 +1054,17 @@ export function AgentHistorySidebar({
                 </div>
                 <div
                   data-agent-history-chats-label
-                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-one-heading font-semibold text-[color:var(--one-chat-meta)]"
+                  className="mt-2.5 flex items-center justify-between border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-one-heading font-semibold text-[color:var(--one-chat-meta)]"
                 >
-                  Chats
+                  <span>Chats</span>
+                  {showFocusedCountBadge ? (
+                    <span
+                      data-testid="agent-history-chat-count"
+                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                    >
+                      {visibleChatCount}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ) : showPinnedPuppyStream ? (
@@ -1256,7 +1306,7 @@ export function AgentHistorySidebar({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the selected Agent conversation and its messages.
+              This permanently removes this chat and its exchanges from chat history and One&apos;s conversation context.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1312,8 +1362,9 @@ export function AgentHistorySidebar({
 }
 
 function SearchExcerpt({ text, query }: { text: string; query: string }) {
+  const clean = stripSearchExcerptMarkdown(text);
   const normalized = query.trim().toLocaleLowerCase();
-  const position = text.toLocaleLowerCase().indexOf(normalized);
-  if (!normalized || position < 0) return text;
-  return <>{text.slice(0, position)}<mark className="bg-transparent font-semibold text-foreground">{text.slice(position, position + normalized.length)}</mark>{text.slice(position + normalized.length)}</>;
+  const position = clean.toLocaleLowerCase().indexOf(normalized);
+  if (!normalized || position < 0) return clean;
+  return <>{clean.slice(0, position)}<mark className="bg-transparent font-semibold text-foreground">{clean.slice(position, position + normalized.length)}</mark>{clean.slice(position + normalized.length)}</>;
 }

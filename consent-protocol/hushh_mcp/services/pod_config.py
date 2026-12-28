@@ -213,12 +213,18 @@ async def resolve_pod_config(log: Any, *, hushh_id: str) -> PodConfig:
     authority = active_session_authority()
     projection = getattr(authority, "recovery_projection", None)
     if projection is not None and getattr(getattr(authority, "store", None), "_log", None) is log:
-        from hushh_mcp.services.pod_recovery_projection import (  # noqa: PLC0415
-            replay_owner_records,
-        )
+        # The same checks as a projection read, without opening and sealing every
+        # owner record again for one setting.
+        await authority.require_held()
+        await log.require_open()
+        config = await _folded_config(log, hushh_id=hushh_id)
+        await authority.require_held()
+        return config
+    return await _folded_config(log, hushh_id=hushh_id)
 
-        return config_from_records(await replay_owner_records(log), hushh_id=hushh_id)
 
+async def _folded_config(log: Any, *, hushh_id: str) -> PodConfig:
+    """The last known settings plus the verified records written since."""
     fold_since = getattr(log, "fold_since", None)
     if callable(fold_since):
         try:

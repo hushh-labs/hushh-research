@@ -17,6 +17,7 @@ const service = vi.hoisted(() => ({
   open: vi.fn(),
   conversation: vi.fn(),
   draftAhead: vi.fn(),
+  conversationRows: vi.fn(),
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
 const session = vi.hoisted(() => ({
@@ -527,6 +528,67 @@ describe("All Mail", () => {
     expect(props.attention.map((item) => item.origin.account)).toEqual(["acct", "acct2", "acct"]);
     expect(props.brief.data.coverage.messages).toBe(6);
     expect(props.brief.data.account).toBe("all");
+  });
+
+  it("never counts the cards of a mailbox switched on later as found by an earlier check", async () => {
+    const third = { accountId: "acct3", credentialId: "cred3", email: "home@example.com" } as unknown as PrivateMailAccount;
+    const waiting = (count: number) => ({ pending: { count, nextAt: null, failed: false } });
+    const at = (count: number, updating: boolean, more: unknown[] = []) => Object.assign(session, {
+      viewAll: true, readNow: vi.fn(), lanes: [lane(mailbox, brief([], waiting(count)), { updating }), lane(second, brief([])), ...more],
+    });
+    const show = () => <PrivateMailOverview mailbox={mailbox} onOpenReceipt={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />;
+    at(2, false);
+    const { rerender } = render(show());
+    fireEvent.click(await screen.findByRole("button", { name: "Check 2 emails now" }));
+    at(2, true);
+    rerender(show());
+    at(0, false);
+    rerender(show());
+    expect(screen.getByText("One checked 2 emails. Nothing new needs you.")).toBeVisible();
+    at(0, false, [lane(third, brief([card("c_card", "urgent")]))]);
+    rerender(show());
+    expect(screen.queryByText(/One checked 2 emails/)).toBeNull();
+  });
+
+  it("lists exactly the emails a check read, and opens one from its own mailbox", async () => {
+    const waiting = (...names: string[]) => ({ pending: { count: names.length, nextAt: null, failed: false, conversations: names.map(name => ({ source: source(name), emails: 1 })) } });
+    const at = (updating: boolean, mine: string[], theirs: string[]) => Object.assign(session, {
+      viewAll: true, readNow: vi.fn(), lanes: [lane(mailbox, brief([], waiting(...mine)), { updating }), lane(second, brief([], waiting(...theirs)))],
+    });
+    service.conversationRows.mockImplementation(async (_box: unknown, asked: string[]) => ({
+      items: asked.map(conversation => ({ source: source(`email-${conversation.slice(4, 5)}`), conversation, subject: `About ${conversation.slice(4, 5)}`, sender: "Priya", received_at: null })),
+    }));
+    const show = () => <PrivateMailOverview mailbox={mailbox} onReconnect={vi.fn()} onUnlock={vi.fn()} />;
+    at(false, ["a", "b"], ["c"]);
+    const { rerender } = render(show());
+    // Before the check: the ones that wait.
+    fireEvent.click(await screen.findByRole("button", { name: "See emails not checked" }));
+    expect(await screen.findByText("About a")).toBeVisible();
+    expect(service.conversationRows).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Check 3 emails now" }));
+    at(true, ["a", "b"], ["c"]);
+    rerender(show());
+    at(false, ["b"], []);
+    rerender(show());
+    // After it: what was read, and not the one that still waits.
+    fireEvent.click(screen.getByRole("button", { name: "See checked emails" }));
+    const list = await screen.findByRole("dialog", { name: "Emails One checked" });
+    fireEvent.click(await within(list).findByRole("button", { name: /About c/ }));
+    expect(within(list).queryByText("About b")).toBeNull();
+    await screen.findByRole("dialog", { name: "Conversation" });
+    expect(service.conversation.mock.calls[0]!.slice(0, 2)).toEqual([expect.objectContaining({ account: "acct2" }), source("email-c")]);
+  });
+
+  it("says that going through older mail stopped, and carries on from there", async () => {
+    Object.assign(session, { viewAll: true, lanes: [
+      lane(mailbox, brief([], { coverage: { messages: 3, windowDays: 90, mayBePartial: true, extendingSince: 1_790_000_000 } }), { error: true }),
+      lane(second, brief([])),
+    ] });
+    mount();
+    expect(await screen.findByText("One stopped going through older mail. What it has done is saved.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(session.retryBrief).toHaveBeenCalledOnce();
   });
 
   it("takes a decision in the mailbox the card belongs to, never the one that is open", async () => {

@@ -26,6 +26,8 @@ export type InvitationCheck = {
   clashes: InvitationClash[];
   calendars: InvitationCalendar[];
   unchecked: InvitationCalendar[];
+  /** What could not be read, in words for the owner: an account, or a calendar on one. */
+  uncheckedNames?: string[];
   /** Openings that fit the full requested duration, soonest first. */
   openings: InvitationOpening[];
 };
@@ -74,6 +76,22 @@ export function overlapMinutes(interval: ScheduleInterval, clashes: InvitationCl
   return mergedMinutes(spans, interval);
 }
 
+/** Each account that was not fully read, named once, with the calendars it could not read when those are known. */
+export function uncheckedAccountNames(accounts: readonly { account_email: string | null; status: string; reason_code?: string; unchecked_calendars?: { name?: string; id?: string }[] }[]): string[] {
+  return accounts.filter(account => account.status !== "checked").map(account => {
+    const email = account.account_email || "Another Google account";
+    if (account.reason_code === "calendar_reauthorization_required") return `${email} (sign in again)`;
+    const names = (account.unchecked_calendars ?? []).map(calendar => calendar.name || "").filter(name => name && name !== account.account_email).slice(0, 3);
+    return names.length ? `${names.join(", ")} on ${email}` : email;
+  });
+}
+
+/** Clashes at a set time, apart from the ones that last the whole day: leave or a holiday is not a double booking. */
+export function splitClashes(clashes: readonly InvitationClash[]): { timed: InvitationClash[]; allDay: InvitationClash[] } {
+  const whole = (clash: InvitationClash) => Boolean(clash.start?.date) && !clash.start?.dateTime;
+  return { timed: clashes.filter(clash => !whole(clash)), allDay: clashes.filter(whole) };
+}
+
 /** "A", "A and B", "A, B and C". */
 export function formatList(items: string[]): string {
   if (items.length < 2) return items[0] ?? "";
@@ -112,6 +130,19 @@ export function compactRange(interval: ScheduleInterval, zone: string): string {
 export function openingLabel(opening: InvitationOpening, zone: string): string | null {
   const interval = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at });
   return interval ? compactRange(interval, zone) : null;
+}
+/** An offered time in words: "All day" for one whole local day, else its clock range. */
+export function offerRange(interval: ScheduleInterval, zone: string): string {
+  const day = dayBounds(civilDate(interval.start, zone), zone);
+  return interval.start === day.start && interval.end === day.end ? "All day" : compactRange(interval, zone);
+}
+/**
+ * What the owner can propose instead: a time for a timed invitation, a whole day for a one-day
+ * all-day one. Nothing for one that spans several days, which a single day would not answer.
+ */
+export function offerMode(event: { start?: CalendarEventTime; end?: CalendarEventTime }): "time" | "day" | null {
+  if (!event.start?.date) return "time";
+  return !event.end?.date || event.end.date <= shiftDate(event.start.date, 1) ? "day" : null;
 }
 export function civilDate(instant: number, zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
@@ -162,7 +193,7 @@ export function invitationGuidance(input: {
     case "waiting": {
       const interval = hold ? { start: Date.parse(hold.startAt), end: Date.parse(hold.endAt) } : null;
       const label = interval && Number.isFinite(interval.start) && Number.isFinite(interval.end)
-        ? `${dayLabel(interval.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${compactRange(interval, zone)}` : "Your offered time";
+        ? `${dayLabel(interval.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${offerRange(interval, zone)}` : "Your offered time";
       return { favour: "", title: `${label} is on hold`, reason: `Kept free on your calendar until ${organizerFirst} replies.` };
     }
     default:

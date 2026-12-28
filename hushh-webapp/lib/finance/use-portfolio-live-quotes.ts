@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Holding, PortfolioData } from "@/components/finance/types/portfolio";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
 import { isCashEquivalentHolding } from "@/lib/finance/holding-validation";
 import {
   getCachedPublicStockQuotesSnapshot,
@@ -140,6 +141,26 @@ export function repriceHoldingWithLiveQuote<T extends Holding>(
   }
 
   let liveMarketValue: number | null = null;
+  // Stock-split / unadjusted cost-basis sanity guard: if a live quote is <28% (e.g., an
+  // unadjusted 4:1, 10:1, or 20:1 forward stock split like pre-split AMZN) or >800% (extreme
+  // reverse split) of the statement unit price, keep the statement basis rather than fabricating
+  // a catastrophic fake crash while still allowing genuine multi-bagger rallies like TSLA (+250%).
+  const priceRatio =
+    stmtPrice !== null && stmtPrice > 0 && quote.price > 0
+      ? quote.price / stmtPrice
+      : null;
+  const splitDivergenceDetected =
+    priceRatio !== null && (priceRatio < 0.28 || priceRatio > 8.0);
+  if (splitDivergenceDetected) {
+    return {
+      ...holding,
+      price_basis: existingBasis ?? "statement",
+      statement_price: stmtPrice,
+      statement_market_value: stmtMarketValue,
+      statement_unrealized_gain_loss: stmtGainLoss,
+      statement_unrealized_gain_loss_pct: stmtGainLossPct,
+    };
+  }
   if (quantity !== null) {
     liveMarketValue = Number((quantity * quote.price).toFixed(2));
   } else if (stmtMarketValue !== null && stmtMarketValue > 0 && stmtPrice !== null) {
@@ -184,8 +205,10 @@ export function repriceHoldingWithLiveQuote<T extends Holding>(
 export interface LivePortfolioValuationResult {
   portfolio: PortfolioData;
   livePricedCount: number;
+  quotableCount: number;
   statementPricedCount: number;
   hasLivePricing: boolean;
+  isFullyLive: boolean;
 }
 
 /**
@@ -201,16 +224,21 @@ export function repricePortfolioWithLiveQuotes(
     return {
       portfolio,
       livePricedCount: 0,
+      quotableCount: 0,
       statementPricedCount: 0,
       hasLivePricing: false,
+      isFullyLive: false,
     };
   }
 
   let livePricedCount = 0;
+  let quotableCount = 0;
   let statementPricedCount = 0;
   let valueDelta = 0;
 
   const updatedHoldings = holdings.map((row) => {
+    const quotable = isLiveQuotableHolding(row);
+    if (quotable) quotableCount += 1;
     const sym = normalizeSymbol(row.symbol);
     const quote = sym ? quotesBySymbol[sym] : undefined;
     const repriced = repriceHoldingWithLiveQuote(row, quote);
@@ -225,6 +253,8 @@ export function repricePortfolioWithLiveQuotes(
     return repriced;
   });
 
+  const isFullyLive = quotableCount > 0 && livePricedCount >= quotableCount;
+
   if (livePricedCount === 0) {
     return {
       portfolio: {
@@ -232,8 +262,10 @@ export function repricePortfolioWithLiveQuotes(
         holdings: updatedHoldings,
       },
       livePricedCount: 0,
+      quotableCount,
       statementPricedCount,
       hasLivePricing: false,
+      isFullyLive: false,
     };
   }
 
@@ -250,16 +282,87 @@ export function repricePortfolioWithLiveQuotes(
   );
   const beginningValue = finiteNumber(portfolio.account_summary?.beginning_value);
 
+  const liveBuckets = {
+    equities: 0,
+    fixed_income: 0,
+    real_assets: 0,
+    cash: 0,
+    other: 0,
+  };
+  for (const h of updatedHoldings) {
+    const mv = Math.max(0, finiteNumber(h.market_value) ?? 0);
+    const bucket = classifyHoldingAssetBucket(h);
+    if (bucket === "cash_equivalent") liveBuckets.cash += mv;
+    else if (bucket === "fixed_income") liveBuckets.fixed_income += mv;
+    else if (bucket === "real_assets") liveBuckets.real_assets += mv;
+    else if (bucket === "equities") liveBuckets.equities += mv;
+    else if (bucket === "other") liveBuckets.other += mv;
+  }
+  const summaryCash = finiteNumber(portfolio.account_summary?.cash_balance) ?? finiteNumber(portfolio.cash_balance) ?? 0;
+  const effectiveCash = Math.max(liveBuckets.cash, summaryCash);
+  const liveAssetAllocation: PortfolioData["asset_allocation"] =
+    liveTotal > 0
+      ? [
+          ...(liveBuckets.equities > 0
+            ? [
+                {
+                  category: "Equities",
+                  market_value: Number(liveBuckets.equities.toFixed(2)),
+                  percentage: Number(((liveBuckets.equities / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.fixed_income > 0
+            ? [
+                {
+                  category: "Fixed Income",
+                  market_value: Number(liveBuckets.fixed_income.toFixed(2)),
+                  percentage: Number(((liveBuckets.fixed_income / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.real_assets > 0
+            ? [
+                {
+                  category: "Real Assets",
+                  market_value: Number(liveBuckets.real_assets.toFixed(2)),
+                  percentage: Number(((liveBuckets.real_assets / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(effectiveCash > 0
+            ? [
+                {
+                  category: "Cash",
+                  market_value: Number(effectiveCash.toFixed(2)),
+                  percentage: Number(((effectiveCash / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+          ...(liveBuckets.other > 0
+            ? [
+                {
+                  category: "Other",
+                  market_value: Number(liveBuckets.other.toFixed(2)),
+                  percentage: Number(((liveBuckets.other / liveTotal) * 100).toFixed(2)),
+                },
+              ]
+            : []),
+        ]
+      : portfolio.asset_allocation;
+
   return {
     portfolio: {
       ...portfolio,
       holdings: updatedHoldings,
       total_value: liveTotal,
+      asset_allocation: liveAssetAllocation,
+      analytics_v2: undefined,
       account_summary: portfolio.account_summary
         ? {
             ...portfolio.account_summary,
             ending_value: liveTotal,
-            equities_value: liveEquities,
+            equities_value: Number(liveBuckets.equities.toFixed(2)) || liveEquities,
             ...(beginningValue !== null
               ? { change_in_value: Number((liveTotal - beginningValue).toFixed(2)) }
               : {}),
@@ -267,8 +370,10 @@ export function repricePortfolioWithLiveQuotes(
         : undefined,
     },
     livePricedCount,
+    quotableCount,
     statementPricedCount,
     hasLivePricing: true,
+    isFullyLive,
   };
 }
 

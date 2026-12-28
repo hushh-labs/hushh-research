@@ -63,3 +63,20 @@ export function isShareableLocationCircle(circle: SmsCircleIdentity): boolean {
   if (circle.systemKind === "trusted") return circle.role === "owner";
   return !isForeignSmsSystemCircle(circle);
 }
+
+/** Membership is owner-inclusive. Only the other people count as emergency contacts. */
+export function systemCircleDetails(circle: SmsCircleIdentity, memberCount: number) {
+  const sms = isSmsSystemCircle(circle);
+  if (!sms && circle.systemKind !== "trusted") return null;
+  const owner = circle.role === "owner";
+  const count = Math.max(0, memberCount);
+  const contacts = Math.max(0, count - 1);
+  const members = count === 0 ? "No members yet" : owner && count === 1 ? "Only you" :
+    `${count} ${count === 1 ? "member" : "members"} including ${owner ? "you" : "the owner"}`;
+  const purpose = sms
+    ? (owner ? "Emergency alerts" : "Emergency contacts for the owner")
+    : (owner ? "People you choose" : "People the owner chose");
+  const roster = sms && owner
+    ? `${members} · ${contacts} ${contacts === 1 ? "contact" : "contacts"}` : members;
+  return { purpose, roster, description: `${purpose} · ${roster}. Joining doesn’t share live location.` };
+}

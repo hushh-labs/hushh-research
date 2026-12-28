@@ -8,6 +8,7 @@ import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { draftTones, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { MailFollowupsService, type DraftTone, type DraftWriting } from "@/lib/services/mail-followups-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MailboxFullName } from "./mailbox-name";
 import styles from "./mail-review.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -40,7 +41,7 @@ export function MailWritingForm({ mailbox, source, title, summary, from, to, pur
       </div>
       {summary && <p>{summary}</p>}
       <div className={styles.addresses}>
-        {from && <p>From <bdi>{from}</bdi></p>}
+        {from && <p>From <bdi><MailboxFullName address={from} /></bdi></p>}
         {to && <p>To <bdi>{to}</bdi></p>}
       </div>
       <MailWritingFields mailbox={mailbox} source={source} title={title} directions={directions}

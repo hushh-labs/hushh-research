@@ -1,6 +1,6 @@
 import type { FollowupMailbox } from "./mail-followup-model";
 import { monthStart, type Money, type MonthReceipt, type ReceiptMonthTotal } from "./mail-receipt-month";
-import { shopName, type RecurringPayment } from "./mail-receipt-recurring";
+import { savedNames, shopName, type RecurringPayment } from "./mail-receipt-recurring";
 import { type Cadence, isoDate, nextCycle, rollForward } from "./receipt-cadence";
 import { nextDateFor, type TrackedBill } from "./receipt-tracking";
 
@@ -98,6 +98,12 @@ export function applyAdded(month: ReceiptMonthTotal, costs: readonly AddedCost[]
   return { ...month, net, rows: [...month.rows, ...added], counted: month.counted + counted, not_counted: month.not_counted + added.length - counted };
 }
 
+/** What the owner saved about a payment found in receipts: its date, or that it does repeat. */
+export const detectedBill = (payment: RecurringPayment, bills: readonly AddedCost[]) => {
+  const names = savedNames(payment);
+  return bills.find(({ bill }) => bill.source === "detected" && bill.status === "tracking" && names.includes(bill.patternKey));
+};
+
 /** What repeats, with the owner's costs and dates in it. A cost whose receipts were found is listed once, as those receipts. */
 export function withAdded(found: readonly RecurringPayment[], bills: readonly AddedCost[], now: Date): RecurringPayment[] {
   const costs = bills.filter(({ bill }) => bill.source === "manual");
@@ -105,9 +111,11 @@ export function withAdded(found: readonly RecurringPayment[], bills: readonly Ad
   const own = found.map((payment): RecurringPayment => {
     const cost = costs.find(({ bill }) => bill.status === "tracking" && !taken.has(bill.id) && bill.currency === plain(payment.last.currency) && sameShop(bill, payment.shop));
     if (cost) taken.add(cost.bill.id);
-    const dated = bills.find(({ bill }) => bill.source === "detected" && bill.patternKey === payment.key && bill.nextOnSource === "yours");
+    const known = detectedBill(payment, bills);
+    const dated = known?.bill.nextOnSource === "yours" ? known : undefined;
     const next = dated && nextDateFor(dated.bill, payment.nextOn, now);
-    return { ...payment, ...(next?.basis === "yours" && next.on && { nextOn: next.on, ownDate: true }), ...(cost && { added: cost }) };
+    const { maybe, ...sure } = payment;
+    return { ...(cost || known ? sure : payment), ...(maybe && known && { key: known.bill.patternKey }), ...(next?.basis === "yours" && next.on && { nextOn: next.on, ownDate: true }), ...(cost && { added: cost }) };
   });
   const rest = costs.filter(({ bill }) => !taken.has(bill.id) && bill.nextOn && bill.agreedMinor).map((cost): RecurringPayment => {
     const { bill } = cost;
@@ -117,6 +125,9 @@ export function withAdded(found: readonly RecurringPayment[], bills: readonly Ad
   const urgency = ({ up, rise }: RecurringPayment) => (rise ? 2 : up ? 1 : 0);
   return [...own, ...rest].sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
 }
+
+/** The owner says that a payment which may repeat does. */
+export const repeatsBill = (payment: RecurringPayment, now: Date, id: string): TrackedBill => ({ ...datedBill(payment, payment.nextOn, undefined, now, id), nextOnSource: "estimated" });
 
 /** The owner's own next date for a payment found in receipts. After that day the estimate is used again. */
 export function datedBill(payment: RecurringPayment, on: string, held: TrackedBill | undefined, now: Date, id: string): TrackedBill {

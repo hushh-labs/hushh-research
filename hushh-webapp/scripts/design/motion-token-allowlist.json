@@ -11,8 +11,6 @@
       "components/a2ui/a2ui-input-primitives.tsx": 1,
       "components/agent/agent-attachment-composer.tsx": 5,
       "components/agent/agent-voice-edge-glow.tsx": 3,
-      "components/agent/chat-message-styles.tsx": 1,
-      "components/agent/chat-onboarding/chat-onboarding-transcript.tsx": 14,
       "components/agent/connectors-panel.tsx": 1,
       "components/agent/consent/ask-proposal-card.tsx": 5,
       "components/agent/consent/requester-consent-card.tsx": 1,

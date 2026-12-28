@@ -1,4 +1,5 @@
 import { detailedPersonaSignals } from "./detailed-persona";
+import { derivePortfolioRiskBucket } from "./portfolio-risk";
 import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import type {
   DrawdownResponse,
@@ -66,7 +67,7 @@ const personas = {
   },
 } as const;
 
-/** An initial preference label. Horizon and capacity constrain guidance separately. */
+/** Evaluates drawdown, volatility, horizon, and loss capacity together so contradictory inputs resolve honestly to mixed. */
 export function getInvestingPersona(preferences: PersonaPreferences) {
   if (preferences.detailed_assessment_v1) {
     const { kind } = detailedPersonaSignals(preferences.detailed_assessment_v1);
@@ -74,17 +75,57 @@ export function getInvestingPersona(preferences: PersonaPreferences) {
   }
   const reaction = preferences.drawdown_response;
   const comfort = preferences.volatility_preference;
-  let kind: keyof typeof personas = "exploring";
-  if (reaction && comfort) {
-    const response = { reduce: 0, stay: 1, buy_more: 2 }[reaction];
-    const preference = { small: 0, moderate: 1, large: 2 }[comfort];
-    kind =
-      Math.abs(response - preference) === 2
-        ? "mixed"
-        : (["careful", "balanced", "growth"] as const)[
-            Math.min(response, preference)
-          ]!;
+  const horizon = preferences.investment_horizon;
+  const lossCapacity = normalizeLossCapacity(preferences.loss_capacity);
+
+  const reactionScore =
+    reaction === "reduce" ? 0 : reaction === "stay" ? 1 : reaction === "buy_more" ? 2 : null;
+  const comfortScore =
+    comfort === "small" ? 0 : comfort === "moderate" ? 1 : comfort === "large" ? 2 : null;
+  const horizonScore =
+    horizon === "short_term" ? 0 : horizon === "medium_term" ? 1 : horizon === "long_term" ? 2 : null;
+  const capacityScore =
+    lossCapacity === "essentials" ? 0 : lossCapacity === "delay_goal" ? 1 : lossCapacity === "flexible" ? 2 : null;
+
+  const willingnessScores = [reactionScore, comfortScore].filter(
+    (value): value is number => value !== null,
+  );
+  const capacityScores = [horizonScore, capacityScore].filter(
+    (value): value is number => value !== null,
+  );
+  const scores = [...willingnessScores, ...capacityScores];
+
+  if (scores.length === 0) {
+    return { kind: "exploring" as const, ...personas.exploring };
   }
+  if (scores.length === 1 && willingnessScores.length === 0) {
+    return { kind: "exploring" as const, ...personas.exploring };
+  }
+
+  // Contradictory willingness signals (e.g. reduce + large swings) resolve to mixed.
+  if (
+    reactionScore !== null &&
+    comfortScore !== null &&
+    Math.abs(reactionScore - comfortScore) === 2
+  ) {
+    return { kind: "mixed" as const, ...personas.mixed };
+  }
+
+  // Aggressive willingness (buy_more / large) colliding with low risk capacity
+  // (short_term / essentials) resolves to mixed instead of letting one aggressive
+  // answer override near-term liquidity constraints. High capacity paired with
+  // conservative willingness simply resolves to Careful via the conservative bound.
+  if (
+    willingnessScores.length > 0 &&
+    capacityScores.length > 0 &&
+    Math.max(...willingnessScores) === 2 &&
+    Math.min(...capacityScores) === 0
+  ) {
+    return { kind: "mixed" as const, ...personas.mixed };
+  }
+
+  const minScore = Math.min(...scores);
+  const kind = (["careful", "balanced", "growth"] as const)[minScore]!;
   return { kind, ...personas[kind] };
 }
 
@@ -146,17 +187,29 @@ export function inferPortfolioBehaviorPersona(
   const largestPositionPct = Math.min(100, Math.max(0, (largestValue / totalValue) * 100));
   const holdingsCount = model.hero.holdingsCount || positions.length;
 
+  const canonicalRiskBucket = derivePortfolioRiskBucket(
+    positions.map((pos) => ({
+      symbol: pos.displaySymbol || pos.rawSymbol,
+      name: pos.name,
+      market_value: pos.marketValue,
+      sector: pos.sector,
+      asset_type: pos.assetType,
+      is_cash_equivalent: pos.isCashEquivalent,
+    })),
+    cashValue,
+  );
+
   let kind: "careful" | "balanced" | "growth";
   let headline: string;
   let suggestedDrawdown: DrawdownResponse;
   let suggestedVolatility: VolatilityPreference;
 
-  if (cashAndFixedIncomePct >= 55 || equityPct <= 35) {
+  if (canonicalRiskBucket === "conservative") {
     kind = "careful";
     headline = "Your holdings lean cautious";
     suggestedDrawdown = "reduce";
     suggestedVolatility = "small";
-  } else if (equityPct >= 75 || (equityPct >= 60 && largestPositionPct >= 25)) {
+  } else if (canonicalRiskBucket === "aggressive") {
     kind = "growth";
     headline = "Your holdings lean growth-oriented";
     suggestedDrawdown = "buy_more";
@@ -168,9 +221,17 @@ export function inferPortfolioBehaviorPersona(
     suggestedVolatility = "moderate";
   }
 
+  const cashPct = Math.min(100, Math.max(0, (cashValue / totalValue) * 100));
+  const fixedIncomePct = Math.min(100, Math.max(0, (fixedIncomeValue / totalValue) * 100));
+  const defensiveLabel =
+    fixedIncomeValue > 0 && cashValue > 0
+      ? `${Math.round(cashAndFixedIncomePct)}% cash & bonds`
+      : fixedIncomeValue > 0
+        ? `${Math.round(fixedIncomePct)}% bonds`
+        : `${Math.round(cashPct)}% cash`;
   const parts = [
     `${Math.round(equityPct)}% equities`,
-    `${Math.round(cashAndFixedIncomePct)}% cash & bonds`,
+    defensiveLabel,
     `${holdingsCount} ${holdingsCount === 1 ? "position" : "positions"}`,
   ];
   if (largestPositionPct >= 25) {

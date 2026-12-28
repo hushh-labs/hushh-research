@@ -53,10 +53,12 @@ function mount(t: WhyTarget | null = target(), extra: Partial<Parameters<typeof 
 
 // A message read earlier is reused for a short while, so each test starts with none held.
 beforeEach(() => {
+  // The year is written only when it is not this one.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T09:00:00Z") });
   forgetPreparedMessages();
   client.openMailMessage.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("the evidence", () => {
   it("shows one quote for repeats on the same day and keeps other sources accessible", async () => {
@@ -80,25 +82,25 @@ describe("the evidence", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Maya said she would send them/)).toBeVisible();
     expect(within(dialog).getByText(`“${QUOTE}”`)).toBeVisible();
-    expect(within(dialog).getByText("Maya Rao · 19 Nov 2026")).toBeVisible();
+    expect(within(dialog).getByText("Maya Rao · Nov 19")).toBeVisible();
     // The owner's own message is labelled as theirs, not as a counterpart's.
-    expect(within(dialog).getByText("You wrote · 18 Nov 2026")).toBeVisible();
+    expect(within(dialog).getByText("You wrote · Nov 18")).toBeVisible();
     expect(client.openMailMessage).not.toHaveBeenCalled();
   });
 
   it("sets out what is owed, when and why it matters as labelled rows above the emails", () => {
     const at = "2026-11-19T07:57:00";
     mount(target({
-      lines: [{ label: "Owed", text: "Send the figures" }, { label: "Due", text: "20 November. That is tomorrow." }, { label: "Important", text: "The review waits on them." }],
+      lines: [{ label: "What to do", text: "Send the figures" }, { label: "Due", text: "20 November. That is tomorrow." }, { label: "Important", text: "The review waits on them." }],
       evidence: [{ ...target().evidence[0]!, at: new Date(at).toISOString() }],
     }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getAllByRole("term").map((row) => row.textContent)).toEqual(["Owed", "Due", "Important"]);
+    expect(dialog.getAllByRole("term").map((row) => row.textContent)).toEqual(["What to do", "Due", "Important"]);
     expect(dialog.getAllByRole("definition").map((row) => row.textContent)).toEqual([
       "Send the figures", "20 November. That is tomorrow.", "The review waits on them.",
     ]);
     // The quoted email carries its time as well as its day, when the mailbox sent one.
-    expect(dialog.getByText("Maya Rao · 19 Nov 2026 · 7:57 AM")).toBeVisible();
+    expect(dialog.getByText("Maya Rao · Nov 19, 7:57 AM")).toBeVisible();
   });
 
   it("says which email said it first and which email changed it, when two conversations are behind a finding", () => {
@@ -111,8 +113,8 @@ describe("the evidence", () => {
       }),
     );
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Original email · Northwind · 30 Nov 2026")).toBeVisible();
-    expect(within(dialog).getByText("Later email · Northwind · 5 Dec 2026")).toBeVisible();
+    expect(within(dialog).getByText("Original email · Northwind · Nov 30")).toBeVisible();
+    expect(within(dialog).getByText("Later email · Northwind · Dec 5")).toBeVisible();
   });
 
   it("reads nothing until a message is asked for", () => {

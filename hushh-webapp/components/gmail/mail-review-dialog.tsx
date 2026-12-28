@@ -5,6 +5,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Mail } from "@/components/icons";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { MailDraftGuidance, type MailDraftGuidanceProps } from "./mail-draft-guidance";
+import { MailboxName } from "./mailbox-name";
 import styles from "./mail-review.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -38,7 +39,7 @@ export function MailReviewDialog({ items, address, mailbox, onClose, onSelect, g
           <li key={row.action.sourceId}>
             <button type="button" className={styles.review}
               onClick={() => guidance ? setSelected(row.action.sourceId) : onSelect(row)}>
-              {row.origin?.address && <span className={styles.address}>{row.origin.address}</span>}
+              {row.origin?.address && <MailboxName className={styles.address} address={row.origin.address} />}
               <strong>{row.title}</strong>
               <span>{row.summary || row.reason}</span>
               <span>{row.kind === "follow_up" ? "Draft follow-up" : "Draft reply"}</span>

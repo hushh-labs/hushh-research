@@ -16,8 +16,21 @@ export const HALF_DUPLEX_TAIL_MS = 250;
 export function decideHalfDuplex(input: {
   echoCancellation: boolean | null | undefined;
   forced?: boolean;
+  /**
+   * Native iOS `.voiceChat` hardware AEC session lease outcome:
+   * - `true`: hardware AEC lease is active; permit full-duplex unless the user
+   *   forced half-duplex or the track explicitly reported `echoCancellation: false`.
+   * - `false`: native `.voiceChat` lease failed or was interrupted; automatically
+   *   fall back to safe half-duplex.
+   * - `undefined`: platform does not use a native `.voiceChat` lease (Web / Android).
+   */
+  nativeHardwareAec?: boolean;
 }): boolean {
   if (input.forced) return true;
+  if (input.nativeHardwareAec === false) return true;
+  if (input.nativeHardwareAec === true) {
+    return input.echoCancellation === false;
+  }
   return input.echoCancellation !== true;
 }
 

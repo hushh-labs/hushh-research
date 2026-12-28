@@ -36,8 +36,8 @@ ORDER, AND WHY
 4. **Deletes are idempotent**: an object already gone counts as absent. A refused
    delete raises, so the hub never revokes on an unconfirmed erase.
 
-NOT ENUMERATED: orphan records from lost append races (never chained) and Files
-objects. Both are sealed under the destroyed
+NOT ENUMERATED: orphan records from lost append races (never chained), Files
+objects and the files of a scheduled email. All are sealed under the destroyed
 key; the person's receipt names the storage account that still holds them.
 Browser object deletion also requires drained/fenced writers; a cloud delete
 acknowledgement does not prove physical removal under retention policies.

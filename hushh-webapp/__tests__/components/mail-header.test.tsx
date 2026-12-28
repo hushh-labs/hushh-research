@@ -10,6 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TopBarRouteAccessoryHost } from "@/components/app-ui/top-bar-route-accessory";
 import { MailAddress, MailboxProvider, MailboxSwitch, type MailHeaderAccount, type MailHeaderProps } from "@/components/gmail/mail-header";
+import { mailboxNames, type MailboxNames } from "@/lib/mail/mailbox-names";
+
+const mail = vi.hoisted(() => ({ session: null as { mailboxNames: MailboxNames } | null }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => mail.session }));
 
 const box = (id: string, over: Partial<MailHeaderAccount> = {}): MailHeaderAccount => ({ id, email: `${id}@example.test`, ...over });
 
@@ -19,7 +23,7 @@ function open(accounts: MailHeaderAccount[], extra: Partial<MailHeaderProps> = {
   press();
   return handlers;
 }
-afterEach(cleanup);
+afterEach(() => { cleanup(); mail.session = null; });
 const press = () => fireEvent.keyDown(screen.getByTestId("mail-account-chip"), { key: "Enter" });
 
 describe("the mailbox menu", () => {
@@ -33,6 +37,7 @@ describe("the mailbox menu", () => {
     expect(screen.queryByTestId("mail-add-account")).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /Disconnect|Reconnect/ })).toBeNull();
     expect(screen.queryByText(/Reconnect/)).toBeNull();
+    expect(screen.getByTestId("mail-account-lapsed")).toHaveTextContent("c@example.testNeeds sign-in");
     fireEvent.click(screen.getByTestId("mail-account-lapsed"));
     expect(three.onReconnectAccount).toHaveBeenCalledWith("c");
     expect(three.onShow).not.toHaveBeenCalled();
@@ -77,12 +82,44 @@ describe("the mailbox menu", () => {
     expect(screen.getByTitle("maximiliana.featherstonehaugh@northfold.example.com")).toBeInTheDocument();
   });
 
-  it("names one mailbox by its address, and some of them by how many", () => {
+  it("names the mailboxes that are on, and says how many once they do not fit", () => {
     open([box("a"), box("b"), box("c")], { shown: ["b"] });
     expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("b@example.test");
     cleanup();
     open([box("a"), box("b"), box("c")], { shown: ["a", "c"] });
-    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("a@example.test, c@example.test");
+    cleanup();
+    open([box("a"), box("b"), box("c"), box("d")], { shown: ["a", "b", "c"] });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("3 mailboxes");
+  });
+
+  it("lists each mailbox by name with its address under it, and says Work and Personal on the button", async () => {
+    const accounts = [box("a"), { id: "b", email: "sam@gmail.com" }, box("c", { needsReconnect: true })];
+    mail.session = { mailboxNames: mailboxNames(accounts.map(({ email }) => email), [{ address: "c@example.test", name: "Shop" }]) };
+    open(accounts, { shown: ["a", "b"], unavailable: ["c"] });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("Work, Personal");
+    expect(screen.getByTestId("mail-account-chip")).toHaveAccessibleName("Mailbox Work (a@example.test), Personal (sam@gmail.com). Change");
+    expect(screen.getByRole("menu")).toHaveTextContent("Show mail from");
+    expect(rows().map((row) => row.textContent)).toEqual(["Work4 need youa@example.test", "Personal2 need yousam@gmail.com"]);
+    expect(rows()[1]).toHaveAccessibleName("Personal, sam@gmail.com, 2 need you");
+    expect(screen.getByTestId("mail-account-lapsed")).toHaveTextContent("ShopNeeds sign-inc@example.test");
+  });
+
+  it("opens Manage mailboxes once the menu has given its focus back", async () => {
+    const onManage = vi.fn(() => expect(screen.getByTestId("mail-account-chip")).toHaveFocus());
+    open([box("a")], { onManage });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage mailboxes" }));
+    await waitFor(() => expect(onManage).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("does not say All mailboxes while one of them cannot be read, and names the one that was chosen", () => {
+    const accounts = [box("a"), box("b"), box("c", { needsReconnect: true })];
+    render(<MailboxProvider value={{ accounts, shown: ["a", "b"], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("a@example.test, b@example.test");
+    cleanup();
+    render(<MailboxProvider value={{ accounts, shown: [], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("c@example.test");
   });
 
   it("names a single mailbox in full, offers another one, and never switches it off", async () => {

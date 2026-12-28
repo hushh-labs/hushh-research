@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -23,7 +24,7 @@ from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
+from hushh_mcp.one_adk.memory_telemetry import measure_grounding, measure_memory_operation
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
     LENGTHS,
@@ -39,7 +40,12 @@ from hushh_mcp.one_adk.state_keys import (
 from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
+logger = logging.getLogger(__name__)
 POD_CORE_FILES_EVENT_KIND = "pod_core_files_v1"
+_CORE_FILE_READ_SOURCES = frozenset(
+    {"default_template", "consented_turn", "pod_commit_log", "cached_override", "owner_style"}
+)
+_CORE_FILE_INVALIDATE_TRIGGERS = frozenset({"invalidate", "put_override", "edit_proposal"})
 
 CoreFileName = Literal[
     "soul",
@@ -299,7 +305,7 @@ class PodCommitLogCoreFilesStore:
                 },
             )
             await self._sync_locked(clean_owner)
-        new_version = invalidate_core_files_cache(clean_owner, canonical)
+        new_version = invalidate_core_files_cache(clean_owner, canonical, trigger="put_override")
         return {
             "status": "ok",
             "file_name": canonical,
@@ -353,7 +359,9 @@ def get_core_files_cache_version(owner_id: str) -> int:
     return _CORE_FILES_VERSIONS.get(owner_id, 0)
 
 
-def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int:
+def invalidate_core_files_cache(
+    owner_id: str, doc_id: str | None = None, *, trigger: str = "invalidate"
+) -> int:
     """Invalidate cached Tier 3 Core Files for an owner and clear pinned invocation instructions."""
     clean_owner = str(owner_id or "").strip()
     if not clean_owner:
@@ -361,13 +369,26 @@ def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int
     next_version = _CORE_FILES_VERSIONS.get(clean_owner, 0) + 1
     _CORE_FILES_VERSIONS[clean_owner] = next_version
 
+    start = time.perf_counter()
+    outcome = "ok"
     # Clear cached per-invocation instruction strings so Tier 3 tail picks up fresh Core Files.
     try:
         from hushh_mcp.one_adk import agent_tree
 
         agent_tree._INVOCATION_INSTRUCTION_CACHE.clear()
     except Exception:  # noqa: BLE001
-        pass
+        outcome = "clear_failed"
+    canonical = normalize_core_file_name(doc_id) if doc_id else None
+    safe_trigger = trigger if trigger in _CORE_FILE_INVALIDATE_TRIGGERS else "invalidate"
+    with suppress(Exception):
+        logger.info(
+            "one.core_files_invalidated file_name=%s trigger=%s cache_version=%d outcome=%s elapsed_ms=%d",
+            canonical or "all",
+            safe_trigger,
+            next_version,
+            outcome,
+            max(0, round((time.perf_counter() - start) * 1000)),
+        )
     return next_version
 
 
@@ -620,6 +641,7 @@ def _admit_core_files_owner(tool_context: ToolContext) -> tuple[str | None, dict
     return owner, None
 
 
+@measure_grounding("core_files_refresh")
 async def read_core_file(
     name: CoreFileName,
     tool_context: ToolContext,
@@ -646,6 +668,11 @@ async def read_core_file(
         packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
         page = single_memory_page(packet, doc_id)
         if core_page_is_unwritten(tool_context.state.get, packet, page):
+            with suppress(Exception):
+                logger.info(
+                    "one.core_files_read file_name=%s source=default_template mode=single_memory",
+                    doc_id,
+                )
             return {
                 "status": "ok",
                 "file_name": doc_id,
@@ -655,6 +682,11 @@ async def read_core_file(
                 "editable_via_proposal": doc_id in _EDITABLE_CORE_FILES,
                 "untrusted_content": starter_core_file(tool_context.state.get, doc_id),
             }
+        with suppress(Exception):
+            logger.info(
+                "one.core_files_read file_name=%s source=consented_turn mode=single_memory",
+                doc_id,
+            )
         return {
             "status": "ok" if page else "empty",
             "file_name": doc_id,
@@ -691,6 +723,12 @@ async def read_core_file(
             )
             content = _default_core_file_markdown(doc_id, style=style, timezone_name=timezone_name)
 
+    with suppress(Exception):
+        logger.info(
+            "one.core_files_read file_name=%s source=%s mode=legacy",
+            doc_id,
+            source if source in _CORE_FILE_READ_SOURCES else "unknown",
+        )
     return {
         "status": "ok",
         "file_name": doc_id,
@@ -812,7 +850,7 @@ def apply_core_file_edit_proposal(
         return {"status": "blocked", "code": "CORE_FILE_SECRET_REFUSED"}
 
     _CORE_FILES_OVERRIDES.setdefault(clean_owner, {})[doc_id] = clean_content
-    new_version = invalidate_core_files_cache(clean_owner, doc_id)
+    new_version = invalidate_core_files_cache(clean_owner, doc_id, trigger="edit_proposal")
     return {
         "status": "ok",
         "file_name": doc_id,

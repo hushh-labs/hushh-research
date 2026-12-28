@@ -10,11 +10,11 @@ import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
 import { insightAttendees, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  firstName, noun, savedLabel, upperMeridiem, zoneAbbreviation, type PastRow, type WeekSummary,
+  firstName, hoursLabel, noun, upperMeridiem, zoneAbbreviation, type PastRow, type WeekMeeting, type WeekSummary,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { meetingLinks, type MeetingLink } from "@/lib/calendar/calendar-meeting-links";
-import { eventInterval, weekDays } from "@/lib/calendar/calendar-schedule-model";
+import { bookedLabel, eventInterval, weekDays } from "@/lib/calendar/calendar-schedule-model";
 import { useGuestPeople } from "@/lib/calendar/use-guest-people";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
@@ -25,6 +25,7 @@ import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-sheets.module.css";
 
 const dateText = (day: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+const shortDay = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 const longDay = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 
 function PastMeetingDeskIllustration() {
@@ -181,44 +182,48 @@ export function LibrarySheet({ kind, rows, checking, today, zone, missingDrive, 
           {link?.download ? <a className={styles.libraryDownload} href={link.download} target="_blank" rel="noopener noreferrer" aria-label={`Download ${link.title} from ${row.event.title}`}><Download size={18} aria-hidden /></a> : null}
         </li>;
       })}
-    </ul> : <p className={styles.empty} role="status">
-      {checking ? "Checking your meetings… A large calendar can take a moment." : rows.length ? "Nothing matches that search."
-        : kind === "notes" ? "Notes from your meetings appear here." : "Recordings from your meetings appear here."}
-    </p>}
+    </ul> : <div className={styles.empty} role="status">
+      <p>{checking ? "Checking your meetings… A large calendar can take a moment." : rows.length ? "Nothing matches that search."
+        : kind === "notes" ? "Notes from your meetings appear here once Drive is connected or notes are attached in Google Meet."
+        : "Recordings from your meetings appear here once recorded in Google Meet and saved to Drive."}</p>
+      {!checking && !rows.length && missingDrive.length ? (
+        <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={onConnect}>Connect Google Drive</MorphyButton>
+      ) : null}
+    </div>}
   </InsightsFrame>;
 }
 
-/** This week: what Calendar can confirm, what you closed, and the time that saved. */
-export function WeekSheet({ week, days, scope, zone, now, onClose }: {
-  week: WeekSummary; days: { date: string; meetings: number; minutes: number }[]; scope: string; zone: string; now: number; onClose: () => void;
+/** This week: how many meetings and how long, day by day, which invitations have no reply, and what was finished. */
+export function WeekSheet({ week, days, today, checking, scope, zone, now, onClose }: {
+  week: WeekSummary; days: { date: string; meetings: number; minutes: number }[]; today: string; checking: boolean;
+  scope: string; zone: string; now: number; onClose: () => void;
 }) {
-  const [panel, setPanel] = useState<"attendance" | "daily" | null>(null);
-  const toggle = (next: "attendance" | "daily") => setPanel(panel === next ? null : next);
-  const bucket = { confirmed: "Confirmed", unknown: "Unknown", missed: "Missed" } as const;
+  const minutes = days.reduce((sum, day) => sum + day.minutes, 0);
+  const longest = Math.max(1, ...days.map(day => day.minutes));
+  const time = (meeting: WeekMeeting) => `${longDay(meeting.day)} · ${upperMeridiem(compactRange({ start: meeting.start, end: meeting.end }, zone))}`;
   return <InsightsFrame title="This week" onClose={onClose} canvas="card">
-    <p className={styles.weekHeadline}>{week.missed} missed · {week.closed.length} waiting closed · {savedLabel(week.minutesSaved)} saved</p>
     <p className={styles.weekMeta}>{scope} · {week.range} · {zoneAbbreviation(zone, now)}</p>
-    <p className={styles.weekBody}>{week.confirmed} confirmed · {week.unknown} unknown. Recovery never removes a miss.</p>
-    <h3 className={styles.sectionTitle}>Scheduling time</h3>
-    <p className={styles.weekBody}>Estimates for follow-ups you closed this week. Each counts as five minutes of back and forth saved.</p>
-    {week.closed.length ? <ul className={styles.timeList}>
-      {week.closed.map(item => <li key={item.id}><span>{item.title}</span><b>5 min</b></li>)}
-    </ul> : <p className={styles.empty}>No follow-ups closed this week yet.</p>}
-    <div className={styles.weekActions}>
-      <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} aria-expanded={panel === "attendance"} onClick={() => toggle("attendance")}>Attendance</MorphyButton>
-      <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.soft}`} aria-expanded={panel === "daily"} onClick={() => toggle("daily")}>Daily sync</MorphyButton>
-    </div>
-    {panel === "attendance" ? <>
-      <h3 className={styles.sectionTitle}>Attendance</h3>
-      {week.attendance.length ? <ul className={styles.timeList}>{week.attendance.map(row => <li key={row.key}>
-        <span>{row.title}<small>{longDay(row.day)} · {upperMeridiem(compactRange({ start: row.start, end: row.end }, zone))}</small></span><b data-bucket={row.bucket}>{bucket[row.bucket]}</b>
-      </li>)}</ul> : <p className={styles.empty}>No meetings on your calendars this week.</p>}
-    </> : null}
-    {panel === "daily" ? <>
-      <h3 className={styles.sectionTitle}>Daily sync</h3>
-      <ul className={styles.timeList}>{days.map(day => <li key={day.date}>
-        <span>{longDay(day.date)}</span><b>{day.meetings ? `${noun(day.meetings, "meeting")} · ${savedLabel(day.minutes)}` : "No meetings"}</b>
+    {checking ? <p className={styles.weekMeta} role="status">Checking your calendars…</p> : null}
+    <dl className={styles.stats}>
+      <div><dt>Meetings</dt><dd>{week.meetings.length}</dd></div>
+      <div><dt>In meetings</dt><dd>{bookedLabel(minutes)}</dd></div>
+      <div><dt>No reply</dt><dd>{week.unanswered.length}</dd></div>
+    </dl>
+    <h3 className={styles.sectionTitle}>By day</h3>
+    <ul className={styles.weekDays}>{days.map(day => <li key={day.date} data-today={day.date === today || undefined}>
+      <span className={styles.weekDay}>{shortDay(day.date)}</span>
+      <span className={styles.weekBar} aria-hidden="true"><i style={{ width: `${(day.minutes / longest) * 100}%` }} /></span>
+      <span className={styles.weekDayCount}>{day.meetings ? `${noun(day.meetings, "meeting")} · ${hoursLabel(day.minutes)}` : "No meetings"}</span>
+    </li>)}</ul>
+    {week.unanswered.length ? <>
+      <h3 className={styles.sectionTitle}>No reply yet</h3>
+      <ul className={styles.timeList}>{week.unanswered.map(meeting => <li key={meeting.key}>
+        <span>{meeting.title}<small>{time(meeting)}</small></span>
       </li>)}</ul>
+    </> : null}
+    {week.closed.length ? <>
+      <h3 className={styles.sectionTitle}>Follow-ups done</h3>
+      <ul className={styles.timeList}>{week.closed.map(item => <li key={item.id}><span>{item.title}</span></li>)}</ul>
     </> : null}
   </InsightsFrame>;
 }
@@ -257,10 +262,10 @@ function MeetingFileCard({ link }: { link: MeetingLink }) {
  * that can get them: connecting Drive for the owner's own meeting, or asking the organiser.
  */
 export function MeetingSheet({
-  row, zone, userId, account, accountDot, driveMissing = false, privateOwner = false, onConnectDrive, onAskOrganizer, getIdToken, getVaultOwnerToken, onClose,
+  row, zone, userId, account, driveMissing = false, privateOwner = false, onConnectDrive, onAskOrganizer, getIdToken, getVaultOwnerToken, onClose,
 }: {
   row: PastRow; zone: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
-  accountDot: string; driveMissing?: boolean; privateOwner?: boolean;
+  driveMissing?: boolean; privateOwner?: boolean;
   onConnectDrive: () => void;
   /** Writes to the organiser, for when the in-app request is not available. */
   onAskOrganizer: () => void;
@@ -292,12 +297,11 @@ export function MeetingSheet({
   const files = (kind: "recording" | "notes") => account ? <CalendarMeetingFiles key={kind} userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind={kind}
     getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} remember /> : null;
 
-  return <InsightsFrame title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
-    <div className={styles.meetingHead}>
-      <span className={styles.accountDot} style={{ background: accountDot }} aria-hidden="true" />
+  return <InsightsFrame title={row.event.title} onClose={onClose} plain canvas="detail">
+    <div className={styles.meetingHead} style={{ borderBottom: "1px solid var(--ins-line)", paddingBottom: "12px", marginBottom: "4px" }}>
       <div className={styles.meetingCopy}>
         <DialogTitle className={styles.meetingTitle}>{row.event.title}</DialogTitle>
-        <p className={styles.weekMeta}>{when}</p>
+        <p className={styles.weekMeta}>{when}{account?.google_email ? ` · ${account.google_email}` : ""}</p>
         {row.cancelled ? <p className={styles.cancelNote}>Cancelled{row.event.cancel_reason ? ` · ${row.event.cancel_reason}` : ""}</p> : null}
       </div>
     </div>

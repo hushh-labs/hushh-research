@@ -23,7 +23,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: true, vaultKey: "key", vaultOwnerToken: "token" }),
 }));
 const toasts = vi.hoisted(() => ({ show: vi.fn() }));
-vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: vi.fn(), success: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(toasts.show, { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }) }));
 const setStatus = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 const restoreMail = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
@@ -151,19 +151,19 @@ it("dismisses an email that waits on someone else at once, and takes it back", a
   await waitFor(() => expect(moving()).toEqual(["Revised floor plan"]));
 });
 
-it("shows the time of an email from the last day, the date of an older one, and only the day of an old finding", () => {
+it("shows the time of an email from today, the date of an older one, and only the day of an old finding", () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 22, 9, 0) });
   try {
     const came = (id: string, title: string, at?: Date) => {
       const made = card(id, title);
       return { ...made, evidence: [{ ...made.evidence[0]!, ...(at && { at: at.toISOString() }) }] };
     };
-    session.brief = brief([came("new", "Send the invoice", new Date(2026, 11, 21, 19, 57)), came("older", "Confirm the date", new Date(2026, 11, 20, 8, 15)), came("saved", "Pick a room")]);
+    session.brief = brief([came("new", "Send the invoice", new Date(2026, 11, 22, 7, 57)), came("older", "Confirm the date", new Date(2026, 11, 20, 8, 15)), came("saved", "Pick a room")]);
     // Another request in each of the same emails, which the owner tracks.
     session.mailItems = ["new", "older", "saved"].map((id) => tracked(id, { quote: "Another request." }));
     mount();
     const shown = [...document.querySelectorAll("article footer time, article time")].map((time) => time.textContent!.replace(/\s/g, " "));
-    expect([...new Set(shown)].sort()).toEqual(["7:57 PM", "Dec 18", "Dec 20"]);
+    expect([...new Set(shown)].sort()).toEqual(["7:57 AM", "Dec 18", "Dec 20"]);
   } finally {
     vi.useRealTimers();
   }

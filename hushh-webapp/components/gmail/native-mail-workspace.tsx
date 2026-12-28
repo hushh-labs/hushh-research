@@ -7,8 +7,8 @@ import { useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-works
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { useVault } from "@/lib/vault/vault-context";
 import { NativeWorkspaceSurface, type NativeWorkspaceSurfaceRow, type NativeWorkspaceSurfaceSection, type NativeWorkspaceSurfaceConfirmation } from "@/lib/capacitor/native-workspace-surface";
-import { mailTabs, type MailTab } from "@/lib/mail/mail-inbox-sections";
-import { gmailWorkspaceTab, type GmailWorkspace } from "./gmail-workspace-navigation";
+import { tabsAt, type MailTab } from "@/lib/mail/mail-inbox-sections";
+import { gmailWorkspaceTab, gmailWorkspaceView, type GmailWorkspace } from "./gmail-workspace-navigation";
 
 export type MailNativeRow = NativeWorkspaceSurfaceRow;
 export type MailNativeSection = NativeWorkspaceSurfaceSection;
@@ -49,7 +49,7 @@ export function NativeMailLayer(props: { active: boolean; title: string; section
   const scope = useContext(MailPresentation);
   if (!scope?.enabled || !props.active) return props.fallback;
   // The same tabs as the web strip.
-  const tabs = mailTabs.map(({ value, label }) => ({ key: value, label,
+  const tabs = tabsAt(gmailWorkspaceView(scope.model.view)).map(({ value, label }) => ({ key: value, label,
     selected: gmailWorkspaceTab(scope.model.view) === value, run: () => scope.model.selectView(value),
   }));
   return <NativeWorkspaceSurface {...props} owner={scope.model.owner!} workspace="mail" current={scope.current}

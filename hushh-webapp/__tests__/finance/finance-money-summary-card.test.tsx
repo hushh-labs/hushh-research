@@ -83,7 +83,9 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.getByTestId("finance-home-money-summary-loading")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$14,500.00");
 
     act(() => {
       vi.advanceTimersByTime(400);
@@ -99,13 +101,13 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
         },
       ]);
     });
-    expect(screen.getByTestId("finance-home-money-summary-loading")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
 
     act(() => {
       vi.advanceTimersByTime(850);
     });
 
-    expect(screen.queryByTestId("finance-home-money-summary-loading")).toBeNull();
+    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$14,500.00");
   });
@@ -141,7 +143,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.queryByTestId("finance-home-money-summary-loading")).toBeNull();
+    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$52,345.67");
   });
@@ -168,7 +170,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
     render(<FinanceMoneySummaryCard />);
 
     // USD Sweep has "sweep" in name -> isLiveQuotableHolding is false -> renders immediately without getting stuck.
-    expect(screen.queryByTestId("finance-home-money-summary-loading")).toBeNull();
+    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$8,000.00");
   });
@@ -195,13 +197,14 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.getByTestId("finance-home-money-summary-loading")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
 
     act(() => {
       vi.advanceTimersByTime(1250);
     });
 
-    expect(screen.queryByTestId("finance-home-money-summary-loading")).toBeNull();
+    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
   });
 
@@ -238,7 +241,8 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
 
     render(<FinanceMoneySummaryCard />);
 
-    expect(screen.getByTestId("finance-home-money-summary-loading")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-money-updating")).toBeTruthy();
+    expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$19,743.17");
 
     act(() => {
       publishPublicStockQuotes([
@@ -254,7 +258,7 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
       ]);
     });
 
-    expect(screen.queryByTestId("finance-home-money-summary-loading")).toBeNull();
+    expect(screen.queryByTestId("finance-home-money-updating")).toBeNull();
     expect(screen.getByTestId("finance-home-money-summary")).toBeTruthy();
     expect(screen.getByTestId("finance-home-money-basis").textContent).toBe("Live prices");
     expect(screen.getByTestId("finance-home-total-value").textContent).toBe("$18,428.96");

@@ -30,7 +30,8 @@ from hushh_mcp.runtime_settings import pod_mode
 logger = logging.getLogger(__name__)
 
 LIVE_QUOTE_TIMEOUT_SECONDS = 4.0
-MAX_LIVE_SYMBOLS = 50
+MAX_LIVE_SYMBOLS = 100
+_LIVE_QUOTE_CHUNK_SIZE = 50
 _QUOTE_TTL_SECONDS = 60.0
 _QUOTES: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -92,21 +93,23 @@ async def live_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     missing = missing[:MAX_LIVE_SYMBOLS]
     if not missing:
         return found
-    try:
-        payload = await asyncio.wait_for(
-            _fetch_quote_payload(missing), timeout=LIVE_QUOTE_TIMEOUT_SECONDS
-        )
-    except Exception as exc:  # noqa: BLE001 - statement figures stand without quotes
-        logger.info("finance.live_quotes_unavailable reason=%s", type(exc).__name__)
-        return found
-    if not isinstance(payload, dict):
-        return found
-    for symbol in missing:
-        row = market._quote_row(symbol, payload.get(symbol))
-        if row is not None:
-            _QUOTES[symbol] = (now, row)
-            market.remember_turn_quote_snapshot(symbol, row)
-            found[symbol] = row
+    for offset in range(0, len(missing), _LIVE_QUOTE_CHUNK_SIZE):
+        chunk = missing[offset : offset + _LIVE_QUOTE_CHUNK_SIZE]
+        try:
+            payload = await asyncio.wait_for(
+                _fetch_quote_payload(chunk), timeout=LIVE_QUOTE_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - statement figures stand without quotes
+            logger.info("finance.live_quotes_unavailable reason=%s", type(exc).__name__)
+            continue
+        if not isinstance(payload, dict):
+            continue
+        for symbol in chunk:
+            row = market._quote_row(symbol, payload.get(symbol))
+            if row is not None:
+                _QUOTES[symbol] = (now, row)
+                market.remember_turn_quote_snapshot(symbol, row)
+                found[symbol] = row
     return found
 
 
@@ -164,6 +167,17 @@ def _priced(
     if held_in and quoted_in and held_in != quoted_in:
         return None
     statement_value = _number(row.get("market_value"))
+    statement_price = _number(row.get("unit_price")) or _number(row.get("price"))
+    if statement_price is None and statement_value is not None and shares > 0:
+        statement_price = statement_value / shares
+    # Stock-split / unadjusted cost-basis sanity guard matching frontend repricing:
+    # if live quote diverges <28% (4:1/10:1/20:1 forward split) or >8x (extreme reverse split)
+    # of statement unit price, preserve statement valuation so unadjusted split lots never
+    # fabricate fake crashes while allowing genuine multi-bagger rallies.
+    if statement_price is not None and statement_price > 0:
+        ratio = price / statement_price
+        if ratio < 0.28 or ratio > 8.0:
+            return None
     statement_gain = _number(row.get(gain_key))
     cost = _number(row.get("cost_basis"))
     if (cost is None or cost <= 0) and statement_value is not None and statement_gain is not None:
@@ -173,6 +187,7 @@ def _priced(
     gain = round(value - cost, 2) if cost is not None and cost > 0 else None
     ccy = held_in or quoted_in
     formatted = _format_currency(value, ccy)
+    daily_change = _number(quote.get("change_percent_today"))
     out: dict[str, Any] = {
         **row,
         "market_value": value,
@@ -182,6 +197,10 @@ def _priced(
         "statement_market_value": statement_value,
         "statement_" + gain_key: statement_gain,
     }
+    if daily_change is not None:
+        out["change_percent_today"] = round(daily_change, 2)
+    if isinstance(quote.get("as_of"), str) and quote["as_of"]:
+        out["price_as_of"] = quote["as_of"]
     if formatted is not None:
         out["formatted_market_value"] = formatted
     else:
@@ -212,7 +231,7 @@ async def _price_rows(
     fallback_currency: str | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     already_live_count = 0
-    eligible: list[str] = []
+    eligible_pairs: list[tuple[float, str]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -223,7 +242,10 @@ async def _price_rows(
             already_live_count += 1
             continue
         if (_number(row.get("quantity")) or 0) > 0:
-            eligible.append(sym)
+            mv_rank = _number(row.get("market_value")) or 0.0
+            eligible_pairs.append((mv_rank, sym))
+    eligible_pairs.sort(key=lambda item: item[0], reverse=True)
+    eligible = [sym for _, sym in eligible_pairs]
     quotes = await live_quotes(eligible) if eligible else {}
     priced_rows: list[Any] = []
     value_change = 0.0
@@ -286,6 +308,13 @@ async def _price_rows(
         valuation["quotes_stale"] = True
     if shared_disclosure:
         valuation["session_disclosure"] = shared_disclosure
+    if valuation["basis"] == "mixed":
+        unpriced = max(0, total_eligible - priced)
+        valuation["mixed_basis_disclosure"] = (
+            f"Mixed valuation: {priced} of {total_eligible} holdings use live/latest quotes "
+            f"while {unpriced} use statement prices. State this mix clearly rather than quoting "
+            "the combined total as a pure live-market figure."
+        )
     return priced_rows, valuation
 
 
@@ -307,6 +336,15 @@ async def mark_mirror_live(mirror: dict[str, Any]) -> dict[str, Any]:
         gain_key="unrealized_gain_loss",
         pct_key="unrealized_gain_loss_pct",
         fallback_currency=_normalize_currency(mirror.get("currency")),
+    )
+    rows.sort(
+        key=lambda item: (
+            1
+            if isinstance(item, dict)
+            and _is_cash_equivalent_row(item, str(item.get("symbol") or "").strip().upper())
+            else 0,
+            -(_number(item.get("market_value")) or 0.0) if isinstance(item, dict) else 0.0,
+        )
     )
     return {
         **mirror,
@@ -340,6 +378,17 @@ async def mark_portfolio_read_live(result: dict[str, Any]) -> dict[str, Any]:
             _normalize_currency(result.get("currency"))
             or _normalize_currency(holdings.get("currency"))
         ),
+    )
+    rows.sort(
+        key=lambda item: (
+            1
+            if isinstance(item, dict)
+            and _is_cash_equivalent_row(
+                item, str(item.get("ticker") or item.get("symbol") or "").strip().upper()
+            )
+            else 0,
+            -(_number(item.get("market_value")) or 0.0) if isinstance(item, dict) else 0.0,
+        )
     )
     return {
         **result,

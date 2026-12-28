@@ -44,8 +44,18 @@ vi.mock("@/hooks/use-auth", () => {
   return { useAuth: () => ({ userId: "owner", user }) };
 });
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "key", vaultOwnerToken: "token" }) }));
-const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }));
-vi.mock("@/lib/capacitor/native-feedback", async (original) => ({ ...await original<object>(), nativeFeedbackToast: said }));
+const said = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
+vi.mock("@/lib/mail/mail-saved-drafts", async (original) => ({
+  ...await original<object>(),
+  saveMailDraft: async () => ({ content: "c".repeat(64), names: { draft: sid("draft"), source: sid("saved") } }),
+  readSavedDraft: async (_box: unknown, draft: { to: string; subject: string; body: string }) => ({ draft: sid("draft"), source: sid("saved"), to: draft.to, cc: "", bcc: "",
+    subject: draft.subject, body: draft.body, attachments: [], formatted: false, read_only: null, reply: true, answers: null }),
+}));
+vi.mock("@/lib/capacitor/native-feedback", async (original) => {
+  const real = await original<typeof import("@/lib/capacitor/native-feedback")>();
+  // The notices with Undo are drawn for real, so a test can press it.
+  return { ...real, nativeFeedbackToast: Object.assign(said, { noticeText: real.nativeFeedbackToast.noticeText, dismiss: real.nativeFeedbackToast.dismiss }) };
+});
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/gmail" }));
 
 const sid = (name: string) => `ms1.${name.padEnd(24, "x")}`;
@@ -153,7 +163,7 @@ it("answers any email of an open conversation empty, over it, with no draft aske
   fireEvent.click(screen.getByRole("menuitem", { name: "View conversation" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reply to Morgan" }));
   expect(await screen.findByLabelText("Message")).toHaveValue("");
-  await waitFor(() => expect(screen.getByLabelText("To")).toHaveValue("morgan@example.test"));
+  await waitFor(() => expect(screen.getByLabelText("To")).toHaveTextContent("morgan@example.test"));
   expect(mail.blankReply).toHaveBeenCalledWith(box, finding.source, expect.anything());
   expect(mail.draft).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("dialog", { name: "Reply" })).getByRole("button", { name: "Close detail panel" }));
@@ -269,8 +279,12 @@ describe("the board after the owner approved a send", () => {
     await waitFor(() => expect(column("In progress")).toHaveTextContent("Send did not go through"));
     fireEvent.click(screen.getByRole("button", { name: "Review draft" }));
     expect(await screen.findByText(/Check your Sent mail before sending again/)).toBeVisible();
+    // The wait before it goes out has its own tests.
+    const later = globalThis.setTimeout;
+    const wait = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => later(run, ms === 30_000 ? 0 : ms)) as typeof setTimeout);
     fireEvent.click(await screen.findByRole("button", { name: "Confirm and send" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    wait.mockRestore();
     // The earlier review is cancelled only after Gmail confirmed this send, and nothing is scheduled.
     await waitFor(() => expect(pod.control).toHaveBeenCalledWith(row, "cancel"));
     expect(pod.send).not.toHaveBeenCalled();
@@ -518,10 +532,10 @@ describe("a change to a follow-up", () => {
     if (names[1]) fireEvent.click(screen.getByRole("button", { name: names[1] }));
   }
   const cases = [
-    { names: ["Mark done"], write: todos.setStatus, says: "Marked done." },
-    { names: ["Dismiss"], write: todos.remove, says: "Dismissed. One stopped tracking this." },
-    { names: ["Move to in progress"], write: todos.moveMail, says: "Moved to in progress." },
-    { names: ["Snooze", /^Tomorrow/], write: todos.setPersonalReminder, says: /^Snoozed until / },
+    { names: ["Mark done"], write: todos.setStatus, says: `Marked done: ${finding.title}` },
+    { names: ["Dismiss"], write: todos.remove, says: `Dismissed: ${finding.title}` },
+    { names: ["Move to in progress"], write: todos.moveMail, says: `Moved to in progress: ${finding.title}` },
+    { names: ["Snooze", /^Tomorrow/], write: todos.setPersonalReminder, says: new RegExp(`^Snoozed until .+: ${finding.title}$`) },
   ];
   beforeEach(() => {
     toast.dismiss();

@@ -19,6 +19,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
+import com.hussh.app.plugins.shared.AndroidAudioOwnership
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -76,6 +77,10 @@ class HushhVoiceInvocationPlugin : Plugin() {
         } catch (_: Exception) { call.resolve(JSObject().put("opened", false)) }
     }
 
+    private fun rejectBusy(call: PluginCall) {
+        call.reject("The microphone is already in use.", "audio_session_busy", JSObject().put("reason", "audio_session_busy"))
+    }
+
     @PluginMethod
     @Synchronized
     fun startCommandCapture(call: PluginCall) {
@@ -84,10 +89,10 @@ class HushhVoiceInvocationPlugin : Plugin() {
         val requestedAt = call.getDouble("requestedAtMs") ?: 0.0
         if (!foreground || requestedAt < foregroundSince || requestedAt > System.currentTimeMillis() + 1000) { call.reject("Recording gesture expired. Tap to record again."); return }
         if (recording?.released == true) recording = null
-        if (recording != null) { call.reject("The microphone is already in use."); return }
+        if (recording != null) { rejectBusy(call); return }
         if (getPermissionState("microphone") != PermissionState.GRANTED) { call.reject("Microphone permission is required."); return }
         try {
-            recording = CommandRecording(id, (call.getInt("maxDurationMs") ?: 60000).coerceIn(1, 60000)) { level, elapsedMs ->
+            val command = CommandRecording(id, (call.getInt("maxDurationMs") ?: 60000).coerceIn(1, 60000)) { level, elapsedMs ->
                 activity.runOnUiThread {
                     synchronized(this) {
                         if (recording?.id == id && recording?.acceptsLevels == true && foreground) {
@@ -95,7 +100,9 @@ class HushhVoiceInvocationPlugin : Plugin() {
                         }
                     }
                 }
-            }.also { it.start() }
+            }
+            if (!command.start()) { rejectBusy(call); return }
+            recording = command
             call.resolve(JSObject().put("sessionId", id))
         } catch (_: Exception) { recording?.cancel(); recording = null; call.reject("The microphone could not start.") }
     }
@@ -116,6 +123,24 @@ class HushhVoiceInvocationPlugin : Plugin() {
         val active = recording
         if (active == null || active.id != call.getString("sessionId")) { call.resolve(JSObject().put("cancelled", false)); return }
         active.cancel(); call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun startLiveAudioSession(call: PluginCall) {
+        // Android WebView handles full-duplex AEC through Chromium getUserMedia;
+        // the native AVAudioSession .voiceChat lease is iOS-only.
+        call.resolve(JSObject().apply {
+            put("active", false)
+            put("supported", false)
+            put("hardwareAec", false)
+            put("mode", "unsupported")
+            put("route", "default")
+        })
+    }
+
+    @PluginMethod
+    fun stopLiveAudioSession(call: PluginCall) {
+        call.resolve(JSObject().put("released", false))
     }
 
     @Synchronized
@@ -139,15 +164,28 @@ private class CommandRecording(val id: String, private val durationMs: Int, priv
     val released: Boolean get() = done.count == 0L && cancelled
     val acceptsLevels: Boolean get() = !cancelled && !finishing
 
+    fun start(): Boolean {
+        val lease = AndroidAudioOwnership.acquire(AndroidAudioOwnership.Kind.FOREGROUND_VOICE) ?: return false
+        try {
+            startReader(lease)
+        } catch (failure: Throwable) {
+            // No reader took ownership if setup or Thread.start failed.
+            releaseInput(lease)
+            throw failure
+        }
+        return true
+    }
+
     @Suppress("MissingPermission")
-    fun start() {
+    private fun startReader(lease: AndroidAudioOwnership.Lease) {
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Audio format unavailable" }
         val size = maxOf(4096, minimum)
         val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-        if (input.state != AudioRecord.STATE_INITIALIZED) { input.release(); error("Audio unavailable") }
         recorder = input
-        try { input.startRecording(); check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) } catch (error: Exception) { input.release(); recorder = null; throw error }
+        check(input.state == AudioRecord.STATE_INITIALIZED) { "Audio unavailable" }
+        input.startRecording()
+        check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         running = true
         val deadline = SystemClock.elapsedRealtime() + durationMs
         Thread({
@@ -177,20 +215,29 @@ private class CommandRecording(val id: String, private val durationMs: Int, priv
                     else Thread.sleep(5)
                 }
             } catch (_: Exception) { failed = true }
-            finally {
-                running = false
-                try { input.stop() } catch (_: Exception) { }
-                input.release()
-                if (cancelled) pcm.reset()
-                done.countDown()
-            }
+            finally { releaseInput(lease) }
         }, "OneCommandCapture").start()
+    }
+
+    private fun releaseInput(lease: AndroidAudioOwnership.Lease) {
+        running = false
+        val input = recorder
+        recorder = null
+        try {
+            try { input?.stop() } catch (_: Exception) { }
+            input?.release()
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            lease.release()
+            if (cancelled) pcm.reset()
+            done.countDown()
+        }
     }
 
     private fun stop() {
         finishing = true // Drain available final samples; cancellation alone discards.
         if (!done.await(2, TimeUnit.SECONDS)) error("Audio finalization timed out")
-        recorder = null
     }
 
     fun finish(): JSObject {

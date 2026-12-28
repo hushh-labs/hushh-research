@@ -198,3 +198,35 @@ describe("SegmentedPill select on press", () => {
     expect(changes).toEqual(["Connect", "Feed"]);
   });
 });
+
+describe("SegmentedPill badges", () => {
+  const show = (option: { badge?: number | "dot"; badgeLabel?: string; badgeMax?: number }) => {
+    const { container } = render(<SegmentedPill value="Chat" onValueChange={vi.fn()}
+      options={[{ value: "Chat", label: "Chat" }, { value: "Feed", label: "Feed", ...option }]} />);
+    return container.querySelectorAll<HTMLElement>("[role=radio]")[1]!;
+  };
+
+  it("keeps today's badge for a caller that asks for nothing new", () => {
+    const feed = show({ badge: 12 });
+    expect(feed).not.toHaveAttribute("aria-label");
+    expect(screen.getByText("9+").className).toBe("absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-background bg-red-500 px-1 text-[11px] font-bold leading-none text-white");
+  });
+
+  it("reads a dot without words as before", () => {
+    show({ badge: "dot" });
+    expect(screen.getByRole("radio", { name: "New activity Feed" })).not.toHaveAttribute("aria-label");
+  });
+
+  it("counts to the caller's limit and says what the count means", () => {
+    show({ badge: 120, badgeMax: 99, badgeLabel: "120 unread" });
+    expect(screen.getByRole("radio", { name: "Feed, 120 unread" })).toBeInTheDocument();
+    // Out of flow at a fixed height, so a wide count cannot move a tab or the bar.
+    expect(screen.getByText("99+")).toHaveClass("absolute", "h-4", "right-1/2");
+  });
+
+  it("says nothing about a count that is not there", () => {
+    const feed = show({ badge: 0, badgeMax: 99, badgeLabel: "0 unread" });
+    expect(feed).not.toHaveAttribute("aria-label");
+    expect(feed).toHaveTextContent(/^Feed$/);
+  });
+});

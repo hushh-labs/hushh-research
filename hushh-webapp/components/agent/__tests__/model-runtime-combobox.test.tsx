@@ -68,6 +68,14 @@ it("selects a served cloud model by ID and labels only the active default", asyn
   expect(onModelChange).toHaveBeenCalledExactlyOnceWith("gemini-4-hydrogen");
 });
 
+it("fills its row and names the whole model", async () => {
+  const { trigger } = await openPicker();
+  expect(trigger).toHaveClass("w-full", "min-h-11");
+  expect(trigger.className).not.toMatch(/max-w-/);
+  expect(trigger).toHaveTextContent(/^Gemini Helium$/);
+  expect(trigger).toHaveAccessibleName("Model and runtime, Gemini Helium");
+});
+
 it("allows offered models on an unverified connection without marking a default", async () => {
   const { menu, onModelChange } = await openPicker({ preference: { ...preference, verification: "unverified" } });
   expect(menu.queryByText("Default")).toBeNull();
@@ -83,12 +91,20 @@ it("opens pairing from the mobile sheet without changing the cloud model", async
     ...realMatch(query), matches: query === "(max-width: 639px)",
   }));
   const { menu, list, onSurfaceChange, onModelChange } = await openPicker();
-  expect(list.closest('[data-slot="sheet-content"]')).toBeInTheDocument();
+  const panel = list.closest('[data-slot="sheet-content"]');
+  // One's own sheet is open underneath, so the menu and its scrim sit above it,
+  // and a tap to dismiss lands on the scrim instead of a row in that sheet.
+  expect(panel).toHaveClass("z-(--z-transient)");
+  expect(panel).not.toHaveClass("z-(--z-sheet)");
+  const scrim = document.querySelector("[data-model-picker-scrim]");
+  expect(scrim).toHaveClass("z-(--z-transient-scrim)");
+  expect(scrim).not.toHaveClass("pointer-events-none");
   const puppy = menu.getByRole("option", { name: /Connect your Puppy/ });
   expect(puppy).toHaveTextContent("Not paired");
   fireEvent.click(puppy);
   expect(onSurfaceChange).toHaveBeenCalledExactlyOnceWith("puppy");
   expect(onModelChange).not.toHaveBeenCalled();
+  expect(scrim).toHaveClass("pointer-events-none");
 });
 
 it.each([["quiet", "Offline"], ["live", "Live"]] as const)(
@@ -199,7 +215,7 @@ it("leaves the keyboard down on touch until the search is tapped", async () => {
 
 const linked = (offer: Partial<PuppyModelOffer> = {}) => {
   const puppyModels = createPuppyModelMenu();
-  puppyModels.offer({}, { models: ["local/a", "local/b"], selected: "local/a", locked: false, loading: false, note: "", retry: null, ...offer });
+  puppyModels.offer({}, { deviceId: "mac-a", scope: "scope-a", models: ["local/a", "local/b"], selected: "local/a", locked: false, loading: false, note: "", retry: null, ...offer });
   return puppyModels;
 };
 
@@ -294,4 +310,27 @@ it("offers another try when the list could not be read, and forgets a pick on th
   expect(retry).toHaveBeenCalledOnce();
   fireEvent.click(menu.getByRole("option", { name: /Gemini Helium/ }));
   expect(puppyModels.get().picked).toBeNull();
+});
+
+it.each([[null, "Status unknown"], ["unavailable", "Unavailable"]] as const)(
+  "suppresses retained models when the link is %s", async (puppyState, label) => {
+    const puppyModels = linked({ note: "Former Mac" });
+    const { menu, trigger } = await openPicker({ puppyState, puppyModels });
+    expect(menu.getByRole("option", { name: /Puppy One/ })).toHaveTextContent(label);
+    expect(menu.queryByText("local/a")).toBeNull();
+    expect(menu.queryByText("Former Mac")).toBeNull();
+    expect(puppyModels.get().open).toBe(false);
+    expect(trigger).not.toHaveTextContent("Checking");
+  },
+);
+
+it("waits for the current Mac's list after switching devices", async () => {
+  const puppyModels = linked({ note: "Former Mac" });
+  const { menu } = await openPicker({ puppyState: "live", puppyDeviceId: "mac-b", puppyModels });
+  expect(menu.queryByText("local/a")).toBeNull();
+  expect(menu.queryByText("Former Mac")).toBeNull();
+  act(() => puppyModels.offer({}, {
+    ...puppyModels.get().offer!, deviceId: "mac-b", scope: "scope-b", models: ["fresh"], selected: "fresh", note: "",
+  }));
+  expect(menu.getByRole("option", { name: /fresh/ })).toBeVisible();
 });

@@ -1,4 +1,5 @@
 import type { AttentionItem } from "./mail-brief-client";
+import { priorityTier } from "./mail-reminder-model";
 
 /**
  * What "Why this?" opens with, written here from what the product proved about the card, not by the
@@ -50,7 +51,36 @@ export function whyLines(
   // The row is already called "Due", so "Due 15 December" keeps only its date.
   const due = item.due ? `${item.due.label.replace(/^Due /, "")}.` : "The email states no date.";
   return [
-    { label: "Owed", text: item.title.replace(/[.!?]+$/, "") },
+    { label: "What to do", text: item.title.replace(/[.!?]+$/, "") },
     { label: "Due", text: days === null ? due : `${due} ${relativeDay(days)}` },
   ];
+}
+
+/** A request this many days overdue no longer leads its level, see `attentionKey` in mail-all-mail. */
+const STALE_OVERDUE_DAYS = 14;
+
+/**
+ * Why the first card under "Needs your attention" is first. `cards` are all of them, in the order they are
+ * listed; `more` says that something without a level is listed after them. The order is by level, then what is due
+ * soonest, then the newest, but cards keep their place while mail is checked. So each reason is tried against
+ * the list itself, and one that is not true of it is not given.
+ */
+export function orderLine(cards: readonly AttentionItem[], more: boolean, now: Date): string | null {
+  const [first, ...rest] = cards;
+  if (!first || !(rest.length || more)) return null;
+  const tier = priorityTier(first);
+  const level = tier <= 1 && cards.every((card, index) => !index || priorityTier(cards[index - 1]!) <= priorityTier(card))
+    ? tier === 0 ? "Urgent" : "Important" : null;
+  if (!level && more) return null;
+  const peers = level ? rest.filter((card) => priorityTier(card) === tier) : rest;
+  const dueIn = (card: AttentionItem) => {
+    const days = card.due ? daysUntil(card.due.date, now) : null;
+    return days !== null && days >= -STALE_OVERDUE_DAYS ? days : null;
+  };
+  const due = dueIn(first);
+  const soonest = due !== null && peers.every((card) => (dueIn(card) ?? Infinity) >= due);
+  if (level) return `${level} emails come first${soonest && peers.length ? ", the soonest due on top" : ""}.`;
+  if (soonest) return "The soonest due comes first.";
+  const sent = (card: AttentionItem) => Math.max(0, ...card.evidence.map(({ on }) => Date.parse(on) || 0));
+  return !first.due && sent(first) && peers.every((card) => sent(card) <= sent(first)) ? "The newest comes first." : null;
 }

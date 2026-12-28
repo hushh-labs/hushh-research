@@ -1203,3 +1203,67 @@ it.each([
     ).toBeEnabled();
   },
 );
+
+it("scopes attachment replacement notices inside the composer without private filenames across normal, invalid, superseded, and delayed-hidden replacements", async () => {
+  const { morphyToast } = await import("@hushh/morphy/ui/morphy");
+  const toastInfoSpy = vi.spyOn(morphyToast, "info");
+  const bytes = new TextEncoder().encode("private content");
+  const first = new File([bytes], "secret-tax-return.txt", { type: "text/plain" });
+  Object.defineProperty(first, "arrayBuffer", { value: async () => bytes.buffer });
+  const second = new File([bytes], "secret-medical-record.txt", { type: "text/plain" });
+  Object.defineProperty(second, "arrayBuffer", { value: async () => bytes.buffer });
+
+  const view = render(<CircleChat session={session} circleName="Family" initialOpen active />);
+  await screen.findByText("Incoming private message");
+  const input = screen.getByTestId("circle-attachment-document");
+
+  // 1. Initial attachment produces no replacement notice
+  fireEvent.change(input, { target: { files: [first] } });
+  await screen.findByText("secret-tax-return.txt");
+  expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+  // 2. Invalid replacement keeps original staged and emits no replacement notice
+  const invalidPdf = new File([bytes], "secret-corrupt.pdf", { type: "application/pdf" });
+  Object.defineProperty(invalidPdf, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(input, { target: { files: [invalidPdf] } });
+  await screen.findByRole("alert");
+  expect(screen.getByText("secret-tax-return.txt")).toBeVisible();
+  expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+
+  // 3. Normal replacement shows composer-scoped notice with zero private filenames and zero global toast
+  fireEvent.change(input, { target: { files: [second] } });
+  await screen.findByText("secret-medical-record.txt");
+  const notice = await screen.findByText("Replaced previous attachment. Only one attachment can be sent per message.");
+  expect(notice.closest("[data-circle-chat-composer]")).not.toBeNull();
+  expect(notice.textContent).not.toContain("secret-tax-return");
+  expect(notice.textContent).not.toContain("secret-medical-record");
+  expect(toastInfoSpy).not.toHaveBeenCalled();
+
+  // 4. Superseded replacement: slow file B superseded by fast file C before B resolves
+  let finishSuperseded!: () => void;
+  const superseded = new File([bytes], "secret-superseded.txt", { type: "text/plain" });
+  Object.defineProperty(superseded, "arrayBuffer", {
+    value: () => new Promise<ArrayBuffer>((resolve) => { finishSuperseded = () => resolve(bytes.buffer); }),
+  });
+  const newest = new File([bytes], "secret-newest.txt", { type: "text/plain" });
+  Object.defineProperty(newest, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(input, { target: { files: [superseded] } });
+  fireEvent.change(input, { target: { files: [newest] } });
+  await screen.findByText("secret-newest.txt");
+  await act(async () => finishSuperseded());
+  expect(screen.getByText("secret-newest.txt")).toBeVisible();
+  expect(screen.queryByText("secret-superseded.txt")).not.toBeInTheDocument();
+  expect(screen.getByText("Replaced previous attachment. Only one attachment can be sent per message.")).toBeVisible();
+
+  // 5. Delayed-hidden replacement: owner collapses/hides thread before pending file resolves
+  let finishHidden!: () => void;
+  const delayed = new File([bytes], "secret-hidden-leak.txt", { type: "text/plain" });
+  Object.defineProperty(delayed, "arrayBuffer", {
+    value: () => new Promise<ArrayBuffer>((resolve) => { finishHidden = () => resolve(bytes.buffer); }),
+  });
+  fireEvent.change(input, { target: { files: [delayed] } });
+  view.rerender(<CircleChat session={session} circleName="Family" initialOpen active={false} />);
+  await act(async () => finishHidden());
+  expect(toastInfoSpy).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Replaced previous attachment/)).not.toBeInTheDocument();
+});

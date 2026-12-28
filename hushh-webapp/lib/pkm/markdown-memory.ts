@@ -8,6 +8,7 @@ import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { SECRET_PLACEHOLDER } from "@/lib/pkm/secret-patterns";
 import { maskSecretSpans, omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
+import { addsInvalidMemoryDate, INVALID_MEMORY_DATE } from "@/lib/pkm/memory-date";
 import { emptySoulDocument, insertSoulFacts, isSoulFact, normalizeSoulDocument, soulFactText, type SoulFact, type SoulSection } from "@/lib/pkm/soul-document";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
@@ -20,7 +21,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
-import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
+import { readLabelledSoulFacts, rewriteOwnerLabels, setLabelledSoulFact, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
 import { emptyMemoryV2, hasStylePageV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, withStylePageV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
@@ -171,8 +172,10 @@ function reconcileMemoryChanges(userId: string): void {
   if (!observer?.pending || queue?.running || queue?.jobs.length || !isVaultSessionEpochCurrent(observer.epoch)) return;
   observer.pending = false;
   const current = peekMarkdownMemory(userId);
-  if ((observer.updatedAt && current?.updatedAt === observer.updatedAt) ||
-    (observer.dataVersion !== null && current?.dataVersion !== undefined && observer.dataVersion <= current.dataVersion)) return;
+  // Device timestamps can tie across distinct commits. Prefer the backend revision.
+  if (observer.dataVersion !== null
+    ? current?.dataVersion !== undefined && observer.dataVersion <= current.dataVersion
+    : observer.updatedAt && current?.updatedAt === observer.updatedAt) return;
   void loadMarkdownMemory({ ...observer.params, forceRefresh: true }).catch(() => {
     // Keep the current document and retry on the next mutation or explicit reload.
     observer.pending = true;
@@ -286,7 +289,7 @@ function onboardingMemoryV2(stored: StoredDocument, savedStyle: string): string 
   const facts = [
     ...[...profile].filter(([key, fact]) => IDENTITY_LABELS.has(key) && !deleted.has(key) && fact.value.toLowerCase() !== "not set")
       .map(([, fact]) => `${fact.label}: ${fact.value}`),
-    ...(onlySetup ? scanSoulBullets(stored.markdown).map(bullet => bullet.target.slice(2)).filter(fact => !generated.has(fact)) : []),
+    ...(onlySetup ? scanSoulBullets(stored.markdown).map(bullet => bullet.target.slice(2)).filter(fact => !generated.has(fact) && !profileFact(fact)) : []),
     ...Object.values(stored.pwmClaims).filter(claim => (claim.decision === "accepted" || claim.decision === "edited") &&
         findMarkdownMemoryBullet(stored.markdown, claim.text) !== null)
       .sort((a, b) => a.key < b.key ? -1 : 1).map(claim => claim.text),
@@ -449,6 +452,24 @@ const IDENTITY_LABELS = new Set([
   "nationality", "employment status", "location", "timezone", "occupation", "job title", "employer",
 ]);
 
+/** A matching topic bullet does not establish an owner fact. */
+function profileFact(text: string) {
+  const [entry] = readLabelledSoulFacts(`- ${text}`);
+  return entry && IDENTITY_LABELS.has(entry[0]) ? entry[1] : undefined;
+}
+
+/** Removing the active owner value must not uncover an older duplicate. */
+function activeProfileTarget(markdown: string, target: string) {
+  const profile = profileFact(target.slice(2));
+  if (!profile) return undefined;
+  let active = false;
+  rewriteOwnerLabels(markdown, (_key, line, latest) => {
+    if (latest && line === target) active = true;
+    return line;
+  });
+  return active ? profile : undefined;
+}
+
 function appendFactsToPages(markdown: string, facts: readonly SoulFact[]): { markdown: string; saved: number } {
   const { markdown: base, saved } = insertFactsIntoPages(markdown, facts);
   if (!saved) return { markdown, saved: 0 };
@@ -467,7 +488,7 @@ function insertFactsIntoPages(markdown: string, facts: readonly SoulFact[]): { m
     lines.splice(index, 1, ...(text === null ? [] : [`- ${text}`]));
     base = lines.join("\n");
   };
-  const additions: Array<{ page: "memory" | "identity"; section: string; text: string }> = [];
+  const additions: Array<{ section: string; text: string }> = [];
   for (const raw of facts) {
     const text = normalizeFact(raw);
     const key = factKey(text);
@@ -477,31 +498,37 @@ function insertFactsIntoPages(markdown: string, facts: readonly SoulFact[]): { m
       const { kind, target } = raw.mutation;
       const offered = scanSoulBullets(base).filter(candidate => candidate.target === target);
       if (offered.length !== 1) throw new Error("Memory changed during preparation. Reassess before updating it.");
-      // A correction stays on the page the fact already lives on.
-      replaceLine(offered[0]!.lineIndex, kind === "correct" && usable && !keys.has(key) ? text : null);
+      const current = activeProfileTarget(base, target);
+      const replacement = kind === "correct" && usable ? profileFact(text) : undefined;
+      if (current && (kind === "delete" || (replacement && soulFactKey(replacement.label) === soulFactKey(current.label)))) {
+        base = setLabelledSoulFact(base, current.label, replacement?.value ?? "");
+      } else {
+        // An ordinary correction stays on the page the fact already lives on.
+        replaceLine(offered[0]!.lineIndex, kind === "correct" && usable && !keys.has(key) ? text : null);
+      }
       if (usable) keys.add(key);
       saved += 1;
       continue;
     }
-    if (!usable || keys.has(key)) continue;
+    if (!usable) continue;
+    const profile = profileFact(text);
+    if (profile) {
+      const next = setLabelledSoulFact(base, profile.label, profile.value);
+      if (next !== base) saved += 1;
+      base = next;
+      continue;
+    }
+    if (keys.has(key)) continue;
     keys.add(key);
     saved += 1;
-    const label = /^([^:\n]{1,64}?)\s*:\s*\S/.exec(text)?.[1];
-    if (label && IDENTITY_LABELS.has(soulFactKey(label))) {
-      // Only on the core pages: a topic page may carry somebody else's "Location".
-      const topics = base.split("\n").findIndex(line => /^<!--\s*PAGE:(?!\s*(?:memory|identity|soul)\b)/.test(line));
-      const same = scanSoulBullets(base).filter(candidate => (topics < 0 || candidate.lineIndex < topics) &&
-        readLabelledSoulFacts(candidate.target).has(soulFactKey(label))).at(-1);
-      if (same) { replaceLine(same.lineIndex, text); continue; }
-      additions.push({ page: "identity", section: "Owner Profile", text });
-    } else additions.push({ page: "memory", section: typeof raw === "string" ? "Facts" : raw.section, text });
+    additions.push({ section: typeof raw === "string" ? "Facts" : raw.section, text });
   }
   if (additions.length) {
     const parsed = parseMemoryV2(base);
     if (!parsed.ok) throw new Error("Memory pages could not be read.");
-    base = serializeMemoryV2(parsed.pages.map(page => ({ ...page,
-      body: additions.filter(item => item.page === page.slug)
-        .reduce((body, item) => insertSoulFacts(body, item.section, [item.text]), page.body) })));
+    const memory = parsed.pages.find(page => page.slug === "memory")!;
+    memory.body = additions.reduce((body, item) => insertSoulFacts(body, item.section, [item.text]), memory.body);
+    base = serializeMemoryV2(parsed.pages);
   }
   return { markdown: base, saved };
 }
@@ -519,9 +546,13 @@ function appendFactsToMarkdown(markdown: string, facts: readonly SoulFact[]): {
     // An exact target needs no reconciliation cap; only offered candidates are bounded.
     const offered = scanSoulBullets(base).filter(candidate => candidate.target === fact.mutation!.target);
     if (offered.length !== 1) throw new Error("Memory changed during preparation. Reassess before updating it.");
-    const lines = base.split("\n");
-    lines.splice(offered[0]!.lineIndex, 1);
-    base = lines.join("\n");
+    const profile = activeProfileTarget(base, fact.mutation.target);
+    if (profile) base = setLabelledSoulFact(base, profile.label, "");
+    else {
+      const lines = base.split("\n");
+      lines.splice(offered[0]!.lineIndex, 1);
+      base = lines.join("\n");
+    }
     mutations += 1;
   }
   const keys = storedFactKeys(base);
@@ -531,7 +562,15 @@ function appendFactsToMarkdown(markdown: string, facts: readonly SoulFact[]): {
     if (typeof raw !== "string" && raw.mutation?.kind === "delete") continue;
     const fact = normalizeFact(raw);
     const key = factKey(fact);
-    if (!fact || !key || fact === "[credential omitted]" || keys.has(key)) continue;
+    if (!fact || !key || fact === "[credential omitted]") continue;
+    const profile = profileFact(fact);
+    if (profile) {
+      const next = setLabelledSoulFact(base, profile.label, profile.value, typeof raw === "string" ? "Facts" : raw.section).trimEnd();
+      if (next !== base) saved += 1;
+      base = next;
+      continue;
+    }
+    if (keys.has(key)) continue;
     keys.add(key);
     const section = typeof raw === "string" ? "Facts" : raw.section;
     const sectionFacts = additions.get(section) ?? [];
@@ -676,6 +715,10 @@ async function readMarkdownMemory(params: {
     !isVaultSessionEpochCurrent(epoch) ||
     !isMarkdownMemoryGenerationCurrent(generation)
   ) return null;
+  // A lagging replica must not roll the local receipt or its provenance back.
+  const warm = peekMarkdownMemory(params.userId);
+  if (warm?.dataVersion != null && snapshot?.key?.contentRevision != null &&
+      snapshot.key.contentRevision < warm.dataVersion) return warm;
   const stored = snapshot ? await openStoredDocument(params.userId, snapshot.data) : null;
   const blank = stored ? "" : await blankDocument(params.userId);
   if (!isVaultSessionEpochCurrent(epoch) || !isMarkdownMemoryGenerationCurrent(generation)) return null;
@@ -773,6 +816,11 @@ function deletedLabelsAfter(before: string, after: string, previous: readonly st
     .filter(key => !afterFacts.has(key));
 }
 
+function invalidDateFact(facts: readonly SoulFact[]) {
+  return facts.some(fact => (typeof fact === "string" || fact.mutation?.kind !== "delete") &&
+    addsInvalidMemoryDate("", "- " + soulFactText(fact)));
+}
+
 export async function appendMarkdownMemoryFacts(params: {
   userId: string;
   vaultKey: string;
@@ -792,6 +840,9 @@ export async function appendMarkdownMemoryFacts(params: {
   /** The decision this one replaces (null when none); a different stored one is a conflict. */
   pwmClaimPrevious?: PwmClaim | null;
 }): Promise<MarkdownMemoryAppendResult> {
+  if (!params.replaceSource && invalidDateFact(params.facts)) {
+    return { success: false, saved: 0, markdown: null, message: INVALID_MEMORY_DATE };
+  }
   if (params.replaceSource) assertLightweightReceiptFacts(params.facts);
   const facts = params.facts.map(fact => typeof fact === "string" ? normalizeFact(fact) : { ...fact, text: normalizeFact(fact) }).filter(fact => Boolean(soulFactText(fact)) || (typeof fact !== "string" && fact.mutation?.kind === "delete"));
   if (facts.length === 0 && !params.completeKycIntake && !params.replaceSource && !params.pwmClaim) {
@@ -977,6 +1028,9 @@ async function flushMarkdownMemory(userId: string, queue: SyncQueue): Promise<vo
 
 /** Publish accepted facts immediately; encryption and CAS commits run in parallel with chat. */
 export async function stageMarkdownMemoryFacts(params: Omit<AppendParams, "pwmClaim"> & { recoveryKey?: string; stagingOrder?: number; onCommitted?: () => void }): Promise<MarkdownMemoryAppendResult> {
+  if (!params.replaceSource && invalidDateFact(params.facts)) {
+    return { success: false, saved: 0, markdown: null, message: INVALID_MEMORY_DATE };
+  }
   await params.beforeEffect?.();
   if (!params.replaceSource && !params.completeKycIntake && await resolveMemoryFormat(params.userId) !== "v2") {
     try {
@@ -1328,6 +1382,10 @@ async function replaceMarkdownMemory(params: {
   // A paged document stays paged whatever the writer sent, so a lost marker can never reset it.
   const markdown = isMemoryV2Markdown(params.expectedMarkdown) ? repairMemoryV2(`${cleaned}\n`)
     : cleaned.trim() ? `${cleaned}\n` : "";
+  if (params.revisionReason !== "restore" && params.revisionReason !== "undo" &&
+      addsInvalidMemoryDate(params.expectedMarkdown, markdown)) {
+    return { success: false, message: INVALID_MEMORY_DATE };
+  }
   if (markdown.length > MAX_MARKDOWN_MEMORY_CHARS) {
     return { success: false, message: "memory.md is too long. Shorten it before saving." };
   }
@@ -1422,17 +1480,25 @@ export function markdownMemoryToAgentContext(
   if (!memory.verbatimMarkdown) for (const source of Object.values(memory.sourceSummaries ?? {})) for (const fact of source.facts) {
     try { assertLightweightReceiptFacts([fact]); } catch { excluded.add(fact); }
   }
-  const markdown = memory.markdown.split("\n").filter(line => !excluded.has(line.trim().replace(/^[-*]\s+/, ""))).join("\n");
+  const retained = memory.markdown.split("\n").filter(line => !excluded.has(line.trim().replace(/^[-*]\s+/, ""))).join("\n");
   // #9370 Decision 5: `memory.md` and `identity.md` are owner evidence only;
   // `soul.md` persona/voice routes strictly through the closed OwnerStyleSettings
   // channel so freeform Markdown can never act as authored system instructions.
   // v2: the single document already contains every page (memory, identity,
   // soul and wiki pages). Legacy per-file fields are retired and never sent.
+  const hidden = new Set((memory.deletedFactLabels ?? []).map(soulFactKey));
+  // Legacy identity.md is only a fallback. The current document owns corrections.
+  const project = (text: string) => rewriteOwnerLabels(text, (key, line) => {
+    if (hidden.has(key)) return null;
+    if (!IDENTITY_LABELS.has(key)) return line;
+    hidden.add(key);
+    return line;
+  });
+  const markdown = project(retained);
   const paged = isMemoryV2Markdown(markdown);
   const extraSections: string[] = [];
-  if (!paged && memory.identityMarkdown?.trim()) {
-    extraSections.push(`## Identity (identity.md)\n\n${memory.identityMarkdown.trim()}`);
-  }
+  const identity = !paged && memory.identityMarkdown ? project(memory.identityMarkdown).trim() : "";
+  if (identity) extraSections.push(`## Identity (identity.md)\n\n${identity}`);
   const combinedText = extraSections.length > 0
     ? [markdown.trimEnd(), ...extraSections].filter(Boolean).join("\n\n").slice(0, MAX_MARKDOWN_MEMORY_CHARS)
     : paged && isMemoryV2Blank(markdown) ? "" : markdown;

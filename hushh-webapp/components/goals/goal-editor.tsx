@@ -100,15 +100,15 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
   return (
     <form
       onSubmit={submit}
-      className="flex max-h-[82dvh] flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
       aria-label={editing ? "Edit goal" : "New goal"}
     >
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
       <fieldset disabled={saving || !!saveRecovery} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
-            <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name</Label>
-            <Input id={`${id}-title`} required maxLength={240} value={plan.title}
+            <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name <span aria-hidden="true">*</span></Label>
+            <Input id={`${id}-title`} aria-label="Goal name" required maxLength={240} value={plan.title}
               placeholder="e.g. Save for a new laptop"
               onChange={event => setPlan({ ...plan, title: event.target.value })} />
           </div>
@@ -174,12 +174,12 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
       {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
       </div>
       <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:px-5">
-        <Button className="min-h-11" type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
+        <Button className="min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted" type="button" variant="plain" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
           {saveRecovery ? "Close review" : "Cancel"}
         </Button>
-        {saveRecovery ? <Button className="min-h-11" type="button" variant="none" onClick={saveRecovery.onCheckStatus}
+        {saveRecovery ? <Button className="min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted" type="button" variant="plain" onClick={saveRecovery.onCheckStatus}
           disabled={saveRecovery.checking}>{saveRecovery.checking ? "Checking…" : "Check status"}</Button> : null}
-        <Button className="min-h-11" type="submit" disabled={saving || !plan.title.trim() ||
+        <Button className="min-h-11 rounded-full px-4" type="submit" disabled={saving || !plan.title.trim() ||
           (saveRecovery && (saveRecovery.checking || !saveRecovery.canRetry))}>
           {saving ? "Saving…" : saveRecovery ? "Retry save" : editing ? "Save changes" : "Save goal"}
         </Button>

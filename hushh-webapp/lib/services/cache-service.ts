@@ -300,6 +300,7 @@ class CacheService {
    */
   invalidateUser(userId: string): void {
     const keysToDelete = new Set<string>([
+      CACHE_KEYS.DIRECT_MESSAGE_INBOX(userId),
       CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
       CACHE_KEYS.DIRECT_MESSAGE_ROUTES(userId),
       CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
@@ -453,6 +454,7 @@ export const CACHE_KEYS = {
   STRIPE_CONNECTOR_STATUS: (userId: string, vaultEpoch: number) =>
     `stripe_connector_status_${userId}_e${vaultEpoch}`,
   WALLET_PRESENTATIONS: (userId: string) => `wallet_presentations_${userId}`,
+  DIRECT_MESSAGE_INBOX: (userId: string) => `direct_message_inbox_${userId}`,
   DIRECT_MESSAGE_THREADS: (userId: string) => `direct_message_threads_${userId}`,
   DIRECT_MESSAGE_ROUTES: (userId: string) => `direct_message_routes_${userId}`,
   DIRECT_MESSAGE_SESSION: (userId: string) => `direct_message_session_${userId}`,

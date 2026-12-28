@@ -159,7 +159,10 @@ def test_a_brief_for_today_leaves_out_what_came_before():
     assert "Sign it" in answer.text and "Pick a date" not in answer.text
     assert "1 other thing still needs you in [Mail]" in answer.text
     none = brief([box([old])], since=today)
-    assert none.text.startswith("Nothing in your mail from today needs you.")
+    # One sentence: it never says nothing needs the owner and then that something does.
+    assert none.text == (
+        "Nothing from today needs you, but 1 other thing still needs you in [Mail](/one/gmail)."
+    )
     assert "Pick a date" not in none.text and none.message_ids == []
 
 
@@ -194,6 +197,43 @@ def test_a_follow_up_does_not_bring_an_older_card_into_the_brief_for_today():
     assert "2 other things still need you" in text
 
 
+def new(message, subject, at):
+    return {
+        "message_id": message,
+        "sender": "Priya Rao",
+        "subject": subject,
+        "received_at": f"2026-12-24T{at}+00:00",
+    }
+
+
+def test_mail_newer_than_the_last_check_is_listed_and_not_only_admitted():
+    """Report page 12: "I haven't read mail that came in after 6:17 AM yet"."""
+    came = [new("m9", "Lunch?", "14:40:00"), new("m8", "Budget", "14:10:00")]
+    answer = brief([box([card("m1", "Pick a date")], current=False, new=came, more_new=True)])
+    assert "I haven't read" not in answer.text
+    listed = answer.text.split("**New, not read yet**\n")[1].splitlines()
+    assert listed[0] == "2. **Priya Rao** · [Lunch?](#one-mail-read-2), Dec 24, 2026, 2:40 PM"
+    assert listed[1].startswith("3. **Priya Rao** · [Budget](#one-mail-read-3)")
+    assert "More new mail is in your [Inbox](/one/gmail?workspace=inbox)." in answer.text
+    assert answer.message_ids == ["m1", "m9", "m8"] and len(answer.slots) == 3
+    assert not answer.complete
+
+
+def test_with_only_new_mail_the_brief_never_says_nothing_needs_you():
+    answer = brief([box(current=False, new=[new("m9", "Lunch?", "14:40:00")])])
+    assert answer.text.startswith("Nothing in the mail I've read needs you.\n\n**New, not read")
+    # Nothing newer came in, so the check that ran out of time missed nothing.
+    settled = brief([box(current=False, new=[])])
+    assert settled.text == "Nothing in your mail needs you right now." and settled.complete
+    # Follow-ups are about requests One already knows.
+    assert (
+        "New, not read"
+        not in brief(
+            [box(current=False, new=[new("m9", "Hi", "14:40:00")])], scope="followups"
+        ).text
+    )
+
+
 def test_missing_choices_are_said_and_never_read_as_none():
     assert "I couldn't get your follow-ups" in brief([box()], None, scope="followups").text
     assert "put away" in brief([box([card("m1", "Sign it")])], None).text
@@ -205,6 +245,34 @@ def test_an_unfinished_check_never_says_nothing_needs_you():
     assert late.text.startswith("Nothing needs you in the mail checked so far.")
     assert "came in after 2:00 PM" in late.text and "Reconnect it in Connections" in late.text
     assert not late.complete
+
+
+@pytest.mark.parametrize(
+    ("since", "lead"),
+    [
+        (NOW.date(), "Nothing from today needs you so far, but 2 other things still need you in "),
+        (
+            NOW.date().replace(day=23),
+            "Nothing since Dec 23 needs you so far, but 2 other things still need you in ",
+        ),
+    ],
+)
+def test_an_unfinished_brief_never_says_nothing_and_then_something(since, lead):
+    old = [card("m1", "Pick a date"), card("m2", "Sign it")]
+    for item in old:
+        item["evidence"][0]["on"] = "2026-12-20"
+    answer = brief([box(old, current=False)], since=since)
+    assert answer.text.startswith(f"{lead}[Mail](/one/gmail).\n\n") and not answer.complete
+    assert answer.text.count("still need you") == 1
+    assert "Nothing needs you" not in answer.text
+
+
+def test_an_unfinished_brief_that_shows_something_still_counts_the_rest():
+    old, new = card("m1", "Pick a date"), card("m2", "Sign it")
+    old["evidence"][0]["on"] = "2026-12-20"
+    answer = brief([box([old, new], current=False)], since=NOW.date().replace(day=23))
+    assert answer.text.startswith("1 thing needs you.")
+    assert "1 other thing still needs you in [Mail](/one/gmail)." in answer.text
 
 
 def test_mail_waiting_for_the_next_read_is_said_once():

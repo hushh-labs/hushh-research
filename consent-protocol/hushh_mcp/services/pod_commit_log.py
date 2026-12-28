@@ -1609,7 +1609,14 @@ class PodCommitLog:
             else ""
         )
         page_cursor = initial_cursor
-        page_limit = min(1000, max(100, head_seq - anchor_seq + 32))
+        gap = head_seq - anchor_seq
+        page_limit = min(1000, max(100, gap + 32))
+        if not initial_cursor:
+            # This listing starts at the first record ever written, however short
+            # the gap. Without it the walk reads ``gap`` records one by one.
+            page_limit = 1000
+            if head_seq > gap * page_limit:
+                return []
         by_seq: dict[int, Optional[str]] = {}
         max_pages = max((head_seq // 100) + 32, 64)
         for _ in range(max_pages):

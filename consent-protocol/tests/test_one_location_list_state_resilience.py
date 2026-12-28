@@ -408,3 +408,229 @@ def test_batched_reads_keep_bound_values_timestamp_parity_and_independent_fallba
         "first": [{"owner_user_id": "one"}],
         "second": [],
     }
+
+
+def test_list_state_excludes_self_shares_from_owner_and_received_grants():
+    """A user must never appear as sharing their own live location with themselves."""
+
+    now = datetime.now(timezone.utc)
+    later = now + timedelta(hours=1)
+    captured_sql: list[str] = []
+
+    class _SelfGrantService(OneLocationAgentService):
+        def _expire_stale_grants(self, user_id: str) -> None:  # noqa: ARG002
+            return None
+
+        def list_verified_recipients(self, *, owner_user_id: str, limit: int = 50):  # noqa: ARG002
+            return []
+
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured_sql.append(sql)
+            if "r.display_name AS recipient_display_name" in sql:
+                return [
+                    {
+                        "id": "grant-self",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "recipient_display_name": "Self User",
+                    },
+                    {
+                        "id": "grant-peer",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_peer",
+                        "recipient_key_id": "key_peer",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "recipient_display_name": "Peer User",
+                    },
+                ]
+            if "o.display_name AS owner_display_name" in sql:
+                return [
+                    {
+                        "id": "recv-self",
+                        "owner_user_id": "user_self",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "owner_display_name": "Self User",
+                    },
+                    {
+                        "id": "recv-peer",
+                        "owner_user_id": "user_peer",
+                        "recipient_user_id": "user_self",
+                        "recipient_key_id": "key_self",
+                        "status": "active",
+                        "consent_scope": "cap.location.live.view",
+                        "duration_hours": 1,
+                        "created_at": now,
+                        "expires_at": later,
+                        "metadata": {"share_kind": "share"},
+                        "owner_display_name": "Peer User",
+                    },
+                ]
+            return []
+
+    state = _SelfGrantService().list_state(user_id="user_self")
+    assert [g["id"] for g in state["ownerGrants"]] == ["grant-peer"]
+    assert [g["id"] for g in state["receivedGrants"]] == ["recv-peer"]
+    owner_sql = next(
+        s
+        for s in captured_sql
+        if "jsonb_agg" not in s and "r.display_name AS recipient_display_name" in s
+    )
+    assert "g.recipient_user_id <> :user_id" in owner_sql
+
+
+def test_narrow_active_grant_queries_exclude_self_shares():
+    captured: list[str] = []
+
+    class _NarrowGrantService(OneLocationAgentService):
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured.append(sql)
+            return []
+
+    svc = _NarrowGrantService()
+    svc.list_active_owner_grants(owner_user_id="user_self")
+    svc.list_active_recipient_grants(recipient_user_id="user_self")
+    assert len(captured) == 2
+    assert "g.recipient_user_id <> :owner_user_id" in captured[0]
+    assert "g.owner_user_id <> :recipient_user_id" in captured[1]
+
+
+def test_list_verified_recipients_excludes_same_verified_phone_self_account():
+    captured: list[str] = []
+
+    class _PhoneSelfService(OneLocationAgentService):
+        def _execute_many(self, sql: str, params=None):  # noqa: ARG002
+            captured.append(sql)
+            return []
+
+    svc = _PhoneSelfService()
+    svc.list_verified_recipients(owner_user_id="user_self", include_recommendations=False)
+    assert captured
+    assert "owner_identity.phone_verified" in captured[0]
+    assert "a.phone_verified" in captured[0]
+
+
+def test_search_directory_excludes_verified_self_email_and_phone_only():
+    from unittest.mock import patch
+
+    from hushh_mcp.services.connections_service import ConnectionsService
+
+    candidate_people = [
+        {
+            "userId": "user_alt_email",
+            "displayName": "Neelesh Alt",
+            "email": "neelesh@example.com",
+            "phoneNumber": None,
+            "phoneVerified": False,
+        },
+        {
+            "userId": "user_alt_phone",
+            "displayName": "Neelesh Phone",
+            "email": "other@example.com",
+            "phoneNumber": "+919876543210",
+            "phoneVerified": True,
+        },
+        {
+            "userId": "user_friend",
+            "displayName": "Ankit Friend",
+            "email": "ankit@example.com",
+            "phoneNumber": "+919999999999",
+            "phoneVerified": True,
+        },
+    ]
+    settled_meta = {p["userId"]: {"relationship": "none"} for p in candidate_people}
+
+    def _make_service(viewer_row: dict):
+        svc = ConnectionsService(
+            directory_search=lambda *_args, **_kwargs: {
+                "items": list(candidate_people),
+                "hasMore": False,
+            }
+        )
+        svc._verified_ria_user_ids = lambda _ids: set()
+        svc._public_person_refs = lambda ids: {uid: f"ref_{uid}" for uid in ids}
+
+        def _fake_execute_many(sql, _params=None):
+            if "FROM actor_identity_cache" in sql:
+                return [viewer_row]
+            return []
+
+        svc._execute_many = _fake_execute_many
+        return svc
+
+    with patch("hushh_mcp.services.connections_service.ConnectionRowMetadata") as metadata:
+        metadata.return_value.settle.return_value = settled_meta
+
+        # Verified email + verified phone exclude both alternate self accounts.
+        verified_svc = _make_service(
+            {
+                "email": "neelesh@example.com",
+                "email_verified": True,
+                "phone_number": "+919876543210",
+                "phone_verified": True,
+                "display_name": "Neelesh Meena",
+            }
+        )
+        verified_ids = [
+            item["userId"] for item in verified_svc.search_directory("user_self")["items"]
+        ]
+        assert verified_ids == ["user_friend"]
+
+        # Unverified email + unverified phone must NOT suppress another user's account.
+        unverified_svc = _make_service(
+            {
+                "email": "neelesh@example.com",
+                "email_verified": False,
+                "phone_number": "+919876543210",
+                "phone_verified": False,
+                "display_name": "Neelesh Meena",
+            }
+        )
+        unverified_ids = [
+            item["userId"] for item in unverified_svc.search_directory("user_self")["items"]
+        ]
+        assert unverified_ids == ["user_alt_email", "user_alt_phone", "user_friend"]
+
+
+def test_search_directory_degrades_gracefully_when_viewer_lookup_unavailable():
+    from unittest.mock import patch
+
+    from hushh_mcp.services.connections_service import ConnectionsService
+
+    svc = ConnectionsService(
+        directory_search=lambda *_args, **_kwargs: {
+            "items": [{"userId": "user_friend", "displayName": "Ankit Friend"}],
+            "hasMore": False,
+        }
+    )
+    svc._verified_ria_user_ids = lambda _ids: set()
+    svc._public_person_refs = lambda ids: {uid: f"ref_{uid}" for uid in ids}
+
+    def _raise_db(_sql, _params=None):
+        raise OSError("Database credentials not set")
+
+    svc._execute_many = _raise_db
+    with patch("hushh_mcp.services.connections_service.ConnectionRowMetadata") as metadata:
+        metadata.return_value.settle.return_value = {
+            "user_friend": {"relationship": "none"},
+        }
+        result = svc.search_directory("user_self")
+    assert [item["userId"] for item in result["items"]] == ["user_friend"]

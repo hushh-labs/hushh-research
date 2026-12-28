@@ -27,6 +27,9 @@ export function useFinanceShareContextForVault(vault: ReturnType<typeof useVault
       && latest.current.vault?.getVaultKey() === key && latest.current.vault?.getVaultOwnerToken() === token
       && !latest.current.auth.loading && !latest.current.auth.sessionVerificationRequired;
     return { userId: owner.userId, vaultKey: key, vaultOwnerToken: token,
+      viewerEmail: a.user.email ?? null,
+      viewerPhone: a.user.phoneNumber ?? null,
+      viewerDisplayName: a.user.displayName ?? null,
       getIdToken: () => a.user!.getIdToken(),
       isCurrent: () => isSessionCurrent() && !document.hidden,
       isSessionCurrent,

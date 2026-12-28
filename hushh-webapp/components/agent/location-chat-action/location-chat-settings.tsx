@@ -29,7 +29,7 @@ import { useOneLocationControlState } from "@/lib/one-location/use-location-cont
 import { publishOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
 import { useLocationChatMutation } from "./use-location-chat-mutation";
 import { LocationChatSend } from "./location-chat-send";
-import { locationChoiceFromReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
+import { formatLocationClockTime, locationChoiceFromReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
 type SettingsView = {
@@ -303,7 +303,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
           if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || Math.abs(end - start - windowHours * 3_600_000) > 5_000) {
             throw new Error("I couldn’t verify the automatic approval deadline.");
           }
-          return `Automatic approval is on for ${scopeLabel} until ${new Date(end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. Shares approved under this rule end by then.`;
+          return `Automatic approval is on for ${scopeLabel} until ${formatLocationClockTime(new Date(end).toISOString())}. Shares approved under this rule end by then.`;
         }
         return enabled ? "Automatic approval is on for the selected scope." : "Automatic approval is off.";
       },
@@ -361,7 +361,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
     </div> : null}
     {!autoApprovalIntent && !review ? <section aria-label="Device location updates" className="space-y-2 border-t pt-3">
       <h4 className="text-sm font-medium">Device location updates</h4>
-      {effectivelyPaused ? <p className="text-sm text-muted-foreground">{serverPaused && view?.account?.paused_until ? `Paused until ${new Date(view.account.paused_until).toLocaleTimeString()}.` : "Paused on this device."}</p> : null}
+      {effectivelyPaused ? <p className="text-sm text-muted-foreground">{serverPaused && view?.account?.paused_until ? `Paused until ${formatLocationClockTime(view.account.paused_until)}.` : "Paused on this device."}</p> : null}
       {effectivelyPaused ? <Button size="sm" variant="outline" disabled={busy} onClick={askDeviceResume}>Resume updates</Button> : null}
       <LocationChatPermissionRecovery issue={permissionIssue} />
       {!effectivelyPaused || nearbyAvailable ? <Button size="sm" variant="outline" disabled={busy} onClick={askDevicePause}>
@@ -398,7 +398,7 @@ export function LocationChatSettings({ sendHost, token, ownerId, onChanged, auto
         <h4 className="text-sm font-medium">Auto-approve requests</h4>
         <p className="text-sm text-muted-foreground">{autoOn
           ? autoApproval?.scope?.kind === "all_contacts" ? "On for all contacts" : activeCircleNames.length ? `On for ${activeCircleNames.join(", ")}` : "On · Choose a new scope"
-          : "Off"}{autoOn && autoApproval?.expiresAt ? ` until ${new Date(autoApproval.expiresAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}</p>
+          : "Off"}{autoOn && autoApproval?.expiresAt ? ` until ${formatLocationClockTime(autoApproval.expiresAt)}` : ""}</p>
         {scopeEditing ? <fieldset disabled={busy} className="space-y-2">
           <legend className="text-sm font-medium">Who can be auto-approved?</legend>
           <label className="flex items-center gap-2 text-sm">

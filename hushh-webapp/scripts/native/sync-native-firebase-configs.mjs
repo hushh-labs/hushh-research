@@ -23,10 +23,39 @@ function firstExisting(candidates) {
   return candidates.find((candidate) => fs.existsSync(candidate)) || "";
 }
 
-export function resolveIosFirebasePlist(appRoot, monorepoRoot = path.resolve(appRoot, "..")) {
+const FIREBASE_PROJECT_ID_PATTERN = /^[a-z][a-z0-9-]{3,62}$/;
+
+export function resolveFirebaseCachePath(appRoot, expectedProjectId, filename) {
+  const project = String(expectedProjectId || "").trim();
+  if (!FIREBASE_PROJECT_ID_PATTERN.test(project)) return "";
+  return path.join(appRoot, ".env.local.d", "firebase", project, filename);
+}
+
+export function resolveIosFirebasePlist(
+  appRoot,
+  monorepoRoot = path.resolve(appRoot, ".."),
+  expectedProjectId = "",
+) {
+  const cached = resolveFirebaseCachePath(appRoot, expectedProjectId, "GoogleService-Info.plist");
   return firstExisting([
+    ...(cached ? [cached] : []),
     path.join(monorepoRoot, "GoogleService-Info.plist"),
     path.join(appRoot, "GoogleService-Info.plist"),
+  ]);
+}
+
+export function resolveAndroidFirebaseConfig(
+  appRoot,
+  monorepoRoot = path.resolve(appRoot, ".."),
+  expectedProjectId = "",
+) {
+  const cached = resolveFirebaseCachePath(appRoot, expectedProjectId, "google-services.json");
+  return firstExisting([
+    ...(cached ? [cached] : []),
+    path.join(monorepoRoot, "google-services.json"),
+    path.join(monorepoRoot, "android/app/google-services.json"),
+    path.join(appRoot, "android/app/google-services.json"),
+    path.join(appRoot, "google-services.json"),
   ]);
 }
 
@@ -77,13 +106,9 @@ export function syncNativeFirebaseConfigs({
 
   const includeIos = platform === "all" || platform === "ios";
   const includeAndroid = platform === "all" || platform === "android";
-  const iosSource = resolveIosFirebasePlist(appRoot, monorepoRoot);
-  const androidSource = firstExisting([
-    path.join(monorepoRoot, "google-services.json"),
-    path.join(monorepoRoot, "android/app/google-services.json"),
-    path.join(appRoot, "android/app/google-services.json"),
-    path.join(appRoot, "google-services.json"),
-  ]);
+  const expectedProject = expectedProjectId?.trim();
+  const iosSource = resolveIosFirebasePlist(appRoot, monorepoRoot, expectedProject);
+  const androidSource = resolveAndroidFirebaseConfig(appRoot, monorepoRoot, expectedProject);
 
   if (includeIos && !iosSource) {
     throw new Error("Missing root GoogleService-Info.plist for iOS native build.");
@@ -112,7 +137,6 @@ export function syncNativeFirebaseConfigs({
     );
   }
 
-  const expectedProject = expectedProjectId?.trim();
   const expectedSender = process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID?.trim();
   const profile = process.env.APP_RUNTIME_PROFILE?.trim();
   if (["uat", "dev", "prod", "production"].includes(profile) && (!expectedProject || !expectedSender)) {

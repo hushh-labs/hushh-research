@@ -86,7 +86,40 @@ export function A2uiTimeSeriesChart({
     return <RowDescription>Not enough observations to plot {label}.</RowDescription>;
   }
   const warningRole = resolveSemanticRoleClasses("warning");
+  const firstPoint = points[0];
   const latestPoint = points.at(-1);
+  // Avoid drawing a misleading straight-line area chart from just 2 points (e.g. Prior close -> Latest).
+  if (points.length < 3 && firstPoint && latestPoint) {
+    const diff = latestPoint.value - firstPoint.value;
+    const pct = firstPoint.value > 0 ? (diff / firstPoint.value) * 100 : null;
+    const positive = diff >= 0;
+    return (
+      <div
+        data-slot="a2ui-time-series-summary"
+        className="relative min-w-0 space-y-2 rounded-[12px] bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 text-[13.5px] font-semibold tracking-[-0.015em] text-foreground">
+            {label}
+          </p>
+          <span className="text-[13px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+            {formatCompactChartNumber(latestPoint.value, unit)}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+          <span>
+            {firstPoint.label}: {formatCompactChartNumber(firstPoint.value, unit)} → {latestPoint.label}:{" "}
+            {formatCompactChartNumber(latestPoint.value, unit)}
+          </span>
+          <span className={cn("font-semibold", positive ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
+            {positive ? "+" : "-"}
+            {formatCompactChartNumber(Math.abs(diff), unit)}
+            {pct !== null ? ` (${positive ? "+" : ""}${pct.toFixed(2)}%)` : ""}
+          </span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       data-slot="a2ui-time-series-chart"

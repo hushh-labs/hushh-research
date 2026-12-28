@@ -64,6 +64,7 @@ from hushh_mcp.services.calendar_directory_portraits import (
     calendar_directory_portraits,
     invitation_response_with_portraits,
 )
+from hushh_mcp.services.calendar_invitation_review import series_review
 from hushh_mcp.services.calendar_read_runtime import read_cache_scope
 from hushh_mcp.services.calendar_rsvp_batch import (
     InvitationBatch,
@@ -312,6 +313,8 @@ async def invitations(
                 SqlReplyLedger(schedule, firebase_uid), firebase_uid, payload, data["events"]
             )
             await admit_hub_content(firebase_uid, "one_calendar_invitations")
+        else:
+            data["review"] = await series_review(schedule, firebase_uid, payload.account_id, data)
         return data
     except Exception as exc:
         raise _http(exc) from exc
@@ -388,7 +391,8 @@ async def invitation_day_view(
 ):
     """One local day for proposing a new time: the owner's busy time and the other people's.
 
-    Read only and free/busy only: it carries no title, body or place of anyone's calendar. A person
+    Read only: busy times, and the names of the meetings behind them where the owner's own accounts
+    may see them in Google Calendar. Never a body, place, guest or link of anyone's calendar. A person
     whose calendar cannot be read is ``unknown`` with a reason, never free, and never blocks the
     day; an account of the owner that could not be read is named. It starts no reply.
     """

@@ -35,20 +35,14 @@ export function CalendarBannerToday({ onClick }: { onClick: () => void }) {
   return <button type="button" className={styles.today} onClick={onClick}>Today</button>;
 }
 
+/**
+ * The banner's words. While a count is still being read the headline says what the page is ("Meetings") and the
+ * detail says it is checking: never a placeholder box where the number will be.
+ */
 export function CalendarBannerSummary({ headline, detail, note, busy = false }: { headline: ReactNode; detail: ReactNode; note?: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
     <h2>{headline}</h2>
     {detail && <p>{detail}</p>}
     {note}
   </div>;
-}
-
-/**
- * A figure inside the summary. While its read is still on the way it holds its width with a quiet inline bar, so the
- * line neither jumps when the number lands nor swaps the whole banner for a grey block.
- */
-export function CalendarBannerFigure({ value }: { value: number | null }) {
-  return value === null
-    ? <span className={styles.pending} role="status" aria-label="Checking">{"\u00a0\u00a0"}</span>
-    : <>{value}</>;
 }

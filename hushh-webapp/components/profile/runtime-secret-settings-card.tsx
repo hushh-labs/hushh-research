@@ -516,7 +516,7 @@ export function RuntimeSecretSettingsCard({
                       </>
                     ) : (
                       <>
-                        <Trash2 className="mr-2 h-4 w-4" aria-hidden />
+                        <Trash2 className="mr-2 h-4 w-4" aria-hidden inheritColor />
                         Remove
                       </>
                     )}

@@ -82,6 +82,7 @@ import {
   type PersonRequestHistoryPage,
 } from "@/lib/services/person-profile-service";
 import {
+  ROUTES,
   resolvePersonRefFromProfilePathname,
   buildPersonProfileRoute,
 } from "@/lib/navigation/routes";
@@ -1248,6 +1249,20 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           ) : null}
           </>}
           primaryActions={<>
+            {Boolean(profile.advisorDetails || /advisor|ria/i.test(profile.verifiedRole ?? "")) && !embedded ? (
+              <Button
+                type="button"
+                size="prominent"
+                variant="blue-gradient"
+                effect="fill"
+                className="h-[50px] min-h-[50px]"
+                data-testid="person-profile-request-portfolio-review"
+                onClick={() => router.push(`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors`)}
+              >
+                <ShieldCheck className="size-5" aria-hidden="true" />
+                Request portfolio review
+              </Button>
+            ) : null}
             {canRequest && !embedded ? (
               <Button type="button" size="prominent" variant="blue-gradient" effect="fill"
                 className="h-[50px] min-h-[50px]"

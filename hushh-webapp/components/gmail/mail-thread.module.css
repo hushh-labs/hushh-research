@@ -60,9 +60,9 @@ button.row { cursor: pointer; }
 }
 .quoted { padding-left: 12px; border-left: 2px solid var(--app-card-border-standard); color: var(--app-secondary-label); }
 .waiting { display: grid; width: 100%; min-height: 96px; align-content: start; gap: 12px; padding-block: 8px; }
-.fold, .link, .file, .reply { min-height: 44px; font: inherit; font-weight: 550; color: var(--mail-link); text-align: start; cursor: pointer; }
+.fold, .link, .reply { min-height: 44px; font: inherit; font-weight: 550; color: var(--mail-link); text-align: start; cursor: pointer; }
 .fold, .link { padding: 0; border: 0; background: transparent; }
-.file, .reply {
+.reply {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -71,7 +71,13 @@ button.row { cursor: pointer; }
   border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */
   background: transparent;
 }
-.file svg, .reply svg { flex: none; }
-.file:disabled { opacity: 0.55; cursor: default; }
+.file svg { flex: none; }
+.reply:disabled, .link:disabled { opacity: 0.55; cursor: default; }
+.answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.files { width: 100%; margin: 0; padding: 0; list-style: none; }
+.file { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.file svg { color: var(--app-secondary-label); }
+.fileName { flex: 1 1 160px; min-width: 0; }
+.summary { width: 100%; padding: 12px; border: 1px solid var(--app-card-border-standard); border-radius: var(--mail-radius-inner); white-space: pre-wrap; }
 .thread button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
 .thread button:active { opacity: 0.7; }

@@ -10,7 +10,7 @@ import styles from "@/components/finance/shared/finance-workspace.module.css";
 function OptionField({ label, value, options, onChange }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
 }) {
-  return <Select value={value} onValueChange={onChange}><SelectTrigger aria-label={label} className="h-9 min-h-9 min-w-0 w-full text-xs"><SelectValue /></SelectTrigger>
+  return <Select value={value} onValueChange={onChange}><SelectTrigger aria-label={label} className="h-11 min-h-11 min-w-0 w-full text-xs"><SelectValue /></SelectTrigger>
     <SelectContent data-one-type-scale="16-14-12">{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>;
 }
 
@@ -25,7 +25,7 @@ export function StockListToolbar({ query, setQuery, tier: _tier, setTier: _setTi
     <div className={styles.toolbar}>
       <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-        <Input type="search" aria-label="Search stocks" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search company or ticker" className="pl-10" autoComplete="off" autoCorrect="off" spellCheck={false} />
+        <Input type="search" aria-label="Search US stocks" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search US company or ticker" className="h-11 min-h-11 pl-10" autoComplete="off" autoCorrect="off" spellCheck={false} />
       </div>
       {actions}
     </div>

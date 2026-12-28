@@ -138,7 +138,7 @@ describe("Issue #10926 remaining gap fixes", () => {
     expect(screen.queryByText("All tiers")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Sector" })).toBeTruthy();
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search stocks" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: /Search (?:US )?stocks/i }), {
       target: { value: "SPY" },
     });
 
@@ -260,7 +260,7 @@ describe("Issue #10926 remaining gap fixes", () => {
     );
 
     expect(presScore.score).toBeGreaterThan(growthScore.score);
-    expect(presScore.fitReason).toContain("conservative capital-preservation persona");
+    expect(presScore.fitReason).toContain("Careful (capital-preservation) persona");
 
     const aggressivePersona = {
       personaRisk: "aggressive" as const,

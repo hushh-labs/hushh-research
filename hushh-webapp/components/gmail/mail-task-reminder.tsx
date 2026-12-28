@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { MailActionButton } from "./mail-action-button";
+import { ZoneNote } from "./mail-brief-menu";
 
 function localInputValue(instant: Date): string {
   const localTime = instant.getTime() - instant.getTimezoneOffset() * 60_000;
@@ -65,6 +66,7 @@ export function MailTaskReminder({
           min={localInputValue(new Date())} value={value}
           onChange={(event) => setValue(event.target.value)} />
       </label>
+      <ZoneNote when={chosen} />
       <p className="text-sm text-muted-foreground">
         One checks for the reply and reminds you while your vault is unlocked in the app.
       </p>

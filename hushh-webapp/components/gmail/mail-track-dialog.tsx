@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { z } from "zod";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
@@ -24,6 +23,8 @@ import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MailFollowupFacts } from "./mail-followup-facts";
 import { MailThread } from "./mail-thread";
 import styles from "./mail-track-dialog.module.css";
+import { failedNotice, undoNotice } from "./mail-undo";
+import { MailboxFullName } from "./mailbox-name";
 import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
@@ -219,7 +220,7 @@ export function MailTrackDialog({
   function track(finding: MailFollowup) {
     const matches = ({ mailFollowup: item }: TodoItem) =>
       item?.key === finding.key && item.account === finding.account && item.connection === finding.connection;
-    const known = existing.some(matches);
+    const known = existing.some((task) => task.status !== "deleted" && matches(task));
     const at = epoch.current;
     void run(
       async (signal) => {
@@ -233,18 +234,12 @@ export function MailTrackDialog({
         onClose();
         const task = saved.tasks.find(matches);
         if (known || !task) return;
-        toast(`Tracking “${finding.title}”.`, {
-          id: "mail-dismiss",
-          action: {
-            label: "Undo",
-            onClick: () => void tasks.remove({ ...session, task, isCurrent: () => isVaultSessionEpochCurrent(at) })
-              .then(async ({ success }) => {
-                if (!success) throw new Error("Not saved.");
-                onTracked(await tasks.load(session));
-              })
-              .catch(() => toast.error("It is still tracked. Try again from its menu.")),
-          },
-        });
+        const notice = undoNotice(`Tracking “${finding.title}”.`, () => void tasks.remove({ ...session, task, isCurrent: () => isVaultSessionEpochCurrent(at) })
+          .then(async ({ success }) => {
+            if (!success) throw new Error("Not saved.");
+            onTracked(await tasks.load(session));
+          })
+          .catch(() => failedNotice("It is still tracked. Try again from its menu.", notice)));
       },
     );
   }
@@ -260,12 +255,16 @@ export function MailTrackDialog({
       desktopMaxWidthClassName="sm:!max-w-[560px]"
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.body}
-      footer={picked && (
+      footer={
         <div className={styles.actions}>
-          <button type="button" className={styles.secondary} disabled={busy && step === "review"} onClick={chooseAnother}>
-            Choose another
-          </button>
-          {promise || busy ? (
+          {picked && (
+            <button type="button" className={styles.secondary} disabled={busy && step === "review"} onClick={chooseAnother}>
+              Choose another
+            </button>
+          )}
+          {!picked ? (
+            <button type="button" className={styles.primary} disabled>Track</button>
+          ) : promise || busy ? (
             <button type="button" className={styles.primary} disabled={busy} onClick={() => promise && track(promise)}>
               {promise && busy ? "Saving…" : "Track"}
             </button>
@@ -275,13 +274,13 @@ export function MailTrackDialog({
             </button>
           )}
         </div>
-      )}
+      }
     >
       {step === "pick" ? (
         <>
           <div className={styles.mailbox} data-testid="track-mailbox">
             <Mail aria-hidden="true" className="size-4 shrink-0" />
-            <span className={styles.mailboxAddress}>{box.address}</span>
+            <MailboxFullName className={styles.mailboxAddress} address={box.address} />
           </div>
           <label className={styles.search}>
             <SearchIcon aria-hidden="true" className="size-5 shrink-0" />
@@ -310,7 +309,7 @@ export function MailTrackDialog({
               </p>
             ) : rows.length === 0 ? (
               <p className={styles.state} role="status">
-                {applied ? "No emails matched this search." : "No recent conversations in this mailbox."}
+                {applied ? "No emails matched this search." : "No recent emails from people. Search to find any email."}
               </p>
             ) : (
               <ul className={styles.rows}>

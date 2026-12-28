@@ -73,6 +73,7 @@ class PodAdkSessionProjection:
         self.owner_id, self.hushh_id, self.log = owner_id, hushh_id, log
         self._cursor: PodLogCursor | None = None
         self._entries: dict[tuple[str, str], dict] = {}
+        self._entries_bytes = 0
         self._lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._loaded = False
@@ -91,6 +92,7 @@ class PodAdkSessionProjection:
             from hushh_mcp.one_adk.pod_adk_projection import SessionFold
 
             baseline, anchor = self._entries, self._cursor
+            baseline_bytes = self._entries_bytes if self._loaded else None
             generation = self._checkpoint_generation
             checkpoint_seq = self._checkpoint_seq
             if not self._loaded:
@@ -99,7 +101,12 @@ class PodAdkSessionProjection:
                 )
                 baseline = self._checkpoint_entries(rows, anchor)
                 checkpoint_seq = anchor.seq if anchor else 0
-            fold = SessionFold(owner=self.owner_id, hushh_id=self.hushh_id, baseline=baseline)
+            fold = SessionFold(
+                owner=self.owner_id,
+                hushh_id=self.hushh_id,
+                baseline=baseline,
+                baseline_bytes=baseline_bytes,
+            )
             cursor = await self.log.fold_since(anchor, fold.visit)
             entries = fold.finish()
             if cursor and (force_save or cursor.seq - checkpoint_seq >= checkpoint.INTERVAL):
@@ -116,10 +123,19 @@ class PodAdkSessionProjection:
                     self._loaded = False
                     return cursor.seq, dict(entries)
                 generation, checkpoint_seq = saved, cursor.seq
-            self._entries, self._cursor = entries, cursor
+            self._entries, self._cursor, self._entries_bytes = entries, cursor, fold.bytes
             self._checkpoint_generation, self._checkpoint_seq = generation, checkpoint_seq
             self._loaded = True
             return cursor.seq if cursor else 0, dict(entries)
+
+    def encoded_bytes(self, seq: int, entries: dict[tuple[str, str], dict]) -> int:
+        """The encoded size of the snapshot taken at ``seq``."""
+        from hushh_mcp.one_adk.pod_adk_projection import encoded_bytes
+
+        # A read by another request may have moved the projection past that snapshot.
+        if self._loaded and self._cursor and self._cursor.seq == seq:
+            return self._entries_bytes
+        return sum(map(encoded_bytes, entries.values()))
 
     @staticmethod
     def _checkpoint_entries(rows: list, cursor) -> dict:
@@ -220,6 +236,8 @@ class PodAdkSessionRepository:
         preserve_order: bool = False,
         main_exists: Callable[[dict], bool] | None = None,
     ) -> SessionRows:
+        from hushh_mcp.one_adk.pod_adk_projection import encoded_bytes
+
         self._validate_identity(app, session)
         if type(revision) is not int or revision < 0:
             raise PodAdkSessionUnavailable("Pod conversation revision invalid.")
@@ -254,11 +272,12 @@ class PodAdkSessionRepository:
                     if previous is None or type(previous.get("_sequence")) is not int:
                         raise PodAdkSessionUnavailable("Pod conversation order invalid.")
                     row["_sequence"] = previous["_sequence"]
-                proposed = {
-                    **entries,
-                    (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
-                }
-                if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
+                size = self._projection.encoded_bytes(seq, entries) + encoded_bytes(
+                    {**row, "_sequence": row.get("_sequence", seq + 1)}
+                )
+                if previous:
+                    size -= encoded_bytes(previous)
+                if size > _MAX_PROJECTION_BYTES:
                     raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
                 record = {
                     "format": 1,

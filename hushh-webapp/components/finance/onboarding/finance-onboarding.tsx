@@ -223,6 +223,8 @@ export function FinanceSourcePicker({
   plaidAvailable,
   sampleAvailable,
   status,
+  notice,
+  onCancelPlaid,
   error,
 }: {
   onConnect: () => void;
@@ -235,6 +237,8 @@ export function FinanceSourcePicker({
   plaidAvailable: boolean;
   sampleAvailable: boolean;
   status?: string;
+  notice?: string | null;
+  onCancelPlaid?: () => void;
   error?: string | null;
 }) {
   const pathname = usePathname();
@@ -248,7 +252,7 @@ export function FinanceSourcePicker({
     {
       id: "statement" as const,
       title: "Upload a statement",
-      description: "PDF, CSV, or XLSX · No login needed",
+      description: "PDF, CSV, or XLSX (up to 25 MB) from Fidelity, Schwab, Zerodha, or any broker · Encrypted in your vault",
       Icon: FileUp,
       start: onStatement,
     },
@@ -406,13 +410,31 @@ export function FinanceSourcePicker({
           </div>
         </div>
       </div>
-      {(error || busy || onSkip) && (
+      {(error || notice || busy || onSkip) && (
         <div className={styles.sourceFooter}>
           {error && <p className={styles.error} role="alert">{error}</p>}
-          {busy && (
+          {!error && !busy && notice ? (
             <p className="ui-text-row-description text-muted-foreground" role="status">
-              {status ?? "Preparing…"}
+              {notice}
             </p>
+          ) : null}
+          {busy && status && (
+            <div className="flex flex-wrap items-center justify-center gap-3" role="status">
+              <p className="ui-text-row-description text-muted-foreground">
+                {status}
+              </p>
+              {onCancelPlaid ? (
+                <Button
+                  type="button"
+                  variant="plain"
+                  size="sm"
+                  onClick={onCancelPlaid}
+                  data-testid="finance-source-plaid-cancel"
+                >
+                  Cancel
+                </Button>
+              ) : null}
+            </div>
           )}
           {onSkip && (
             <>

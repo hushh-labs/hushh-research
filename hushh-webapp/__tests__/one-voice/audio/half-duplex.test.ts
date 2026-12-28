@@ -22,6 +22,48 @@ describe("decideHalfDuplex", () => {
       false,
     );
   });
+
+  it("enables full-duplex when native iOS .voiceChat hardware AEC is active unless track disabled AEC or user forced safe mode", () => {
+    expect(
+      decideHalfDuplex({ echoCancellation: true, nativeHardwareAec: true }),
+    ).toBe(false);
+    // WebKit on iOS may omit echoCancellation from MediaTrackSettings even when
+    // the native AVAudioSession .voiceChat hardware AEC is active.
+    expect(
+      decideHalfDuplex({ echoCancellation: null, nativeHardwareAec: true }),
+    ).toBe(false);
+    expect(
+      decideHalfDuplex({ echoCancellation: undefined, nativeHardwareAec: true }),
+    ).toBe(false);
+    // Explicit track AEC off still stays conservative.
+    expect(
+      decideHalfDuplex({ echoCancellation: false, nativeHardwareAec: true }),
+    ).toBe(true);
+    // Explicit user speakerphone-safe override always wins.
+    expect(
+      decideHalfDuplex({
+        echoCancellation: true,
+        nativeHardwareAec: true,
+        forced: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("falls back automatically to safe half-duplex when native iOS .voiceChat lease fails", () => {
+    expect(
+      decideHalfDuplex({ echoCancellation: true, nativeHardwareAec: false }),
+    ).toBe(true);
+    expect(
+      decideHalfDuplex({ echoCancellation: null, nativeHardwareAec: false }),
+    ).toBe(true);
+    expect(
+      decideHalfDuplex({
+        echoCancellation: true,
+        nativeHardwareAec: false,
+        forced: false,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("HalfDuplexGate", () => {

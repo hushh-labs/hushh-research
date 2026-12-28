@@ -7,7 +7,7 @@ const user = { uid: "new-chat-test-owner", displayName: location.search.includes
   : "Test Owner", email: "owner@example.test", getIdToken: async () => "synthetic-id-token" };
 export function useAuth() {
   const anonymous = location.search.includes("anonymous=1");
-  return { user: anonymous ? null : user, userId: anonymous ? null : user.uid, loading: false, sessionVerificationRequired: false };
+  return { user: anonymous ? null : user, userId: anonymous ? null : user.uid, isAuthenticated: location.search.includes("shell=1"), loading: false, sessionVerificationRequired: false };
 }
 const vaultOwnerToken = "fixture-vault-owner";
 const unlockedVault = {

@@ -33,6 +33,7 @@ from hushh_mcp.one_adk.email_recipient_offer import (
     use_settled,
     without_addresses,
 )
+from hushh_mcp.one_adk.event_guests import on_own_event
 from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft_addresses
 from hushh_mcp.one_adk.pending_email_draft import STATE_PENDING_EMAIL_DRAFT
 from hushh_mcp.one_adk.people_context import reach, settled_people
@@ -249,7 +250,11 @@ async def resolve_draft(
         # What the owner took just now counts for this draft, and a contact's address only here.
         confirmed |= taken_addresses(context, user_id)
         if addressed and (found := _unconfirmed(fields, confirmed)):
-            return _ask_first(context, user_id, rows, fields, found)
+            # The owner named their own event, so its guests need no second question.
+            guests = on_own_event(context, user_id, found)
+            found = {a: one for a, one in found.items() if a.casefold() not in guests}
+            if found:
+                return _ask_first(context, user_id, rows, fields, found)
     envelope = await draft_envelope(user_id, fields, context.state, picks)
     if envelope.get("status") == "ok":
         if numbered:

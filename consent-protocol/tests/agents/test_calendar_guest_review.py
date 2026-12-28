@@ -64,6 +64,7 @@ class Chat:
                 "proposal_id": f"gcal_{self.turn:024d}",
                 "expires_at": "2099-11-06T00:00:00Z",
                 "plan": plan,
+                "undoable": True,
             }
 
         self.service = SimpleNamespace(

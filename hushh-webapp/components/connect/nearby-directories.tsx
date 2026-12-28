@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import styles from "./connect-workspace.module.css";
 import { AdvisorsNearby } from "@/components/connect/advisors-nearby";
 import { InsuranceAgentsNearby } from "@/components/connect/insurance-agents-nearby";
 import { PlacesNearby } from "@/components/connect/places-nearby";
@@ -51,7 +52,7 @@ export function NearbyDirectories({
   };
 
   const filters = (
-      <FilterChipRow testId="nearby-directory-filters">
+      <FilterChipRow className={styles.filters} testId="nearby-directory-filters">
         {DIRECTORY_TABS.map((option) => (
           <FilterChip
             key={option.value}

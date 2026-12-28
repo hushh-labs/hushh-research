@@ -18,6 +18,7 @@ import hushh_mcp.services.gmail_metadata_reader as metadata_reader_module
 from hushh_mcp.services.gmail_message_text import message_html
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
+from hushh_mcp.services.mail_rules import machine_kind
 from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
 
 
@@ -1020,6 +1021,28 @@ async def test_owner_bound_read_projects_safe_links_and_refuses_changed_mailbox_
         await reader.require_current()
 
 
+@pytest.mark.parametrize("budget", [None, 700])
+async def test_a_read_email_names_its_files_and_gives_them_up_before_the_email(monkeypatch, budget):
+    if budget:
+        coverage = metadata_reader_module._COVERAGE_JSON_BYTES
+        monkeypatch.setattr(metadata_reader_module, "_RESULT_JSON_BUDGET", budget + coverage)
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "m-1"}]})
+        files = [
+            {"mimeType": "application/pdf", "filename": f"{index} {'plan' * 25}.pdf"}
+            for index in range(7)
+        ]
+        return _response(_full_message("m-1", [_part("text/plain", "See the plan."), *files]))
+
+    result = await _reader(_Gmail(), respond).read("read_message", {"query": "plan", "limit": 1})
+    (item,) = result["untrusted_external_content"]
+    assert item["body"] == "See the plan."
+    assert len(item.get("attachments", [])) == (0 if budget else 5)
+    assert result["coverage"]["content_shortened"] is True
+
+
 async def test_thread_read_returns_each_message_body_in_thread_order():
     def respond(request):
         if request.url.path.endswith("/messages"):
@@ -1073,6 +1096,21 @@ async def test_reading_a_long_conversation_names_the_older_messages_that_did_not
     assert (head["sender"], head["preview"]) == ("Alice", "Line 1")
     # Neither a provider id nor the older mail reaches the result a model could be shown.
     assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
+
+
+@pytest.mark.parametrize(("opened", "shown"), [("m-1", [1, 4]), ("m-3", [1, 3, 4])])
+async def test_an_open_conversation_shows_the_messages_its_list_counts(opened, shown):
+    def respond(request):
+        if "/messages/" in request.url.path:
+            return _response({"id": opened, "threadId": "thread-1"})
+        messages = [
+            {**_full_message(f"m-{n}", [_part("text/plain", f"Body {n}")]), "labelIds": labels}
+            for n, labels in enumerate((["INBOX"], ["DRAFT"], ["TRASH"], ["SENT"]), 1)
+        ]
+        return _response({"id": "thread-1", "messages": messages})
+
+    page = await _reader(_Gmail(), respond).read_threads(message_ids=[opened], every_message=True)
+    assert [i["body"] for i in page["untrusted_external_content"]] == [f"Body {n}" for n in shown]
 
 
 async def test_the_formatted_body_is_for_the_owners_screen_and_never_in_the_result():
@@ -1751,62 +1789,37 @@ async def test_missing_read_permission_refuses_before_token_refresh(scope):
         await _reader(gmail, lambda _: pytest.fail("provider called")).read("list_recent", {})
 
 
-async def test_toolbar_counts_scope_unread_ids_only_and_keep_all_drafts():
-    pages = []
+async def test_toolbar_counts_are_conversations_like_the_lists():
+    asked = []
 
     def respond(request):
-        params = request.url.params
-        if request.url.path.endswith("/labels/DRAFT"):
-            assert params["fields"] == "messagesTotal"
-            return _response({"messagesTotal": 3})
-        assert request.url.path.endswith("/messages")
-        assert params.get_list("labelIds") == ["INBOX", "UNREAD"]
-        assert params["q"] == "after:1700000000"
-        assert params["fields"] == "messages(id),nextPageToken"
-        assert params["includeSpamTrash"] == "false"
-        assert params["maxResults"] == "500"
-        pages.append(params.get("pageToken"))
-        if len(pages) == 1:
-            return _response({"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "next"})
-        return _response({"messages": [{"id": "b"}, {"id": "c"}], "resultSizeEstimate": 919})
+        label = request.url.path.rsplit("/", 1)[-1]
+        asked.append((label, request.url.params["fields"]))
+        return _response(
+            {"messagesTotal": 5, "threadsTotal": 3, "messagesUnread": 9, "threadsUnread": 4}
+        )
 
     result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
-    assert result == {"inbox": 3, "drafts": 3, "inbox_after": 1700000000}
-    assert pages == [None, "next"]
+    assert result == {"inbox": 4, "drafts": 3, "sent": 3, "inbox_after": 1700000000}
+    assert sorted(asked) == [
+        ("DRAFT", "threadsTotal"),
+        ("INBOX", "threadsUnread"),
+        ("SENT", "threadsTotal"),
+    ]
 
 
-@pytest.mark.parametrize(
-    "scenario,expected,pages",
-    [
-        ("empty", 0, 1),
-        ("malformed", None, 1),
-        ("repeat", None, 2),
-        ("capped", None, 4),
-    ],
-)
-async def test_toolbar_counts_omit_uncertain_totals(scenario, expected, pages):
-    calls = []
-
-    def respond(request):
-        if request.url.path.endswith("/labels/DRAFT"):
-            return _response({"messagesTotal": 5})
-        calls.append(request.url.params.get("pageToken"))
-        if scenario == "empty":
-            return _response({})
-        if scenario == "malformed":
-            return _response({"messages": [{}]})
-        cursor = "again" if scenario == "repeat" else str(len(calls))
-        return _response({"messages": [{"id": "one"}], "nextPageToken": cursor})
-
-    result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
-    assert result == {"inbox": expected, "drafts": 5, "inbox_after": 1700000000}
-    assert len(calls) == pages
+@pytest.mark.parametrize("invalid", [None, False, -1, "9"])
+async def test_toolbar_counts_omit_an_uncertain_unread_number(invalid):
+    result = await _reader(
+        _Gmail(), lambda _: _response({"threadsUnread": invalid, "threadsTotal": 5})
+    ).folder_counts(inbox_after=1700000000)
+    assert result == {"inbox": None, "drafts": 5, "sent": 5, "inbox_after": 1700000000}
 
 
 @pytest.mark.parametrize("invalid", [None, False, -1, "9"])
 async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
     with pytest.raises(GmailMetadataError, match="retryable"):
-        await _reader(_Gmail(), lambda _: _response({"messagesTotal": invalid})).folder_counts(
+        await _reader(_Gmail(), lambda _: _response({"threadsTotal": invalid})).folder_counts(
             inbox_after=1700000000
         )
 
@@ -2043,3 +2056,49 @@ async def test_an_unsent_draft_is_not_an_answer_and_a_request_names_who_was_aske
     others = {"promotions", "social", "updates", "forums"}
     assert all(f"-category:{tab}" in search for search in searches for tab in others)
     assert "category:primary" not in searches[-1] or sorted_into_tabs
+
+
+async def test_recent_mail_from_people_leaves_out_machines_and_still_fills_the_page():
+    read = []
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            assert request.url.params["maxResults"] == "36"
+            return _response(
+                {"messages": [{"id": f"m-{n}", "threadId": f"t-{n}"} for n in range(36)]}
+            )
+        number = int(request.url.path.rsplit("-", 1)[1])
+        read.append(number)
+        message = {**_message(f"m-{number}"), "threadId": f"t-{number}"}
+        # Eight of the first twelve were sent by a machine, from addresses like a person's.
+        if number < 8:
+            message["payload"]["headers"] += [
+                {"name": "List-Unsubscribe", "value": "<https://example.com/stop>"}
+            ]
+        # A discussion list has the same header, and people write to it.
+        if number in {7, 8}:
+            message["payload"]["headers"] += [
+                {"name": "List-Post", "value": "<mailto:group@example.com>"}
+            ]
+        return _response(message)
+
+    reader = _reader(_Gmail(), respond)
+    page = await reader.recent_from_people("in:inbox", automated=machine_kind)
+    assert reader.offered_message_ids() == tuple(f"m-{n}" for n in range(7, 19))
+    assert len(page["untrusted_external_content"]) == 12
+    assert len(read) == 24  # Bounded, and it stops once the page is full.
+
+
+async def test_conversation_rows_leave_out_one_that_is_gone():
+    def respond(request):
+        identity = request.url.path.rsplit("/", 1)[-1]
+        if identity == "t-gone":
+            return httpx.Response(404, json={"error": {"code": 404}})
+        messages = [
+            {**_message("m-1"), "internalDate": "1000"},
+            {**_message("m-2"), "internalDate": "2000"},
+        ]
+        return _response({"id": identity, "messages": messages})
+
+    (row,) = await _reader(_Gmail(), respond).conversation_rows(["t-gone", "t-1"])
+    assert (row["thread_id"], row["message_id"], row["sender"]) == ("t-1", "m-2", "Alice")

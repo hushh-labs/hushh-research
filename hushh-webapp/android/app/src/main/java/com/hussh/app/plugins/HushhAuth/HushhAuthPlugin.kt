@@ -190,23 +190,28 @@ class HushhAuthPlugin : Plugin() {
     }
 
     /**
-     * Get Web Client ID from google-services.json (client_type 3)
+     * Resolve the Google Sign-In Web Client ID from explicit build configuration
+     * first (matching Firebase Auth's verified Google provider on segregated Dev
+     * and UAT builds), falling back to google-services.json's default_web_client_id.
      */
     private fun getWebClientId(): String? {
         try {
-            // Read from resources
-            val resourceId = context.resources.getIdentifier(
-                "default_web_client_id",
-                "string",
-                context.packageName
-            )
-            if (resourceId != 0) {
-                return context.getString(resourceId)
-            }
+            val configured = readStringResource("firebase_google_web_client_id")
+            val fallback = readStringResource("default_web_client_id")
+            return GoogleSignInWebClientResolver.resolve(configured, fallback)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get web client id: ${e.message}")
         }
         return null
+    }
+
+    private fun readStringResource(name: String): String? {
+        val resourceId = context.resources.getIdentifier(
+            name,
+            "string",
+            context.packageName
+        )
+        return if (resourceId != 0) context.getString(resourceId) else null
     }
 
     // ==================== Sign In ====================

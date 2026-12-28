@@ -91,11 +91,11 @@ describe("One Location capture-options boundary", () => {
     );
   });
 
-  it("manual and command check-in both request a current measured fix", () => {
+  it("nearby discovery, manual and command check-in request a current measured fix", () => {
     const source = parse("components/one-location/nearby-check-in/nearby-check-in-sheet.tsx");
     const captures = nodes(source, ts.isCallExpression)
       .filter(call => call.expression.getText() === "captureCurrentPosition" && call.arguments.length > 0);
-    expect(captures).toHaveLength(2);
+    expect(captures).toHaveLength(3);
     for (const capture of captures) {
       for (const branch of optionBranches(capture.arguments[0]!)) {
         expect(ts.isObjectLiteralExpression(branch)).toBe(true);

@@ -10,8 +10,10 @@
 export const INPUT_SAMPLE_RATE = 16000;
 export const OUTPUT_SAMPLE_RATE = 24000;
 export const PCM16_BYTES_PER_SAMPLE = 2;
-/** Mirrors FRAME_SIZE in public/audio/one-live-capture.worklet.js. */
-export const CAPTURE_FRAME_SIZE = 2048;
+/** Samples in one 20 ms capture frame. Mirrors FRAME_SIZE in public/audio/one-live-capture.worklet.js. */
+export function captureFrameSize(sampleRate: number): number {
+  return Math.max(128, Math.round(sampleRate * 0.02));
+}
 
 /**
  * Downsample a Float32 buffer to 16 kHz.
@@ -22,6 +24,9 @@ export const CAPTURE_FRAME_SIZE = 2048;
  * retired client used, folds the 8-24 kHz band down onto speech. A source
  * that is already 16 kHz is returned as is; a source below 16 kHz is linearly
  * interpolated up.
+ *
+ * Stateless: each call starts a fresh window, so use it for one whole clip. A
+ * live stream goes through `createDownsamplerTo16k`.
  */
 export function downsampleTo16k(
   input: Float32Array,
@@ -44,6 +49,56 @@ export function downsampleTo16k(
     output[i] = sum / (end - start);
   }
   return output;
+}
+
+/**
+ * The same conversion for a live stream cut into frames.
+ *
+ * A full 20 ms frame happens to divide evenly at 44.1 and 48 kHz, but not at
+ * every device rate, and not for any other frame size: an output sample spans
+ * 2.75625 source samples at 44.1 kHz. Starting over on a frame that does not
+ * divide drops its remainder, which shortens the stream and puts a step at the
+ * seam. This keeps the unfinished window (and, when interpolating up, the last
+ * sample) and counts positions from the start of the stream, so any split of
+ * the same audio gives the same output.
+ */
+export function createDownsamplerTo16k(
+  inputRate: number,
+): (input: Float32Array) => Float32Array {
+  if (!Number.isFinite(inputRate) || inputRate <= 0 || inputRate === INPUT_SAMPLE_RATE)
+    return (input) => input;
+  const ratio = inputRate / INPUT_SAMPLE_RATE;
+  let carry = new Float32Array(0);
+  /** Stream position of carry[0], and the next output sample to produce. */
+  let base = 0;
+  let next = 0;
+  return (input) => {
+    const source = new Float32Array(carry.length + input.length);
+    source.set(carry);
+    source.set(input, carry.length);
+    const available = base + source.length;
+    const output: number[] = [];
+    for (; ; next += 1) {
+      if (ratio < 1) {
+        const position = next * ratio;
+        const index = Math.floor(position);
+        if (index + 1 >= available) break;
+        const a = source[index - base]!;
+        output.push(a + (source[index + 1 - base]! - a) * (position - index));
+        continue;
+      }
+      const start = Math.floor(next * ratio);
+      const end = Math.floor((next + 1) * ratio);
+      if (end > available) break;
+      let sum = 0;
+      for (let i = start; i < end; i += 1) sum += source[i - base]!;
+      output.push(sum / (end - start));
+    }
+    const keepFrom = Math.min(available, Math.floor(next * ratio));
+    carry = source.slice(keepFrom - base);
+    base = keepFrom;
+    return Float32Array.from(output);
+  };
 }
 
 function upsampleLinear(input: Float32Array, ratio: number): Float32Array {

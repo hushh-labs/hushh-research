@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole, ShieldCheck } from "@/components/icons";
+import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole } from "@/components/icons";
 import { KycAgentIcon } from "@/components/icons/agents";
 import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
@@ -18,6 +18,7 @@ import {
   createIdentityVerificationSession,
   IDENTITY_VERIFICATION_RETURN_EVENT,
   openIdentityVerificationSession,
+  resetIdentityVerification,
 } from "@/lib/services/identity-verification-service";
 import styles from "./identity-verification-page.module.css";
 import {
@@ -25,6 +26,7 @@ import {
   hasSeenKycIntro,
   markKycIntroSeen,
 } from "./kyc-intro-screen";
+import { KycWorkspaceView } from "./kyc-workspace-view";
 
 const RETRY_MESSAGES: Record<string, string> = {
   document_expired: "Use a current, unexpired U.S. ID.",
@@ -175,6 +177,12 @@ function VerificationPanel({
     !returnedAt &&
     !introDismissed;
   const showChecklist = enabled && status && !verified && !pending && !awaitingReturn;
+  // The server offers this only on shared UAT, for retesting the Stripe flow.
+  const canReset = enabled && Boolean(owner) && status?.resetAvailable === true &&
+    (verified || status?.status === "requires_input");
+  const resetControl = canReset && owner
+    ? <UatResetControl owner={owner} getIdToken={getIdToken} />
+    : null;
 
   function dismissIntro() {
     markKycIntroSeen(owner?.userId);
@@ -183,6 +191,15 @@ function VerificationPanel({
 
   if (showIntro) {
     return <KycIntroScreen onSkip={dismissIntro} onContinue={dismissIntro} />;
+  }
+
+  if (enabled && verified) {
+    return (
+      <>
+        <KycWorkspaceView verifiedAt={status?.verifiedAt} />
+        {resetControl}
+      </>
+    );
   }
 
   if (showChecklist || loading) {
@@ -245,6 +262,7 @@ function VerificationPanel({
             </ActionButton>
             <LeaveVerification>Skip for now</LeaveVerification>
           </div>
+          {resetControl}
         </SurfaceCard>
       </section>
     );
@@ -254,12 +272,7 @@ function VerificationPanel({
   let description = enabled ? "Check again to see your current verification status." : "Try again later.";
   let tone: "accent" | "caution" | "success" = "caution";
   let icon = <AlertCircle aria-hidden />;
-  if (verified) {
-    title = "Identity verified";
-    description = "Your profile now shows a verified check.";
-    tone = "success";
-    icon = <ShieldCheck aria-hidden />;
-  } else if (pending || awaitingReturn) {
+  if (pending || awaitingReturn) {
     title = "Checking your identity";
     description = pending
       ? "Stripe is reviewing your information. You can leave and check back later."
@@ -291,6 +304,52 @@ function VerificationPanel({
         </LeaveVerification>
       </div>
     </section>
+  );
+}
+
+function UatResetControl({
+  owner, getIdToken,
+}: {
+  owner: NonNullable<ReturnType<typeof useIdentityVerificationStatus>["owner"]>;
+  getIdToken: () => Promise<string>;
+}) {
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function reset() {
+    if (resetting) return;
+    const confirmed = window.confirm(
+      "Reset your KYC verification? Stripe deletes the ID and selfie from this check, and you can verify again.",
+    );
+    if (!confirmed) return;
+    setError(null);
+    setResetting(true);
+    try {
+      await resetIdentityVerification(owner, getIdToken);
+    } catch (failure) {
+      if (!isValidatedAuthSessionOwnerCurrent(owner)) return;
+      setError(failure instanceof ApiError && failure.status === 409
+        ? "Stripe is still reviewing this check. Reset it once the review finishes."
+        : "We couldn’t reset verification. Try again in a moment.");
+    }
+    setResetting(false);
+  }
+
+  return (
+    <div className={styles.testReset} data-testid="kyc-uat-reset">
+      <p className={styles.testResetLabel}>UAT testing</p>
+      <ActionButton
+        type="button"
+        variant="secondary"
+        size="action"
+        className="w-full"
+        disabled={resetting}
+        onClick={reset}
+      >
+        {resetting ? "Resetting…" : "Reset verification"}
+      </ActionButton>
+      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+    </div>
   );
 }
 

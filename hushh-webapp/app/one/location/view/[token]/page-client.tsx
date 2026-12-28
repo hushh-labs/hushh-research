@@ -91,7 +91,7 @@ function metersBetween(
   return 2 * earthRadiusM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
-type LinkLifecycle = "active" | "expiring" | "expired" | "unknown";
+type LinkLifecycle = "active" | "expiring" | "unknown";
 
 function formatDateTime(value?: string | null): string {
   if (!value) return "Not set";
@@ -102,6 +102,8 @@ function formatDateTime(value?: string | null): string {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
+    timeZoneName: "short",
   }).format(date);
 }
 
@@ -160,8 +162,7 @@ function useRemainingMs(
 }
 
 function lifecycleFor(remainingMs: number | null): LinkLifecycle {
-  if (remainingMs === null) return "unknown";
-  if (remainingMs <= 0) return "expired";
+  if (remainingMs === null || remainingMs <= 0) return "unknown";
   if (remainingMs <= EXPIRING_SOON_MS) return "expiring";
   return "active";
 }
@@ -169,7 +170,6 @@ function lifecycleFor(remainingMs: number | null): LinkLifecycle {
 const LIFECYCLE_ROLE: Record<LinkLifecycle, SemanticRole> = {
   active: "success",
   expiring: "warning",
-  expired: "danger",
   unknown: "neutral",
 };
 
@@ -189,12 +189,9 @@ function LinkStatusBadge({
 }) {
   const tone = roleClasses(LIFECYCLE_ROLE[lifecycle]);
   const live = lifecycle === "active" || lifecycle === "expiring";
-  const label =
-    lifecycle === "expired"
-      ? "Link expired"
-      : remainingMs === null
-        ? "Checking link"
-        : `Expires in ${formatRemaining(remainingMs)}`;
+  const label = remainingMs === null || lifecycle === "unknown"
+    ? "Checking link"
+    : `Expires in ${formatRemaining(remainingMs)}`;
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -216,11 +213,9 @@ function LinkStatusBadge({
           {label}
         </Footnote>
       </span>
-      {lifecycle === "expired" ? null : (
-        <RowDescription data-location-type-role="row-description" as="span">
-          {formatDateTime(expiresAt)}
-        </RowDescription>
-      )}
+      <RowDescription data-location-type-role="row-description" as="span">
+        {formatDateTime(expiresAt)}
+      </RowDescription>
     </div>
   );
 }
@@ -283,7 +278,7 @@ function PublicLocationMap({
           title="Live location map"
           data-map-query={coordinateQuery(mapPoint)}
           data-viewport-reset-key={String(viewportResetKey)}
-          className="h-full w-full"
+          className="peer/map h-full w-full"
         >
           <LiveMap
             point={mapPoint}
@@ -297,7 +292,7 @@ function PublicLocationMap({
           // No backdrop blur: the fill is opaque, so there is nothing behind it
           // to blur, and a solid pill is what stays legible over map imagery
           // this page cannot predict.
-          className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/90 px-3 py-1.5 text-[color:var(--app-success)] shadow-[0_4px_16px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-white/15 dark:bg-black/70"
+          className="pointer-events-none absolute left-3 top-3 inline-flex peer-has-[[aria-label='Loading_map_preview']]/map:hidden peer-has-[>[role=region]]/map:hidden items-center gap-2 rounded-full border border-white/70 bg-white/90 px-3 py-1.5 text-[color:var(--app-success)] shadow-[0_4px_16px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-white/15 dark:bg-black/70"
         >
           {/* Same foreground as the label beside it: the live dot reads as
               part of the chip, not as a second location colour. */}
@@ -441,8 +436,25 @@ export default function PublicLocationViewPageClient() {
     });
   }, [error, invite, loading]);
 
+  const ownerName = ownerNameOf(invite);
+  const remainingMs = useRemainingMs(invite?.expiresAt, trustedUntilMonoMs);
+  const lifecycle = lifecycleFor(remainingMs);
+  const awaitingExpiryConfirmation =
+    trustedUntilMonoMs !== null && remainingMs !== null && remainingMs <= 0 && !confirmedExpired;
+  // A typed refusal can also be a revoked link. The viewer's clock cannot
+  // disambiguate it, and a poll failure can leave the last active invite cached.
+  const endedTitle = invite?.status === "revoked"
+    ? "Link revoked"
+    : invite?.status === "expired"
+      ? "Link expired"
+      : invite ? "Link expired or revoked" : "Link no longer active";
+  const showLocation = !loading && !error && !confirmedExpired && !awaitingExpiryConfirmation &&
+    invite?.status === "active" && publicLocation &&
+    Number.isFinite(publicLocation.latitude) && Math.abs(publicLocation.latitude) <= 90 &&
+    Number.isFinite(publicLocation.longitude) && Math.abs(publicLocation.longitude) <= 180;
+
   useEffect(() => {
-    if (!publicLocation || viewedTrackedRef.current) return;
+    if (!showLocation || viewedTrackedRef.current) return;
     viewedTrackedRef.current = true;
     trackOneLocationJourneyAction({
       action: "location_share_viewed",
@@ -450,23 +462,7 @@ export default function PublicLocationViewPageClient() {
       entrySurface: "public_link",
       targetType: "public",
     });
-  }, [publicLocation]);
-
-  const ownerName = ownerNameOf(invite);
-  const remainingMs = useRemainingMs(invite?.expiresAt, trustedUntilMonoMs);
-  const countdownLifecycle = lifecycleFor(remainingMs);
-  const awaitingExpiryConfirmation =
-    trustedUntilMonoMs !== null && remainingMs !== null && remainingMs <= 0 && !confirmedExpired;
-  const expiredWhileOpen = confirmedExpired;
-  // While the confirmation is in flight the badge says "Checking link" rather
-  // than announcing an expiry the map beneath it has not acted on yet.
-  const lifecycle: LinkLifecycle = confirmedExpired
-    ? "expired"
-    : countdownLifecycle === "expired"
-      ? "unknown"
-      : countdownLifecycle;
-
-  const showLocation = Boolean(publicLocation) && !expiredWhileOpen && !awaitingExpiryConfirmation;
+  }, [showLocation]);
 
   // Three opposite states shared one action-blue bubble, so an unusable link
   // was painted the same colour as a working one and only the glyph told the
@@ -475,7 +471,7 @@ export default function PublicLocationViewPageClient() {
   // action and not a failure — it rests on neutral.
   const headerRole: SemanticRole = error
     ? "danger"
-    : expiredWhileOpen
+    : confirmedExpired
       ? "danger"
       : showLocation
         ? "success"
@@ -486,8 +482,8 @@ export default function PublicLocationViewPageClient() {
     ? "Checking this live location link."
     : error
       ? error
-      : expiredWhileOpen
-        ? "Sharing has ended. Ask the sender for a fresh link."
+      : confirmedExpired
+        ? "The viewing window closed. Ask the sender for a fresh link."
         : awaitingExpiryConfirmation
           ? "Checking whether this live location link is still active."
         : showLocation
@@ -500,12 +496,12 @@ export default function PublicLocationViewPageClient() {
         <div className="rounded-[24px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--app-card-shadow-standard)] sm:p-6">
           <div className="space-y-4">
             <div>
-              <SectionLabel data-location-type-role="source-heading">Live location</SectionLabel>
+              <SectionLabel data-location-type-role="source-heading">{confirmedExpired || error ? "Location sharing" : "Live location"}</SectionLabel>
               <div className="mt-2 flex items-start gap-3">
                 <div
                   className={`flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] ${headerTone.tile} ${headerTone.glyph}`}
                 >
-                  {error || expiredWhileOpen ? (
+                  {error || confirmedExpired ? (
                     <AlertTriangle className="h-[17px] w-[17px]" aria-hidden="true" />
                   ) : (
                     <MapPin className="h-[17px] w-[17px]" aria-hidden="true" />
@@ -513,7 +509,7 @@ export default function PublicLocationViewPageClient() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <AgentTitle data-location-type-role="flow-title">
-                    {ownerName ? `${ownerName}'s live location` : "Shared location"}
+                    {confirmedExpired ? endedTitle : ownerName ? `${ownerName}'s live location` : "Shared location"}
                   </AgentTitle>
                   <BodyText data-location-type-role="row-description" className="mt-1 text-muted-foreground">
                     {headline}
@@ -530,7 +526,7 @@ export default function PublicLocationViewPageClient() {
               </div>
             ) : null}
 
-            {!loading && invite ? (
+            {!loading && !confirmedExpired && invite ? (
               <div className="space-y-3">
                 <LinkStatusBadge
                   lifecycle={lifecycle}
@@ -547,10 +543,8 @@ export default function PublicLocationViewPageClient() {
                     className={`rounded-[var(--app-card-radius-compact)] p-4 ${NO_SNAPSHOT_TONE.tile} ${NO_SNAPSHOT_TONE.glyph}`}
                   >
                     <BodyText data-location-type-role="row-description">
-                      {expiredWhileOpen
-                        ? "The viewing window closed, so the location is no longer shown. Ask the sender to share a fresh live location link."
-                        : awaitingExpiryConfirmation
-                          ? "The viewing window may have closed. Checking this link before showing the location again."
+                      {awaitingExpiryConfirmation
+                        ? "The viewing window may have closed. Checking this link before showing the location again."
                         : "This link opened correctly, but no live location is attached to it. Ask the sender to share a fresh live location link."}
                     </BodyText>
                   </div>
@@ -559,7 +553,7 @@ export default function PublicLocationViewPageClient() {
             ) : null}
           </div>
 
-          <TrustFooter />
+          {!confirmedExpired && !error ? <TrustFooter /> : null}
         </div>
       </div>
     </main>

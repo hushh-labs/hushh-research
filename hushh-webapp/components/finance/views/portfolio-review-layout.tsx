@@ -20,12 +20,17 @@ export function PortfolioReviewFrame({ actions, status, children, className, des
   </AppPageContentRegion>;
 }
 
-export function PortfolioReviewSection({ value, title, icon, pending, pendingContent, children }: {
-  value: string; title: string; icon: ReactNode; pending?: boolean; pendingContent?: ReactNode; children?: ReactNode;
+export function PortfolioReviewSection({ value, title, icon, summary, pending, pendingContent, children }: {
+  value: string; title: string; icon: ReactNode; summary?: string | null; pending?: boolean; pendingContent?: ReactNode; children?: ReactNode;
 }) {
   return <AccordionItem value={value} className="border-b-0 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[var(--app-card-surface-default)] px-5 shadow-[var(--app-card-shadow-standard)]">
-    <AccordionTrigger disabled={pending} className="ui-text-section-label py-3 hover:no-underline">
-      <span className="flex items-center gap-2">{icon}{title}</span>
+    <AccordionTrigger disabled={pending} className="ui-text-section-label py-3.5 text-foreground hover:no-underline [&>svg]:text-foreground/70">
+      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 pr-2 text-left">
+        <span className="flex items-center gap-2 text-foreground">{icon}{title}</span>
+        {summary ? (
+          <span aria-hidden="true" className="truncate text-xs font-normal text-muted-foreground">{summary}</span>
+        ) : null}
+      </span>
     </AccordionTrigger>
     {pending && pendingContent ? <div className="pb-4">{pendingContent}</div> : null}
     <AccordionContent>{children}</AccordionContent>

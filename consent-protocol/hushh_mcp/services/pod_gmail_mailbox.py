@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 
 import httpx
 
+from hushh_mcp.services import mail_scheduled_files as scheduled_files
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.gmail_conversation_changes import change_conversations
 from hushh_mcp.services.gmail_delivery_service import (
@@ -502,12 +503,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
         }
 
     async def _current_draft(
-        self, drafts: SavedDrafts, target: dict[str, Any], *, writes: bool = True
+        self,
+        drafts: SavedDrafts,
+        target: dict[str, Any],
+        *,
+        answering: GmailReplyContext | None = None,
+        writes: bool = True,
     ) -> SavedDraft | None:
         """The Gmail draft this write belongs to, still as the owner left it, or None for a new one."""
         tried = target["tried"]
         if not target.get("draft_id"):
-            return await drafts.with_content(tried) if tried else None
+            return await drafts.with_content(tried, answering) if tried else None
         found = await drafts.read(target["draft_id"])
         if found.message_id != target["message_id"] and found.digest() not in tried:
             raise _error("GMAIL_DRAFT_CHANGED", "This draft changed in Gmail.")
@@ -671,8 +677,18 @@ class PodGmailMailboxActions(GmailMailboxActions):
         self, proposal: dict[str, Any], require_access: RequireAccess
     ) -> dict[str, Any]:
         """Where this draft goes, checked again right before Gmail is asked to write it."""
+        answering: GmailReplyContext | None = None
+        if proposal.get("answering"):
+            from hushh_mcp.services.pod_mail_followups import Source
+
+            source, _, _ = await self._reply_envelope(
+                Source.model_validate(proposal["answering"]), require_access
+            )
+            if source.fingerprint != proposal["answering_fingerprint"]:
+                raise changed()
+            answering = source.reply_context
         _, drafts = await self._saved_drafts(proposal["mailbox"])
-        found = await self._current_draft(drafts, proposal["saved"])
+        found = await self._current_draft(drafts, proposal["saved"], answering=answering)
         terms: dict[str, Any] = {}
         if found:
             terms = {
@@ -683,16 +699,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
             if found.html and found.body == proposal["draft"]["body"]:
                 # The words did not change, so neither does the formatting they have in Gmail.
                 terms["html"] = found.html
-        if proposal.get("answering"):
-            from hushh_mcp.services.pod_mail_followups import Source
-
-            source, _, _ = await self._reply_envelope(
-                Source.model_validate(proposal["answering"]), require_access
-            )
-            if source.fingerprint != proposal["answering_fingerprint"]:
-                raise changed()
-            terms["reply_context"] = source.reply_context
+        if answering:
+            terms["reply_context"] = answering
         return terms
+
+    async def _saved_names(
+        self, held: credentials.ConnectorCredential, draft_id: str, message_id: str
+    ) -> dict[str, str] | None:
+        """The sealed names of the draft Gmail just saved, so the window never has to look for it."""
+        from hushh_mcp.services.mail_source_identity import seal_source_id
+
+        # It is saved either way: failing to name it never fails the save.
+        try:
+            place = await self._place(held)
+            own = await self._place(held, ":draft")
+            return {
+                "draft": seal_source_id(**own, message_id=draft_id),
+                "source": seal_source_id(**place, message_id=message_id),
+            }
+        except Exception as error:  # noqa: BLE001
+            logger.warning("pod_mail_saved_draft_not_named reason=%s", type(error).__name__)
+            return None
 
     async def propose_prepared_draft(
         self,
@@ -1102,6 +1129,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
         except AttachmentRefused as refusal:
             raise _error(refusal.code, "Review the attachments again.", _status(refusal)) from None
 
+    async def _files_to_send(self, proposal: dict[str, Any]) -> list[tuple[str, str, bytes]]:
+        """The reviewed files, checked again at the last moment and never left out of the email."""
+        reviewed = proposal.get("attachments") or []
+        if not reviewed:
+            return []
+        files: list[tuple[str, str, bytes]]
+        try:
+            if proposal.get("kept_files"):
+                # A scheduled email's files waited in storage, because memory ends with a restart.
+                files = await scheduled_files.take(
+                    self._proposals()._log(),
+                    owner=self._owner,
+                    key=proposal["kept_files"],
+                    refs=reviewed,
+                )
+            else:
+                files = attachment_staging().take(owner=self._owner, refs=reviewed)
+        except AttachmentRefused as refusal:
+            raise _error(refusal.code, "Attach the files again.", _status(refusal)) from None
+        return files
+
     async def _send_scoped_reply(
         self,
         proposal: dict[str, Any],
@@ -1128,13 +1176,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
         # The reviewed files are checked again at the last moment: a file that expired or changed is
         # refused before Gmail is asked, never left out of the email.
-        files: list[tuple[str, str, bytes]] = []
         reviewed = proposal.get("attachments") or []
-        if reviewed:
-            try:
-                files = attachment_staging().take(owner=self._owner, refs=reviewed)
-            except AttachmentRefused as refusal:
-                raise _error(refusal.code, "Attach the files again.", _status(refusal)) from None
+        files = await self._files_to_send(proposal)
         token = await connection.get_modify_access_token(
             user_id=self._owner,
             expected_google_sub=held.account_subject,
@@ -1302,18 +1345,15 @@ class PodGmailMailboxActions(GmailMailboxActions):
                     terms = await self._saved_terms(proposal, require_access)
                 reviewed = proposal.get("attachments") or []
                 if reviewed:
-                    # Checked again at the last moment, and never left out of the email.
-                    try:
-                        terms["files"] = attachment_staging().take(owner=self._owner, refs=reviewed)
-                    except AttachmentRefused as refusal:
-                        raise _error(
-                            refusal.code, "Attach the files again.", _status(refusal)
-                        ) from None
+                    terms["files"] = await self._files_to_send(proposal)
                 if require_access is not None:
                     await require_access()
                 if box:
                     held_mailbox(box)
                 result = await self._deliver(token, proposal, send_by=send_by, **terms)
+                message_id = result.pop("draft_message_id", "")
+                if box and "saved" in proposal and result["status"] == "saved":
+                    result["saved"] = await self._saved_names(bound, result["draft_id"], message_id)
                 if result["status"] == "sent" and reviewed:
                     attachment_staging().discard(
                         owner=self._owner, ids=[str(item.get("id")) for item in reviewed]
@@ -1476,6 +1516,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             return {
                 "status": "saved",
                 "draft_id": identifier,
+                "draft_message_id": str((body.get("message") or {}).get("id") or ""),
                 "action": action,
             }
         sent_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")

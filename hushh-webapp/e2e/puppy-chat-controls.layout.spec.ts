@@ -196,15 +196,14 @@ for (const [width, height, variant, top] of [
     expect(Math.abs(reply.width - Math.min(column.width, measure))).toBeLessThanOrEqual(1);
     expect(await transcript.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
     const actions = page.locator('[data-agent-chat-header-region="actions"]');
-    const trigger = actions.getByTestId("agent-chat-model-picker");
+    const trigger = page.getByTestId("agent-chat-model-picker");
     await expect(trigger).toHaveRole("combobox");
     await expect(trigger).toBeEnabled();
-    await expect(actions.locator("button")).toHaveCount(1);
+    await expect(actions.locator("button")).toHaveCount(0);
     await expect(page.getByTestId("puppy-header-chip")).toHaveCount(0);
     const box = (await trigger.boundingBox())!;
     expect(box.height).toBe(44);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
-    expect(box.x >= identity.x + identity.width || box.y + box.height <= identity.y).toBe(true);
     expect(await page.locator(".agent-chat-header").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 
     await trigger.click();

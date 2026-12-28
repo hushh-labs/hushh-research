@@ -225,14 +225,14 @@ for (const width of [320, 393, 1440]) {
     await explore.click();
     const preview = page.getByRole("dialog", { name: "Your network" });
     await preview.getByRole("button", { name: "My connections", exact: true }).click();
-    await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
+    await expect(preview.getByText("No connections yet")).toBeVisible();
     await preview.getByRole("button", { name: "Extended network", exact: true }).click();
     const results = preview.getByRole("list", { name: "Extended network people" });
-    const guidance = preview.getByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
+    const guidance = preview.getByText("No extended network yet");
     await expect(guidance).toBeVisible();
     await expect(results).toHaveCount(0);
     await preview.getByRole("button", { name: "My connections", exact: true }).click();
-    await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
+    await expect(preview.getByText("No connections yet")).toBeVisible();
     await preview.getByRole("button", { name: "Extended network", exact: true }).click();
     await expect(guidance).toBeVisible();
     await expect(preview.getByText("Loading connections…")).toHaveCount(0);
@@ -242,7 +242,7 @@ for (const width of [320, 393, 1440]) {
     await page.screenshot({ path: testInfo.outputPath(`extended-network-new-${width}.png`) });
     const search = preview.getByRole("textbox", { name: "Search people by name" });
     await search.fill("Priya");
-    await expect(preview.getByText("No profiles to show for this name.")).toBeVisible();
+    await expect(preview.getByText("No matching profiles")).toBeVisible();
     await expect(results).toHaveCount(0);
     await search.fill("");
     await expect(guidance).toBeVisible();

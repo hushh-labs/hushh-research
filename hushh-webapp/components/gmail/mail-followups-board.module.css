@@ -140,4 +140,6 @@
   .summary small span { max-width: 10em; }
   .card:has([data-slot="mail-action-pill"]) { flex-wrap: wrap; row-gap: 4px; padding-block: 12px 4px; }
   .card:has([data-slot="mail-action-pill"]) .controls { flex-basis: 100%; justify-content: flex-end; }
+  /* The time lines up with the dots under it, not with the edge of the card. */
+  .card:has([data-slot="mail-action-pill"]) .summary { padding-inline-end: 12px; }
 }

@@ -29,19 +29,9 @@
   color: var(--app-accent-deep);
 }
 
-.badge[data-connector="drive"] {
-  background: #fff3cc;
-  color: #b45309;
-}
-
 :global(.dark) .badge[data-connector="mail"] {
   background: color-mix(in srgb, var(--app-accent-bright) 18%, var(--card));
   color: var(--app-accent-bright);
-}
-
-:global(.dark) .badge[data-connector="drive"] {
-  background: rgb(251 191 36 / 0.16);
-  color: #fbbf24;
 }
 
 .closeBtn {

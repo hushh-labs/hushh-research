@@ -83,17 +83,21 @@
   .row { --chat-action-space: 0px; }
   .row .stack { max-width: min(84%, 36rem); }
   :global([data-circle-chat-lane]) .stack { max-width: 84%; }
-  .row .stack .addReaction, .row .stack .messageOptions { opacity: 0; pointer-events: none; }
-  .row .stack .addReaction { top: 0; left: auto; right: 44px; transform: translateY(-100%); }
-  .row .stack .messageOptions { top: 0; left: auto; right: 0; transform: translateY(-100%); }
+  .row .stack .addReaction, .row .stack .messageOptions { opacity: 0; pointer-events: none; z-index: 3; }
+  .row .stack .addReaction { top: 100%; left: auto; right: 44px; transform: none; }
+  .row .stack .messageOptions { top: 100%; left: auto; right: 0; transform: none; }
+  .row:not(.own) .stack .addReaction { left: 0; right: auto; }
+  .row:not(.own) .stack .messageOptions { left: 44px; right: auto; }
   .row .stack .messageOptions button { pointer-events: none; }
-  .row .stack .addReaction:focus-visible,
-  .row .stack .messageOptions:has(:focus-visible) { opacity: 1; pointer-events: auto; }
-  .row .stack .messageOptions:has(:focus-visible) button { pointer-events: auto; }
+  .row .stack .addReaction:is(:focus-visible, [aria-expanded="true"], [data-state="open"]),
+  .row .stack .messageOptions:has(:focus-visible, [aria-expanded="true"], [data-state="open"]) { opacity: 1; pointer-events: auto; }
+  .row .stack .messageOptions:has(:focus-visible, [aria-expanded="true"], [data-state="open"]) button { pointer-events: auto; }
   .bubble { -webkit-touch-callout: none; }
   :global([data-circle-chat-lane]) .bubble { padding: var(--messages-bubble-inset-block) var(--messages-bubble-inset-inline); }
   :global([data-circle-chat-lane]) .stack { max-width: var(--messages-bubble-max-width); }
   :global([data-circle-chat-lane]) .row .stack .addReaction { right: var(--messages-control-size); }
+  :global([data-circle-chat-lane]) .row:not(.own) .stack .addReaction { left: 0; right: auto; }
+  :global([data-circle-chat-lane]) .row:not(.own) .stack .messageOptions { left: var(--messages-control-size); right: auto; }
 }
 @media (max-width: 959px) { .stack { max-width: min(84%, calc(100% - var(--chat-action-space)), 36rem); } }
 @media (hover: none), (pointer: coarse) {

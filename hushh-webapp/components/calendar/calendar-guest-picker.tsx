@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "@/components/icons";
+import { searchGuests } from "@/lib/calendar/calendar-guest-search";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { personTone } from "@/lib/calendar/calendar-person-tone";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import styles from "./calendar-fields.module.css";
 
@@ -17,37 +19,37 @@ function initialsOf(name: string): string {
   return (letters.slice(0, 2).join("") || name.slice(0, 1)).toUpperCase();
 }
 
-/** The same person always gets the same colour. */
-function toneOf(email: string): number {
-  let sum = 0;
-  for (const letter of email) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0;
-  return sum % 5;
-}
-
 /**
- * Pick guests from people you already know, or type an address. Photos come from Hushh profiles we already
+ * Pick guests from people you already know or have met, or type an address. Photos come from Hussh profiles we already
  * have; nothing new is asked of Google.
  */
-export function CalendarGuestPicker({ inputId, guests, onChange, people, userId, text, onText, disabled }: {
+export function CalendarGuestPicker({ inputId, guests, onChange, people, userId, text, onText, disabled, familiarity }: {
   inputId: string; guests: string[]; onChange: (guests: string[]) => void; people: CalendarHusshPeople; userId: string;
   /** What is typed but not yet added, so saving can take it too. */
   text: string; onText: (value: string) => void; disabled?: boolean;
+  /** How often the owner meets each address, so the people they meet most come first. */
+  familiarity?: ReadonlyMap<string, number>;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  // Whether the owner pointed at a row themselves. A close match is only added when they did.
+  const [pointed, setPointed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const query = text.trim().toLowerCase();
+  const query = text.trim();
   const chosen = new Set(guests.map(email => email.toLowerCase()));
-  const matches = [...people].filter(([email, person]) => person.userId !== userId && !chosen.has(email.toLowerCase()) &&
-    (!query || `${person.displayName ?? ""} ${email}`.toLowerCase().includes(query)));
+  const { people: matches, near } = useMemo(() => {
+    const picked = new Set(guests.map(email => email.toLowerCase()));
+    return searchGuests([...people].filter(([email, person]) => person.userId !== userId && !picked.has(email.toLowerCase()))
+      .map(([email, person]) => ({ email, name: person.displayName ?? null })), query, familiarity);
+  }, [people, userId, guests, query, familiarity]);
   // A full address nobody here has is its own row, so a phone needs no Enter key.
   const typed = guestEmail(text);
-  const fresh = typed && !chosen.has(typed) && !matches.some(([email]) => email.toLowerCase() === typed) ? typed : null;
-  const options = [...(fresh ? [fresh] : []), ...matches.map(([email]) => email)];
+  const fresh = typed && !chosen.has(typed) && !matches.some(person => person.email.toLowerCase() === typed) ? typed : null;
+  const options = [...(fresh ? [fresh] : []), ...matches.map(person => person.email)];
   const at = Math.min(highlight, Math.max(0, options.length - 1));
   const showing = open && !disabled;
 
@@ -78,7 +80,7 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
     const person = calendarHusshPerson(people, email);
     const name = person?.displayName || email;
     return <CalendarPersonAvatar name={name} photoUrl={person?.photoUrl ?? null} size={size} source="hussh"
-      fallbackText={initialsOf(name)} tone={toneOf(email)} className={styles.face} />;
+      fallbackText={initialsOf(name)} tone={personTone(email)} className={styles.face} />;
   };
   const nameOf = (email: string) => calendarHusshPerson(people, email)?.displayName || email;
 
@@ -94,14 +96,14 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
           inputMode="email" autoCapitalize="none" spellCheck={false} disabled={disabled} value={text}
           placeholder={guests.length ? "Add more..." : "Add guests by name or email..."}
           onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
-          onChange={event => { onText(event.target.value); setOpen(true); setHighlight(0); }}
+          onChange={event => { onText(event.target.value); setOpen(true); setHighlight(0); setPointed(false); }}
           onKeyDown={event => {
-            if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setHighlight(Math.max(0, Math.min(showing ? at + 1 : 0, options.length - 1))); }
-            else if (event.key === "ArrowUp") { event.preventDefault(); setHighlight(Math.max(at - 1, 0)); }
+            if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setHighlight(near && !pointed ? 0 : Math.max(0, Math.min(showing ? at + 1 : 0, options.length - 1))); setPointed(true); }
+            else if (event.key === "ArrowUp") { event.preventDefault(); setHighlight(Math.max(at - 1, 0)); setPointed(true); }
             else if (event.key === "Enter") {
               event.preventDefault();
               const option = showing ? options[at] : undefined;
-              if (!typed && option) add(option);
+              if (!typed && option) { if (!near || pointed) add(option); }
               else add(text);
             } else if (event.key === "Escape" && showing) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
             else if (event.key === "Backspace" && !text && guests.length) onChange(guests.slice(0, -1));
@@ -116,18 +118,21 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
     {showing ? <div ref={card} className={styles.card}>
       <ul id={`${id}-list`} ref={list} role="listbox" aria-label="People" tabIndex={-1} data-swipe-views-horizontal-scroll>
         {options.map((email, index) => <li key={email} role="presentation">
-          <button type="button" role="option" className={styles.option} aria-selected={index === at}
-            onMouseMove={() => setHighlight(index)} onMouseDown={event => event.preventDefault()} onClick={() => add(email)}>
+          <button type="button" role="option" className={styles.option} aria-selected={index === at && !(near && !pointed)}
+            onMouseMove={() => { setPointed(true); setHighlight(index); }} onMouseDown={event => event.preventDefault()} onClick={() => add(email)}>
             {face(email, "lg")}
-            <span><strong>{email === fresh ? "Add guest" : nameOf(email)}</strong><small>{email}</small></span>
+            <span><strong>{email === fresh ? "Invite by email" : nameOf(email)}</strong><small>{email}</small></span>
           </button>
         </li>)}
-        {!options.length ? <li className={styles.empty}>{query ? "No match. Type a full email." : "Type a full email."}</li> : null}
+        {!options.length ? <li className={styles.empty}>
+          <span>{query ? "No matching contact. Enter a full email address to invite." : "Start typing a name or full email address."}</span>
+          {query && !typed ? <button type="button" className={styles.emptyAction} onMouseDown={event => event.preventDefault()} onClick={() => { input.current?.focus(); }}>{query.includes("@") ? "Finish the email address to invite" : "Invite by email"}</button> : null}
+        </li> : null}
       </ul>
-      <div className={styles.foot}>
+      {matches.length > 0 || near ? <div className={styles.foot}>
         <span className={styles.keys}>↑↓ navigate · Enter to select · Esc to close</span>
-        <span>{matches.length} {matches.length === 1 ? "contact" : "contacts"}</span>
-      </div>
+        <span>{near ? "No exact match. Close names" : `${matches.length} ${matches.length === 1 ? "person" : "people"}`}</span>
+      </div> : null}
     </div> : null}
   </div>;
 }

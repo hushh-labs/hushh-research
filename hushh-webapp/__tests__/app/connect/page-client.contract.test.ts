@@ -289,4 +289,26 @@ describe("the Location roster hands a connection request to Connect", () => {
     expect(gate).toContain("shouldSkipReviewerBackgroundWritesForAutomation()");
     expect(gate).toContain("? Promise.resolve()");
   });
+
+  it("defines light and dark semantic fill tokens used by Connect skeletons in globals.css", () => {
+    const skeletonSource = readFileSync(
+      join(process.cwd(), "components/connect/connect-person-row.tsx"),
+      "utf8",
+    );
+    const globalsCss = readFileSync(
+      join(process.cwd(), "app/globals.css"),
+      "utf8",
+    );
+    const darkBlockStart = globalsCss.indexOf("\n.dark {");
+    expect(darkBlockStart).toBeGreaterThan(-1);
+    const lightSection = globalsCss.slice(0, darkBlockStart);
+    const darkSection = globalsCss.slice(darkBlockStart);
+
+    expect(skeletonSource).toContain("--app-secondary-fill");
+    expect(skeletonSource).toContain("--app-tertiary-fill");
+    expect(lightSection).toMatch(/--app-secondary-fill:\s*rgba\(/);
+    expect(lightSection).toMatch(/--app-tertiary-fill:\s*rgba\(/);
+    expect(darkSection).toMatch(/--app-secondary-fill:\s*rgba\(/);
+    expect(darkSection).toMatch(/--app-tertiary-fill:\s*rgba\(/);
+  });
 });

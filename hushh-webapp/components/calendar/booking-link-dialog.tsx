@@ -121,6 +121,7 @@ export function BookingLinkDialog({
   busy, error, canCreate, unavailableMessage, link, startSharing, onSubmit, onClose, onRestoreFocus, manage, manageCount = 0,
 }: BookingLinkDialogProps) {
   const ids = useId();
+  const [view, setView] = useState<"create" | "manage">("create");
   const [duration, setDuration] = useState<LinkDuration>(30);
   // Until the owner types a title, it follows the duration.
   const [typed, setTyped] = useState<string | null>(null);
@@ -142,7 +143,15 @@ export function BookingLinkDialog({
       onCloseAutoFocus={event => { event.preventDefault(); onRestoreFocus(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       {link ? <LinkReady key={link.id} link={link} startSharing={startSharing} onClose={onClose} manage={manage} manageCount={manageCount} /> : <>
-      <DialogHeader className={styles.header}><DialogTitle>New booking link</DialogTitle><DialogDescription>Guests pick a time that is free on your calendar.</DialogDescription></DialogHeader>
+      <DialogHeader className={styles.header}>
+        <DialogTitle>{view === "manage" ? "Manage booking links" : "New booking link"}</DialogTitle>
+        <DialogDescription>{view === "manage" ? "Copy, share, or revoke your existing links." : "Guests pick a time that is free on your calendar."}</DialogDescription>
+      </DialogHeader>
+      {manage ? <div className={styles.tabs} role="tablist" aria-label="Booking link views">
+        <button type="button" role="tab" aria-selected={view === "create"} className={styles.tabBtn} onClick={() => setView("create")}>New link</button>
+        <button type="button" role="tab" aria-selected={view === "manage"} className={styles.tabBtn} onClick={() => setView("manage")}>Manage links{manageCount ? ` (${manageCount})` : ""}</button>
+      </div> : null}
+      {view === "manage" && manage ? <div className={styles.manage}><div className={styles.manageBody}>{manage}</div></div> : (
       <form className={styles.form} onSubmit={submit} aria-busy={busy}>
         <label className={styles.field} htmlFor={`${ids}-title`}><span>Title</span>
           <Input id={`${ids}-title`} autoFocus maxLength={120} value={title} disabled={busy} onChange={event => setTyped(event.target.value)} />
@@ -162,7 +171,7 @@ export function BookingLinkDialog({
           </div>
         </fieldset>
         <label className={styles.single}>
-          <span className={styles.singleCopy}><strong>Single use</strong><small>The link stops working after one booking.</small></span>
+          <span className={styles.singleCopy}><strong>Single use (one-time link)</strong><small>Expires automatically after one guest books.</small></span>
           <input type="checkbox" role="switch" checked={single} disabled={busy} onChange={event => setSingle(event.target.checked)} />
         </label>
         {needsDetail ? <label className={styles.field} htmlFor={`${ids}-detail`}><span>{DETAIL[kind].label}</span>
@@ -175,7 +184,7 @@ export function BookingLinkDialog({
           <Button type="submit" size="flow" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
         </div>
       </form>
-      {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
+      )}
       </>}
     </DialogContent>
   </Dialog>;

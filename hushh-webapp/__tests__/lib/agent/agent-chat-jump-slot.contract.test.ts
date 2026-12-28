@@ -110,7 +110,9 @@ describe("transcript bottom inset: one canonical reserve for dock plus pill", ()
     const occlusionMax = inset.slice("calc(".length, inset.indexOf(")_+_var(--agent-chat-jump-slot)") + 1);
     expect(occlusionMax).not.toContain("--agent-chat-jump-slot");
     expect(inset).toMatch(/\)_\+_var\(--agent-chat-jump-slot\)_\+_2\.5rem\)$/);
-    expect(inset).toContain("var(--agent-chat-composer-stack-height,0px)");
+    // The bar's measured height counts once. A minimum on top of it would leave
+    // an empty band under the last message.
+    expect(inset).toContain("_+_var(--agent-chat-composer-stack-height,4.5rem))");
     expect(inset).toContain("var(--agent-chat-composer-bottom,5rem)");
   });
 
@@ -118,8 +120,6 @@ describe("transcript bottom inset: one canonical reserve for dock plus pill", ()
     // Above the dock the inset reserves slot + 2.5rem; a reveal needs slot + gap.
     const reservedAboveDock = TRANSCRIPT_JUMP_SLOT_PX + 2.5 * REM_PX;
     expect(reservedAboveDock).toBeGreaterThanOrEqual(TRANSCRIPT_JUMP_SLOT_PX + TRANSCRIPT_REVEAL_GAP_PX);
-    // Web: the floor (stack below 4.5rem) never drops below the old 10rem band.
-    expect(4.5 * REM_PX + reservedAboveDock).toBeGreaterThanOrEqual(10 * REM_PX);
   });
 });
 
