@@ -16,7 +16,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Globe,
+  UsersRound,
   Loader2,
   RefreshCw,
   MoreHorizontal,
@@ -286,7 +286,7 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "flex w-full flex-col gap-2.5";
+  "flex w-full flex-col gap-2.5 bg-background pb-2";
 
 /**
  * Search bar pinned directly beneath the unified Connect switcher inside the
@@ -3653,79 +3653,6 @@ export default function ConnectPageClient() {
                         tabSet={unifiedConnectTabSet}
                         onValueChange={handleUnifiedConnectTab}
                       />
-                      <div hidden={activeUnifiedConnectTab !== "connections"}>
-                        {connectionsEmptyForNewPerson ? (
-                          <ConnectSearchField
-                            label={CONNECT_SEARCH_PLACEHOLDER}
-                            placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                            value={query}
-                            onChange={(value) => {
-                              setSearchFilterMode("all");
-                              setQuery(value);
-                            }}
-                            onSubmit={setDirectoryQuery}
-                          />
-                        ) : (
-                          <ConnectSearchField
-                            label="Search my connections by name or mail"
-                            placeholder="Search your connections"
-                            value={connectionsQuery}
-                            onChange={setConnectionsQuery}
-                          />
-                        )}
-                      </div>
-                      <div ref={setCircleSearchHost} hidden={activeUnifiedConnectTab !== "circles" || !vaultOwnerToken} />
-                      <div
-                        data-testid="connect-search-row"
-                        data-top-chrome-collapse-consumer=""
-                        hidden={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
-                        aria-hidden={
-                          (activeUnifiedConnectTab !== "discover" || tab === "nearby") || undefined
-                        }
-                        inert={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
-                        className={cn(
-                          CONNECT_STICKY_SEARCH_CLASSNAME,
-                          activeUnifiedConnectTab === "discover" && tab !== "nearby"
-                            ? "block"
-                            : "hidden",
-                        )}
-                      >
-                          <ConnectSearchField
-                            inputRef={searchInputRef}
-                            label="Search people"
-                            voiceControlId="one-connect-search"
-                            value={query}
-                            onChange={setQuery}
-                            onSubmit={setDirectoryQuery}
-                            placeholder={
-                              searchFilterMode === "name"
-                                ? "Search by name"
-                                : searchFilterMode === "mail"
-                                  ? "Search by mail"
-                                  : CONNECT_SEARCH_PLACEHOLDER
-                            }
-                          />
-                          <div role="group" aria-label="Filter people search" className="mt-2">
-                            <FilterChipRow className={styles.filters}>
-                              {([
-                                { id: "all", label: "All" },
-                                { id: "name", label: "Name" },
-                                { id: "mail", label: "Mail" },
-                              ] as const).map(option => (
-                                <FilterChip
-                                  key={option.id}
-                                  active={searchFilterMode === option.id}
-                                  onClick={() => {
-                                    setSearchFilterMode(option.id);
-                                    setDirectoryQuery(draftDirectoryQuery);
-                                  }}
-                                >
-                                  {option.label}
-                                </FilterChip>
-                              ))}
-                            </FilterChipRow>
-                          </div>
-                        </div>
                     </div>
                   </TopBarRouteExtension>
 
@@ -3753,19 +3680,40 @@ export default function ConnectPageClient() {
                       aria-label={connectionsHeadingLabel}
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
-                      {(incomingRequests.length > 0 || outgoingRequests.length > 0) && !connectionSearch.active ? (
+                      <div className="mb-3">
+                        {connectionsEmptyForNewPerson ? (
+                          <ConnectSearchField
+                            label={CONNECT_SEARCH_PLACEHOLDER}
+                            placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                            value={query}
+                            onChange={(value) => {
+                              setSearchFilterMode("all");
+                              setQuery(value);
+                            }}
+                            onSubmit={setDirectoryQuery}
+                          />
+                        ) : (
+                          <ConnectSearchField
+                            label="Search my connections by name or mail"
+                            placeholder="Search your connections"
+                            value={connectionsQuery}
+                            onChange={setConnectionsQuery}
+                          />
+                        )}
+                      </div>
+                      {incomingRequests.length > 0 && !connectionSearch.active ? (
                         <SettingsGroup
                           className="mb-5 bg-transparent"
                           titleControl={
                             <span className={styles.listMeta}>
-                              Pending requests ({incomingRequests.length + outgoingRequests.length})
+                              Requests ({incomingRequests.length})
                             </span>
                           }
                           separatorInset={false}
                           headingClassName="items-center !mt-0 !mb-1 !px-0"
                           shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
                           contentClassName="!divide-y-0"
-                          testId="connect-pending-requests-group"
+                          testId="connect-incoming-requests-group"
                         >
                           {incomingRequests.map((req) => {
                             const reqName = connectPersonName(
@@ -3825,48 +3773,6 @@ export default function ConnectPageClient() {
                               />
                             );
                           })}
-                          {outgoingRequests.map((req) => {
-                            const reqName = connectPersonName(
-                              {
-                                displayName: req.counterpartDisplayName,
-                              },
-                              "Connection",
-                            );
-                            return (
-                              <ConnectPersonRow
-                                key={`outgoing-${req.id}`}
-                                leading={
-                                  <ConnectionPersonAvatar
-                                    size="compact"
-                                    className="!size-9"
-                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
-                                    photoUrl={req.counterpartPhotoUrl ?? null}
-                                    label={reqName}
-                                  />
-                                }
-                                title={reqName}
-                                description="Request sent"
-                                voiceLabel={reqName}
-                                trailing={
-                                  <Button
-                                    type="button"
-                                    variant="plain"
-                                    size="compact"
-                                    data-profile-role="action"
-                                    data-relationship="pending_outgoing"
-                                    className={CONNECT_ROW_ACTION_CLASSNAME}
-                                    disabled={pendingActionId === req.id}
-                                    onClick={() => void handleCancelPendingOutgoing(req)}
-                                    data-testid={`connect-cancel-outgoing-${req.id}`}
-                                  >
-                                    <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
-                                      Cancel
-                                    </span>
-                                  </Button>
-                                }
-                              />
-                            );
-                          })}
                         </SettingsGroup>
                       ) : null}
                       <SettingsGroup
@@ -3895,8 +3801,8 @@ export default function ConnectPageClient() {
                                 onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
                                 className="min-h-11"
                               >
-                                <Globe aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
-                                Explore
+                                <UsersRound aria-hidden="true" className="mr-1.5 size-4 shrink-0" />
+                                Explore Network
                               </Button>
                             ) : null}
                             <Button type="button" variant="plain" size="compact"
@@ -4378,6 +4284,64 @@ export default function ConnectPageClient() {
                           </Button>
                         </div>
                       ) : null}
+                      {outgoingRequests.length > 0 && !connectionSearch.active ? (
+                        <SettingsGroup
+                          className="mt-6 bg-transparent"
+                          titleControl={
+                            <span className={styles.listMeta}>
+                              Pending requests ({outgoingRequests.length})
+                            </span>
+                          }
+                          separatorInset={false}
+                          headingClassName="items-center !mt-0 !mb-1 !px-0"
+                          shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
+                          contentClassName="!divide-y-0"
+                          testId="connect-pending-requests-group"
+                        >
+                          {outgoingRequests.map((req) => {
+                            const reqName = connectPersonName(
+                              {
+                                displayName: req.counterpartDisplayName,
+                              },
+                              "Connection",
+                            );
+                            return (
+                              <ConnectPersonRow
+                                key={`outgoing-${req.id}`}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
+                                    photoUrl={req.counterpartPhotoUrl ?? null}
+                                    label={reqName}
+                                  />
+                                }
+                                title={reqName}
+                                description="Request sent"
+                                voiceLabel={reqName}
+                                trailing={
+                                  <Button
+                                    type="button"
+                                    variant="plain"
+                                    size="compact"
+                                    data-profile-role="action"
+                                    data-relationship="pending_outgoing"
+                                    className={CONNECT_ROW_ACTION_CLASSNAME}
+                                    disabled={pendingActionId === req.id}
+                                    onClick={() => void handleCancelPendingOutgoing(req)}
+                                    data-testid={`connect-cancel-outgoing-${req.id}`}
+                                  >
+                                    <span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>
+                                      Cancel
+                                    </span>
+                                  </Button>
+                                }
+                              />
+                            );
+                          })}
+                        </SettingsGroup>
+                      ) : null}
                     </div>
                     <div
                       data-connect-surface="discover"
@@ -4386,6 +4350,53 @@ export default function ConnectPageClient() {
                       aria-label="Find people"
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
+                      <div
+                        data-testid="connect-search-row"
+                        hidden={tab === "nearby"}
+                        aria-hidden={tab === "nearby" || undefined}
+                        inert={tab === "nearby"}
+                        className={cn(
+                          CONNECT_STICKY_SEARCH_CLASSNAME,
+                          "mb-3",
+                          tab !== "nearby" ? "block" : "hidden",
+                        )}
+                      >
+                        <ConnectSearchField
+                          inputRef={searchInputRef}
+                          label="Search people"
+                          voiceControlId="one-connect-search"
+                          value={query}
+                          onChange={setQuery}
+                          onSubmit={setDirectoryQuery}
+                          placeholder={
+                            searchFilterMode === "name"
+                              ? "Search by name"
+                              : searchFilterMode === "mail"
+                                ? "Search by mail"
+                                : CONNECT_SEARCH_PLACEHOLDER
+                          }
+                        />
+                        <div role="group" aria-label="Filter people search" className="mt-1.5">
+                          <FilterChipRow className={styles.filters}>
+                            {([
+                              { id: "all", label: "All" },
+                              { id: "name", label: "Name" },
+                              { id: "mail", label: "Mail" },
+                            ] as const).map(option => (
+                              <FilterChip
+                                key={option.id}
+                                active={searchFilterMode === option.id}
+                                onClick={() => {
+                                  setSearchFilterMode(option.id);
+                                  setDirectoryQuery(draftDirectoryQuery);
+                                }}
+                              >
+                                {option.label}
+                              </FilterChip>
+                            ))}
+                          </FilterChipRow>
+                        </div>
+                      </div>
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div><NearbyDirectories getIdToken={getIdToken} />{exploreNetworkAction}</div> : (
                             <>
                             <SettingsGroup
@@ -4824,6 +4835,7 @@ export default function ConnectPageClient() {
                       data-connect-surface="circles"
                       className={cn(CONNECT_SWIPE_PANE_INSET_CLASSNAME, "space-y-3 sm:space-y-4")}
                     >
+                      <div ref={setCircleSearchHost} hidden={!vaultOwnerToken} />
 
                       {circleBody ?? <ConnectCirclesTab
                         searchHost={circleSearchHost}
