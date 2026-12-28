@@ -71,17 +71,16 @@ read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
-Use the trusted base policy. Across `dev`, `uat`, and `main`, merge-queue
-(`merge_group`) batches selecting at least four Linux lanes burst immediately
-to Cloud Build when ongoing build quota and daily spend allow, keeping GitHub's
-20 Linux runners free for preflight and control jobs. For pull requests with
-iOS Native selected, auto requires at least 6 queued Ubuntu jobs or an oldest
-wait of 60 seconds; otherwise four queued Ubuntu jobs or a 30-second wait
-qualifies. Running pull request jobs alone cannot trigger a burst. Explicit
-shadow and cloudbuild modes retain their queue overrides.
+Pull requests and merge groups use the same trusted base policy. In `auto`,
+a run qualifies for Cloud Build when the number of queued Ubuntu jobs or
+the age of the oldest queued job reaches its configured threshold. Runs
+that select iOS Native use the separate Xcode thresholds. Running jobs
+and the number of selected Linux lanes cannot trigger a burst on their
+own. If queue data is unavailable, the run stays on GitHub. Explicit
+`shadow` and `cloudbuild` modes retain their queue overrides.
 
 Before paid admission, all three modes check rolling regional execution
-over the preceding 24 hours. At or above the configured USD 200 estimate,
+over the preceding 24 hours. At or above the configured daily spend cap,
 GitHub retains the lanes. Incomplete inventory also keeps the lanes on
 GitHub. The step summary and admission artifact explain spend fallbacks.
 A manual developer submission refuses further work in either case.
@@ -167,10 +166,10 @@ with your own Google sign-in to watch builds and read logs.
 
 ## Cost and quota
 
-- `e2-standard-16` private pool workers bill per build minute. A full pull
+- `e2-standard-8` private pool workers bill per build minute. A full pull
   request is about 13 builds.
 - Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
-  builds at 16 CPUs uses 1,536 (64% of quota, retaining 864 CPUs headroom). On 24 December 2026 a ceiling of 24 sent 26 of 57
+  builds at 8 CPUs uses 768 (32% of quota, retaining 1,632 CPUs headroom). On 24 December 2026 a ceiling of 24 sent 26 of 57
   runs back to GitHub runners.
 - Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
   further builds wait in the Cloud Build queue, so lower the ceiling before
@@ -228,7 +227,7 @@ gcloud projects add-iam-policy-binding "$P" --condition=None \
 Seed `web`, `mcp`, and `uv` snapshots from a trusted `dev` or `main` commit
 (pass `_KINDS="web mcp uv gradle next"` to include Gradle and Next.js caches;
 `deploy/ci-dependency-cache-seed.cloudbuild.yaml` runs on the `hussh-ci-mirror`
-private pool tagged `machine-e2-standard-16` so rolling 24h spend admission prices
+private pool tagged `machine-e2-standard-8` so rolling 24h spend admission prices
 every seed run accurately):
 
 ```bash
@@ -308,9 +307,9 @@ gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="$GROUP" --role=roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="$GROUP" --role=roles/storage.objectViewer
 
-# Private pool with 16 vCPUs / 64 GB per worker.
+# Private pool with 8 vCPUs / 32 GB per worker.
 gcloud builds worker-pools create hussh-ci-mirror --project="$P" --region="$R" \
-  --worker-machine-type=e2-standard-16 --worker-disk-size=100
+  --worker-machine-type=e2-standard-8 --worker-disk-size=100
 
 # Turn it on in shadow first; roll back by setting github.
 gh variable set CI_COMPUTE_BACKEND --repo hushh-labs/hushh-research --body shadow
