@@ -468,4 +468,18 @@ describe("OneAppNotificationBanner", () => {
     render(<OneAppNotificationBanner pathname="/people/person-123" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
+
+  it("portals the compact banner as a fixed top-center frosted glass pill outside page flow", async () => {
+    setPermission("default");
+    const { container } = render(<OneAppNotificationBanner pathname="/one/feed" />);
+    const overlay = await screen.findByTestId("one-app-notification-banner");
+    const pill = screen.getByTestId("feed-push-prompt");
+    expect(container.contains(overlay)).toBe(false);
+    expect(document.body.contains(overlay)).toBe(true);
+    expect(overlay.className).toContain("fixed");
+    expect(overlay.className).toContain("pointer-events-none");
+    expect(pill.className).toContain("pointer-events-auto");
+    expect(pill.className).toContain("rounded-full");
+    expect(pill.className).toContain("h-[42px]");
+  });
 });
