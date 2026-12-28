@@ -102,7 +102,7 @@ describe("private Voice admission", () => {
     );
   });
 
-  it("aborts a hanging pod session mint on deadline and rejects with timeout", async () => {
+  it("waits past 15s for a cold pod wake, then aborts a hanging mint at 60s with timeout", async () => {
     vi.useFakeTimers();
     try {
       let observedSignal: AbortSignal | undefined;
@@ -115,6 +115,8 @@ describe("private Voice admission", () => {
       const connecting = client().connect();
       const settled = connecting.catch((error) => error);
       await vi.advanceTimersByTimeAsync(15_000);
+      expect(observedSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(45_000);
       const err = await settled;
       expect(err).toMatchObject({ reason: "timeout" });
       expect(observedSignal?.aborted).toBe(true);
