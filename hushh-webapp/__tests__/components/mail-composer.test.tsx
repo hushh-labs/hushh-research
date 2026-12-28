@@ -1266,7 +1266,7 @@ describe("a draft", () => {
 
   describe("that is scheduled", () => {
     const task = { id: `schedule_${"a".repeat(32)}`, state: "scheduled" };
-    const scheduled = { id: task.id, at: Date.parse("2099-01-05T09:30") / 1000 };
+    const scheduled = { id: task.id, at: Date.parse("2099-01-05T09:30") / 1000, changed: false };
     const order = () => [pod.control, drafts.saveMailDraft, drafts.deleteMailDraft].map((call) => call.mock.invocationCallOrder[0] ?? 0);
     beforeEach(() => { pod.tasks = [task]; pod.control.mockReset().mockResolvedValue({}); });
 
@@ -1282,6 +1282,28 @@ describe("a draft", () => {
       expect(pod.control).toHaveBeenCalledWith(task, "cancel", expect.anything());
       const [ended, saved] = order();
       expect(ended).toBeLessThan(saved!);
+    });
+
+    it("does not promise a send that a change in Gmail already stopped, and clears it", async () => {
+      await open({ scheduled: { ...scheduled, changed: true } });
+      expect(screen.getByText(/^This draft changed after it was scheduled, so it will not be sent on Jan 5, 2099/)).toBeVisible();
+      type("Message", "The small one.");
+      close();
+      expect(screen.getByRole("group", { name: "Close this email" })).not.toHaveTextContent(/It will then not be sent/);
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(pod.control).toHaveBeenCalledWith(task, "cancel", expect.anything()));
+    });
+
+    it("says the schedule is gone when sending it now is undone", async () => {
+      hold.waits = true;
+      drafts.openSavedDraft.mockResolvedValue({ ...kept, scheduled });
+      const view = show({ kind: "draft", box: work, source, subject: "Venue" });
+      await screen.findByText(/^Scheduled for Jan 5/);
+      fireEvent.click(button("Confirm and send"));
+      const { action } = await notice(/^Sending in/);
+      view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} onDrafts={onDrafts} />);
+      act(() => action.onClick());
+      expect(await screen.findByText("This email is not scheduled any more.")).toBeVisible();
     });
 
     it("keeps its schedule when the changes are discarded", async () => {

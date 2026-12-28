@@ -196,7 +196,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   /** The draft as it is in Gmail, once it was read. */
   const [kept, setKept] = useState<SavedDraft | null>(held?.kept ?? null);
   /** Set once this window ended the draft's scheduled send, so that stays said if what follows fails. */
-  const [unscheduled, setUnscheduled] = useState(false);
+  const [unscheduled, setUnscheduled] = useState(Boolean(held?.unscheduled));
   const [tried, setTried] = useState<string[]>([]);
   const [warned, setWarned] = useState(false);
   const [reading, setReading] = useState(Boolean((saved && !held) || (reply && !reply.ask && !card?.draft)));
@@ -349,6 +349,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const inThread = Boolean(bound || kept?.reply);
   const waits = kept?.scheduled && !unscheduled ? kept.scheduled : null;
   const waitsUntil = waits ? whenLabel(new Date(waits.at * 1000)) : "";
+  const stops = waits && !waits.changed;
   const onCard = bound ? card : undefined;
   /** Only words that changed lose the formatting they have in Gmail. */
   const plainer = Boolean(kept?.formatted && words.body !== kept.body);
@@ -556,7 +557,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       if (!isVaultUnlockGenerationCurrent(unlocked)) throw new Error("Mail was locked, so nothing was sent. This email is in your Gmail Drafts.");
       const { handOver, delegate, replyAll } = draft;
       holdSend({
-        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current,
+        ...ready, owner: userId!, box, answering: answered, onDrafts: refresh.current, unscheduled: unscheduled || Boolean(waits),
         // Its card keeps the reply as it was reviewed, not as the Gmail draft it went out from.
         onSent: onCard ? ({ saved: _saved, delegate: _delegate, ...email }, delivered) => onCard.sent(
           { ...email, ...(handOver ? { handOver } : {}), ...(delegate ? { delegate } : {}), ...(replyAll ? { replyAll } : {}) },
@@ -858,7 +859,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             </div>
           ) : question?.about === "delete" ? (
             <div role="group" aria-label="Delete this draft" className={styles.question}>
-              <p role="alert">Delete this draft? {waits ? `It will not be sent on ${waitsUntil}. ` : ""}You can&#39;t get it back.</p>
+              <p role="alert">Delete this draft? {stops ? `It will not be sent on ${waitsUntil}. ` : ""}You can&#39;t get it back.</p>
               <div className={styles.actions}>
                 <button type="button" className={styles.danger} disabled={busy !== null} aria-busy={busy === "delete"} onClick={() => deleteDraft()}>
                   {busy === "delete" ? "Deleting…" : "Delete draft"}
@@ -870,7 +871,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
             <div role="group" aria-label="Close this email" className={styles.question}>
               <p role="alert">
                 {saved || (card?.draft && bound) ? "Save your changes to this draft?" : onCard ? "Save this reply in Follow-ups?" : goes.delegate ? "Save this email in Gmail Drafts?" : reply ? "Save this reply in Gmail Drafts?" : "Save this email in Gmail Drafts?"}
-                {waits ? ` It will then not be sent on ${waitsUntil}.` : ""}
+                {stops ? ` It will then not be sent on ${waitsUntil}.` : ""}
                 {cannotSave ? ` ${cannotSave}` : plainer ? " They remove its formatting." : ""}
               </p>
               <div className={styles.actions}>
@@ -939,7 +940,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     >
       {waits || unscheduled ? (
         <p role="status" className={styles.note}>
-          {waits ? `Scheduled for ${waitsUntil}. If you ${readOnly ? "delete it" : "change, send or delete it"} here, that send stops.` : "This email is not scheduled any more."}
+          {waits?.changed ? `This draft changed after it was scheduled, so it will not be sent on ${waitsUntil}.` : waits ? `Scheduled for ${waitsUntil}. If you ${readOnly ? "delete it" : "change, send or delete it"} here, that send stops.` : "This email is not scheduled any more."}
         </p>
       ) : null}
       {prefill?.about ? <p className={styles.note}>{prefill.about}</p> : null}

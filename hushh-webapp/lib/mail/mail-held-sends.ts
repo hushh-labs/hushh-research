@@ -37,6 +37,8 @@ export type HeldSend = {
   onSent?: (draft: Draft, source: string | null) => Promise<boolean>;
   /** The drafts in Gmail are not what a list may still show. */
   onDrafts?: () => void;
+  /** It was scheduled before the owner sent it now, and is not any more. */
+  unscheduled?: boolean;
   /** Why it was not sent, for the window it opens in again. */
   error?: string;
 };

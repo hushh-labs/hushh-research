@@ -783,8 +783,33 @@ async def test_a_scheduled_gmail_draft_says_so_until_its_schedule_is_cancelled(
     prepared = saved_drafts._propose(client, "send_email", opened).json()
     task = _schedule(client, agent, prepared).json()
     waiting = saved_drafts._opened(client, _source("dm1"))["scheduled"]
-    assert waiting == {"id": task["id"], "at": task["next_run_at"]}
+    assert waiting == {"id": task["id"], "at": task["next_run_at"], "changed": False}
     cancel = {"schedule_id": waiting["id"], "revision": task["revision"], "operation": "cancel"}
     answer = client.post(f"{TASKS}/control", headers=SESSION, json={**cancel, "confirmed": False})
     assert (answer.status_code, answer.json()["state"]) == (200, "cancelled")
     assert saved_drafts._opened(client, _source("dm1"))["scheduled"] is None
+
+
+async def test_a_scheduled_gmail_draft_that_changed_never_promises_its_old_send(
+    gmail, client, agent
+):
+    """Edited in Gmail, the old send is refused at its time. Scheduled again, only the new one counts."""
+    drafts = saved_drafts.Drafts(gmail)
+    draft_id = drafts.put(saved_drafts._written())
+    opened = saved_drafts._opened(client, _source("dm1"))
+    old = _schedule(client, agent, saved_drafts._propose(client, "send_email", opened).json())
+    drafts.put(saved_drafts._written("From Gmail"), draft_id=draft_id)
+    edited = saved_drafts._opened(client, _source(drafts.held[draft_id]["id"]))
+    assert edited["scheduled"] == {
+        "id": old.json()["id"],
+        "at": old.json()["next_run_at"],
+        "changed": True,
+    }
+    again = saved_drafts._propose(client, "send_email", edited).json()
+    new = _schedule(client, agent, again, due=agent.now + 9000)
+    assert new.status_code == 200, new.text
+    assert saved_drafts._opened(client, edited["source"])["scheduled"] == {
+        "id": new.json()["id"],
+        "at": new.json()["next_run_at"],
+        "changed": False,
+    }

@@ -472,7 +472,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             found = await drafts.find(await self._unseal(held, selection.source))
         answers = await drafts.answered(found)
         waits = await self._proposals().scheduled_draft(
-            owner_id=self._owner, google_sub=held.account_subject, draft_id=found.draft_id
+            owner_id=self._owner,
+            google_sub=held.account_subject,
+            draft_id=found.draft_id,
+            message_id=found.message_id,
+            digest=found.digest(),
         )
         await require_access()
         held_mailbox(box)
@@ -505,7 +509,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "reply": found.reply_context is not None,
             "answers": seal_source_id(**place, message_id=answers) if answers else None,
             # Any change to the draft ends this send, so the window says so and cancels it first.
-            "scheduled": {"id": schedule_id_for(self._owner, waits[0]), "at": waits[1]}
+            "scheduled": {
+                "id": schedule_id_for(self._owner, waits[0]),
+                "at": waits[1],
+                "changed": waits[2],
+            }
             if waits
             else None,
         }

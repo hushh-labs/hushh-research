@@ -138,7 +138,8 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
   a draft that changed by then is not sent. A scheduled draft says so when it is open,
   with the time, and says that send stops before it is changed, sent or deleted here.
   Its entry in Scheduled tasks is cancelled first, and nothing else happens if that
-  fails. A reply draft stays in its thread. Everyone
+  fails. If it changed in Gmail after it was scheduled, the window says it will not be
+  sent at that time. A reply draft stays in its thread. Everyone
   on it keeps the name they had. A draft that changed in Gmail is not overwritten: the
   window says so and offers both, **Save mine** or **Open the Gmail version**. A change to the words removes
   formatting the window cannot show; it says so before the first save or send. A
