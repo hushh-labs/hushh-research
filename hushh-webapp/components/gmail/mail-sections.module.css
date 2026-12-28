@@ -25,16 +25,19 @@
 .menu[data-on] { background: var(--app-accent-tint); }
 .menu[data-on], .menu[data-on] svg:last-child { color: var(--app-accent-deep); }
 :global(.dark) .menu[data-on], :global(.dark) .menu[data-on] svg:last-child { color: var(--app-accent-bright); }
+.control { gap: 6px; padding-inline: 14px; font: inherit; font-size: var(--one-type-action-size); line-height: 18px; font-weight: 600; }
 .menu:active, .control:active { opacity: 0.6; }
 .control:disabled { opacity: 0.4; cursor: default; }
 :is(.menu, .control):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .search { flex: 1 1 0; min-width: 0; }
 .compose { flex: none; }
+.heading { margin: 0; padding: 8px 12px 4px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; font-weight: 600; }
 .choices b { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
 
 @media (width < 768px) {
   .menu { padding-inline: 12px 8px; }
-  .menu > span { display: none; }
+  .menu > span, .control > svg { display: none; }
+  .control { padding-inline: 12px; }
   .compose { display: contents; }
   .compose > button {
     position: fixed;

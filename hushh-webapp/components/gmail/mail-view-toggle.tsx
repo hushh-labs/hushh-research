@@ -21,6 +21,17 @@ export function useMailListView(storageKey: string): [MailListView, (next: MailL
   }];
 }
 
+/** Whether rows leave out the first words of an email, remembered on this device the same way. */
+export function useHiddenPreviews(storageKey: string): [boolean, (hidden: boolean) => void] {
+  const [hidden, setHidden] = useState(() => {
+    try { return window.localStorage.getItem(storageKey) === "hidden"; } catch { return false; }
+  });
+  return [hidden, (next) => {
+    setHidden(next);
+    try { window.localStorage.setItem(storageKey, next ? "hidden" : "shown"); } catch { /* The choice still holds until the page closes. */ }
+  }];
+}
+
 export function MailViewToggle({ view, onChange }: { view: MailListView; onChange: (next: MailListView) => void }) {
   return (
     <div role="group" aria-label="List view" className={styles.toggle}>

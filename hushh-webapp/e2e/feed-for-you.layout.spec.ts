@@ -108,6 +108,8 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(forYou).toHaveAttribute("aria-selected", "true");
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [forYou, notifications]) await expectInsideViewport(page, tab);
+      const search = page.getByRole("textbox", { name: "Search Feed" });
+      await expect(search).toHaveCount(0);
       const prompt = page.getByTestId("feed-for-you-prompt");
       await expect(prompt.getByRole("textbox", { name: "What should your feed focus on?" })).toBeVisible();
       expect((await prompt.boundingBox())!.y).toBeGreaterThanOrEqual((await strip.boundingBox())!.y + (await strip.boundingBox())!.height);
@@ -145,8 +147,15 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(notifications).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("synthetic-notifications")).toBeVisible();
       await expect(page.getByTestId("feed-for-you")).toBeHidden();
+      // Its search shares the top bar beneath the tabs instead of replacing them.
+      await expectInsideViewport(page, search);
+      for (const tab of [forYou, notifications]) await expectInsideViewport(page, tab);
+      expect((await search.boundingBox())!.y).toBeGreaterThan((await strip.boundingBox())!.y);
       await expectNoSidewaysScroll(page);
       await shot("2-notifications");
+      await forYou.click();
+      await expect(search).toHaveCount(0);
+      await expect(strip).toBeVisible();
 
       // Empty memory starts with a conversation, then a prompt and starter topics.
       await open(page, theme, "state=empty");

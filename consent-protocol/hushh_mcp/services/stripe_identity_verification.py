@@ -63,6 +63,11 @@ class IdentityConfig:
     def live(self) -> bool:
         return self.mode == "live"
 
+    @property
+    def shared_uat(self) -> bool:
+        # Only identity_config()'s shared UAT branch runs live without a webhook secret.
+        return self.live and self.webhook_secret is None
+
 
 def _read_uat_live_key() -> str:
     with secretmanager.SecretManagerServiceClient() as client:
@@ -342,6 +347,41 @@ def _hosted_url(session: stripe.identity.VerificationSession) -> str:
     ):
         raise IdentityVerificationError("identity_provider_unavailable", 503)
     return url
+
+
+async def reset_verification(uid: str, cfg: IdentityConfig) -> None:
+    """Shared UAT test reset: redact the owner's bound session, keep it as canceled.
+
+    Keeping the redacted reference (rather than clearing it) makes the next start
+    derive a new idempotency key from it, so Stripe opens a fresh session instead
+    of replaying an earlier creation.
+    """
+    if not cfg.shared_uat:
+        raise IdentityVerificationError("identity_reset_unavailable", 404)
+    pool = await get_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """
+            SELECT stripe_identity_session_id AS session_id
+            FROM public.actor_profiles
+            WHERE user_id = $1 AND stripe_identity_mode = $2
+              AND NOT public.account_provider_cleanup_pending(user_id)
+            FOR UPDATE
+            """,
+            uid,
+            cfg.mode,
+        )
+        if row is None or not row["session_id"]:
+            return
+        async with _stripe_client(cfg) as client:
+            session = await _bound_session(client, row["session_id"])
+            data = session.to_dict()
+            if not (data.get("redaction") or {}).get("status"):
+                if data.get("status") == "processing":
+                    # Stripe cannot redact while it is still reviewing.
+                    raise IdentityVerificationError("identity_processing", 409)
+                await client.v1.identity.verification_sessions.redact_async(row["session_id"])
+        await _save(conn, uid, row["session_id"], cfg.mode, "canceled", None)
 
 
 async def receive_webhook(payload: bytes, signature: str, cfg: IdentityConfig) -> None:

@@ -98,7 +98,7 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     let admit!: (value: unknown) => void;
     mocks.getConversationWithPerson.mockImplementation(() => new Promise(resolve => { admit = resolve; }));
     view.rerender(connectionThread());
-    expect(screen.getByText("Cached message")).toBeInTheDocument();
+    expect(within(screen.getByTestId("direct-message-list")).getByText("Cached message")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open video", exact: true })).toBeDisabled();
     await waitFor(() => expect(admit).toBeTypeOf("function"));
     mocks.getConversationMessages.mockResolvedValue(history);
@@ -140,7 +140,7 @@ export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderC
     const view = renderConnectionThread();
     const quote = await screen.findByRole("button", { name: "Go to original message from Ankit Kumar Singh" });
     expect(quote).toHaveTextContent("Attachment");
-    const row = screen.getByText("Notes.pdf").closest("article")!;
+    const row = within(screen.getByTestId("direct-message-list")).getByText("Notes.pdf").closest("article")!;
     fireEvent.keyDown(within(row).getByRole("button", { name: "Message options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Reply", exact: true }));
     expect(document.querySelector('[class*="composerReplyPreview"]')).toHaveTextContent("Attachment");

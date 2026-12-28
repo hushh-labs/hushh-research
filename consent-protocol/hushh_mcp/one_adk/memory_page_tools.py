@@ -47,10 +47,63 @@ _LINE_SUMMARY_CHARS = 160
 _OVERVIEW_NOTE = "Pages not shown in full:"
 
 
-def _fact_key(text: str) -> str:
+def _is_word(ch: str) -> bool:
+    return bool(ch) and unicodedata.category(ch)[0] in "LMN"
+
+
+def _sign(ch: str, before: str, after: str, only_star: bool) -> str:
+    """A symbol that can change what a fact says, or a space. ``factKeyOf`` has the same rules."""
+    category = unicodedata.category(ch)
+    if category == "Pd" or ch == "\u2212":  # A minus, or a grade: "-5" and "A-", not "well-known".
+        signed = after.isdecimal() if not _is_word(before) else not _is_word(after)
+        return "-" if signed else " "
+    if ch in "%\u2030" or (category in {"Sc", "Sm", "So"} and ch not in "|~"):
+        return ch
+    if ch == "#" and (_is_word(before) or _is_word(after)):
+        return ch
+    if ch == "*" and only_star and _is_word(before):  # "A*". Two or more are bold or italic.
+        return ch
+    if ch in ".,:/'" and before.isdecimal() and after.isdecimal():  # 9.5 is not 9-5.
+        return ch
+    return " "
+
+
+def _signed(text: str) -> list[str]:
     folded = unicodedata.normalize("NFKC", text).lower()
-    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in folded)
-    return " ".join(kept.split())
+    only_star = folded.count("*") == 1
+    around = f" {folded} "
+    return [
+        ch if _is_word(ch) else _sign(ch, around[at], around[at + 2], only_star)
+        for at, ch in enumerate(folded)
+    ]
+
+
+def _fact_key(text: str, *, signs: bool = True) -> str:
+    """Case, spacing and ordinary punctuation never make a second fact. A meaningful symbol does."""
+    folded = unicodedata.normalize("NFKC", text).lower()
+    plain = " ".join("".join(ch if _is_word(ch) else " " for ch in folded).split())
+    if not signs or not plain:
+        return plain
+    kept = (ch if _is_word(ch) or ch in ".,:/'" else f" {ch} " for ch in _signed(text))
+    return " ".join("".join(kept).split())
+
+
+def symbol_words(text: str) -> set[str]:
+    """Each word together with a symbol that changes it: "a+", "c#", "$900", ">20"."""
+    found = set()
+    for line in text.splitlines():
+        if all(ch.isalnum() or ch.isspace() for ch in line):
+            continue
+        words = "".join(_signed(line)).split()
+        for at, word in enumerate(words):
+            if any(map(_is_word, word)):
+                if not all(map(_is_word, word)):
+                    found.add(word)
+            elif at + 1 < len(words):  # A symbol that stands alone belongs to the next word.
+                found.add(word + words[at + 1])
+            elif at:
+                found.add(words[at - 1] + word)
+    return found
 
 
 def _short_hash(text: str) -> str:
@@ -63,6 +116,22 @@ def memory_page_id(slug: str) -> str:
 
 def memory_claim_id(statement: str) -> str:
     return f"wcl_{_short_hash(f'memory_claim|{_fact_key(statement)}')}"
+
+
+def current_claim_ids(statements: Iterable[str]) -> dict[str, str]:
+    """Each id a saved fact is known by, to its id today.
+
+    Ids once ignored symbols, and an older app still sends those. An old id that could
+    mean more than one saved fact is left out, so a date or file is never given to the wrong one.
+    """
+    ids: dict[str, str] = {}
+    older: dict[str, set[str]] = {}
+    for statement in statements:
+        claim_id = memory_claim_id(statement)
+        ids[claim_id] = claim_id
+        old = f"wcl_{_short_hash(f'memory_claim|{_fact_key(statement, signs=False)}')}"
+        older.setdefault(old, set()).add(claim_id)
+    return {old: next(iter(now)) for old, now in older.items() if len(now) == 1} | ids
 
 
 def accepts_pending_page(markdown: str) -> bool:

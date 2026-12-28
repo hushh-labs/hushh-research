@@ -107,6 +107,12 @@ _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 # Conversations on one page of the Inbox or of a search, and how they are read.
 CONVERSATION_PAGE_SIZE = 50
 _CONVERSATION_FETCH_CONCURRENCY = 12
+# The most conversations one choice, or one counted search, reaches. Only ids are read for them.
+MAX_CHOSEN_CONVERSATIONS = 500
+_CHOICE_PAGES = 8
+# One of the owner's own labels. Gmail's built-in ones, such as TRASH, are never named this way.
+USER_LABEL_PATTERN = r"^Label_[A-Za-z0-9_-]{1,190}$"
+_COUNTED_LABELS = 200
 _CONVERSATION_BUDGET = 16 * 1024 * 1024
 # Below this much of the budget, the remaining conversations are read with four headers
 # each instead of every header, so a few very long ones cannot cost the owner the page.
@@ -480,6 +486,17 @@ def _recipient_label(value: str, shown: int = 1, owner: str | None = None) -> st
     return ", ".join(recipients[:shown]) + (f" (+{extra} more)" if extra > 0 else "")
 
 
+def _same_people(message: dict[str, Any]) -> str:
+    """The same short mark for every draft to exactly the same addresses, whatever their order."""
+    addressed = [
+        str(header.get("value"))
+        for header in message["payload"].get("headers", [])
+        if str(header.get("name")).lower() in {"to", "cc", "bcc"}
+    ]
+    addresses = sorted({address.lower() for _, address in getaddresses(addressed) if address})
+    return hashlib.sha256("\n".join(addresses).encode()).hexdigest()[:16]
+
+
 def _standing(item: dict[str, Any]) -> dict[str, Any]:
     """Whether a message was ever sent, and who it is addressed to."""
     return {
@@ -838,9 +855,9 @@ class GmailMetadataReader:
         return await self._session(body, reads_bodies=effective_bodies > 0)
 
     async def folder_counts(self, *, inbox_after: int) -> dict[str, int | None]:
-        """Unread conversations in the whole Inbox, and conversations with a draft.
+        """Unread conversations in the whole Inbox, and conversations with a draft or sent mail.
 
-        Both are counted as their lists show them, one row for each conversation, so the unread
+        All are counted as their lists show them, one row for each conversation, so the unread
         number is the one ``conversation_page`` gives. Mail itself is never read. ``inbox_after``
         narrows nothing: it is given back because apps show no unread number without it.
         """
@@ -855,57 +872,105 @@ class GmailMetadataReader:
                 value = counted.get(field)
                 return value if type(value) is int and value >= 0 else None
 
-            unread, drafts = await asyncio.gather(
-                count("INBOX", "threadsUnread"), count("DRAFT", "threadsTotal")
+            unread, drafts, sent = await asyncio.gather(
+                count("INBOX", "threadsUnread"),
+                count("DRAFT", "threadsTotal"),
+                count("SENT", "threadsTotal"),
             )
             if drafts is None:
                 raise GmailMetadataError("retryable")
-            return {"inbox": unread, "drafts": drafts, "inbox_after": inbox_after}
+            return {"inbox": unread, "drafts": drafts, "sent": sent, "inbox_after": inbox_after}
 
         return await self._session(body, reads_bodies=False)
 
-    async def conversation_page(
-        self,
-        *,
-        folder: str,
-        query: str = "",
-        filters: str = "",
-        page_token: str = "",
-        limit: int = CONVERSATION_PAGE_SIZE,
-    ) -> dict[str, Any]:
-        """One page of conversations, ordered by the time each one shows.
+    async def mail_menu(self) -> dict[str, Any]:
+        """How many conversations Receipts lists, and the owner's own labels with their counts.
 
-        A folder describes a conversation by its newest message in that folder, as Gmail orders
-        it: in the Inbox the owner's own later reply never moves or speaks for it, and in Sent
-        nobody else's does. A search uses the newest message, or the newest one with the label when
-        it asks for a whole label, such as drafts or Trash. ``inbox_message_id`` is the one the Inbox shows, whatever the list. ``filters`` are
-        search words the caller made from checked values, never the owner's own text.
-
-        ``message_id``, ``thread_id`` and ``next_page_token`` are Gmail's own: the caller seals
-        them before anything leaves the agent. With the attachment filter on, only conversations
-        whose row shows a file are returned. A conversation that vanished or could not be read
-        is left out. A failure of the connection itself, or of every conversation, is raised.
+        Gmail only estimates a search, so receipts are counted by their ids, up to 500; ``more``
+        says there are others. A part that could not be read is ``None``, never zero or empty.
+        Labels the owner hid in Gmail stay hidden.
         """
-        if (
-            folder not in _CONVERSATION_LABELS
-            or len(query) > 512
-            or not 1 <= limit <= CONVERSATION_PAGE_SIZE
-        ):
-            raise GmailMetadataError("invalid_argument")
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+            async def receipts() -> dict[str, Any]:
+                params = self._listing_params("receipts", "", "", MAX_CHOSEN_CONVERSATIONS)
+                ids: set[str] = set()
+                for _ in range(_CHOICE_PAGES):
+                    listing = await self._get(client, token, "/threads", params, recheck=False)
+                    ids.update(entry["id"] for entry in listing.get("threads") or [])
+                    if not (after := listing.get("nextPageToken")):
+                        return {"count": len(ids), "more": False}
+                    if len(ids) >= MAX_CHOSEN_CONVERSATIONS:
+                        break
+                    params["pageToken"] = after
+                return {"count": min(len(ids), MAX_CHOSEN_CONVERSATIONS), "more": True}
+
+            async def labels() -> list[dict[str, Any]]:
+                fields = "labels(id,name,type,labelListVisibility)"
+                listing = await self._get(
+                    client, token, "/labels", {"fields": fields}, recheck=False
+                )
+                own = sorted(
+                    (
+                        {"id": label["id"], "name": _label(label["name"], 225)[0], "count": None}
+                        for label in listing.get("labels") or []
+                        if label.get("type") == "user"
+                        and label.get("labelListVisibility") != "labelHide"
+                        and re.fullmatch(USER_LABEL_PATTERN, label["id"])
+                    ),
+                    key=lambda label: str(label["name"]).casefold(),
+                )
+
+                slots = asyncio.Semaphore(_FETCH_CONCURRENCY)
+
+                async def count(label: dict[str, Any]) -> None:
+                    async with slots:
+                        counted = await attempt(
+                            self._get(
+                                client,
+                                token,
+                                f"/labels/{label['id']}",
+                                {"fields": "threadsTotal"},
+                                recheck=False,
+                            )
+                        )
+                    value = (counted or {}).get("threadsTotal")
+                    if type(value) is int and value >= 0:
+                        label["count"] = value
+
+                await asyncio.gather(*map(count, own[:_COUNTED_LABELS]))
+                return own
+
+            async def attempt(read: Awaitable[Any]) -> Any:
+                try:
+                    return await read
+                except GmailMetadataError as exc:
+                    if exc.code in _CONNECTION_ERROR_CODES:
+                        raise
+                except (httpx.HTTPError, KeyError, TypeError, AttributeError):
+                    pass
+                return None
+
+            counted, own = await asyncio.gather(attempt(receipts()), attempt(labels()))
+            if counted is None and own is None:
+                raise GmailMetadataError("retryable")
+            return {"receipts": counted, "labels": own}
+
+        menu: dict[str, Any] = await self._session(body, reads_bodies=False)
+        return menu
+
+    @staticmethod
+    def _listing_params(
+        folder: str, query: str, filters: str, limit: int, label: str = ""
+    ) -> dict[str, Any]:
+        """How Gmail is asked for one list. A choice over a list asks for exactly the same mail."""
+        labels = (label,) if label else _CONVERSATION_LABELS[folder]
         everywhere = bool(_ASKS_FOR_SPAM_OR_TRASH.search(query))
         params: dict[str, Any] = {
             "maxResults": limit,
             "includeSpamTrash": "true" if everywhere else "false",
             "fields": "threads(id),nextPageToken",
         }
-        labels = _CONVERSATION_LABELS[folder]
-        searched = _LABEL_SEARCHES.get(query) if folder == "all" else None
-        told_by = labels[0] if labels else searched
-        if not told_by and _ASKS_FOR_DRAFTS.search(query):
-            told_by = "DRAFT"
-        # Only a whole label has a total, and only the first page of its list asks for it.
-        whole = searched or (labels[0] if len(labels) == 1 and not query else None)
-        counted_label = None if filters or page_token else whole
         if labels:
             params["labelIds"] = list(labels)
         if folder == "important":
@@ -916,6 +981,112 @@ class GmailMetadataReader:
             query = "-in:drafts"
         if asked := f"{filters} {query}".strip():
             params["q"] = asked
+        return params
+
+    async def conversation_choice(
+        self, *, folder: str, query: str = "", filters: str = "", label: str = ""
+    ) -> dict[str, Any]:
+        """The newest conversations of one list, up to 500, by id alone, for one change to them.
+
+        Each is named by its newest message in the list, with whether it holds unread mail. A
+        conversation found only by an unsent draft is left out: a change would reach its emails.
+        """
+        if (folder == "label") != bool(re.fullmatch(USER_LABEL_PATTERN, label)) or (
+            folder != "label" and folder not in _CONVERSATION_LABELS
+        ):
+            raise GmailMetadataError("invalid_argument")
+        params = self._listing_params(folder, query, filters, MAX_CHOSEN_CONVERSATIONS, label)
+        params |= {
+            "fields": "messages(id,threadId),nextPageToken",
+            "q": f"-in:drafts {params.get('q', '')}".strip(),
+        }
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+            async def newest(
+                asked: dict[str, Any], most: int | None
+            ) -> tuple[dict[str, str], bool]:
+                """Each conversation's newest message, newest first, and whether there are more."""
+                found: dict[str, str] = {}
+                for _ in range(_CHOICE_PAGES):
+                    listing = await self._get(
+                        client,
+                        token,
+                        "/messages",
+                        asked,
+                        recheck=False,
+                        empty_without_label=bool(asked.get("labelIds")),
+                    )
+                    for entry in listing.get("messages") or []:
+                        message, thread = entry.get("id"), entry.get("threadId")
+                        if not all(
+                            isinstance(i, str) and _ID.fullmatch(i) for i in (message, thread)
+                        ):
+                            raise GmailMetadataError("invalid_response")
+                        if thread not in found:
+                            if len(found) == most:
+                                return found, True
+                            found[thread] = message
+                    if not (after := listing.get("nextPageToken")):
+                        return found, False
+                    asked = {**asked, "pageToken": after}
+                return found, True
+
+            unread_only = {**params, "labelIds": [*params.get("labelIds", []), "UNREAD"]}
+            (chosen, more), (unread, _) = await asyncio.gather(
+                newest(params, MAX_CHOSEN_CONVERSATIONS), newest(unread_only, None)
+            )
+            return {
+                "conversations": [
+                    {"message_id": message, "thread_id": thread, "unread": thread in unread}
+                    for thread, message in chosen.items()
+                ],
+                "more": more,
+            }
+
+        choice: dict[str, Any] = await self._session(body, reads_bodies=False, budget=_BODY_BUDGET)
+        return choice
+
+    async def conversation_page(
+        self,
+        *,
+        folder: str,
+        query: str = "",
+        filters: str = "",
+        page_token: str = "",
+        limit: int = CONVERSATION_PAGE_SIZE,
+        label: str = "",
+    ) -> dict[str, Any]:
+        """One page of conversations, ordered by the time each one shows.
+
+        A folder describes a conversation by its newest message in that folder, as Gmail orders
+        it: in the Inbox the owner's own later reply never moves or speaks for it, and in Sent
+        nobody else's does. A search uses the newest message, or the newest one with the label when
+        it asks for a whole label, such as drafts or Trash. ``inbox_message_id`` is the one the Inbox shows, whatever the list. ``filters`` are
+        search words the caller made from checked values, never the owner's own text. ``label`` is
+        the owner's own label for the ``label`` folder, told by the newest message like a search.
+
+        ``message_id``, ``thread_id`` and ``next_page_token`` are Gmail's own: the caller seals
+        them before anything leaves the agent. With the attachment filter on, only conversations
+        whose row shows a file are returned. A conversation that vanished or could not be read
+        is left out. A failure of the connection itself, or of every conversation, is raised.
+        """
+        if (
+            (folder == "label") != bool(re.fullmatch(USER_LABEL_PATTERN, label))
+            or (folder != "label" and folder not in _CONVERSATION_LABELS)
+            or len(query) > 512
+            or not 1 <= limit <= CONVERSATION_PAGE_SIZE
+        ):
+            raise GmailMetadataError("invalid_argument")
+        everywhere = bool(_ASKS_FOR_SPAM_OR_TRASH.search(query))
+        params = self._listing_params(folder, query, filters, limit, label)
+        labels = _CONVERSATION_LABELS.get(folder, ())
+        searched = _LABEL_SEARCHES.get(query) if folder == "all" else None
+        told_by = labels[0] if labels else searched
+        if not told_by and _ASKS_FOR_DRAFTS.search(query):
+            told_by = "DRAFT"
+        # Only a whole label has a total, and only the first page of its list asks for it.
+        whole = searched or label or (labels[0] if len(labels) == 1 and not query else None)
+        counted_label = None if filters or page_token else whole
         if page_token:
             params["pageToken"] = page_token
 
@@ -950,7 +1121,7 @@ class GmailMetadataReader:
                     token,
                     "/threads",
                     params,
-                    empty_without_label=folder in {"important", "promotions"},
+                    empty_without_label=folder in {"important", "promotions", "label"},
                 ),
                 label_counts(client, token),
             )
@@ -992,6 +1163,8 @@ class GmailMetadataReader:
                     if lean and only_files:
                         # Its parts were not read, so Gmail's own word that it has a file stands.
                         item["has_attachment"] = True
+                    if lean:
+                        item.pop("recipients", None)  # Who it is to was not read.
                     return item
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:
@@ -1083,6 +1256,7 @@ class GmailMetadataReader:
                 raise GmailMetadataError("invalid_response")
         labels = {label for message in shown for label in message.get("labelIds", [])}
         item = self._message_item(newest, "inbox", include_snippet=True)
+        draft = "DRAFT" in newest.get("labelIds", [])
         return {
             "message_id": newest["id"],
             "inbox_message_id": in_inbox["id"] if in_inbox else None,
@@ -1101,7 +1275,8 @@ class GmailMetadataReader:
             "has_attachment": any(_carries_a_file(message["payload"]) for message in shown),
             "message_count": len(_in_view(messages, newest)),
             # The message this row shows is the owner's own unsent draft.
-            "draft": "DRAFT" in newest.get("labelIds", []),
+            "draft": draft,
+            **({"recipients": _same_people(newest)} if draft else {}),
         }
 
     async def conversations_of(

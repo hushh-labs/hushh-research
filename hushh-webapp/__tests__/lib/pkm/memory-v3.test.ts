@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MEMORY_V2_MAX_CHARS, emptyMemoryV2, onlyAddsTo, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import {
-  MEMORY_INDEX_MAX_BYTES, fitMemoryIndex, memoryClaimId, mergeOlderNotes, preferenceTopicFor, reconcileMemoryV3, memoryProvenance, uploadsCitedBy, type OlderNotePage,
+  MEMORY_INDEX_MAX_BYTES, fitMemoryIndex, memoryClaimId, mergeOlderNotes, olderMemoryClaimId, pageStatements, preferenceTopicFor, reconcileMemoryV3, memoryProvenance, uploadsCitedBy, type OlderNotePage,
 } from "@/lib/pkm/memory-v3";
 
 const now = new Date("2026-12-24T12:00:00Z");
@@ -181,4 +181,87 @@ describe("adding older notes", () => {
 it("routes only real preferences", () => {
   expect(preferenceTopicFor("Loves jazz music")?.slug).toBe("preferences-entertainment");
   expect(preferenceTopicFor("Works at a restaurant")).toBeNull();
+});
+
+// Shared with consent-protocol/tests/test_memory_page_tools.py.
+const DIFFERENT_FACTS = [
+  ["Blood type is A+.", "wcl_981b21f16f24f025", "Blood type is A-.", "wcl_5fa36ab4a915b1f6"],
+  ["Writes C++ at work", "wcl_02d148fe0da14cc3", "Writes C# at work", "wcl_6bfd9c1d81a8130a"],
+  ["Left lens is -2.5", "wcl_53017b2b1baf7773", "Left lens is +2.5", "wcl_4bd424e86aece31a"],
+  ["Rent is $900", "wcl_fc88ce67c80edee2", "Rent is €900", "wcl_f326ed0f4744e7ab"],
+  ["Tips 20% at lunch", "wcl_1364a787800848fc", "Tips 20 at lunch", "wcl_df4c758e9a334629"],
+  ["Works 9-5", "wcl_ae649ca5a2c04e5c", "Works 9.5", "wcl_78efb47893385369"],
+  ["Resting pulse > 60", "wcl_f1512a3dc1a8f05c", "Resting pulse < 60", "wcl_918cf051e02132be"],
+  ["👍 olives", "wcl_d6279d168d0647d6", "👎 olives", "wcl_65787dd99f322cef"],
+  ["Got A* in maths", "wcl_7c7a3a3957b626fc", "Got A in maths", "wcl_86747a836351cfc6"],
+] as const;
+
+describe("facts that differ only by a symbol", () => {
+  it.each(DIFFERENT_FACTS)("keeps %s and its counterpart", async (one, oneId, other, otherId) => {
+    expect([await memoryClaimId(one), await memoryClaimId(other)]).toEqual([oneId, otherId]);
+    expect(pageStatements(`- ${one}\n- ${other}\n- ${one}`)).toEqual([one, other]);
+    // What the agent learned in the background reaches the saved memory, once.
+    const merged = await merge(memoryWith(one), [classic(`- ${other}`)]);
+    expect(merged.added).toEqual([other]);
+    expect((await merge(merged.markdown, [classic(`- ${one}\n- ${other}`)])).added).toEqual([]);
+  });
+
+  it.each([["Blood type is A-", "blood type is **A−**."], ["Rent is $900", "Rent is $ 900!"], ["Likes masala chai, no sugar.", "likes masala chai no sugar"], ["A well-known fact", "A well known fact"]])(
+    "still treats %s and %s as one fact", async (one, other) => {
+      expect(await memoryClaimId(one)).toBe(await memoryClaimId(other));
+    });
+});
+
+describe("an index saved before symbols counted", () => {
+  const fact = "Blood type is A+";
+  const markdown = memoryWith(fact);
+  const saved = async (over: object = {}) => ({ schema_version: "one.memory.wiki.v3" as const, sources: {},
+    claims: { [await olderMemoryClaimId(fact)]: { observed_at: "2026-10-01", source: "chat" as const } }, tombstones: [], ...over });
+  const save = (previous: unknown, from: string, to: string, source: "chat" | "owner" = "chat") =>
+    reconcileMemoryV3({ previous, previousMarkdown: from, markdown: to, source, now });
+
+  it("keeps the day and source of the fact, and does not call it removed", async () => {
+    const index = await save(await saved(), markdown, markdown);
+    expect(index.claims).toEqual({ [await memoryClaimId(fact)]: { observed_at: "2026-10-01", source: "chat" } });
+    expect(index.tombstones).toEqual([]);
+    expect(await save(index, markdown, markdown)).toEqual(index);
+    const both = memoryWith(fact, "Blood type is A-");
+    expect(Object.keys((await save(index, markdown, both)).claims)).toHaveLength(2);
+    expect(Object.keys((await save(await saved(), markdown, both)).claims)).toHaveLength(2);
+  });
+
+  it("names the uploaded file before the next save too", async () => {
+    const source_id = "wsr_0123456789abcdef";
+    const index = await saved({ sources: { [source_id]: { name: "results.txt", added_at: "2026-10-01" } },
+      claims: { [await olderMemoryClaimId(fact)]: { observed_at: "2026-10-01", source: "import", source_id } } });
+    expect(await uploadsCitedBy(index, `- ${fact}`)).toEqual(["results.txt"]);
+    expect(memoryProvenance(await save(index, markdown, markdown))?.uploads[0]?.factIds).toEqual([await memoryClaimId(fact)]);
+  });
+
+  it("gives an old entry to neither of two facts it could mean, nor takes it from a plain one", async () => {
+    const both = memoryWith(fact, "Blood type is A-");
+    const index = await save(await saved(), both, both);
+    expect(Object.values(index.claims).map(({ source }) => source)).toEqual(["app", "app"]);
+    expect(index.tombstones).toEqual([]);
+    const plain = memoryWith(fact, "Blood type is A");
+    const kept = await save(await saved(), plain, plain);
+    expect(kept.claims[await memoryClaimId("Blood type is A")]).toEqual({ observed_at: "2026-10-01", source: "chat" });
+  });
+
+  it("still refuses a fact the owner removed, until the owner writes it again", async () => {
+    const removed = await saved({ claims: {}, tombstones: [await olderMemoryClaimId(fact)] });
+    await expect(save(removed, memoryWith(), markdown)).rejects.toThrow("MEMORY_REMOVED_FACT");
+    expect((await merge(memoryWith(), [classic(`- ${fact}`)], { index: removed })).added).toEqual([]);
+    expect(Object.keys((await save(removed, memoryWith(), markdown, "owner")).claims)).toHaveLength(1);
+    // A removal made now is exact.
+    const index = await save(await save(await saved(), markdown, markdown), markdown, memoryWith());
+    expect(index.tombstones).toEqual([await memoryClaimId(fact)]);
+    expect((await merge(memoryWith(), [classic(`- ${fact}\n- Blood type is A-`)], { index })).added).toEqual(["Blood type is A-"]);
+  });
+
+  it("lets a symbol be added to a fact that had none", async () => {
+    const plain = memoryWith("Blood type is A");
+    const index = await save(null, plain, plain);
+    expect(Object.keys((await save(index, plain, markdown)).claims)).toEqual([await memoryClaimId(fact)]);
+  });
 });

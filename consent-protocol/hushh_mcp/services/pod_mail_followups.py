@@ -16,7 +16,14 @@ from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
 from hushh_mcp.services import (
@@ -31,6 +38,7 @@ from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signa
 from hushh_mcp.services.gmail_conversation_changes import ConversationAction
 from hushh_mcp.services.gmail_metadata_reader import (
     _NUDGE_QUERY,
+    USER_LABEL_PATTERN,
     GmailMetadataError,
     GmailMetadataReader,
     attached_files,
@@ -83,6 +91,8 @@ class Selection(BaseModel):
 
 class AccountSelection(Selection):
     folder_counts: bool = False
+    # What the menu of lists shows beside its names: receipts, and the owner's own labels.
+    mail_menu: bool = False
 
 
 class RecentSelection(Selection):
@@ -164,12 +174,22 @@ class InboxFilters(BaseModel):
 class InboxPage(Selection):
     """One page of conversations. ``all`` with a query is search."""
 
-    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all"]
+    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all", "label"]
+    # The owner's own label, for that folder only. Never a built-in one, and never search words.
+    label: str | None = Field(default=None, pattern=USER_LABEL_PATTERN)
     query: str = Field(default="", max_length=512)
     filters: InboxFilters = Field(default_factory=InboxFilters)
     cursor: str | None = Field(default=None, min_length=16, max_length=2048)
     # A first screenful can be asked for on its own; the rest of the page follows from its cursor.
     limit: int = Field(default=50, ge=1, le=50)
+    # Only names the newest conversations of the list, up to 500, for one change to all of them.
+    choose: bool = False
+
+    @model_validator(mode="after")
+    def _a_label_and_its_folder(self) -> InboxPage:
+        if (self.folder == "label") != (self.label is not None):
+            raise ValueError("a label is named exactly for its own folder")
+        return self
 
 
 class ConversationChange(Selection):
@@ -839,6 +859,10 @@ async def run_mail(
         and isinstance(selection, AccountSelection)
         and selection.folder_counts
     )
+    if isinstance(selection, AccountSelection) and selection.mail_menu and not counts:
+        menu = await new_reader().mail_menu()
+        await current()
+        return {"account": selection.account, "connection": held.credential_id, "menu": menu}
     if counts or (operation == "brief" and getattr(selection, "summary_only", False)):
         from hushh_mcp.services.pod_mail_sync_state import (
             fingerprint,
@@ -950,9 +974,28 @@ async def _inbox_page(
     # Another filter is another list, so a position in one never opens in the other.
     listed = {
         **place,
-        "folder": selection.folder,
+        "folder": f"label {selection.label}" if selection.label else selection.folder,
         "query": f"{query}\n{filters}" if filters else query,
     }
+    asked = {
+        "folder": selection.folder,
+        "query": query,
+        "filters": filters,
+        "label": selection.label or "",
+    }
+    if selection.choose:
+        choice = await reader.conversation_choice(**asked)
+        return {
+            "items": [
+                {
+                    "source": seal_source_id(message_id=item["message_id"], **place),
+                    "thread_ref": thread_ref(thread_id=item["thread_id"], **place),
+                    "unread": item["unread"],
+                }
+                for item in choice["conversations"]
+            ],
+            "more": choice["more"],
+        }
     page_token = ""
     if selection.cursor:
         try:
@@ -960,13 +1003,7 @@ async def _inbox_page(
         except ValueError:
             # Another list's position, or an altered one. Starting again recovers from both.
             raise GmailMetadataError("page_token_expired") from None
-    page = await reader.conversation_page(
-        folder=selection.folder,
-        query=query,
-        filters=filters,
-        page_token=page_token,
-        limit=selection.limit,
-    )
+    page = await reader.conversation_page(**asked, page_token=page_token, limit=selection.limit)
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
     await add_calendar_notices(
