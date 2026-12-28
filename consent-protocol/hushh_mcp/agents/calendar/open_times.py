@@ -147,7 +147,7 @@ async def search_people(
             buttons.append(_plain_name(only))
         question = guest_question([one for one in people if one.name not in looked_up])
         if question is not None:
-            question = offer_cards(context, owner, question, resume=True)
+            question = await offer_cards(context, owner, question, resume=True)
             found.question = {"people": question["people"], "next_step": _ASK_NEXT}
         if found.looked_at:
             found.question = {

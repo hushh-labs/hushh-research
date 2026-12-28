@@ -148,7 +148,9 @@ async def with_people(
             f"{how}{PLAIN_REPLY}"
         ),
     }
-    return result if context is None else offer_cards(context, user_id, result, resume=True)
+    if context is None:
+        return result
+    return await offer_cards(context, user_id, result, resume=True)
 
 
 def _confirmed_addresses(context: Any, user_id: str, rows: list[dict[str, Any]]) -> set[str]:
@@ -243,7 +245,7 @@ async def resolve_draft(
                 return dict(LOOKUP_UNAVAILABLE)
             rows = read or []
         if open_offer(context, user_id):
-            fields, picks = take_choices(context, user_id, rows, fields)
+            fields, picks = await take_choices(context, user_id, rows, fields)
         connected = {str(row.get("email") or "").casefold() for row in rows}
         fields = use_settled(fields, settled, connected)
         confirmed = _confirmed_addresses(context, user_id, rows) | {own_address.casefold()}

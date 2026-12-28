@@ -102,6 +102,7 @@ _STATE_USER_ID = "hussh:user_id"
 _STATE_TIMEZONE = "hussh:timezone"
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive"
 _STATE_PENDING_CALENDAR_PROPOSAL = "hussh:pending_calendar_proposal"
+_MAX_CALLED_OFF_CHARS = 160
 _STATE_CONVERSATION_ID = "hussh:conversation_id"
 _PROPOSAL_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{6,128}$")
 
@@ -2351,7 +2352,7 @@ async def _resolve_calendar_connection_attendees(
     note_people(tool_context, user_id, people)
     question = guest_question(people)
     if question is not None:
-        return [], offer_cards(tool_context, user_id, question, resume=True)
+        return [], await offer_cards(tool_context, user_id, question, resume=True)
     resolved_to = [person.address for person in people if person.address is not None]
     merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
     return merged, None
@@ -2426,51 +2427,59 @@ async def _retire_earlier_review(
 async def withdraw_rejected_review(callback_context: Any) -> None:
     """Before One runs, settle what the owner's message or the app did to the last card.
 
-    A message that only rejects the card expires it, so no confirm route can use it
+    A message that only calls the card off expires it, so no confirm route can use it
     later. A card already cancelled or confirmed in the app closes its guest list, so
     nobody on it carries over to the next meeting.
+
+    What the message means is read once, by meaning (``owner_answer``). One is held back for
+    it only while a card or a list is really open, because it has to know which it is before
+    it can answer. A message too long to only call something off is never waited for here.
     """
-    from hushh_mcp.agents.calendar import owner_answer
     from hushh_mcp.agents.calendar.guest_review import (
-        _Words,
         close_review,
         drop_unfinished,
         enforced,
         forget_open_review,
+        just_unfinished,
         open_review_by_id,
     )
+    from hushh_mcp.agents.calendar.request_scope import current_user_messages
     from hushh_mcp.one_adk.chat_task_state import STATE_REVIEW_WITHDRAWN
+    from hushh_mcp.one_adk.choice_answer import owner_answer
 
     state = callback_context.state
     if not enforced(callback_context):
         return
     pending = state.get(_STATE_PENDING_CALENDAR_PROPOSAL)
-    words = _Words(callback_context)
+    message = "\n".join(current_user_messages(callback_context)).strip()
+    could_call_off = 0 < len(message) <= _MAX_CALLED_OFF_CHARS
     if not isinstance(pending, dict):
-        if owner_answer.withdraws(words.current, card_just_shown=False) and drop_unfinished(
-            callback_context
-        ):
+        roster = just_unfinished(callback_context) if could_call_off else None
+        if roster is not None and (await owner_answer(callback_context)).called_off:
+            drop_unfinished(callback_context, roster)
             state[STATE_REVIEW_WITHDRAWN] = "withdrawn"
         return
     if pending.get("conversation_id") != str(state.get("hussh:conversation_id") or ""):
         return
-    rejected = owner_answer.withdraws(
-        words.current, card_just_shown=words.follows(str(pending.get("invocation_id") or ""))
-    )
+    proposal_id = str(pending.get("proposal_id") or "")
     try:
-        if not rejected:
-            review = open_review_by_id(callback_context, str(pending.get("proposal_id") or ""))
-            await _forget_settled_review(callback_context, {**pending, **(review or {})})
-            return
-        proposal_id = str(pending.get("proposal_id") or "")
+        review = open_review_by_id(callback_context, proposal_id)
+        status = await _forget_settled_review(callback_context, {**pending, **(review or {})})
+    except Exception as exc:  # noqa: BLE001 - the card may still be live, so keep it
+        logger.warning("calendar.review_withdraw outcome=unread error=%s", type(exc).__name__)
+        status = "unknown"
+    if status not in {"pending", "unknown"} or not could_call_off:
+        return
+    if not (await owner_answer(callback_context)).called_off:
+        return
+    try:
         service = _calendar_service(str(pending.get("account_id") or "default"))
         status = await service.proposals.supersede(
             user_id=str(state.get("hussh:user_id") or ""), proposal_id=proposal_id
         )
     except Exception as exc:  # noqa: BLE001 - say it is still live, never claim it was withdrawn
         logger.warning("calendar.review_withdraw outcome=failed error=%s", type(exc).__name__)
-        if rejected:
-            state[STATE_REVIEW_WITHDRAWN] = "failed"
+        state[STATE_REVIEW_WITHDRAWN] = "failed"
         return
     state[STATE_REVIEW_WITHDRAWN] = "withdrawn" if status == "expired" else "not_pending"
     state[_STATE_PENDING_CALENDAR_PROPOSAL] = None

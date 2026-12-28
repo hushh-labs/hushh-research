@@ -13,6 +13,7 @@ from google.genai import types
 from hushh_mcp.one_adk import (
     action_tools,
     agent_tree,
+    choice_answer,
     email_draft_recipients,
     email_draft_tool,
     email_recipient_offer,
@@ -20,6 +21,7 @@ from hushh_mcp.one_adk import (
     tool_scoping,
 )
 from tests.agents.calendar_participants import ones_question, spoken
+from tests.helpers.choice_reader import ChoiceReader
 
 OWNER = "synthetic-owner"
 ROSTER = [
@@ -46,6 +48,7 @@ def world(monkeypatch):
         }
     )
     monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: ROSTER)
+    monkeypatch.setattr(choice_answer, "_ask", ChoiceReader())
     monkeypatch.setattr(
         "hushh_mcp.services.pod_information_discovery.private_information_discovery",
         lambda _owner: SimpleNamespace(client=SimpleNamespace(read=directory)),
@@ -413,14 +416,11 @@ async def test_one_choice_from_the_owner_is_never_two_people(mail, answer, to, p
         await mail.say("Email Bo", BO)
 
 
-async def test_a_reply_that_names_both_numbers_to_refuse_one_addresses_nobody_by_mistake(mail):
+@pytest.mark.parametrize("passed", ["1,2", "2", "1"])
+async def test_a_reply_that_refuses_one_number_addresses_only_the_other(mail, passed):
+    """The owner's pick is used, whichever numbers One passes with it."""
     await mail.say("Email Bo", BO)
-    both = {**BO, "recipient_choices": "1,2"}
-    refused = await mail.say("not 2, use 1", both)
-    assert refused["status"] == "recipient_choice_needed" and "envelope" not in refused
-    # The corrected call in the same turn opens it, so the owner is not asked again.
-    await mail.say("Email Bo", BO)
-    done = await mail.say("not 2, use 1", both, {**BO, "recipient_choices": "1"})
+    done = await mail.say("not 2, use 1", {**BO, "recipient_choices": passed})
     assert (done["status"], done["envelope"]["to"]) == ("draft_opened", HOME)
 
 
