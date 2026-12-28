@@ -21,7 +21,7 @@ export function MeetingCalendarIcon({ size }: { size?: number }) {
 export function MeetingVideoIcon({ size }: { size?: number }) {
   return <TwoTone size={size}>
     <rect x="2.5" y="6" width="13" height="12" rx="3" />
-    <path style={accent} d="M15.5 10.4 21.5 7v10l-6-3.4" />
+    <path d="M15.5 10.4 21.5 7v10l-6-3.4" />
   </TwoTone>;
 }
 

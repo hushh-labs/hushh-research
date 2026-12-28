@@ -29,19 +29,27 @@ export const PAST_PAGE = 10;
 /** Where the open list is, for the bar under it. `from` and `to` are 1-based and inclusive. */
 export type PastPaging = { page: number; pages: number; from: number; to: number };
 
+export type PastFilter = "all" | "notes" | "recordings" | "cancelled";
+
+function shortMeetingDate(day: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`));
+}
+
 function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen: (row: PastRow) => void }) {
   const interval = eventInterval(row.event);
   const guests = insightAttendees(row.event);
   const names = guests.slice(0, 2).map(guest => firstName(guest.label)).join(", ");
   const more = guests.length > 2 ? ` +${guests.length - 2}` : "";
   const time = interval ? upperMeridiem(compactRange(interval, zone)) : "All day";
+  const dateLabel = shortMeetingDate(row.day);
   const files = row.files;
   return <li>
     <button type="button" className={styles.card} onClick={() => onOpen(row)} data-account={row.event.account_id}
-      aria-label={`${row.event.title}, ${time}${names ? `, with ${names}${more}` : ""}${row.cancelled ? ", cancelled" : row.openActions ? `, ${noun(row.openActions, "action")}` : ""}`}>
+      aria-label={`${row.event.title}, ${dateLabel ? `${dateLabel}, ` : ""}${time}${names ? `, with ${names}${more}` : ""}${row.cancelled ? ", cancelled" : row.openActions ? `, ${noun(row.openActions, "action")}` : ""}`}>
       <span className={styles.cardMain}>
         <span className={styles.cardTitle} data-cancelled={row.cancelled || undefined}>{row.event.title}</span>
-        <span className={styles.meta}>{time}{names ? ` · ${names}${more}` : ""}</span>
+        <span className={styles.meta}>{[dateLabel, time].filter(Boolean).join(" · ")}{names ? ` · ${names}${more}` : ""}</span>
         {files.length ? <span className={styles.links}>
           {files.includes("recording") ? <span className={styles.link} data-kind="recording"><CameraIcon aria-hidden size={16} strokeWidth={1.75} />Recording</span> : null}
           {files.includes("notes") ? <span className={styles.link} data-kind="notes"><FileText aria-hidden size={16} strokeWidth={1.75} />Notes</span> : null}
@@ -63,6 +71,7 @@ export function CalendarInsightsView({
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
   period, onPeriod, onOpenTasks,
+  pastFilter = "all", onPastFilter, personFilter = null, topPeople = [], onPersonFilter, onLoadMore, onClearFilters,
 }: {
   zone: string;
   next: NextStep | null; nextBusy: boolean; partialMail?: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
@@ -82,6 +91,9 @@ export function CalendarInsightsView({
   banner?: ReactNode;
   /** The span the banner counts over, and the list behind the count. */
   period: TaskPeriod; onPeriod: (value: TaskPeriod) => void; onOpenTasks: () => void;
+  pastFilter?: PastFilter; onPastFilter?: (next: PastFilter) => void;
+  personFilter?: string | null; topPeople?: string[]; onPersonFilter?: (name: string | null) => void;
+  onLoadMore?: () => void; onClearFilters?: () => void;
 }) {
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
   const canToggle = total > 0 || canLoadEarlier;
@@ -147,13 +159,42 @@ export function CalendarInsightsView({
         </label>
         {canToggle ? <button type="button" className={styles.seeAll} aria-expanded={expanded} onClick={onToggleAll}>{expanded ? "Show less" : "See all"}</button> : null}
       </div>
+      {onPastFilter ? (
+        <div className={styles.filterRow} role="group" aria-label="Filter past meetings">
+          {([["all", "All"], ["notes", "Notes"], ["recordings", "Recordings"], ["cancelled", "Cancelled"]] as const).map(([value, label]) => (
+            <button key={value} type="button" className={styles.filterChip} aria-pressed={pastFilter === value && !personFilter}
+              onClick={() => { onPastFilter(value); onPersonFilter?.(null); }}>
+              {label}
+            </button>
+          ))}
+          {topPeople.slice(0, 3).map(person => (
+            <button key={person} type="button" className={styles.filterChip} aria-pressed={personFilter === person}
+              onClick={() => onPersonFilter?.(personFilter === person ? null : person)}>
+              {firstName(person)}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {historyChecking && !total ? <p className={styles.status} role="status">Checking past meetings…</p> : null}
-      {!historyChecking && !total ? <p className={styles.status}>{emptyText}</p> : null}
+      {!historyChecking && !total ? (
+        <div className={styles.emptyBox}>
+          <p className={styles.status}>{emptyText}</p>
+          {(query || pastFilter !== "all" || personFilter) && onClearFilters ? (
+            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} onClick={onClearFilters}>Clear filters</MorphyButton>
+          ) : canLoadEarlier ? (
+            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={earlierBusy} onClick={onLoadEarlier}>Load earlier meetings</MorphyButton>
+          ) : null}
+        </div>
+      ) : null}
       {groups.map(group => <div key={group.label} className={styles.group}>
         <h3>{group.label}</h3>
         <ul className={styles.cards}>{group.rows.map(row => <MeetingCard key={row.key} row={row} zone={zone} onOpen={onOpenMeeting} />)}</ul>
       </div>)}
-      {paging ? <nav className={styles.pager} aria-label="Past meetings pages">
+      {onLoadMore && (shown < total || canLoadEarlier) ? (
+        <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.loadMoreBtn}`} disabled={earlierBusy} onClick={onLoadMore}>
+          {earlierBusy ? "Checking…" : shown < total ? `Load more (${total - shown} remaining)` : "Load earlier meetings"}
+        </MorphyButton>
+      ) : paging ? <nav className={styles.pager} aria-label="Past meetings pages">
         <p className={styles.pagerCount} role="status">Showing {paging.from}–{paging.to} of {total} {total === 1 ? "meeting" : "meetings"}</p>
         <div className={styles.pagerNav}>
           <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={paging.page <= 1} onClick={() => turnPage(paging.page - 1)}>Previous</MorphyButton>
@@ -161,8 +202,6 @@ export function CalendarInsightsView({
           <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={paging.page >= paging.pages} onClick={() => turnPage(paging.page + 1)}>Next</MorphyButton>
         </div>
       </nav> : null}
-      {expanded && canLoadEarlier && (!paging || paging.page >= paging.pages) ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.earlier}`} disabled={earlierBusy} onClick={onLoadEarlier}>{earlierBusy ? "Checking…" : "Load earlier meetings"}</MorphyButton> : null}
-      {!expanded && shown < total ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.viewAll}`} onClick={onToggleAll}>View all meetings ({total})</MorphyButton> : null}
     </section>
   </div>;
 }

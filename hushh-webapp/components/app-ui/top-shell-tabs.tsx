@@ -398,6 +398,15 @@ function TopShellTabsBody({
                 ) : (
                   tab.label
                 )}
+                {tab.badge && tab.badge > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    data-testid="top-shell-tab-badge"
+                    className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[color:var(--app-accent)] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[color:var(--app-accent-fg)] tabular-nums align-middle"
+                  >
+                    {tab.badge > 99 ? "99+" : tab.badge}
+                  </span>
+                ) : null}
               </span>
             </button>
           );

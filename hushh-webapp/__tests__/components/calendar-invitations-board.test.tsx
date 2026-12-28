@@ -99,7 +99,7 @@ describe("Invitations for a private agent's own login", () => {
     const [accept, decline] = [screen.getByRole("button", { name: "Accept" }), screen.getByRole("button", { name: "Decline Design review" })];
     expect(decline.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeFalsy();
-    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Decline", "Accept"]);
+    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Decline", "Maybe", "Accept"]);
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
@@ -334,11 +334,21 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(detail).getByText("Agenda: Maya Desai invited you to review the latest designs.")).toBeInTheDocument();
   });
 
+  it("offers an explicit change instead of accepting a declined invitation through Undo", async () => {
+    load("private", [invite({ response_status: "declined" })]);
+    board();
+    expect(await screen.findByText("Declined")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+  });
+
   it("lists an answered invitation under Responded and opens the Schedule on its day", async () => {
     load("private", [invite({ response_status: "accepted" })]);
     board();
     expect(await screen.findByRole("heading", { name: "Responded" })).toBeInTheDocument();
     expect(screen.getByText("Accepted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
     expect(mock.readInvitationCheck).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View in Schedule" }));
     expect(onSchedule).toHaveBeenCalledWith("2030-10-14");

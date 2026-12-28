@@ -1373,6 +1373,15 @@ def test_portfolio_context_contract_expansion_and_backward_compatibility() -> No
     assert holding["cost_basis"] == 38000.0
     assert holding["unrealized_gain"] == 7000.0
 
+    # A live-priced row may carry the day change and price time; other extras stay refused.
+    row = expanded_payload["holdings"]["positions"][0]
+    row.update(price_basis="live", change_percent_today=1.5, price_as_of="2026-12-24T21:00:00Z")
+    live = portfolio_context_contract.validate_portfolio_context_result(req, expanded_payload)
+    assert live["holdings"]["positions"][0]["change_percent_today"] == 1.5
+    row["account_number"] = "x"
+    with pytest.raises(ValueError):
+        portfolio_context_contract.validate_portfolio_context_result(req, expanded_payload)
+
     # Legacy payload omitting new optional fields remains 100% valid
     legacy_payload = {
         "status": "ok",

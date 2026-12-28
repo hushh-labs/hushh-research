@@ -5,7 +5,6 @@ import { CalendarFollowupsService, FollowupRequestError } from "@/lib/services/c
 import presentationStyles from "./calendar-presentation.module.css";
 import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { ChevronDown } from "@/components/icons";
 import { CANCEL_GUEST_NOTE, NO_CANCEL_REASON } from "./calendar-cancel-copy";
 import { CalendarGuestPicker, guestEmail } from "./calendar-guest-picker";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -46,7 +45,7 @@ export type BookingOpening = CalendarOpening & {
 type Draft = {
   accountId: string; title: string; date: string; time: string; end: string;
   timeZone: string; guests: string[]; description: string;
-  meetingType: CalendarBoardBookingInput["meetingType"]; meetingLink: string; location: string;
+  meetingType: CalendarBoardBookingInput["meetingType"]; meetingLink: string; location: string; phone: string;
 };
 
 /** The length a new meeting opens with: the slot that was picked when it is a meeting's length, else 30 minutes. */
@@ -73,7 +72,7 @@ function initialDraft(opening: BookingOpening, timeZone: string): Draft {
     end: timeOfMinutes((minutesOf(local.time) ?? 0) + openingMinutes(opening)), timeZone: calendarTimeZone(timeZone),
     guests: original?.attendees ?? [], description: original?.description ?? "",
     // A call with no number adds nothing to the event, so it stays a plain entry.
-    meetingType: opening.personal ? "phone" : "google_meet", meetingLink: "", location: original?.location ?? "",
+    meetingType: opening.personal ? "phone" : "google_meet", meetingLink: "", location: original?.location ?? "", phone: "",
   };
 }
 
@@ -280,7 +279,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         title: draft.title.trim(), startAt, endAt, timeZone: nextZone,
         attendees: guests, description: draft.description.trim(), meetingType: draft.meetingType,
         meetingLink: draft.meetingType === "external_link" ? draft.meetingLink.trim() : "",
-        location: opening.personal ? "" : draft.meetingType === "phone" ? "Phone" : draft.meetingType === "in_person" ? draft.location.trim() : "",
+        location: opening.personal ? "" : draft.meetingType === "phone" ? (draft.phone.trim() || "Phone") : draft.meetingType === "in_person" ? draft.location.trim() : "",
         reviewFirst: opening.reviewFirst, change, cancelReason: cancelling ? reason.trim() || NO_CANCEL_REASON : undefined, edits, keepTime,
       };
       const idToken = followup ? await getIdToken!() : null;
@@ -390,13 +389,13 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
           {titleMissing && titleTried ? <p id={`${fieldId}-title-error`} className={styles.error} role="alert">Enter a meeting title.</p> : null}
         </div> : null}
         {!change && only && draft.accountId === only.account_id
-          ? <label>Calendar account and destination<Input className={styles.fixed} readOnly tabIndex={-1} onMouseDown={event => event.preventDefault()} value={accountEmail} /></label>
+          ? <label>Calendar<Input className={styles.fixed} readOnly tabIndex={-1} onMouseDown={event => event.preventDefault()} value={accountEmail} /></label>
           : <>
-            {!change && opening.scope === "all" ? <label>Calendar account and destination<CalendarSelect value={draft.accountId} onChange={event => edit({ accountId: event.target.value })} disabled={busy}>
+            {!change && opening.scope === "all" ? <label>Calendar<CalendarSelect value={draft.accountId} onChange={event => edit({ accountId: event.target.value })} disabled={busy}>
               <option value="">Choose a writable account</option>
               {accounts.map(item => <option key={item.account_id} value={item.account_id}>{item.google_email || "Google account"}{item.access_level === "manage" ? "" : " · Allow scheduling"}</option>)}
             </CalendarSelect></label> : null}
-            {account ? <p className={styles.accountIdentity}><CalendarPersonAvatar name={accountEmail} photoUrl={accountPhoto} source="hussh" /><span>{accountEmail}</span></p> : null}
+            {account && (change || opening.scope !== "all") ? <p className={styles.accountIdentity}><CalendarPersonAvatar name={accountEmail} photoUrl={accountPhoto} source="hussh" /><span>{accountEmail}</span></p> : null}
           </>}
         {account && account.access_level !== "manage" ? <Button variant="outline" disabled={busy} onClick={() => onRequireWrite(account.account_id)}>Allow scheduling</Button> : null}
         {!cancelling ? <div className={styles.timeGrid}>
@@ -412,11 +411,12 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         </div>
         {!original && (draft.guests.length > 0 || guestEmail(guestInput)) ? <p className={presentationStyles.support}>Guests will receive an invitation.</p> : null}
         {original ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : <>
-          <label>Where<CalendarSelect value={draft.meetingType} onChange={event => edit({ meetingType: event.target.value as Draft["meetingType"] })} disabled={busy}><option value="google_meet">Google Meet</option><option value="external_link">Existing Meet, Zoom, or Teams link</option><option value="phone">Phone</option><option value="in_person">In person</option></CalendarSelect></label>
+          <label>Where<CalendarSelect popoverSide="top" value={draft.meetingType} onChange={event => edit({ meetingType: event.target.value as Draft["meetingType"] })} disabled={busy}><option value="google_meet">Google Meet</option><option value="external_link">Existing Meet, Zoom, or Teams link</option><option value="phone">Phone</option><option value="in_person">In person</option></CalendarSelect></label>
           {draft.meetingType === "external_link" ? <label>Meeting link<Input type="url" value={draft.meetingLink} onChange={event => edit({ meetingLink: event.target.value })} placeholder="https://zoom.us/j/123456789" disabled={busy} /></label> : null}
+          {draft.meetingType === "phone" ? <label>Phone number<Input type="tel" value={draft.phone} onChange={event => edit({ phone: event.target.value })} placeholder="+1 (555) 123-4567" disabled={busy} /></label> : null}
           {draft.meetingType === "in_person" ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : null}
         </>}
-        <details className={styles.description}><summary>Description (optional)<ChevronDown aria-hidden /></summary><Textarea aria-label="Description" maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></details></> : null}
+        <label>Description (optional)<Textarea className={styles.descriptionInput} rows={1} aria-label="Description" placeholder="Add agenda or notes..." maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></label></> : null}
       </fieldset>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {liveAlternatives.length ? <div className={styles.alternatives}>{liveAlternatives.slice(0, 3).map(window =>

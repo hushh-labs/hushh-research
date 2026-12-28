@@ -19,9 +19,10 @@ import type { Scope } from "@/lib/calendar/invitation-review";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { CalendarGuestAvatar } from "./calendar-guest-avatar";
+import { meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
-import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon } from "./calendar-meeting-icons";
 import { SeriesScope } from "./calendar-series-scope";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
@@ -133,7 +134,8 @@ export function InvitationDetailDialog({
   const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
   const allDay = Boolean(event.start?.date);
   const orgName = organizerName(event.organizer);
-  const conferenceUrl = event.response_status === "accepted" ? event.conference_url || null : null;
+  const conferenceUrl = event.response_status === "accepted" ? safeMeetingUrl(event.conference_url) : null;
+  const provider = conferenceUrl ? meetingProvider(event) : null;
   const htmlLink = safeMeetingUrl(event.html_link);
 
   const guests = useMemo(() => {
@@ -264,12 +266,10 @@ export function InvitationDetailDialog({
             ) : null}
 
             {conferenceUrl ? (
-              <div className={styles.meetRow}>
-                <span className={`${meeting.rowIcon} ${meeting.meetIcon}`} aria-hidden="true"><MeetingVideoIcon /></span>
+              <div className={meeting.meetRow}>
+                <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label={provider ? `Join with ${provider}` : "Join meeting"} />
                 <div className={meeting.meetBlock}>
-                  <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label="Join with Google Meet" className={meeting.joinBtn}>
-                    Join with Google Meet
-                  </CalendarJoinLink>
+                  <span>{provider || "Video meeting"}</span>
                   <p className={meeting.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
                 </div>
                 <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copy(conferenceUrl, "Link copied.")}>

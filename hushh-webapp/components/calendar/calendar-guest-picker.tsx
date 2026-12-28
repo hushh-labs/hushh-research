@@ -121,15 +121,18 @@ export function CalendarGuestPicker({ inputId, guests, onChange, people, userId,
           <button type="button" role="option" className={styles.option} aria-selected={index === at && !(near && !pointed)}
             onMouseMove={() => { setPointed(true); setHighlight(index); }} onMouseDown={event => event.preventDefault()} onClick={() => add(email)}>
             {face(email, "lg")}
-            <span><strong>{email === fresh ? "Add guest" : nameOf(email)}</strong><small>{email}</small></span>
+            <span><strong>{email === fresh ? "Invite by email" : nameOf(email)}</strong><small>{email}</small></span>
           </button>
         </li>)}
-        {!options.length ? <li className={styles.empty}>{query ? "No match. Type a full email." : "Type a full email."}</li> : null}
+        {!options.length ? <li className={styles.empty}>
+          <span>{query ? "No matching contact. Enter a full email address to invite." : "Start typing a name or full email address."}</span>
+          {query && !typed ? <button type="button" className={styles.emptyAction} onMouseDown={event => event.preventDefault()} onClick={() => { input.current?.focus(); }}>{query.includes("@") ? "Finish the email address to invite" : "Invite by email"}</button> : null}
+        </li> : null}
       </ul>
-      <div className={styles.foot}>
+      {matches.length > 0 || near ? <div className={styles.foot}>
         <span className={styles.keys}>↑↓ navigate · Enter to select · Esc to close</span>
         <span>{near ? "No exact match. Close names" : `${matches.length} ${matches.length === 1 ? "person" : "people"}`}</span>
-      </div>
+      </div> : null}
     </div> : null}
   </div>;
 }
