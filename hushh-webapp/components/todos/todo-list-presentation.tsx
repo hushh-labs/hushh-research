@@ -11,6 +11,7 @@ import {
   MediumRowLabel,
   SectionLabel,
 } from "@/components/app-ui/typography";
+import { goalHref } from "@/lib/goals/goal-navigation";
 import { normalizeTodoDate, taskSort, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { cn } from "@/lib/utils";
@@ -202,6 +203,7 @@ function useRowSwipe({
 
 export function TodoRow({
   task,
+  parentGoal,
   saving,
   readOnly = false,
   onToggle,
@@ -209,6 +211,7 @@ export function TodoRow({
   onOpen,
 }: {
   task: TodoItem;
+  parentGoal?: { id: string; title: string };
   saving: boolean;
   readOnly?: boolean;
   onToggle: (task: TodoItem, complete: boolean) => void;
@@ -259,8 +262,19 @@ export function TodoRow({
               <span className="block py-2">{task.title}</span>
             )}
           </MediumRowLabel>
-          {time || source || task.link ? (
+          {parentGoal || time || source || task.link ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 pb-0.5">
+              {parentGoal ? (
+                <Link
+                  href={goalHref(parentGoal.id)}
+                  data-profile-role="description"
+                  aria-label={`Goal: ${parentGoal.title}`}
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-one-caption font-medium text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                  <span className="truncate">{parentGoal.title}</span>
+                </Link>
+              ) : null}
               {time ? (
                 <CaptionText
                   data-profile-role="description"
@@ -342,6 +356,7 @@ export function TodoRow({
 
 export function TodoRows({
   tasks,
+  goalByTaskId,
   savingTaskIds,
   readOnly = false,
   workspaceGroups = false,
@@ -351,6 +366,7 @@ export function TodoRows({
   onOpen,
 }: {
   tasks: TodoItem[];
+  goalByTaskId?: ReadonlyMap<string, { id: string; title: string }>;
   workspaceGroups?: boolean;
   hideGroupHeaders?: boolean;
   savingTaskIds: ReadonlySet<string>;
@@ -397,6 +413,7 @@ export function TodoRows({
               <TodoRow
                 key={task.id}
                 task={task}
+                parentGoal={goalByTaskId?.get(task.id)}
                 saving={savingTaskIds.has(task.id)}
                 readOnly={readOnly}
                 onToggle={onToggle}
@@ -430,6 +447,7 @@ export function TodoRows({
               <TodoRow
                 key={task.id}
                 task={task}
+                parentGoal={goalByTaskId?.get(task.id)}
                 saving={savingTaskIds.has(task.id)}
                 readOnly={readOnly}
                 onToggle={onToggle}

@@ -168,6 +168,7 @@ function OwnerTodoListPage({
   const requestedGoal = readGoalLinkId(requestedGoalRaw);
   const goalScoped = requestedGoalRaw !== null;
   const [scopeGoal, setScopeGoal] = useState<Goal | null>(null);
+  const [loadedGoals, setLoadedGoals] = useState<Goal[]>([]);
   const [query, setQuery] = useState("");
   const [quickTitle, setQuickTitle] = useState("");
   const [editorId, setEditorId] = useState<string | null>(null);
@@ -340,10 +341,13 @@ function OwnerTodoListPage({
       const credentials = { userId, vaultKey, vaultOwnerToken };
       const [state, goalWorkspace] = await Promise.all([
         TodoListPkmService.load(credentials),
-        requestedGoal ? GoalsPkmService.loadWorkspace(credentials) : Promise.resolve(null),
+        requestedGoal
+          ? GoalsPkmService.loadWorkspace(credentials)
+          : GoalsPkmService.loadWorkspace(credentials).catch(() => null),
       ]);
       if (revision !== itemsLoadRevision.current) return;
       setTasks(state.tasks);
+      setLoadedGoals(goalWorkspace?.goals.filter(goal => goal.status !== "deleted") ?? []);
       setScopeGoal(goalWorkspace?.goals.find(goal => goal.id === requestedGoal && goal.status !== "deleted") ?? null);
       setSelected(state.selectedCapabilities ?? taskCapabilitySchema.options);
       setChoicesLoaded(true);
@@ -385,6 +389,17 @@ function OwnerTodoListPage({
   }, [loadItems]);
 
   const activeGoal = writeReady ? (scopeGoal?.id === requestedGoal ? scopeGoal : null) : coldPodState.goals.find(goal => goal.id === requestedGoal && goal.status !== "deleted") ?? null;
+  const goalByTaskId = useMemo(() => {
+    const map = new Map<string, { id: string; title: string }>();
+    const sourceGoals = writeReady ? loadedGoals : coldPodState.goals;
+    for (const goal of sourceGoals) {
+      if (goal.status === "deleted") continue;
+      for (const taskId of goal.taskIds) {
+        if (!map.has(taskId)) map.set(taskId, { id: goal.id, title: goal.title });
+      }
+    }
+    return map;
+  }, [writeReady, loadedGoals, coldPodState.goals]);
   const scopedIds = useMemo(() => new Set(activeGoal?.taskIds ?? []), [activeGoal]);
   const scopeMatches = useCallback((task: TodoItem) => !goalScoped || scopedIds.has(task.id), [goalScoped, scopedIds]);
   const searchMatches = useCallback((task: TodoItem) => task.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()), [query]);
@@ -771,6 +786,7 @@ function OwnerTodoListPage({
           <TodoRows
             workspaceGroups
             tasks={displayPending}
+            goalByTaskId={goalScoped ? undefined : goalByTaskId}
             savingTaskIds={savingTaskIds}
             readOnly={!writeReady}
             onToggle={toggleTask}
@@ -850,6 +866,7 @@ function OwnerTodoListPage({
                   workspaceGroups
                   hideGroupHeaders
                   tasks={completed}
+                  goalByTaskId={goalScoped ? undefined : goalByTaskId}
                   savingTaskIds={savingTaskIds}
                   readOnly={!writeReady}
                   onToggle={toggleTask}
