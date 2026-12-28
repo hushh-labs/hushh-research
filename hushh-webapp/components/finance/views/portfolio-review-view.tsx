@@ -2304,7 +2304,7 @@ export function PortfolioReviewView({
       </PortfolioReviewHoldingsPanel>
       <footer
         data-portfolio-review-save
-        className="flex flex-col items-end gap-2.5 pt-2"
+        className="flex flex-col items-end gap-2.5 pt-2 pb-[calc(var(--bottom-chrome-stack-height,120px)+1.5rem)]"
       >
         {hasExistingSavedPortfolio ? (
           <div

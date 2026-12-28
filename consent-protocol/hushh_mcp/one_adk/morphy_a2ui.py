@@ -1677,7 +1677,7 @@ def build_finance_portfolio_surface(
                     },
                     {
                         "label": "Cost basis",
-                        "value": {"@path": "/portfolio/investedValue"},
+                        "value": {"@path": "/portfolio/costBasisValue"},
                     },
                     {
                         "label": "Cash",
