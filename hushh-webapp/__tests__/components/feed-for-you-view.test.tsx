@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { FeedForYouView, type FeedForYouViewProps } from "@/components/feed/feed-for-you-view";
 import { FeedSections } from "@/components/feed/feed-sections";
 import { FeedTopBarContent } from "@/components/feed/feed-top-bar-slot";
 import { TopBarRouteExtensionHost } from "@/components/app-ui/top-bar-route-extension";
-import { FEED_IDEAS_PROMPT, FEED_START_PROMPT, type ForYouCard } from "@/lib/feed/for-you";
+import { FEED_IDEAS_PROMPT, FEED_START_PROMPT, INBOX_CATCH_UP_PROMPT, WEEK_PLAN_PROMPT, type ForYouCard } from "@/lib/feed/for-you";
 
 const now = new Date(2026, 11, 27, 10, 0).getTime();
 const meeting: ForYouCard = {
@@ -91,6 +91,64 @@ describe("FeedForYouView", () => {
     expect(screen.getByRole("status", { name: "Loading suggestions" })).toBeInTheDocument();
     expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
     expect(screen.queryByTestId("feed-for-you-empty-memory")).toBeNull();
+  });
+
+  it("shows the next days when today holds nothing more, and a clear week when Calendar is empty", () => {
+    const tomorrow: ForYouCard = { ...meeting, id: "calendar:e3", kind: "upcoming", title: "Investor call", when: "Tomorrow · 9:00 – 9:30" };
+    const props = renderView({ upcoming: [tomorrow] });
+    const section = screen.getByTestId("feed-for-you-upcoming");
+    expect(within(section).getByRole("heading", { name: "Investor call" })).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Prepare with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(expect.not.stringContaining("today"));
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+    cleanup();
+    const clear = renderView({ weekClear: true });
+    fireEvent.click(within(screen.getByTestId("feed-for-you-week-clear")).getByRole("button", { name: "Plan my week with One" }));
+    expect(clear.onAsk).toHaveBeenCalledWith(WEEK_PLAN_PROMPT);
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+  });
+
+  it("shows mail waiting for a reply with a catch-up through One", () => {
+    const onOpenMail = vi.fn();
+    const props = renderView({
+      inbox: { count: 3, lines: [{ id: "t1", from: "Priya", subject: "Contract draft" }] },
+      onOpenMail,
+    });
+    const card = screen.getByTestId("feed-for-you-inbox");
+    expect(within(card).getByRole("heading", { name: "3 emails need your reply" })).toBeInTheDocument();
+    expect(within(card).getByText("Priya")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Catch up with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(INBOX_CATCH_UP_PROMPT);
+    fireEvent.click(within(card).getByRole("button", { name: "Open Mail" }));
+    expect(onOpenMail).toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: /^Hide emails/ }));
+    expect(props.onHide).toHaveBeenCalledWith("gmail:needs-reply");
+  });
+
+  it("shows the sandbox's news and ideas, and a placeholder while they are being made", () => {
+    const props = renderView({
+      suggestions: [
+        { id: "n1", kind: "news", title: "F1 2027 calendar announced", summary: "Two new races.", why: "Because you follow F1",
+          topic: "Formula 1", url: "https://news.example/f1", source: "news.example" },
+        { id: "i1", kind: "idea", title: "Plan a race weekend", summary: "Pick one race to watch live.", why: "Because you follow F1",
+          topic: "Formula 1", url: null, source: null },
+      ],
+      picks: { preparing: false, status: "ready" },
+    });
+    const [news, idea] = screen.getAllByTestId("feed-for-you-pick");
+    expect(within(news!).getByRole("link", { name: /Read/ })).toHaveAttribute("href", "https://news.example/f1");
+    expect(within(idea!).queryByRole("link")).toBeNull();
+    fireEvent.click(within(idea!).getByRole("button", { name: "Do this with One" }));
+    expect(props.onAsk).toHaveBeenCalledWith(expect.stringContaining("Plan a race weekend"));
+    fireEvent.click(within(news!).getByRole("button", { name: "Hide F1 2027 calendar announced" }));
+    expect(props.onHide).toHaveBeenCalledWith("pick:n1");
+    cleanup();
+    renderView({ picks: { preparing: true, status: null } });
+    expect(screen.getByTestId("feed-for-you-picks-preparing")).toBeInTheDocument();
+    expect(screen.queryByTestId("feed-for-you-caught-up")).toBeNull();
+    cleanup();
+    renderView({ picks: { preparing: false, status: "background_off" } });
+    expect(screen.getByTestId("feed-for-you-background-off")).toBeInTheDocument();
   });
 
   it("offers to connect Calendar when it is not connected", () => {

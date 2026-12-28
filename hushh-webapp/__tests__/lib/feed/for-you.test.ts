@@ -6,9 +6,14 @@ import {
   feedFocusPrompt,
   feedTopicsPrompt,
   forYouMemoryState,
+  inboxSummary,
+  inboxTitle,
+  meetingPrepPrompt,
   notificationsTabLabel,
   todayCalendarCards,
+  upcomingCalendarCards,
 } from "@/lib/feed/for-you";
+import type { GmailNudge } from "@/lib/services/gmail-receipts-service";
 import type { RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
 
 // 27 Dec 2026, 10:00 local time.
@@ -95,4 +100,42 @@ it("counts waiting requests on the Notifications tab", () => {
 it("asks One to save what the owner wants as a Feed preference", () => {
   expect(feedFocusPrompt("  more F1  ")).toBe("For my Feed: more F1\n\nSave this to my memory as a Feed preference so For you follows it.");
   expect(feedTopicsPrompt(["AI", "Travel"])).toContain("I'm interested in AI, Travel.");
+});
+
+describe("upcomingCalendarCards", () => {
+  it("lists the next week's events after today, soonest first, and names tomorrow", () => {
+    const cards = upcomingCalendarCards([
+      event({ id: "today", start: { dateTime: at(15) }, end: { dateTime: at(16) } }),
+      event({ id: "later", title: "Dentist", start: { dateTime: at(9, 0, 30) }, end: { dateTime: at(10, 0, 30) } }),
+      event({ id: "tomorrow", title: "Investor call", start: { dateTime: at(9, 0, 28) }, end: { dateTime: at(9, 30, 28) } }),
+      event({ id: "cancelled", status: "cancelled", start: { dateTime: at(9, 0, 29) } }),
+      event({ id: "far", start: { dateTime: at(9, 0, 5 + 31) } }),
+    ], now);
+    expect(cards.map((card) => card.id)).toEqual(["calendar:tomorrow", "calendar:later"]);
+    expect(cards[0]!.kind).toBe("upcoming");
+    expect(cards[0]!.when.startsWith("Tomorrow · ")).toBe(true);
+    expect(meetingPrepPrompt(cards[0]!)).not.toContain("today");
+  });
+});
+
+describe("inboxSummary", () => {
+  const nudge = (patch: Partial<GmailNudge>): GmailNudge => ({
+    type: "needs_reply", thread_id: "t", message_id: "m", title: "Hello", sender: "Priya", sender_email: "p@example.com",
+    received_at: "2026-12-27T08:00:00Z", ...patch,
+  });
+  it("counts only mail waiting for a reply and shows the newest two", () => {
+    const inbox = inboxSummary([
+      nudge({ thread_id: "old", title: "Old", received_at: "2026-12-20T08:00:00Z" }),
+      nudge({ thread_id: "new", title: "New", sender: "" , sender_email: "sam@example.com" }),
+      nudge({ thread_id: "meet", type: "upcoming_meeting" }),
+      nudge({ thread_id: "mid", title: "Mid", received_at: "2026-12-25T08:00:00Z" }),
+    ]);
+    expect(inbox?.count).toBe(3);
+    expect(inbox?.lines).toEqual([
+      { id: "new", from: "sam", subject: "New" },
+      { id: "mid", from: "Priya", subject: "Mid" },
+    ]);
+    expect(inboxSummary([nudge({ type: "upcoming_meeting" })])).toBeNull();
+    expect(inboxTitle(1)).toBe("1 email needs your reply");
+  });
 });

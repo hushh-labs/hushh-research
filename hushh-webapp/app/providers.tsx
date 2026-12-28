@@ -37,6 +37,7 @@ import { AzureReturnBootRecovery } from "@/components/connections/azure-return-b
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
+import { FeedForYouWarmup } from "@/components/feed/feed-for-you-warmup";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
@@ -239,6 +240,8 @@ const AppDomainProviders = memo(function AppDomainProviders({
                     <InitialContactsBridge />
                     <ReceiptDeviceSyncBridge />
                     <MailFollowupsVaultBridge />
+                    {/* Feed page of memory.md and today's For you cards, once per unlock. */}
+                    <FeedForYouWarmup />
                     <WalletProfileBootstrap />
                     <LocationBusAccountBridge />
                     {children}
