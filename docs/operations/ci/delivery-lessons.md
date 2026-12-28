@@ -15,6 +15,7 @@ Add a lesson only when it cost real time and would happen again. Give the measur
 | Write down the number that would prove the idea wrong, and drop the change if it misses. | Without it every change looks like progress. Stop when the next gain is under about 5%. |
 | Look at what triggers a full run before making tests faster. | 201 of 450 full backend runs on pull requests were full only because a test list file changed. |
 | Compare the skipped tests between a laptop and the cloud. | 33 database tests never ran in the cloud, and a skipped test looks like a pass. |
+| Never wait in real time inside a test; move the stored time back instead. | One test slept through two one-minute limits and took 136 seconds. It now takes 10. |
 | Put related check changes in one pull request a day. | Each merge restarts the work that is waiting behind it. |
 | Review a risky change before opening it. | One change was minutes from merging when review found it could leave paid builds running. |
 
