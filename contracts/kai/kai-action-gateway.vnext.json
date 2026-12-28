@@ -6505,7 +6505,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/gmail/gmail-recent-receipts.tsx",
+        "components/gmail/gmail-receipts-page.tsx",
         "lib/mail/receipt-merchant-registry.ts"
       ],
       "workflow": null,
@@ -7356,7 +7356,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/gmail/receipt-sync-toolbar.tsx"
+        "components/gmail/gmail-receipts-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -7456,7 +7456,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/gmail/receipt-sync-toolbar.tsx"
+        "components/gmail/gmail-receipts-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
