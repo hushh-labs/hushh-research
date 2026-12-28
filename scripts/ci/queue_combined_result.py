@@ -986,6 +986,9 @@ def reusable(state, validations, read=api, *, reasons=None):
                     "head": validation["head"], "attempt": validation["attempt"]}
         changed = [key for key, value in expected.items()
                    if not isinstance(receipt, dict) or receipt.get(key) != value]
+        if not changed and isinstance(receipt, dict) and receipt.get("selection_exact") is False:
+            if receipt_matches({**receipt, "selection_exact": True}, state, validation):
+                return explain("narrowed_or_affected_ci_requires_full_run")
         return explain("combined_inputs_differ:" + ",".join(changed or ["selection_or_receipt_contract"]))
     return True
 
@@ -1146,10 +1149,15 @@ def owner_admin_snapshot(number, expected_head):
         "members": [{"number": number, "head": expected_head, "requester": actor}],
     }
     validations = current_validations(state)
-    require(
-        reusable(state, validations),
-        "Current destination merge tree lacks exact successful CI input evidence; validate the updated candidate",
-    )
+    reasons: list[str] = []
+    if not reusable(state, validations, read=api, reasons=reasons):
+        if "narrowed_or_affected_ci_requires_full_run" in reasons:
+            raise Refused(
+                "Owner direct merge requires a full CI run; this head ran narrowed/affected-only tests"
+            )
+        raise Refused(
+            "Current destination merge tree lacks exact successful CI input evidence; validate the updated candidate"
+        )
     return {
         "state": state,
         "validations": validations,
