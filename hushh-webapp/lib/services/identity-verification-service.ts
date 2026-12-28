@@ -23,6 +23,8 @@ export type IdentityVerificationStatus = {
   recovery_action?: string | null;
   retryable?: boolean;
   can_resume_existing_session?: boolean;
+  /** Shared UAT only: the server lets testers clear their own result. */
+  resetAvailable?: boolean;
 };
 
 type Owner = AuthSessionOwnerSnapshot;
@@ -96,6 +98,7 @@ export function refreshIdentityVerificationStatus(
       retryable,
       can_resume_existing_session: input && (!failure || retryable) &&
         response.can_resume_existing_session === true,
+      ...(response.resetAvailable === true ? { resetAvailable: true } : {}),
     };
     cache.setIfChanged(key, { generation: owner.generation, value }, STATUS_TTL_MS,
       JSON.stringify([owner.generation, value]));
@@ -159,4 +162,23 @@ export async function openIdentityVerificationSession(
     removeListener();
     throw error;
   }
+}
+
+/** Shared UAT testing only: redacts the owner's Stripe session so they can verify again. */
+export async function resetIdentityVerification(
+  owner: Owner,
+  getIdToken: GetIdToken,
+): Promise<IdentityVerificationStatus> {
+  const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
+  const idToken = await getIdToken();
+  await apiJson<IdentityVerificationStatus>("/api/one/identity-verification/reset", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${idToken}` },
+    cache: "no-store",
+    authRefreshRetry: "never",
+    isEffectCurrent: isCurrent,
+  });
+  if (!isCurrent()) throw new Error("Session changed");
+  // Re-read through the normal path so the cache keeps only sanitized fields.
+  return refreshIdentityVerificationStatus(owner, getIdToken, true);
 }
