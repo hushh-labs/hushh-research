@@ -24,7 +24,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, FilePenLine, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
@@ -521,11 +521,6 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           <button type="button" onClick={() => openManagement()} disabled={!managementScope}
             className={peopleStyles.refreshButton} aria-label="Create circle" title="Create circle">
             <Plus aria-hidden="true" className="size-5" />
-          </button>
-          <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles" title="Refresh circles"
-            disabled={loading || !token || !ownerId || !vaultKey} aria-busy={loading}
-            onClick={() => setRefreshRevision(current => current + 1)}>
-            <RefreshCw aria-hidden="true" className={`size-5${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           {profileAction}
         </div>
