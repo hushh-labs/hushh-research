@@ -209,6 +209,28 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
             with pytest.raises(ValueError, match="ledger"):
                 await verify(conn, db, target)
             await carried.rollback()
+            # 26.12.13 prepared 505-508 together. Its record stands only for the whole group.
+            grown = dark_stage_schema.PRIOR_EXPANSION_SHA
+            assert grown == "e653a9cca60be7d814222fd38fcfea2d74ca1b17"
+            for ids, accepted in (
+                (["505", "506", "507", "508"], True),
+                (["505", "506", "507"], False),
+                (["504", "505", "506", "507", "508"], False),
+                (["503", "505", "506", "507", "508"], False),
+            ):
+                savepoint = conn.transaction()
+                await savepoint.start()
+                await conn.execute(
+                    "UPDATE schema_migrations SET deploy_sha=$1 WHERE migration_id = ANY($2::text[])",
+                    grown,
+                    ids,
+                )
+                if accepted:
+                    await verify(conn, db, target)
+                else:
+                    with pytest.raises(ValueError, match="ledger"):
+                        await verify(conn, db, target)
+                await savepoint.rollback()
             for change in (
                 "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='505'",
                 "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='506'",
