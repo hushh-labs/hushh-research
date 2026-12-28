@@ -1,3 +1,4 @@
+import { launchOptions } from "./fixtures/smoothness-and-craft";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -14,7 +15,7 @@ const markers = (): Markers => ({
   answer: "work-" + randomUUID(), sibling: "other-" + randomUUID(), draft: "draft-" + randomUUID(),
 });
 
-test.use({ trace: "off", screenshot: "off", video: "off", launchOptions: { args: ["--disable-gpu"] } });
+test.use({ trace: "off", screenshot: "off", video: "off", launchOptions });
 test.describe.configure({ mode: offline ? "default" : "serial", retries: 0 });
 
 let script: string;
@@ -39,7 +40,8 @@ test.beforeAll(async () => {
 const css = `
   :root { color-scheme: light dark; font: 16px system-ui }
   body { margin:0; background:Canvas; color:CanvasText }
-  [data-testid=top-app-bar-row] { margin:0 16px; text-align:center; padding:12px }
+  /* Anchor the changing breadcrumb. Centering variable-width text moves its painted origin. */
+  [data-testid=top-app-bar-row] { margin:0 16px; text-align:start; padding:12px }
   [data-app-scroll-root] { height:24vh; text-align:center }
   nav { position:fixed; bottom:18px; left:5%; width:90%; display:flex; touch-action:pan-y }
   nav button { width:25%; min-width:0; padding:0 }

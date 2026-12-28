@@ -18,6 +18,7 @@ import {
   createIdentityVerificationSession,
   IDENTITY_VERIFICATION_RETURN_EVENT,
   openIdentityVerificationSession,
+  type IdentityVerificationStatus,
 } from "@/lib/services/identity-verification-service";
 import styles from "./identity-verification-page.module.css";
 import {
@@ -47,6 +48,28 @@ const REQUIREMENTS = [
 
 const RETURN_SETTLEMENT_MS = 12_000;
 const PROCESSING_WATCH_MS = 120_000;
+
+function cleanText(value?: string | null): string | null {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveFailureGuidance(status: IdentityVerificationStatus | null) {
+  const code = status?.errorCode ?? status?.failure_code ?? null;
+  const legacyMessage = code && Object.hasOwn(RETRY_MESSAGES, code) ? RETRY_MESSAGES[code] : null;
+  const userSummary = cleanText(status?.user_summary);
+  const recoveryAction = cleanText(status?.recovery_action);
+  const isFailure =
+    status?.status === "canceled" || Boolean(status?.failure_code || status?.errorCode);
+  const isBlocked = isFailure && status?.retryable === false;
+  return {
+    isFailure,
+    isBlocked,
+    userSummary,
+    recoveryAction: recoveryAction ?? (userSummary ? legacyMessage : null),
+    legacyMessage,
+  };
+}
 
 export function IdentityVerificationPageClient() {
   const model = useIdentityVerificationStatus(true);
@@ -170,12 +193,15 @@ function VerificationPanel({
   const enabled = isOneCapabilityEnabled("identity-verification");
   const verified = status?.status === "verified";
   const loading = enabled && !status && !loadFailed;
+  const failure = resolveFailureGuidance(status);
   const showIntro =
     enabled &&
     status?.status === "not_started" &&
     !returnedAt &&
     !introDismissed;
-  const showChecklist = enabled && status && !verified && !pending && !awaitingReturn;
+  const showBlocked = enabled && status && !verified && !pending && !awaitingReturn && failure.isBlocked;
+  const showChecklist =
+    enabled && status && !verified && !pending && !awaitingReturn && !failure.isBlocked;
 
   function dismissIntro() {
     markKycIntroSeen(owner?.userId);
@@ -190,19 +216,67 @@ function VerificationPanel({
     return <KycWorkspaceView verifiedAt={status?.verifiedAt} />;
   }
 
+  if (showBlocked) {
+    const blockedSummary =
+      failure.userSummary ?? "We couldn’t complete this identity check.";
+    const blockedAction =
+      failure.recoveryAction ??
+      failure.legacyMessage ??
+      "Check your status again or contact support before trying again.";
+
+    return (
+      <section className={styles.result} aria-labelledby="identity-verification-title">
+        <VerificationHeading
+          icon={<AlertCircle aria-hidden />}
+          tone="blocked"
+          title="Verification paused"
+          description={blockedSummary}
+        />
+        <div
+          className={styles.recoveryCallout}
+          data-tone="blocked"
+          data-testid="kyc-recovery-guidance"
+        >
+          <p className={styles.recoveryLabel}>Next step</p>
+          <p className={styles.recoveryText}>{blockedAction}</p>
+        </div>
+        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+        <div className={styles.actions}>
+          <LeaveVerification primary>Back to One</LeaveVerification>
+          <ActionButton
+            type="button"
+            variant="secondary"
+            size="action"
+            className="w-full"
+            disabled={checking}
+            onClick={checkStatus}
+            data-voice-control-id="identity_verification_check_status"
+          >
+            {checking ? "Checking…" : "Check status"}
+          </ActionButton>
+        </div>
+      </section>
+    );
+  }
+
   if (showChecklist || loading) {
-    const retry = status?.status === "canceled" || Boolean(status?.errorCode);
+    const retry = failure.isFailure;
     const resume = !retry && status?.status === "requires_input";
     let title = "Verify your identity";
     let description = "Add a verified check to your One profile.";
     let action = "Continue to Stripe";
+    let recoveryNote: string | null = null;
 
     if (retry) {
       title = "Try verification again";
-      const retryMessage = status?.errorCode && Object.hasOwn(RETRY_MESSAGES, status.errorCode)
-        ? RETRY_MESSAGES[status.errorCode]
-        : undefined;
-      description = retryMessage ?? "Open Stripe to try your identity check again.";
+      description =
+        failure.userSummary ??
+        failure.legacyMessage ??
+        "Open Stripe to try your identity check again.";
+      recoveryNote =
+        failure.recoveryAction && failure.recoveryAction !== description
+          ? failure.recoveryAction
+          : null;
       action = "Try again on Stripe";
     } else if (resume) {
       title = "Finish your verification";
@@ -219,6 +293,16 @@ function VerificationPanel({
           description={description}
         />
         <SurfaceCard className={styles.checklist} aria-busy={loading || undefined}>
+          {recoveryNote ? (
+            <div
+              className={styles.recoveryInline}
+              data-tone="caution"
+              data-testid="kyc-recovery-guidance"
+            >
+              <p className={styles.recoveryLabel}>How to continue</p>
+              <p className={styles.recoveryText}>{recoveryNote}</p>
+            </div>
+          ) : null}
           <h2 className="type-headline text-foreground">What you’ll need</h2>
           <ul className={styles.requirements}>
             {REQUIREMENTS.map(({ Icon, label, detail }) => (
@@ -300,7 +384,7 @@ function VerificationHeading({
   icon: ReactNode;
   title: string;
   description: string;
-  tone: "accent" | "caution" | "success";
+  tone: "accent" | "caution" | "blocked" | "success";
 }) {
   return (
     <header className={styles.heading} aria-live="polite">

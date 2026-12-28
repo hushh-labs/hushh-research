@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { calibrateRefresh, repeatDeck, trackTransition, transitionIssues } from "./smoothness-and-craft";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 type LayoutWindow = Window & { readPrimaryTabCLS?: (reset?: boolean) => number };
 
@@ -79,12 +80,18 @@ export async function verifyLayout(page: Page) {
     read(true);
     return performance.timeOrigin;
   });
+  const cadence = await calibrateRefresh(page);
+  const samples = [];
   for (const [name, slot] of primary) {
     const radio = tab(name);
     await expect(radio).toBeVisible();
-    if (mobile && name === "Dashboard") await scrubNavigation(page, tab("One"), radio);
-    else if (mobile) await radio.tap();
-    else await radio.click();
+    const sample = await trackTransition(page, async () => {
+      if (mobile && name === "Dashboard") await scrubNavigation(page, tab("One"), radio);
+      else if (mobile) await radio.tap();
+      else await radio.click();
+    });
+    samples.push({ slot, sample });
+    expect.soft(transitionIssues(sample, cadence), name).toEqual([]);
     await expect(radio).toHaveAttribute("aria-checked", "true");
     await expect(pill.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
     const pane = page.locator(`[data-retained-tab-pane="${slot}"] [data-app-scroll-root="true"]`);
@@ -115,6 +122,18 @@ export async function verifyLayout(page: Page) {
     expect(metrics.minInset).toBeGreaterThanOrEqual(0);
     expect(metrics.overflow).toBeLessThanOrEqual(0);
     expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    expect(metrics.cls, `${name}: cumulative layout shift`).toBeLessThanOrEqual(0.01);
+    expect(metrics.cls, `${name}: cumulative layout shift`).toBe(0);
   }
+  const cycles = await repeatDeck(page, cadence, async key => {
+    const entry = primary.find(([, slot]) => slot === key)!;
+    const radio = tab(entry[0]);
+    if (mobile) await radio.tap();
+    else await radio.click();
+    await expect(radio).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator(`[data-retained-tab-pane="${key}"] [data-app-scroll-root="true"]`)).toBeVisible();
+  }, primary.map(([, slot]) => slot));
+  await test.info().attach("exchange-refresh", {
+    body: JSON.stringify({ cadence, samples, cycles }), contentType: "application/json",
+  });
+  expect(cycles.issues).toEqual([]);
 }

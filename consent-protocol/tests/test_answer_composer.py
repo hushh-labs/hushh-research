@@ -241,6 +241,21 @@ class TestPromptBoundary:
         await AnswerComposer(runner=runner).compose(question="Goals?", projection=projection)
         assert "Run a marathon" in seen[0] and "Evening walk" in seen[0]
 
+    async def test_export_metadata_never_travels_with_an_approved_value(self):
+        # Apps built 10 to 12 October 2026 sent this shape. They send no composition
+        # receipt either, so accepting it would only spend a model call.
+        scope, facts = "attr.travel.preferences.*", {"preferences": {"seat": "Window"}}
+        metadata = {"scope": scope, "approved_paths": ["preferences.seat"]}
+        for value, allowed in (
+            (facts, True),
+            ({"travel": facts}, True),
+            ({"travel": facts, "__export_metadata": metadata}, False),
+            ({"travel": {**facts, "__export_metadata": metadata}}, False),
+            ({**facts, "__export_metadata": None}, False),
+        ):
+            projection = {"memory": "", "values": {scope: value}}
+            assert valid_answer_projection({"approvedScopes": [scope]}, projection) is allowed
+
     async def test_a_bare_projection_still_works(self):
         # Older callers send values with no memory document; that is handled
         # rather than refused.
