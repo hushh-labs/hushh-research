@@ -131,7 +131,7 @@
 .list { margin: 0; padding: 0; list-style: none; }
 /* The dot or the check box, the star and the name each keep one place, whatever the row is doing.
    --line is the middle of the first line, where the star sits. */
-.row { --row: var(--app-card-surface-default-solid); --line: 20.5px; position: relative; }
+.row { --row: var(--app-card-surface-default-solid); --line: 20.5px; --mail-invitation-start: 64px; position: relative; }
 .row + .row, .list + div > .list { border-top: 1px solid var(--app-separator); }
 .row[data-selected] { --row: color-mix(in srgb, var(--app-accent) 9%, var(--app-card-surface-default-solid)); }
 .open {
