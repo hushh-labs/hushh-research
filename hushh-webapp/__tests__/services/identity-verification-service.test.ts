@@ -20,6 +20,7 @@ vi.mock("@/lib/auth/session-owner", () => ({
 import {
   readCachedIdentityVerificationStatus,
   refreshIdentityVerificationStatus,
+  resetIdentityVerification,
 } from "@/lib/services/identity-verification-service";
 
 describe("identity-verification-service", () => {
@@ -62,5 +63,30 @@ describe("identity-verification-service", () => {
       refreshIdentityVerificationStatus(owner, getIdToken),
     ).rejects.toThrow("Server error");
     expect(readCachedIdentityVerificationStatus(owner)).toBeNull();
+  });
+
+  it("resets on shared UAT, then re-reads status through the sanitized cache", async () => {
+    const canceled = {
+      status: "canceled", errorCode: null, verifiedAt: null, failure_code: null,
+      retryable: true, can_resume_existing_session: false, resetAvailable: true,
+    };
+    mockApiJson.mockResolvedValueOnce(canceled).mockResolvedValueOnce(canceled);
+
+    const result = await resetIdentityVerification(owner, getIdToken);
+
+    expect(mockApiJson.mock.calls[0][0]).toBe("/api/one/identity-verification/reset");
+    expect(mockApiJson.mock.calls[0][1]).toMatchObject({ method: "POST", authRefreshRetry: "never" });
+    expect(mockApiJson.mock.calls[1][0]).toBe("/api/one/identity-verification/status");
+    expect(result.status).toBe("canceled");
+    expect(result.resetAvailable).toBe(true);
+    expect(readCachedIdentityVerificationStatus(owner)).toEqual(result);
+  });
+
+  it("omits resetAvailable unless the server explicitly offers it", async () => {
+    mockApiJson.mockResolvedValueOnce({
+      status: "verified", errorCode: null, verifiedAt: "2026-12-18T05:20:08Z", resetAvailable: "true",
+    });
+    const result = await refreshIdentityVerificationStatus(owner, getIdToken, true);
+    expect(result).not.toHaveProperty("resetAvailable");
   });
 });

@@ -194,6 +194,24 @@
   text-wrap: pretty;
 }
 
+.testReset {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 20rem);
+  margin: 20px auto 0;
+  padding-block-start: 14px;
+  border-block-start: 1px dashed var(--app-separator);
+  text-align: center;
+}
+
+.testResetLabel {
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .result {
   display: grid;
   justify-items: center;

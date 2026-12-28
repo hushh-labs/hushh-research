@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
-import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { feedDayLabel } from "@/lib/feed/feed-timestamp";
 import { feedScopes } from "@/lib/feed/agent-scopes";
@@ -22,6 +21,7 @@ import { armFeedSearchReturn, retainFeedSearch, clearFeedSearch, type FeedSearch
 import type { FeedItem, FeedService } from "@/lib/services/feed-service";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { FeedRow } from "./feed-row";
+import { FeedTopBarContent } from "./feed-top-bar-slot";
 import { FeedActionableRow } from "./feed-actionable-row";
 import { FeedFinanceSearch } from "./feed-finance-search";
 import { FeedDriveSearch } from "./feed-drive-search";
@@ -292,7 +292,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
         requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     };
     const stickySearchBar = (
-      <TopBarRouteExtension width="agent">
+      <FeedTopBarContent>
       <div
         data-testid="feed-sticky-search"
         data-top-chrome-collapse-consumer=""
@@ -364,7 +364,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
           ) : null}
         </form>
       </div>
-      </TopBarRouteExtension>
+      </FeedTopBarContent>
     );
     if (!open)
         return stickySearchBar;

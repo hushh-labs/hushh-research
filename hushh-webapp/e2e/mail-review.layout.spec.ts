@@ -98,6 +98,11 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
   await expect(editor.getByLabel("Subject")).toHaveValue(draft.subject);
   await expect(editor.getByRole("list", { name: "To recipients" })).toContainText(draft.to);
   expect(await messageTop()).toBe(top);
+  // On a short screen the form scrolls, and a long subject still fits in its own row.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 420 });
+  expect(await editor.getByLabel("Subject").evaluate(element => element.closest("div:has(> label)")!.clientHeight - element.offsetHeight)).toBeGreaterThanOrEqual(0);
+  await page.setViewportSize({ width, height });
   await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath("draft-" + source + ".png") });
   await editor.getByRole("button", { name: "Attach files", exact: true }).click({ trial: true, timeout: 2000 });
