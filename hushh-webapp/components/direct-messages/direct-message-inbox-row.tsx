@@ -10,7 +10,7 @@ import {
   PinOff,
   Trash2,
 } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import styles from "./direct-messages-page.module.css";
 
@@ -69,7 +69,11 @@ export function DirectMessageInboxRow({
         </button>
       </DropdownMenuTrigger>
     </div>
-    <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
+    <DropdownMenuContent
+      align="end"
+      data-one-type-scale="16-14-12"
+      data-messages-type-scale
+    >
       {typeof actions === "function" ? actions(() => setMenuOpen(false)) : actions}
       {onTogglePin && !archived ? (
         <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
@@ -91,6 +95,7 @@ export function DirectMessageInboxRow({
           {archived ? "Unarchive chat" : "Archive chat"}
         </DropdownMenuItem>
       ) : null}
+      <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
         <Trash2 className="size-4" aria-hidden="true" /> Delete chat
       </DropdownMenuItem>

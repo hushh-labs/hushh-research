@@ -9,6 +9,8 @@
   --mail-radius: var(--app-card-radius-compact, 16px);
   --mail-radius-inner: 12px;
   --mail-radius-button: var(--app-radius-pill, 9999px);
+  /* One grey for every label. The default one is too pale for 12px words. */
+  --muted-foreground: var(--app-secondary-label);
   --type-helper-text-size: 12px;
   --type-helper-text-line: 18px;
   --type-page-subtitle-size: 12px;
@@ -55,6 +57,15 @@
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
 }
+/* On iPhone a date box is as wide as its words unless it is told not to be, and then runs out of its card. */
+.typography :is(input[type="date"], input[type="time"], input[type="datetime-local"]) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.typography :is(input[type="date"], input[type="time"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: start; }
 .typography :global([data-slot="page-header-description"]),
 .typography :global([data-slot="settings-row-description"]),
 .typography :global(p.text-muted-foreground),
@@ -192,6 +203,11 @@
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
 }
+/* The mark to close is the small one the phone sheets have, inside a full touch target and level with the title. */
+.typography.portal :global([data-slot="task-close"]) { background: transparent; }
+.typography.portal :global([data-slot="task-close"])::before { position: absolute; z-index: -1; width: 28px; height: 28px; border-radius: var(--mail-radius-button); background: var(--app-neutral-fill); content: ""; }
+.typography.portal :global([data-slot="task-close"]):hover::before { background: var(--app-neutral-fill-strong); }
+.typography.portal[data-settings-detail-panel] :global([data-slot="task-close"]) { top: 9px; }
 @layer base {
   .typography.portal[role][data-slot] :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
     font-size: var(--type-navigation-title-size) !important;
@@ -229,8 +245,6 @@
 
 
 @media (width < 768px) {
-  /* Compose floats over the end of a list, so there is room to scroll past it. */
-  .places { padding-bottom: 64px; }
   /* Keep what is in a place inset while letting the attention rail reach the screen edge. */
   .place {
     inline-size: calc(100% + var(--page-inline-gutter-standard));
@@ -244,6 +258,8 @@
   }
 }
 .places { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* What the keyboard moves to stops above the bottom bars, not under them. */
+.places :is(a, button, input, textarea, [tabindex]) { scroll-margin-block-end: calc(var(--bottom-chrome-stack-height, var(--app-bottom-shell-height, 160px)) + 12px); }
 .place { min-width: 0; overflow-x: clip; }
 .place[hidden] { display: none; }
 
@@ -252,7 +268,6 @@
   --type-agent-tab-label-weight: 600;
   --one-type-heading-size: 14px;
 }
-.navigation [role="tab"] { min-height: 44px; }
 .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #205bb8; }
 :global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #8cbaff; }
 

@@ -7,6 +7,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/finance/market-currency-store";
 import {
+  clearRememberedPortfolioMarketRegion,
+  isSampleOrDemoPortfolio,
   marketFromHoldings,
   readRememberedPortfolioMarketRegion,
   readSelectedMarketRegion,
@@ -34,13 +36,20 @@ export function MarketCurrencyBridge() {
       setMarketCurrencyRegion(null, "US");
       return;
     }
-    const holdings = KaiFinancialResourceService.peek(userId)?.data?.activePortfolio?.holdings;
+    const activePortfolio = KaiFinancialResourceService.peek(userId)?.data?.activePortfolio;
+    const isDemoPortfolio = isSampleOrDemoPortfolio(activePortfolio);
+    const holdings = isDemoPortfolio ? null : activePortfolio?.holdings;
     const livePortfolioRegion = marketFromHoldings(holdings);
     if (livePortfolioRegion) {
       storeRememberedPortfolioMarketRegion(userId, livePortfolioRegion);
+    } else if (activePortfolio === null || isDemoPortfolio) {
+      // Never let a demo USD sample portfolio flip an India user's default Market view to US.
+      clearRememberedPortfolioMarketRegion(userId);
     }
     const explicitSelected = readSelectedMarketRegion(userId);
-    const rememberedPortfolioRegion = readRememberedPortfolioMarketRegion(userId);
+    const rememberedPortfolioRegion = isDemoPortfolio
+      ? null
+      : readRememberedPortfolioMarketRegion(userId);
     const resolved = resolveMarketRegion({
       selected: explicitSelected ?? (!livePortfolioRegion ? rememberedPortfolioRegion : null),
       holdings,

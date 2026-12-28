@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -11,6 +11,8 @@ import {
 } from "@/lib/auth/session-owner";
 import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { overviewFacts } from "@/components/finance/views/portfolio-display-facts";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
+import { getStatementSnapshots } from "@/lib/finance/brokerage/financial-sources";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
 import { toMoverGroups } from "@/lib/finance/market-mover-rows";
@@ -595,6 +597,14 @@ export function useA2uiVaultFinanceHydration(
     undefined,
   );
   const [financialLoadError, setFinancialLoadError] = useState(false);
+  const [snapshotSuperseded, setSnapshotSuperseded] = useState(false);
+  const pinnedSnapshotIdRef = useRef<string | null | undefined>(
+    typeof surface.dataModel.portfolio === "object" &&
+      surface.dataModel.portfolio !== null &&
+      typeof (surface.dataModel.portfolio as Record<string, unknown>).snapshotId === "string"
+      ? String((surface.dataModel.portfolio as Record<string, unknown>).snapshotId)
+      : undefined,
+  );
   const [marketData, setMarketData] = useState<KaiHomeInsightsV2 | null>(null);
 
   const isVaultFlagUnlocked = Boolean(vault?.isVaultUnlocked);
@@ -643,10 +653,51 @@ export function useA2uiVaultFinanceHydration(
         return { stale: false, resource: res.resource };
       };
 
+      const applySnapshotPinned = (resource: KaiFinancialResource | null) => {
+        if (!resource) {
+          setFinancialData(null);
+          setSnapshotSuperseded(Boolean(pinnedSnapshotIdRef.current));
+          return;
+        }
+        const activeId =
+          resource.activeSource === "statement"
+            ? resource.activeStatementSnapshotId ?? null
+            : "plaid";
+        if (pinnedSnapshotIdRef.current === undefined) {
+          pinnedSnapshotIdRef.current = activeId;
+          setSnapshotSuperseded(false);
+          setFinancialData(resource);
+          return;
+        }
+        if (pinnedSnapshotIdRef.current && activeId !== pinnedSnapshotIdRef.current) {
+          const rawMatch = getStatementSnapshots(resource.financialDomain).find(
+            (snap) => String(snap.id ?? "").trim() === pinnedSnapshotIdRef.current,
+          );
+          const rawPortfolio = (rawMatch?.canonical_v2 ?? rawMatch?.portfolio) as
+            | PortfolioData
+            | undefined;
+          if (rawPortfolio && Array.isArray(rawPortfolio.holdings)) {
+            setSnapshotSuperseded(false);
+            setFinancialData({
+              ...resource,
+              activeSource: "statement",
+              activeStatementSnapshotId: String(rawMatch?.id ?? pinnedSnapshotIdRef.current),
+              activePortfolio: rawPortfolio,
+            });
+            return;
+          }
+          setSnapshotSuperseded(true);
+          setFinancialData(resource);
+          return;
+        }
+        setSnapshotSuperseded(false);
+        setFinancialData(resource);
+      };
+
       try {
         const result = await attemptRead();
         if (!isCurrent() || result.stale) return;
-        setFinancialData(result.resource);
+        applySnapshotPinned(result.resource);
         setFinancialLoadError(false);
         if (portfolioConversationId && result.resource?.activePortfolio) {
           void rememberPortfolioCard(portfolioConversationId, result.resource).catch(() => undefined);
@@ -663,7 +714,7 @@ export function useA2uiVaultFinanceHydration(
       try {
         const retried = await attemptRead();
         if (!isCurrent() || retried.stale) return;
-        setFinancialData(retried.resource);
+        applySnapshotPinned(retried.resource);
         setFinancialLoadError(false);
         if (portfolioConversationId && retried.resource?.activePortfolio) {
           void rememberPortfolioCard(portfolioConversationId, retried.resource).catch(() => undefined);
@@ -682,7 +733,7 @@ export function useA2uiVaultFinanceHydration(
         }).catch(() => null));
       if (!isCurrent()) return;
       if (fallbackCached) {
-        setFinancialData(fallbackCached);
+        applySnapshotPinned(fallbackCached);
         setFinancialLoadError(false);
         if (portfolioConversationId && fallbackCached.activePortfolio) {
           void rememberPortfolioCard(portfolioConversationId, fallbackCached).catch(() => undefined);
@@ -763,12 +814,38 @@ export function useA2uiVaultFinanceHydration(
         coverageLabel: "Your saved portfolio is intact; retry shortly",
       };
       mutated = true;
+    } else if (needsVault && isUnlocked && snapshotSuperseded) {
+      nextDataModel.portfolio = {
+        ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
+          ? (nextDataModel.portfolio as A2uiJsonObject)
+          : {}),
+        asOfLabel: "Earlier portfolio snapshot (no longer in vault)",
+        totalValue: "Snapshot replaced",
+        totalDelta: "Ask One for your current portfolio to see updated holdings",
+        investedValue: "--",
+        cashValue: "--",
+        positionCount: "--",
+        holdingsRows: [["--", "This historical card's snapshot was replaced or removed", "--", "--", "--"]],
+        sourceLabel: "Historical snapshot",
+        coverageLabel: "Original snapshot is no longer in vault",
+      };
+      mutated = true;
     } else if (
       needsVault &&
       !waitingForLiveVaultQuotes &&
       (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))
     ) {
-      nextDataModel.portfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
+      const builtPortfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
+      const activeSnapId =
+        effectiveFinancialData?.activeSource === "statement"
+          ? effectiveFinancialData.activeStatementSnapshotId ?? null
+          : effectiveFinancialData?.activeSource === "plaid"
+            ? "plaid"
+            : null;
+      nextDataModel.portfolio = {
+        ...builtPortfolio,
+        ...(activeSnapId ? { snapshotId: activeSnapId } : {}),
+      };
       if (surfaceKind === "plaid_cashflow") {
         nextDataModel.plaid = buildPlaidDataModel(effectiveFinancialData ?? null, isUnlocked);
       }
@@ -964,5 +1041,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [effectiveFinancialData, financialLoadError, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind, waitingForLiveVaultQuotes]);
+  }, [effectiveFinancialData, financialLoadError, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, snapshotSuperseded, surface, surfaceKind, waitingForLiveVaultQuotes]);
 }

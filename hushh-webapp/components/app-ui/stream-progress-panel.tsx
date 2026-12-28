@@ -299,7 +299,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
           }
           setOpen((current) => !current);
         }}
-        className="group/phase flex w-full items-center justify-between gap-2 rounded-[8px] py-0.5 text-left text-one-caption font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        className="group/phase relative flex w-full touch-manipulation items-center justify-between gap-2 overflow-hidden rounded-[8px] px-1.5 py-1 text-left text-one-caption font-medium text-foreground/90 transition-[color,background-color,opacity] duration-[120ms] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span className="shrink-0" aria-hidden="true">
@@ -327,6 +327,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
             )}
           />
         </span>
+        <MaterialRipple variant="none" effect="glass" />
       </button>
       {open ? (
         <ol
@@ -341,9 +342,10 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
               <button
                 type="button"
                 onClick={() => setShowAllSubsteps(true)}
-                className="py-0.5 text-one-action font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="relative touch-manipulation overflow-hidden rounded-[6px] px-1.5 py-0.5 text-one-action font-medium text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 Show {hiddenCount} more {hiddenCount === 1 ? "step" : "steps"}
+                <MaterialRipple variant="none" effect="glass" />
               </button>
             </li>
           ) : null}
@@ -450,9 +452,9 @@ export function AppStreamSection({
       <button
         type="button"
         className={cn(
-          "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-one-caption font-medium text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+          "group relative inline-flex max-w-full cursor-pointer touch-manipulation items-center gap-1.5 overflow-hidden text-left text-one-caption font-medium leading-4 text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
-            ? "min-h-7 rounded-[8px] bg-transparent px-2.5 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
+            ? "min-h-7 [@media(pointer:coarse)]:min-h-11 rounded-[8px] bg-transparent px-2.5 py-1.5 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
             : "w-full justify-between rounded-[12px] px-3 py-2",
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}
@@ -460,7 +462,7 @@ export function AppStreamSection({
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {isPlain ? (
             summaryMark ? (
-              <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+              <span aria-hidden="true" className="inline-flex h-4 shrink-0 items-center justify-center leading-none">
                 {summaryMark}
               </span>
             ) : hasRunningStep ? (
@@ -524,7 +526,7 @@ export function AppStreamSection({
             className={cn(
               appearance === "plain"
                 ? "mt-1 pl-0.5"
-                : "px-3.5 pb-2.5 pt-1",
+                : "px-3 pb-2.5 pt-1",
               bodyClassName,
             )}
           >
@@ -791,9 +793,9 @@ export function AppStreamPanel({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2 py-0.5 text-one-body text-muted-foreground"
+            className="flex items-center gap-2 py-0.5 text-one-body leading-5 text-muted-foreground"
           >
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
+            <Loader2 className="h-3.5 w-3.5 shrink-0 self-center animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
             <span>{responsePendingLabel}</span>
           </div>
         ) : showResponsePending ? (

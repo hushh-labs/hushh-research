@@ -19,12 +19,12 @@ describe("Gmail workspace navigation", () => {
     expect(renderToStaticMarkup(<GmailWorkspaceSkeleton />)).not.toContain("data-mail-hero");
   });
 
-  it("has three tabs, and a menu for the lists under Inbox", () => {
+  it("has three tabs, the middle one naming the open list, and a menu for the lists", () => {
     const onChange = vi.fn(), onSnoozed = vi.fn();
     render(<><MailTabs value="sent" onChange={onChange} /><MailControls value="sent" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Inbox", "Follow-ups"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Sent", "Follow-ups"]);
     expectMailPlace("Sent");
-    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Receipts", "Sent", "Drafts, 2"]);
+    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Starred", "Receipts", "Sent", "Drafts, 2", "Spam", "Trash"]);
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Receipts" }));
     expect(onChange).toHaveBeenLastCalledWith("receipts");
     openMailMenu();
@@ -48,7 +48,7 @@ describe("Gmail workspace navigation", () => {
   it("puts every list under the Inbox tab, and never offers KYC as one", () => {
     expect(gmailWorkspaceView("kyc")).toBe("overview");
     expect(gmailWorkspaceTab("followups")).toBe("followups");
-    for (const place of ["inbox", "receipts", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
+    for (const place of ["inbox", "starred", "receipts", "sent", "drafts", "spam", "trash"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
   });
 
   it("keeps the Overview and Follow-ups mounted as one panel, and hides it over the lists", () => {
@@ -102,6 +102,35 @@ describe("Where the owner is in Mail", () => {
     back();
     at("overview");
     expect(hasBackLayer("/one/gmail")).toBe(false);
+  });
+
+  it("keeps Back inside Mail after a reload, once, and stays on the same place", () => {
+    window.history.replaceState({ kept: true }, "", "/one/gmail?workspace=sent");
+    const before = window.history.length;
+    // The browser's own list: the page before the reload, then this one.
+    const list = [{ sameDocument: false }, { sameDocument: true }];
+    const push = vi.spyOn(window.history, "pushState").mockImplementation(function (this: History, ...args) {
+      expect(window.location.search).toBe("");
+      list.push({ sameDocument: true });
+      window.history.replaceState(...args);
+    });
+    vi.stubGlobal("navigation", { entries: () => list, get currentEntry() { return { index: list.length - 1 }; } });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0");
+    try {
+      render(<Mail start="sent" />);
+      at("sent");
+      expect(window.location.search).toBe("?workspace=sent");
+      expect(window.history.state).toEqual({ kept: true });
+      press("Go inbox");
+      expect(push).toHaveBeenCalledOnce();
+      back();
+      at("overview");
+      expect(window.location.search).toBe("");
+      expect(window.history.length).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 
   it("goes back to the Overview, and its place, when a button there opened Follow-ups", () => {

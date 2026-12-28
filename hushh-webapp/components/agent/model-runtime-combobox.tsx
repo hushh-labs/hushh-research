@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { CheckIcon, ChevronDown, Cloud, Laptop } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { formatOwnerModelDisplayLabel, OneModelProviderIcon } from "@/components/agent/one-model-connection";
 import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
-import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
+import { puppyConnectionLabel, usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
 import { watchPuppyPairing, type PuppyLinkState } from "@/lib/services/puppy-link-store";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,7 @@ type Props = {
   disabled?: boolean;
   puppyLive: boolean;
   puppyState: PuppyLinkState | null;
+  puppyDeviceId?: string | null;
   onSurfaceChange: (surface: Surface) => void;
   onModelChange: (model: string) => void;
   onPuppyHost?: (host: HTMLDivElement | null) => void;
@@ -32,17 +33,12 @@ type Props = {
   onOpenChange?: (open: boolean) => void;
 };
 
-const linkLabels = {
-  live: "Live", quiet: "Offline", unlinked: "Not paired",
-  revoked: "Not paired", unavailable: "Unavailable",
-} satisfies Record<PuppyLinkState, string>;
-
 const row = "w-full min-h-11 whitespace-normal gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary";
 const heading = "px-3 py-2 text-xs font-medium text-muted-foreground";
 const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-medium text-muted-foreground";
 
 export function ModelRuntimeCombobox({
-  surface, preference, saving, disabled, puppyLive, puppyState,
+  surface, preference, saving, disabled, puppyLive, puppyState, puppyDeviceId,
   onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenChange,
 }: Props) {
   const popupId = useId();
@@ -58,17 +54,19 @@ export function ModelRuntimeCombobox({
     ? formatOwnerModelDisplayLabel(preference?.effective_provider, effective)
     : "One");
   const label = puppy ? "Puppy One" : cloudLabel;
-  const status = !puppyLive ? "Coming soon" : puppyState ? linkLabels[puppyState] : "Checking…";
+  const status = puppyConnectionLabel(puppyLive, puppyState);
 
   const unpaired = puppyLive && (puppyState === "unlinked" || puppyState === "revoked");
   const offered = usePuppyModelMenu(puppyLive ? puppyModels : undefined).offer;
-  const offer = unpaired ? null : offered;
-  // A retained catalog can outlive the heartbeat. Offline, offer the saved chats only.
+  // A retained catalog may outlive a heartbeat or belong to the previous Mac.
+  const live = puppyLive && puppyState === "live";
   const offline = puppyLive && puppyState === "quiet";
-  const local = offline ? [] : offer?.models ?? [];
-  const puppyDetail = offline
-    ? (offer?.note ? null : "Open Puppy on your computer to reconnect.")
-    : offer?.selected;
+  const sameDevice = puppyDeviceId === undefined || offered?.deviceId === puppyDeviceId;
+  const offer = sameDevice && (live || offline) ? offered : null;
+  const local = live ? offer?.models ?? [] : [];
+  const puppyDetail = offline && !offer?.note
+    ? "Open Puppy on your computer to reconnect."
+    : live ? offer?.selected : null;
   const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
   const searchable = choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
   const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
@@ -84,7 +82,7 @@ export function ModelRuntimeCombobox({
 
   function select(next: Surface, model?: string) {
     changeOpen(false);
-    if (next === "one" || offline) puppyModels?.pick(null);
+    if (next === "one" || !live) puppyModels?.pick(null);
     if (surface !== next) onSurfaceChange(next);
     if (model && model !== effective && !saving) onModelChange(model);
   }
@@ -115,10 +113,10 @@ export function ModelRuntimeCombobox({
   useEffect(() => (pairingOpen ? watchPuppyPairing() : undefined), [pairingOpen]);
 
   useEffect(() => {
-    if (!open || offline || !puppyModels) return;
+    if (!open || !live || !puppyModels) return;
     puppyModels.setOpen(true);
     return () => puppyModels.setOpen(false);
-  }, [open, offline, puppyModels]);
+  }, [open, live, puppyModels]);
 
   // Models can arrive after the menu opened and replace the row that held the
   // focus. Put it back, unless the person has moved on in the menu.
@@ -161,14 +159,13 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className="agent-chat-model-picker group inline-flex min-h-11 w-auto min-w-11 max-w-[108px] shrink-0 items-center justify-center rounded-full sm:max-w-[132px] lg:max-w-[192px]">
-      <span className={CHAT_MODEL_PICKER_CLASSNAME}>
+      className="agent-chat-model-picker group flex min-h-11 w-full min-w-0 items-center rounded-[14px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60">
+      <span className="relative flex h-11 w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-[inherit] bg-[color:var(--app-neutral-fill)] px-3 text-sm font-medium text-foreground">
         {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
           effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
           <Cloud aria-hidden className="size-4 shrink-0" />}
-        <span className="hidden truncate lg:block">{label}</span>
-        <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
-        <ChevronDown aria-hidden className="size-3 shrink-0 max-sm:hidden" />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover />
       </span>
     </button>
@@ -245,11 +242,21 @@ export function ModelRuntimeCombobox({
     </>
   );
 
+  // The trigger lives in One's side pane, so its menu opens a layer above it. The
+  // sheet is not modal (Puppy's controls sit outside it), so it draws no scrim of
+  // its own. Without this one, a tap to dismiss would also press the row under it.
   return mobile ? (
     <Sheet open={open} onOpenChange={changeOpen}>
+      {createPortal(
+        <div aria-hidden data-model-picker-scrim data-state={open ? "open" : "closed"}
+          className={cn("fixed inset-0 z-(--z-transient-scrim) touch-none bg-[color:var(--app-scrim-color)] transition-opacity motion-reduce:transition-none",
+            open ? "opacity-100 duration-(--morphy-spring-route-modal-duration) ease-(--morphy-spring-route-modal-ease)"
+              : "pointer-events-none opacity-0 duration-(--morphy-spring-route-pop-duration) ease-(--morphy-spring-route-pop-ease)")} />,
+        document.body,
+      )}
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent id={popupId} side="bottom" aria-describedby={undefined} showCloseButton={false}
-        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen} className="gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen} className="z-(--z-transient) gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <SheetTitle className="sr-only">Model and runtime</SheetTitle>
         {content}
       </SheetContent>
@@ -257,8 +264,8 @@ export function ModelRuntimeCombobox({
   ) : (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent id={popupId} align="end" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen}
-        aria-label="Model and runtime" className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto rounded-[20px] p-1.5">
+      <PopoverContent id={popupId} align="start" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen}
+        aria-label="Model and runtime" className="max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-[20px] p-1.5">
         {content}
       </PopoverContent>
     </Popover>

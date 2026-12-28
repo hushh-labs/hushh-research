@@ -105,7 +105,8 @@ function offeredTerms(slot: { start: number; end: number }, zone: string) {
   if (slot.end > endOfDay) throw new GoogleCalendarError("Offer a time that starts and ends on the same day.", "calendar_invalid_time", 422);
   return {
     date: startsOn, startTime: wall(slot.start, zone).time, endTime: slot.end === endOfDay ? "24:00" : wall(slot.end, zone).time,
-    durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)),
+    // A day with a clock change is 25 hours long; the hub's length stops at 24 and the clock times decide.
+    durationMinutes: Math.min(1440, Math.max(1, Math.round((slot.end - slot.start) / 60_000))),
   };
 }
 
@@ -113,7 +114,8 @@ function eventTerms(ctx: ReplyContext) {
   const interval = intervalOf(ctx.event.start, ctx.event.end);
   const start = interval ? wall(interval.start, ctx.zone) : null, end = interval ? wall(interval.end, ctx.zone) : null;
   return {
-    date: start?.date ?? "", startTime: start?.time ?? "00:00", endTime: end && start && end.date === start.date ? end.time : "24:00",
+    // An all-day invitation carries its date and no clock times.
+    date: start?.date ?? ctx.event.start?.date ?? "", startTime: start?.time ?? "00:00", endTime: end && start && end.date === start.date ? end.time : "24:00",
     durationMinutes: interval ? Math.max(1, Math.round((interval.end - interval.start) / 60_000)) : 30,
   };
 }
@@ -132,7 +134,7 @@ export async function confirmReview(ctx: ReplyContext, review: CalendarAttendanc
 /** Decline on Calendar only, with no email: a shared owner by review and confirmation, a private agent directly. */
 export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promise<CalendarAttendanceResult> {
   if (ctx.custody === "private") return answerPrivately(ctx, { response: "declined", reason });
-  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "declined" });
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "declined", declineReason: reason.trim() });
   return confirmReview(ctx, review, "rsvp");
 }
 

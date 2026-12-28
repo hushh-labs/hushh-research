@@ -96,9 +96,86 @@ describe("One agent roster live indicators", () => {
     ).toBe(true);
     expect(
       hasActiveLocationActivity(
+        locationState({
+          ownerGrants: [
+            {
+              id: "self-grant",
+              ownerUserId: "u-owner",
+              recipientUserId: "u-owner",
+              status: "active",
+            } as any,
+          ],
+        }),
+        "u-owner",
+      ),
+    ).toBe(false);
+    expect(
+      hasActiveLocationActivity(
+        locationState({
+          ownerGrants: [
+            {
+              id: "expired-ts",
+              ownerUserId: "u-owner",
+              recipientUserId: "u-friend",
+              status: "active",
+              expiresAt: "2020-01-01T00:00:00.000Z",
+            } as any,
+          ],
+        }),
+        "u-owner",
+      ),
+    ).toBe(false);
+    expect(
+      hasActiveLocationActivity(
         locationState({ receivedGrants: [{ status: "approved" } as any] }),
       ),
     ).toBe(false);
+  });
+
+  it("excludes self, expired, and duplicate recipients from the cached Location roster count", () => {
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    const pastIso = new Date(Date.now() - 3_600_000).toISOString();
+    CacheService.getInstance().set(
+      CACHE_KEYS.ONE_LOCATION_STATE("u-loc-owner"),
+      locationState({
+        ownerGrants: [
+          {
+            id: "g-self",
+            ownerUserId: "u-loc-owner",
+            recipientUserId: "u-loc-owner",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+          {
+            id: "g-expired",
+            ownerUserId: "u-loc-owner",
+            recipientUserId: "u-old",
+            status: "active",
+            expiresAt: pastIso,
+          } as any,
+          {
+            id: "g-ankit-1",
+            ownerUserId: "u-loc-owner",
+            recipientUserId: "u-ankit",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+          {
+            id: "g-ankit-2",
+            ownerUserId: "u-loc-owner",
+            recipientUserId: "u-ankit",
+            status: "active",
+            expiresAt: futureIso,
+          } as any,
+        ],
+      }),
+      60_000,
+    );
+
+    expect(resolveCachedAgentMetrics("u-loc-owner").location).toEqual({
+      value: "1",
+      label: "live",
+    });
   });
 
   it("updates Access from the live summary, including a resolved zero", () => {

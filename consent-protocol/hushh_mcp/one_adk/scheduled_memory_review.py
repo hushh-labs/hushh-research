@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from typing import Any
@@ -14,6 +15,7 @@ from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.one_adk.memory_telemetry import record_memory_event
 from hushh_mcp.services import pod_pkm_resolver
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_memory_document import (
@@ -59,10 +61,10 @@ async def _select(model: Any, lines: list[str]) -> str | None:
             or len(response.content.parts or ()) != 1
             or await anext(responses, None) is not None
         ):
-            return None
+            raise ValueError("The review did not finish.")
         part = response.content.parts[0]
         if part.thought or part.function_call or not part.text or len(part.text) > 512:
-            return None
+            raise ValueError("The review gave no usable answer.")
         decision = _Decision.model_validate_json(part.text)
         index = decision.index
         if decision.confidence >= 0.72 and index is not None and 0 <= index < len(lines):
@@ -81,20 +83,25 @@ async def review_scheduled_result(
     summary: str,
 ) -> None:
     """A terminal summary can corroborate an owner line, never author one."""
+    started = time.perf_counter()
+    outcome = "failed"
     try:
         async with asyncio.timeout(_REVIEW_SECONDS):
             if contains_memory_credential(goal) or contains_memory_credential(summary):
+                outcome = "nothing_to_review"
                 return
             await check()
             document = await read_memory_document(
                 log, hushh_id=hushh_id, owner_user_id=owner_user_id, background=True
             )
             if not document or not document.background_review_allowed or not document.markdown:
+                outcome = "disabled"
                 return
             # Resolve at completion. A run may have synchronized new owner data
             # or lost access to an earlier fact since the initial context load.
             grounding = await pod_pkm_resolver.local_grounding(owner_user_id, log=log)
             if not grounding or contains_memory_credential(grounding):
+                outcome = "nothing_to_review"
                 return
             reported = {line.strip().removeprefix("- ").strip() for line in summary.splitlines()}
             candidates: list[str] = []
@@ -112,14 +119,30 @@ async def review_scheduled_result(
                     if len(candidates) == 12:
                         break
             if not candidates:
+                outcome = "nothing_to_review"
                 return
             fact = await _select(model, candidates)
-            if fact is not None:
-                await check()
-                await append_reviewed_memory_fact(
-                    log, hushh_id=hushh_id, owner_user_id=owner_user_id, fact=fact, scheduled=True
-                )
+            if fact is None:
+                outcome = "nothing_to_save"
+                return
+            await check()
+            saved = await append_reviewed_memory_fact(
+                log, hushh_id=hushh_id, owner_user_id=owner_user_id, fact=fact, scheduled=True
+            )
+            outcome = "applied" if saved else "stale"
     except (PermissionError, PodLogFenced, ScheduleRefused, pod_pkm_resolver.PodPkmOwnerMismatch):
+        outcome = "refused_authority"
         raise
+    except TimeoutError:
+        outcome = "timeout"
     except Exception:  # noqa: BLE001 - never replay a completed task for a missed memory
-        return
+        outcome = "failed"
+    finally:
+        record_memory_event(
+            "scheduled_memory_review",
+            outcome,
+            int(outcome == "applied"),
+            round((time.perf_counter() - started) * 1000),
+            model=str(getattr(model, "model", "") or ""),
+            provider=str(getattr(model, "provider", "") or ""),
+        )

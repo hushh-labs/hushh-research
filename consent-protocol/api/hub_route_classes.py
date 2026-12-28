@@ -280,6 +280,7 @@ POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients
 GET /api/one/identity-verification/status
 POST /api/one/identity-verification/session
+POST /api/one/identity-verification/reset
 GET,PUT /api/one/plg/preferences
 GET,PUT /api/one/plg/attempt-email/preferences
 GET,POST /api/one/plg/attempt-email/unsubscribe

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
+import { formatLocationClockTime, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { Button } from "@/components/ui/button";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
@@ -153,7 +153,7 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     : !active.length ? "You have no active public location links."
     : active.length > 1 ? `You have ${active.length} active public links. Tap Revoke all ${active.length} links to confirm, or Keep links.`
     : !target ? "Your public link changed. Ask me to review your current links."
-    : `Your public location link${targetLabel}${targetAudience} expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Tap Revoke link to confirm, or Keep link.`);
+    : `Your public location link${targetLabel}${targetAudience} expires ${formatLocationClockTime(target.expiresAt!)}. Stop access for everyone with this link? Tap Revoke link to confirm, or Keep link.`);
   const stopAllActive = () => {
     void (async () => {
       if (operation.current) return;

@@ -37,6 +37,11 @@ function MainChat() {
         <div data-agent-chat-identity-pill="true"><div data-profile-role="label" className="truncate text-base font-semibold leading-5">Puppy One</div></div>
       </div>
       <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
+        <div className="size-9" />
+      </div>
+    </div>
+    {/* One's sheet holds the picker in the app. Only its row is mounted here. */}
+    <div data-testid="one-sheet-model-row" className="absolute right-0 top-1/2 z-[1] w-full max-w-[430px] px-5">
         <ModelRuntimeCombobox
           surface={surface}
           preference={location.hash.includes("from=one") ? cloud : null}
@@ -48,8 +53,6 @@ function MainChat() {
           onPuppyHost={setHost}
           puppyModels={menu}
         />
-        <div className="size-9" />
-      </div>
     </div>
     <AgentDockProvider>
       {!puppy && <PuppyMenuModels menu={menu} onScreen={false} hushhId="layout-pod" deviceId="layout-device"

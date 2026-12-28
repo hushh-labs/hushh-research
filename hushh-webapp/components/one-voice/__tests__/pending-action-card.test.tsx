@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PendingActionCard,
   formatCountdown,
-  pendingActionInstruction,
   pendingActionRole,
   resolvedLabel,
 } from "@/components/one-voice/pending-action-card";
@@ -66,40 +65,24 @@ afterEach(() => {
 });
 
 describe("PendingActionCard", () => {
-  it("says 'Say yes, or tap Confirm' for a voice-tier action", () => {
+  it.each([
+    { tier: "voice", requiresTap: false, tool: "share_with" },
+    { tier: "tap", requiresTap: true, tool: "accept_location_setup_consent" },
+  ] as const)("offers a working Confirm button without promising speech for $tier", (action) => {
+    const onConfirm = vi.fn();
     render(
       <PendingActionCard
-        action={pending()}
-        onConfirm={vi.fn()}
+        action={pending(action)}
+        onConfirm={onConfirm}
         onCancel={vi.fn()}
       />,
     );
-    expect(
-      screen.getByTestId("one-voice-pending-instruction"),
-    ).toHaveTextContent("Say yes, or tap Confirm");
-    expect(pendingActionInstruction({ requiresTap: false })).toBe(
-      "Say yes, or tap Confirm",
+    expect(screen.getByTestId("one-voice-pending-instruction")).toHaveTextContent(
+      /^Tap Confirm to continue$/,
     );
-  });
-
-  it("says 'Tap Confirm to continue' when requires_tap is set", () => {
-    render(
-      <PendingActionCard
-        action={pending({
-          tier: "tap",
-          requiresTap: true,
-          tool: "accept_location_setup_consent",
-        })}
-        onConfirm={vi.fn()}
-        onCancel={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByTestId("one-voice-pending-instruction"),
-    ).toHaveTextContent("Tap Confirm to continue");
-    expect(pendingActionInstruction({ requiresTap: true })).toBe(
-      "Tap Confirm to continue",
-    );
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it("focuses the card on mount and makes Cancel the first tab stop", () => {

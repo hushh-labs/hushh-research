@@ -33,7 +33,8 @@ for (const [width, theme] of [[360, "light"], [390, "light"], [390, "dark"], [76
       if (state === "long") {
         await page.screenshot({ path: testInfo.outputPath("folded.png") });
         await page.getByRole("button", { name: "11 earlier emails" }).click();
-        await expect(page.getByRole("listitem")).toHaveCount(15);
+        // The files of an email are a list of their own.
+        await expect(page.locator("li:not(li li)")).toHaveCount(15);
         await page.getByRole("button", { name: /^Daniel Okafor/ }).nth(1).click();
         await expect(page.getByText("To me").first()).toBeVisible();
       }

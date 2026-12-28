@@ -388,6 +388,13 @@ MONTHS |= {
     "PayPal, not taken yet, and the shop's own email": ("14.00", 1, 0, [
         _paypal("Blue Fern Cof...", "14.00", verb="authorized", order="BF55120X"), RELOAD]),
     "PayPal and a shop with its own order number": ("3.49", 1, 0, [_paypal("App Shop LLC", "3.49"), PLAY]),
+    "PayPal and a shop's longer name, each with its own number": ("3.49", 1, 0, [_paypal("App", "3.49"), PLAY]),
+    "PayPal and a shop by another name in the same minute": ("3.49", 1, 1, [_paypal("Fernhill Interactive", "3.49"), PLAY]),
+    "PayPal and a shop by another name an hour later": ("6.98", 2, 0, [
+        _paypal("Fernhill Interactive", "3.49"), (PLAY[0], PLAY[1], PLAY[2].replace("$3.49/month", "$3.49 USD"), 3600)]),
+    "one refund, by PayPal and a shop by another name": ("-3.49", 1, 1, [
+        ("Your refund from App Shop", "App Shop", "We have refunded you to PayPal.\nOrder number: SOP.1000-2000\nRefund amount: $3.49", 0),
+        ("Refund from Fernhill Interactive", PAYPAL, "Fernhill Interactive has refunded you.\nOrder ID\n77120\nRefund amount: $3.49", 60)]),
     "PayPal and another order of that price": ("40.00", 2, 0, [
         _paypal("Oak Lane", "20.00"),
         ("Your receipt from Oak Lane", "Oak Lane", "Order #OL-22222\nTotal $20.00 USD\nVisa 1111", 60)]),
@@ -1576,3 +1583,77 @@ def test_a_shop_name_paypal_cut_short_keeps_no_comma(subject):
     _, sender, body, _ = _paypal("Oak Lane Direct,", "12.40")
     rows = month.add_up([month.read_receipt(_mail(subject, "", body, sender=sender))])["rows"]
     assert [row["shop"] for row in rows] == ["Oak Lane Direct"]
+
+
+def test_an_unclear_amount_in_rupees_is_listed_for_the_owner_like_any_other():
+    body = "We received your payment towards installment 4. Installment 5 is pending. Amount paid: {}5,000.00"
+    for written in ("Rs. ", "Rs.", "₹", "INR "):
+        money, result = _sum(_mail("Payment received", "Alder Gold", body.format(written)))
+        assert (money, result["counted"], result["not_counted"]) == ({}, 0, 1)
+    # The name of a cable is not money.
+    assert not month._STATED_AMOUNT.search("Your RS232 cable has shipped")
+
+
+GOLD = "Alder Gold Advantage Plan installment"
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        (GOLD, "Dear Customer,\nWe have received your payment of Rs. 5,000/- towards installment 4 of 10.\nReceipt No: RG20411"),
+        (GOLD, "Your installment of ₹5,000 for plan account no. GA10023 has been successfully paid.\nTransaction ID: TX9918221"),
+        (GOLD, "Rs. 5,000 has been debited from your account by e-mandate for your plan."),
+        (GOLD, "We thank you for your instalment.\nInstallment Amount | Rs. 5,000/-\nTotal Amount Paid | Rs. 20,000/-"),
+        ("Installment 4 received", "Dear Mr. Rao, RS. 5,000.00 has been received towards your plan.\nMaturity value: Rs. 55,000\nNext instalment will be debited on 5 Jan 2027."),
+        ("Payment received for your plan", "Installment No: 4\nAmount Paid: Rs. 5,000/-\nNext installment due date: 05-Jan-2027"),
+        ("Payment confirmation - Gold savings plan", "You have successfully paid ₹5,000 towards your gold savings plan. Installment 4/11."),
+        ("Installment payment receipt", "Receipt Number: RC00912\nInstallment amount: INR 5,000.00\nPayment status: Success"),
+        ("Installment receipt", "Received with thanks Rs. 5,000/- towards installment 4.\nMode: Credit Card"),
+        ("Instalment received", "Your instalment of Rs.5000/- has been received. Amount paid till date: Rs. 20,000."),
+    ],
+)  # fmt: skip
+def test_a_paid_installment_of_a_shop_plan_is_counted(subject, body):
+    net, result = _sum(_mail(subject, "Alder Gold", body))
+    assert (net, result["counted"], result["not_counted"]) == ({"INR": "5000.00"}, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("Your instalment is due", "Your instalment of Rs. 5,000 is due on 5 Jan 2027. Pay now."),
+        ("Reminder: plan installment", "Your installment of ₹5,000 is due. If you have already paid, please ignore."),
+        ("Payment reminder", "Payment of Rs. 5,000/- towards installment 5 is pending. Once payment is received we will send a receipt."),
+        (GOLD, "You paid Rs. 5,000 for installment 4. Installment 5 of Rs. 5,000 is overdue."),
+        (GOLD, "We have not received your payment of Rs. 5,000/- towards installment 5."),
+        (GOLD, "Have you paid your installment of Rs. 5,000?"),
+        (GOLD, "Please ensure you have paid Rs. 5,000 for this installment."),
+        ("Installment payment failed", "Your installment of Rs. 5,000 was not successful. Payment failed."),
+        ("Upcoming installment", "Rs. 5,000 will be debited on 5 Jan 2027 for your plan installment."),
+        ("Start your gold plan", "Pay 10 installments of Rs. 5,000. The last instalment is paid by us. Enrol now."),
+        ("Installment received", "Installment 4 received.\nTotal amount paid: Rs. 20,000"),
+        ("Installment received", "Thank you for your payment.\nMaturity value: Rs. 55,000"),
+        ("Installment received", "We received your payment of Rs. 5,000 for installment 2 of 3 for your order."),
+        ("EMI payment received", "We received your EMI installment of Rs. 5,000 for loan 4421."),
+        ("SIP installment processed", "Your SIP installment of Rs. 5,000 has been processed. Folio 22."),
+    ],
+)  # fmt: skip
+def test_an_installment_that_is_not_plainly_paid_to_a_shop_is_never_counted(subject, body):
+    assert _sum(_mail(subject, "Alder Gold", body))[0] == {}
+
+
+def test_the_receipt_and_the_note_of_one_installment_are_one_payment():
+    note = _mail(GOLD, "Alder Gold", "Your installment of ₹5,000 has been successfully paid.\nTransaction ID: TX9918221")  # fmt: skip
+    receipt = _mail("Installment receipt", "Alder Gold", "Amount Paid: ₹5,000.00\nReceipt No: RC00913\nInstallment 4", at=600)  # fmt: skip
+    later = _mail("Installment receipt", "Alder Gold", "Amount Paid: ₹5,000.00\nReceipt No: RC00914\nInstallment 5", at=30 * DAY)  # fmt: skip
+    assert _sum(note, receipt, later)[0] == {"INR": "10000.00"}
+
+
+def test_a_purchase_told_in_two_months_is_in_the_first_one_only():
+    order = _mail("Order confirmed", "Oak Lane", ORDER)
+    receipt = _mail("Your receipt from Oak Lane", "Oak Lane", "Order #OL-88213\nTotal $58.20\nVisa 1111", at=DAY)  # fmt: skip
+    lamp = _mail("Your receipt from Red Leaf", "Red Leaf", "Total $5.00\nVisa 1111", at=DAY)
+    readings = [month.read_receipt(mail) for mail in (order, receipt, lamp)]
+    assert month.add_up(readings[:1])["net"] == [{"currency": "$", "amount": "58.20"}]
+    second = month.add_up(readings, readings[1].at)
+    assert (second["net"], second["counted"]) == ([{"currency": "$", "amount": "5.00"}], 1)
+    assert [row["shop"] for row in second["rows"]] == ["Red Leaf"]

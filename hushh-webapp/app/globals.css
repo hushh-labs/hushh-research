@@ -172,6 +172,22 @@ html.native-keyboard-inset.kb-open
 }
 
 @custom-variant dark (&:is(.dark *));
+/* A chat table too wide for its own box. The widths match lib/agent/table-fit.ts. */
+@custom-variant stacked {
+  @container (width < 21.5rem) {
+    [data-stack="phone"] & {
+      @slot;
+    }
+  }
+  @container (width < 38rem) {
+    [data-stack="narrow"] & {
+      @slot;
+    }
+  }
+  [data-stack="always"] & {
+    @slot;
+  }
+}
 
 @theme inline {
   /* Every bare `transition-*` class runs the Morphy default spring
@@ -644,6 +660,8 @@ html.native-keyboard-inset.kb-open
   --app-opaque-separator: #e6e6eb;
   --app-neutral-fill: rgba(15, 23, 42, 0.055);
   --app-neutral-fill-strong: rgba(15, 23, 42, 0.095);
+  --app-secondary-fill: rgba(15, 23, 42, 0.075);
+  --app-tertiary-fill: rgba(15, 23, 42, 0.045);
   --app-icon-tile-background: #8e8e93;
   --app-icon-tile-foreground: #ffffff;
   --app-destructive: #ff3b30;
@@ -1543,6 +1561,8 @@ html.native-keyboard-inset.kb-open
   --app-opaque-separator: #2c2c30;
   --app-neutral-fill: rgba(255, 255, 255, 0.08);
   --app-neutral-fill-strong: rgba(255, 255, 255, 0.13);
+  --app-secondary-fill: rgba(255, 255, 255, 0.09);
+  --app-tertiary-fill: rgba(255, 255, 255, 0.055);
   --app-icon-tile-background: #636366;
   --app-icon-tile-foreground: #ffffff;
   --app-destructive: #ff453a;
@@ -7677,6 +7697,51 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
+/* Nothing in Chat or Mail shows behind, beside or below the message bar: its canvas is
+ * solid from the bar's top edge down and dissolves just above it. The floor sits
+ * in the bar's own box, so it follows every bar height, keyboard and scroll move. */
+[data-message-bar-floor] {
+  display: none;
+}
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) {
+  /* Beside an open side panel the shell is narrower than the window. */
+  overflow-x: clip;
+}
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor],
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
+  --message-bar-floor-feather: 1.75rem;
+  --message-bar-floor-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+  display: block;
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--message-bar-floor-surface) 34%, transparent) calc(var(--message-bar-floor-feather) * 0.35),
+    color-mix(in srgb, var(--message-bar-floor-surface) 82%, transparent) calc(var(--message-bar-floor-feather) * 0.7),
+    var(--message-bar-floor-surface) var(--message-bar-floor-feather)
+  );
+}
+[data-app-bottom-shell]:is([data-agent-dock-chat], [data-solid-floor]) [data-message-bar-floor] {
+  /* Reaches past the navigation and the home indicator below the bar. */
+  inset: calc(-1 * var(--message-bar-floor-feather)) auto -12rem 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+}
+[data-app-bottom-shell][data-solid-floor] [data-message-bar-floor] {
+  /* Compose floats 12px above the bar, so the floor starts closer to it. */
+  --message-bar-floor-feather: 0.625rem;
+}
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::after {
+  content: "";
+  inset: auto 0 0;
+  height: calc(
+    var(--agent-chat-composer-bottom, 1rem) +
+      var(--agent-chat-composer-stack-height, 3.25rem) + var(--message-bar-floor-feather)
+  );
+}
+
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   z-index: -1;
   opacity: var(--infinity-shell-bottom-edge, 0);
@@ -8629,9 +8694,9 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   padding: 0.625rem 0.25rem;
   line-height: 1.5rem;
 }
-/* The breakpoint belongs to layout, not a restored draft. A wide editor paints
-   both rows even before hydration. The microphone comes first in both layouts,
-   in the seat AGENT_DOCK_ROW_CLASSNAME gives it on every other screen. */
+/* One line on every screen until the draft needs more room, then two rows. The
+   microphone comes first in both, in the seat AGENT_DOCK_ROW_CLASSNAME gives it
+   on every other screen. These base rules are the two rows. */
 [data-one-editor] {
   flex-wrap: wrap;
   align-items: center;
@@ -8658,28 +8723,36 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
 [data-one-editor] [data-agent-composer-action="send-immediately"] {
   order: -1;
 }
-@media (width < 640px) {
-  /* One line between the actions until the text needs more room. Send now is a
-     fourth action, so it takes the second row with it. */
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) {
-    flex-wrap: nowrap;
-    padding-block: 1px;
-  }
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-text {
-    order: 0;
-    flex-basis: 0%;
-  }
-  [data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-mic + .one-editor-text .agent-chat-composer-field {
-    padding-left: 8px;
-  }
-  /* A narrow phone clips the hint. It must not wrap into a second line. */
-  [data-one-editor] .agent-chat-composer-field:placeholder-shown {
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  [data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
-    display: none;
-  }
+/* One line between the actions. Send now is a fourth action, so it takes the
+   second row with it. */
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) {
+  flex-wrap: nowrap;
+  padding-block: 1px;
+}
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-text {
+  order: 0;
+  flex-basis: 0%;
+}
+[data-one-editor]:not([data-one-editor="expanded"], :has([data-agent-composer-action="send-immediately"])) .one-editor-mic + .one-editor-text .agent-chat-composer-field {
+  padding-left: 8px;
+}
+/* A narrow bar clips the hint. It must not wrap into a second line. */
+[data-one-editor] .agent-chat-composer-field:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* Send arrives with the first character and leaves with the last. */
+[data-one-editor] .one-editor-send {
+  animation: one-editor-send-in var(--morphy-spring-press-duration) var(--morphy-spring-press-ease);
+}
+[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
+  display: none;
+}
+@keyframes one-editor-send-in {
+  from { opacity: 0; transform: scale(0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-one-editor] .one-editor-send { animation: none; }
 }
 .agent-chat-composer-actions .shell-action-surface {
   width: 2.75rem;
@@ -9014,15 +9087,6 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   height: auto;
 }
 
-@media (min-width: 640px) {
-  /* Allow 3-5 column Markdown comparison tables to wrap naturally inside the
-     760px desktop reading column without horizontal scrollbar clipping, while
-     preserving horizontal overflow scrolling for genuinely wide tables. */
-  .agent-markdown .agent-md-table {
-    min-width: 100%;
-  }
-}
-
 [data-one-chat-surface] .agent-markdown {
   --agent-md-surface: var(--one-chat-bubble);
   --agent-md-well: var(--one-chat-raised);
@@ -9049,6 +9113,60 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .agent-md-table tbody tr:not(:last-child) > td {
   box-shadow: inset 0 -1px 0 var(--agent-md-rule);
+}
+
+/* A table with more in it than its box can show becomes one labelled block per
+ * row, so no address is cut mid-word and no column hides past the edge. */
+.agent-md-table {
+  @variant stacked {
+    &,
+    tbody {
+      display: block;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    tbody tr {
+      display: block;
+      padding-block: 0.5rem;
+    }
+    tbody tr:not(:last-child) {
+      box-shadow: inset 0 -1px 0 var(--agent-md-rule);
+    }
+    tbody tr > td {
+      display: flow-root;
+      position: static;
+      min-width: 0;
+      max-width: none;
+      margin-inline-start: 5rem;
+      padding: 0.25rem 0.75rem;
+      border: 0;
+      box-shadow: none;
+      background: transparent;
+      text-align: start !important;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    tbody td:empty {
+      display: none;
+    }
+    tbody td::before {
+      content: attr(data-label);
+      float: inline-start;
+      width: 4.5rem;
+      margin-inline-start: -5rem;
+      color: var(--agent-md-muted);
+      font-weight: 400;
+      overflow-wrap: anywhere;
+    }
+    tbody tr > :first-child {
+      font-weight: 600;
+    }
+  }
 }
 
 /* Sources: each row opens with the same numbered pill as its citation. */
@@ -11847,6 +11965,10 @@ html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"]
 [data-testid="settings-row"][data-tone="destructive"]
   [data-slot="settings-row-title"].ui-text-row-label,
 [data-testid="settings-row"][data-tone="destructive"]
+  [data-slot="settings-row-title"],
+[data-slot="settings-row"][data-tone="destructive"]
+  [data-slot="settings-row-title"].ui-text-row-label,
+[data-slot="settings-row"][data-tone="destructive"]
   [data-slot="settings-row-title"] {
   color: var(--app-destructive) !important;
 }
@@ -13146,15 +13268,9 @@ html.native-android [data-agent-settled-row="true"] {
 [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
   --invitation-dock-height: max(
     var(--agent-chat-native-occlusion, 0px),
-    calc(var(--agent-chat-composer-bottom, 5rem) + max(var(--agent-chat-composer-stack-height, var(--invitation-composer-rest, 3.25rem)), 3.25rem))
+    calc(var(--agent-chat-composer-bottom, 5rem) + max(var(--agent-chat-composer-stack-height, 3.25rem), 3.25rem))
   );
   bottom: min(40%, var(--invitation-dock-height));
-}
-
-@media (min-width: 768px) {
-  [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
-    --invitation-composer-rest: 6.5rem;
-  }
 }
 
 [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) > .agent-chat-transcript-scroll {
@@ -13370,7 +13486,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
-  padding-top: calc(188px + var(--agent-chat-header-safe-top));
+  padding-top: calc(208px + var(--agent-chat-header-safe-top));
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-agent-header-layout="compact"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
@@ -13386,7 +13502,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     --one-header-pill-lift: 26px;
   }
   [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
-    padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
+    padding-top: calc(164px + var(--agent-chat-header-safe-top, 0px));
   }
 }
 
@@ -15194,3 +15310,10 @@ html:has([data-app-top-bar]) .toaster {
 [data-profile-motion="reset"] {
   --account-accent: currentColor;
 }
+
+/* The vault password field reports a password manager's fill through these two names. A browser can
+   show the dots without telling the page, and an animation start is the one signal every engine gives. */
+@keyframes vault-password-autofilled { from { outline-color: transparent; } }
+@keyframes vault-password-autofill-cleared { from { outline-color: transparent; } }
+input[data-vault-password] { animation: vault-password-autofill-cleared 1ms; }
+input[data-vault-password]:autofill { animation-name: vault-password-autofilled; }

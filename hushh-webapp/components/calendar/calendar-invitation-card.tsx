@@ -1,16 +1,18 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
-  compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, organizerFirstName,
+  compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, offerMode, organizerFirstName,
   type InvitationCheck, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
+import { seriesSummary } from "@/lib/calendar/invitation-series";
+import { Clock, X } from "@/components/icons";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import styles from "./calendar-invitations-board.module.css";
 
@@ -22,6 +24,8 @@ export type InvitationCardProps = {
   canOffer: boolean; busy: boolean;
   /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;
+  /** Resolved organizer display name (from Hussh profile or Google Calendar). */
+  organizerName?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
@@ -30,11 +34,9 @@ export type InvitationCardProps = {
   onDetail: () => void;
   onSchedule: (date: string) => void; onOverlaps: () => void; onRetry: () => void;
   /** Offer another time, starting on the suggested one when the card has one. */
-  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
-  /** Declines on Calendar with the owner's own one-line reason; nothing is sent by email. */
-  onDeclineSend: (reason: string) => void;
-  /** The same decline, written as an email reply instead. */
-  onDeclineByEmail: (reason: string) => void;
+  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onMaybe?: () => void; onOpenDecline: () => void; onWithdraw: () => void;
+  /** One tap can answer every date of this repeating meeting. */
+  series?: boolean;
 };
 
 const OUTCOME: Partial<Record<InvitationStatus, string>> = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" };
@@ -76,7 +78,6 @@ function availabilitySummary(availability: InvitationCardProps["availability"]):
 export function InvitationCard(props: InvitationCardProps) {
   const { event, zone, status, check, hold, canOffer, busy } = props;
   const titleId = useId();
-  const reasonId = useId();
   const interval = intervalOf(event.start, event.end);
   const day = eventDay(event, zone);
   const first = organizerFirstName(event.organizer);
@@ -86,9 +87,6 @@ export function InvitationCard(props: InvitationCardProps) {
   const canRespond = event.can_respond;
   const started = interval ? interval.start <= Date.now() : false;
   const unchecked = props.checkFailed || (reply === "checking" && Boolean(check));
-  const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState("");
-  const reasonOk = reason.trim().length > 0 && !/[\r\n]/.test(reason);
 
   const tryOpening = status === "conflict" ? check?.openings[0] : undefined;
   const tryRange = tryOpening
@@ -96,9 +94,13 @@ export function InvitationCard(props: InvitationCardProps) {
     : "";
   const offerMeta = tryOpening ? availabilitySummary(props.availability) : null;
   const clashTitle = check?.clashes[0]?.title;
-  const note = status === "expired" || status === "unchecked" ? guidance : null;
+  // A series whose next date has begun still has later dates to answer, so nothing about it has passed.
+  const note = (status === "expired" && !(props.series && (event.instance_count ?? 0) > 1)) || status === "unchecked" ? guidance : null;
   // The time alone: the date above the list names the day, and the face and the details name who asked.
   const when = event.next_time || (interval ? upperRange(compactRange(interval, zone)) : event.start?.date ? "All day" : "");
+
+  const repeats = event.recurring_event_id || props.series ? seriesSummary(event) : "";
+  const mode = offerMode(event);
 
   const actionsZone = status === "waiting" && hold ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -108,12 +110,16 @@ export function InvitationCard(props: InvitationCardProps) {
     </div>
   ) : reply === "done" ? (
     <div className={styles.outcome} data-response={status}>
-      <span className={styles.replyState}><InvitationGlyph name="check" size={16} />{OUTCOME[status!]}</span>
-      {status === "accepted" && day ? (
-        <div className={styles.rsvp}>
+      <span className={styles.replyState}>
+        {status === "declined" ? <X aria-hidden size={15} /> : status === "tentative" ? <Clock aria-hidden size={15} /> : <InvitationGlyph name="check" size={16} />}
+        {OUTCOME[status!]}
+      </span>
+      <div className={styles.rsvp}>
+        {status === "accepted" && day ? (
           <button type="button" className={styles.accept} onClick={() => props.onSchedule(day)}>View in Schedule</button>
-        </div>
-      ) : null}
+        ) : null}
+        <button type="button" className={styles.maybe} disabled={busy} onClick={props.onDetail}>Change</button>
+      </div>
     </div>
   ) : canRespond ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -124,13 +130,24 @@ export function InvitationCard(props: InvitationCardProps) {
         aria-label={`Decline ${event.title}`}
         aria-haspopup="dialog"
         onClick={() => {
-          if (props.onOpenDecline) props.onOpenDecline();
-          else setDeclining(open => !open);
+          props.onOpenDecline();
         }}
       >
         Decline
       </button>
-      {!started ? (
+      {props.onMaybe ? (
+        <button
+          type="button"
+          className={styles.maybe}
+          disabled={busy}
+          aria-label={`Maybe ${event.title}`}
+          aria-haspopup="dialog"
+          onClick={props.onMaybe}
+        >
+          Maybe
+        </button>
+      ) : null}
+      {!started || props.series ? (
         <button
           type="button"
           className={styles.accept}
@@ -162,7 +179,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.rowGrid} data-reply={reply}>
           {/* Who and when. The title's button covers the whole card, so a click anywhere opens it. */}
           <header className={styles.zoneInfo}>
-            <PersonAvatar fallback="initials" className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
+            <PersonAvatar fallback="initials" className={styles.avatar} name={props.organizerName || name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
                 <h3 id={titleId}>
@@ -175,6 +192,8 @@ export function InvitationCard(props: InvitationCardProps) {
                 <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
                 <span className={styles.when}>{when}</span>
               </p>
+              {(props.organizerName || name) ? <p className={styles.organizer}>From {props.organizerName || name}</p> : null}
+              {repeats ? <p className={styles.facts}><span className={styles.when}>{repeats}</span></p> : null}
             </div>
           </header>
 
@@ -212,10 +231,10 @@ export function InvitationCard(props: InvitationCardProps) {
                   ) : null}
                 </div>
               </>
-            ) : canOffer && canRespond && (reply === "needs" || reply === "checking") && status !== "waiting" ? (
+            ) : canOffer && mode && canRespond && (reply === "needs" || reply === "checking") && status !== "waiting" ? (
               <div className={styles.utility}>
                 <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={() => props.onOffer()}>
-                  Offer another time
+                  {mode === "day" ? "Offer another day" : "Offer another time"}
                 </button>
               </div>
             ) : null}
@@ -241,50 +260,6 @@ export function InvitationCard(props: InvitationCardProps) {
             <strong>{note.title}</strong>
             <p>{note.reason}</p>
           </div>
-        ) : null}
-
-        {/* Inline 1-line decline reason form */}
-        {declining && canRespond && (reply === "needs" || reply === "checking") ? (
-          <form
-            className={styles.declineForm}
-            aria-label={`Decline ${event.title}`}
-            onSubmit={submit => {
-              submit.preventDefault();
-              if (reasonOk && !busy) props.onDeclineSend(reason.trim());
-            }}
-          >
-            <label htmlFor={reasonId} className="sr-only">Reason for declining</label>
-            <input
-              id={reasonId}
-              autoFocus
-              value={reason}
-              maxLength={200}
-              disabled={busy}
-              placeholder="1-line reason required to decline…"
-              onChange={change => setReason(change.target.value.replace(/[\r\n]+/g, " "))}
-            />
-            <div className={styles.declineActions}>
-              <button
-                type="button"
-                className={styles.quiet}
-                disabled={busy}
-                onClick={() => { setDeclining(false); setReason(""); }}
-              >
-                Cancel
-              </button>
-              <button type="submit" className={styles.sendDecline} disabled={busy || !reasonOk}>
-                Send Decline
-              </button>
-            </div>
-            <button
-              type="button"
-              className={styles.mailInstead}
-              disabled={busy || !reasonOk}
-              onClick={() => props.onDeclineByEmail(reason.trim())}
-            >
-              Write an email reply instead
-            </button>
-          </form>
         ) : null}
       </div>
     </article>

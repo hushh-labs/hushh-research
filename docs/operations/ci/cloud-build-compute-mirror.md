@@ -403,11 +403,10 @@ required check by hand.
 
 ## Lowering the cost of a burst
 
-**Now.** Paid machines start only when jobs are queued. The full clone stays. In
-325 successful builds on 25 and 26 December 2026 the download took 58 seconds
-(median) and the lane itself 797 seconds. A partial clone moved 189 MB instead of 497 MB, but the
-43 test files that read git history took 288 seconds instead of 251, because old
-files were fetched one at a time. Measure again before changing it.
+**Now.** Paid machines start only when jobs are queued. `deploy/ci.cloudbuild.yaml`
+uses a blobless partial clone (`--filter=blob:none`) so every lane retains full
+commit history while cutting download volume, and restores pre-seeded dependency
+archives (`web`, `mcp`, `uv`, `next`, `gradle`) from `gs://hussh-ci-dependency-cache`.
 
 **Proposed, not built.** Interruptible (Spot) runners on Google Kubernetes Engine
 that scale to zero, with a fast local disk and a dependency cache in the same
@@ -424,10 +423,12 @@ Its cost and speed have not been measured, and it cannot run most lanes yet.
   when auth-health paths changed) succeeded for the exact base and event;
   missing, expired, shadow-mode, or incomplete verdicts fail closed and rerun
   combined checks.
-- GitHub Actions caches still miss on Cloud Build. `dependency_cache_bucket`
-  is configured (`hussh-ci-dependency-cache`) and fails open to clean installs
-  until seeded by `deploy/ci-dependency-cache-seed.cloudbuild.yaml` using the
-  isolated seeder identity. Explicit workflow setup steps still run.
+- GitHub Actions caches do not share storage with Cloud Build. Cloud Build
+  restores its own seeded 5-kind dependency cache (`web`, `mcp`, `uv`, `next`,
+  `gradle`) from `gs://hussh-ci-dependency-cache` and fails open to clean
+  installs on a lockfile miss until re-seeded by
+  `deploy/ci-dependency-cache-seed.cloudbuild.yaml` using the isolated seeder
+  identity. Explicit workflow setup steps still run.
 - Artifacts go to the log bucket, not the GitHub run.
 - Pull request code can make its own lane pass on either engine; code review
   and the base-branch tooling are the guard, as today.

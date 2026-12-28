@@ -165,12 +165,14 @@ describe("app bottom navigation", () => {
     expect(resolveInvestorActiveNav(ROUTES.HOME)).toBe("chat");
     expect(resolveRiaActiveNav(ROUTES.HOME)).toBe("chat");
     expect(resolveBottomNavActiveKey(ROUTES.KAI_ANALYSIS, "investor")).toBe(
-      "dashboard",
+      "finance",
     );
     expect(resolveBottomNavActiveKey(ROUTES.RIA_CLIENTS, "ria")).toBe(
       "dashboard",
     );
     expect(resolveBottomNavActiveKey(ROUTES.PROFILE, "ria")).toBe("dashboard");
+    expect(resolveBottomNavActiveKey(ROUTES.GMAIL, "one")).toBe("gmail");
+    expect(resolveBottomNavActiveKey(ROUTES.ONE_KYC, "one")).toBe("dashboard");
     expect(resolveBottomNavContextKey(ROUTES.CONNECTED_SYSTEMS, "one")).toBe(
       "connected",
     );

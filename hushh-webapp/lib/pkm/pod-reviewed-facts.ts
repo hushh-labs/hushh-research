@@ -1,5 +1,6 @@
 import type { ChatMemorySession } from "@/lib/agent/chat-memory-runtime";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT, loadAgentPkmAutoSavePolicy } from "@/lib/agent/agent-pkm-auto-save-policy";
+import { measureMemoryOperation, recordMemoryCheck } from "@/lib/agent/memory-autowriter-telemetry";
 import { hasWikiCredential } from "@/lib/files/wiki/canonical-autowriter";
 import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
 import { asksBeforeSavingMemory, loadOlderNotesSource, peekMemoryProvenance, replaceChatMarkdownMemory } from "./markdown-memory";
@@ -46,20 +47,39 @@ export async function exchangeReviewedPodFacts(getSession: CurrentSession): Prom
   await syncMemoryDocumentToPod({
     userId, markdown: base.current, updatedAt: base.updatedAt, provenance: peekMemoryProvenance(userId),
     exchange: enabled && (async facts => {
-      const markdown = await mergePodAdditions(base, facts);
-      if (!markdown || !await allowed()) return;
+      const markdown = await measureMemoryOperation(
+        "compile",
+        "import",
+        facts.length,
+        () => mergePodAdditions(base, facts),
+        (merged) => (merged ? "prepared" : "unchanged"),
+      );
+      if (!markdown) return;
+      if (!await allowed()) {
+        recordMemoryCheck("import", facts.length, current() && asksBeforeSavingMemory(userId) ? "held" : "rejected");
+        return;
+      }
       const live = current();
-      if (!live || asksBeforeSavingMemory(userId)) return;
-      const saved = await replaceChatMarkdownMemory({
-        ...live, expectedPersisted: true, expectedMarkdown: base.current, markdown,
-        expectedCheckpoint: base.checkpoint, checkpoint: base.checkpoint, revisionReason: "pod_background",
-        confirmation: { authorizationMode: "product_default_auto_save_policy", surface: "chat",
-          source: "agent_chat_product_default_auto_save", autoSavePolicyVersion: 1,
-          productDefaultEffectiveAt: AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT },
-        beforeEffect: async () => {
-          if (!current() || asksBeforeSavingMemory(userId)) throw new DOMException("Memory session changed.", "AbortError");
-        },
-      });
+      if (!live || asksBeforeSavingMemory(userId)) {
+        recordMemoryCheck("import", facts.length, live && asksBeforeSavingMemory(userId) ? "held" : "rejected");
+        return;
+      }
+      const saved = await measureMemoryOperation(
+        "commit",
+        "import",
+        facts.length,
+        () => replaceChatMarkdownMemory({
+          ...live, expectedPersisted: true, expectedMarkdown: base.current, markdown,
+          expectedCheckpoint: base.checkpoint, checkpoint: base.checkpoint, revisionReason: "pod_background",
+          confirmation: { authorizationMode: "product_default_auto_save_policy", surface: "chat",
+            source: "agent_chat_product_default_auto_save", autoSavePolicyVersion: 1,
+            productDefaultEffectiveAt: AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT },
+          beforeEffect: async () => {
+            if (!current() || asksBeforeSavingMemory(userId)) throw new DOMException("Memory session changed.", "AbortError");
+          },
+        }),
+        (result) => (result.conflict ? "conflict" : result.success ? "saved" : "failed"),
+      );
       if (!saved.success || saved.conflict || !current()) return;
       const [{ clearAgentPkmContext }, { showMemorySaved }] = await Promise.all([
         import("@/lib/agent/agent-pkm-memory"), import("@/lib/agent/memory-save-receipt"),

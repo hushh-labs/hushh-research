@@ -74,7 +74,8 @@ grant; the owner reviews the visible draft and taps Send.
 
 1. One’s explicit request opens the draft and sends only that instruction to
    `POST /api/one/email/draft`, which returns structured draft fields and
-   `missing_details`. It cannot send mail and is not persisted as agent-chat
+   `missing_details`, with `missing_recipients` naming the field a question
+   about a missing address belongs to. It cannot send mail and is not persisted as agent-chat
    history, a workflow record, or PKM.
 2. The owner’s single explicit **Send** click immediately closes the card and
    prepares then sends the exact reviewed snapshot. Every field edit changes

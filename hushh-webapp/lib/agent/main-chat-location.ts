@@ -1,9 +1,10 @@
 import { apiJson } from "@/lib/services/api-client";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
+import { formatLocationClockTime } from "./main-chat-location-conversation";
 import { settleMainLocationBatch } from "./main-chat-location-batch";
 import type {
-  OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationPublicInvite, OneLocationState,
+  OneLocationAccessRequest, OneLocationCircleInvite, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationPublicInvite, OneLocationState,
 } from "@/lib/one-location/types";
 
 import type { LocationRecoveryAction, LocationSafetyAction, LocationWorkspaceAction, MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
@@ -14,6 +15,7 @@ const PATH = "/api/one/location/chat-plans";
 export type MainLocationTarget = {
   label: string;
   detail?: string;
+  photoUrl?: string | null;
   personUserId?: string;
   grantId?: string;
   requestId?: string;
@@ -21,6 +23,7 @@ export type MainLocationTarget = {
   isTrustedCircle?: boolean;
   memberCount?: number;
   publicInviteId?: string;
+  circleInviteId?: string;
   nearbyCheckInId?: string;
   grant?: OneLocationGrant;
   request?: OneLocationAccessRequest;
@@ -306,23 +309,45 @@ function isPending(request: OneLocationAccessRequest) {
   return request.status === "pending" && (!request.expiresAt || Date.parse(request.expiresAt) > Date.now());
 }
 
-function grantTargets(grants: OneLocationGrant[], incoming: boolean): MainLocationTarget[] {
-  return grants.filter(active).map((grant) => {
-    const windowDetail = grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped";
-    const detail =
-      grant.shareKind === "check_in"
-        ? `Check-in · ${windowDetail}`
-        : grant.shareKind === "sos"
-          ? `Save My Soul alert · ${windowDetail}`
-          : windowDetail;
-    return {
-      label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
-      detail,
-      grantId: grant.id, grant,
-      personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
-      circleId: grant.sourceCircleId ?? undefined,
-    };
-  });
+function grantPrecisionNote(grant: OneLocationGrant): string | null {
+  if (grant.shareKind === "sos") return "Exact spot";
+  if (grant.precision === "approximate") return "Nearby area (~1 km)";
+  if (grant.precision === "city") return "City area";
+  if (grant.precision === "precise") return "Exact spot";
+  return null;
+}
+
+function grantTargets(grants: OneLocationGrant[], incoming: boolean, ownerId?: string): MainLocationTarget[] {
+  return grants
+    .filter((grant) => {
+      if (!active(grant)) return false;
+      const counterpart = incoming ? grant.ownerUserId : grant.recipientUserId;
+      if (ownerId && counterpart && counterpart === ownerId) return false;
+      if (grant.ownerUserId && grant.recipientUserId && grant.ownerUserId === grant.recipientUserId) return false;
+      return true;
+    })
+    .map((grant) => {
+      const windowDetail = grant.expiresAt
+        ? `Until ${formatLocationClockTime(grant.expiresAt)}`
+        : "Until stopped";
+      const precision = incoming ? null : grantPrecisionNote(grant);
+      const base =
+        grant.shareKind === "check_in"
+          ? `Check-in · ${windowDetail}`
+          : grant.shareKind === "sos"
+            ? `Save My Soul alert · ${windowDetail}`
+            : windowDetail;
+      const detail = precision ? `${base} · ${precision}` : base;
+      return {
+        label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
+        detail,
+        photoUrl: (incoming ? grant.ownerPhotoUrl : grant.recipientPhotoUrl) ?? null,
+        grantId: grant.id,
+        grant,
+        personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
+        circleId: grant.sourceCircleId ?? undefined,
+      };
+    });
 }
 
 function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string): MainLocationTarget[] {
@@ -337,9 +362,27 @@ function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string):
     .map((invite) => ({
       label: "Temporary public link",
       detail: invite.expiresAt
-        ? `Anyone with link · Until ${new Date(invite.expiresAt).toLocaleString()}`
-        : "Anyone with link · Active",
+        ? `Anyone with the link can see your live location · Expires ${formatLocationClockTime(invite.expiresAt)}`
+        : "Anyone with the link can see your live location · Active",
       publicInviteId: invite.id,
+    }));
+}
+
+function circleInviteTargets(invites: OneLocationCircleInvite[], ownerId: string): MainLocationTarget[] {
+  const nowMs = Date.now();
+  return invites
+    .filter(
+      (invite) =>
+        (!invite.ownerUserId || invite.ownerUserId === ownerId) &&
+        invite.status === "active" &&
+        (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+    )
+    .map((invite) => ({
+      label: "Connection invite link",
+      detail: invite.expiresAt
+        ? `No location shared · Expires ${formatLocationClockTime(invite.expiresAt)}`
+        : "No location shared · Active",
+      circleInviteId: invite.id,
     }));
 }
 
@@ -380,11 +423,11 @@ function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, f
     const baseDetail = row.isExtension ? "Extra time requested" : "Location requested";
     const sentStamp =
       row.requestedAt && Number.isFinite(Date.parse(row.requestedAt))
-        ? `Sent ${new Date(row.requestedAt).toLocaleString()}`
+        ? `Sent ${formatLocationClockTime(row.requestedAt)}`
         : null;
     const expiryStamp =
       isPending(row) && row.expiresAt && Number.isFinite(Date.parse(row.expiresAt))
-        ? `Expires ${new Date(row.expiresAt).toLocaleString()}`
+        ? `Expires ${formatLocationClockTime(row.expiresAt)}`
         : null;
     const detail = filterPending
       ? [directionLabel, baseDetail, sentStamp, expiryStamp].filter(Boolean).join(" · ")
@@ -420,7 +463,7 @@ export async function resolveMainLocationChoices(params: {
         label: circle.name,
         circleId: circle.id,
         ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
-        memberCount: circle.memberCount,
+        ...(typeof circle.memberCount === "number" ? { memberCount: circle.memberCount } : {}),
         detail: "Circle",
       }));
     const emptyCircleMatch = (rawName: string) => {
@@ -446,6 +489,7 @@ export async function resolveMainLocationChoices(params: {
               .filter((item) => item.userId !== ownerId)
               .map((item) => ({
                 label: item.displayName,
+                ...(item.photoUrl ? { photoUrl: item.photoUrl } : {}),
                 personUserId: item.userId,
                 detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
               })),
@@ -458,7 +502,9 @@ export async function resolveMainLocationChoices(params: {
       pages.map(async (page, index) => {
         const query = queries[index];
         const people = page.items.filter((item) => item.userId !== ownerId).map((item) => ({
-          label: item.displayName, personUserId: item.userId,
+          label: item.displayName,
+          ...(item.photoUrl ? { photoUrl: item.photoUrl } : {}),
+          personUserId: item.userId,
           detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
         }));
         const targets = [...people, ...circleTargets];
@@ -536,8 +582,8 @@ export async function resolveMainLocationChoices(params: {
     return distinguishDuplicateCircles(choices, allCircles, token, ownerId);
   }
   const state = await loadState();
-  const incoming = grantTargets(state.receivedGrants ?? [], true);
-  const outgoing = grantTargets(state.ownerGrants ?? [], false);
+  const incoming = grantTargets(state.receivedGrants ?? [], true, ownerId);
+  const outgoing = grantTargets(state.ownerGrants ?? [], false, ownerId);
   const requestRows = state.requests ?? [];
   let targets: MainLocationTarget[];
   switch (proposal.action) {
@@ -554,6 +600,7 @@ export async function resolveMainLocationChoices(params: {
       break;
     case "list_shares": {
       const publicLinks = proposal.direction === "incoming" ? [] : publicLinkTargets(state.publicInvites ?? [], ownerId);
+      const connectionInvites = proposal.direction === "incoming" ? [] : circleInviteTargets(state.circleInvites ?? [], ownerId);
       let checkIns: MainLocationTarget[] = [];
       if (proposal.direction !== "incoming" && typeof OneLocationService.getNearbyPresence === "function") {
         const nearby = await Promise.resolve(
@@ -570,7 +617,7 @@ export async function resolveMainLocationChoices(params: {
             {
               label: place ? `Nearby check-in (${place})` : "Nearby check-in",
               detail: presence.expiresAt
-                ? `Visible nearby · Until ${new Date(presence.expiresAt).toLocaleString()}`
+                ? `Visible nearby · Until ${formatLocationClockTime(presence.expiresAt)}`
                 : "Visible nearby · Active",
               nearbyCheckInId: presence.id || `nearby:${presence.checkedInAt}`,
             },
@@ -580,8 +627,8 @@ export async function resolveMainLocationChoices(params: {
       targets = proposal.direction === "incoming"
         ? incoming
         : proposal.direction === "outgoing"
-          ? [...outgoing, ...publicLinks, ...checkIns]
-          : [...outgoing, ...publicLinks, ...checkIns, ...incoming];
+          ? [...outgoing, ...publicLinks, ...connectionInvites, ...checkIns]
+          : [...outgoing, ...publicLinks, ...connectionInvites, ...checkIns, ...incoming];
       break;
     }
     case "approve":

@@ -19,6 +19,7 @@ import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurre
 import { Capacitor } from "@capacitor/core";
 import { Button, Card } from "@hushh/morphy/ui/morphy";
 import {
+  ChevronDown,
   Lock,
   Loader2,
   AlertCircle,
@@ -330,11 +331,16 @@ function OwnerVaultFlow({
   const ownerBrowserGeneration = owner.generation;
   const [step, setStep] = useState<VaultStep>("checking");
   const [showLostVaultDeletion, setShowLostVaultDeletion] = useState(false);
+  const [lastResortOpen, setLastResortOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [checkAttempt, setCheckAttempt] = useState(0);
   const [passphrase, setPassphrase] = useState("");
+  // The browser can show a saved password as dots while keeping its text from the page until the
+  // person taps or types. This holds only that fact, so Unlock is available; the text is read on the tap.
+  const [passwordAutofilled, setPasswordAutofilled] = useState(false);
+  const unlockPasswordRef = useRef<HTMLInputElement | null>(null);
   const [passphraseComposing, setPassphraseComposing] = useState(false);
   const passphraseComposingRef = useRef(false);
   const [showPassphrase, setShowPassphrase] = useState(false);
@@ -574,6 +580,48 @@ function OwnerVaultFlow({
     isGeneratedVaultMode && availableGeneratedMethod === vaultMode;
   const shouldShowPassphraseUnlock =
     !hasActiveGeneratedWrapper || unlockWithPassphraseFallback;
+
+  // Password managers can autofill the vault password without firing React's
+  // onChange or CSS animationstart on initial paint. Probe the DOM input on
+  // mount and briefly after so the Unlock button activates immediately.
+  useEffect(() => {
+    if (step !== "unlock" || !shouldShowPassphraseUnlock) return;
+    let cancelled = false;
+    const syncAutofillState = () => {
+      if (cancelled) return;
+      const el = unlockPasswordRef.current;
+      if (!el) return;
+      if (el.value) {
+        setPassphrase(el.value);
+        setPasswordAutofilled(true);
+        return;
+      }
+      const matchesAutofillSelector = (selector: string): boolean => {
+        try {
+          // Guard against synthetic DOM engines (e.g. jsdom/nwsapi) where unknown
+          // autofill pseudo-classes match every element unconditionally.
+          const probe = document.createElement("input");
+          return !probe.matches(selector) && el.matches(selector);
+        } catch {
+          return false;
+        }
+      };
+      if (
+        matchesAutofillSelector(":-webkit-autofill") ||
+        matchesAutofillSelector(":autofill")
+      ) {
+        setPasswordAutofilled(true);
+      }
+    };
+    syncAutofillState();
+    const t1 = window.setTimeout(syncAutofillState, 150);
+    const t2 = window.setTimeout(syncAutofillState, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [step, shouldShowPassphraseUnlock]);
   const createPassphraseTooShort =
     step === "create" && passphrase.length > 0 && passphrase.length < 8;
   const createPassphraseMismatch =
@@ -1080,8 +1128,13 @@ function OwnerVaultFlow({
   }, [beginAttempt, currentRpId, enableGeneratedDefault, finalizeUnlock, finishAttempt, isCurrentAttempt, ownerId]);
 
   const handleUnlockPassphrase = useCallback(async () => {
-    if (!passphrase || passphraseComposingRef.current) return;
-    return handleUnlockPassphraseWith(passphrase);
+    if (passphraseComposingRef.current) return;
+    const field = unlockPasswordRef.current;
+    const typed = field?.value || passphrase;
+    // Still withheld by the browser: put the person in the field rather than do nothing.
+    if (!typed) { field?.focus(); return; }
+    if (typed !== passphrase) setPassphrase(typed);
+    return handleUnlockPassphraseWith(typed);
   }, [handleUnlockPassphraseWith, passphrase]);
 
   useEffect(() => {
@@ -1629,9 +1682,8 @@ function OwnerVaultFlow({
       {signOutEscape}
     </div>
   ) : null;
-  // The 44px escape targets already leave 24px below their 20px labels.
-  // Keep the last-resort copy in the same secondary group without extra gaps.
-  // A destructive escape never flashes through a transient state. While an
+  // Deleting is the last resort, so it sits behind its own closed question,
+  // apart from unlocking and recovery. A destructive escape never flashes through a transient state. While an
   // unlock runs (an automatic passkey unlock can show this screen only for
   // that moment) it keeps its place, so the settled form does not move, but
   // it is neither visible nor reachable.
@@ -1641,12 +1693,22 @@ function OwnerVaultFlow({
       data-vault-destructive-escape=""
       aria-hidden={isUnlocking || undefined}
       className={cn(
-        "mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote",
+        "mx-auto flex max-w-[21rem] flex-col items-center text-center type-footnote",
         isUnlocking && "invisible",
       )}
     >
-      <p className="text-muted-foreground">Lost every way in?</p>
       <button
+        type="button"
+        data-testid="vault-last-resort-toggle"
+        aria-expanded={lastResortOpen}
+        className="inline-flex min-h-11 items-center justify-center gap-1 leading-5 text-muted-foreground underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
+        onClick={() => setLastResortOpen((open) => !open)}
+        disabled={lostVaultDeleteBusy}
+      >
+        Lost every way in?
+        <Icon icon={ChevronDown} size="sm" className={cn("transition-transform duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] motion-reduce:transition-none", lastResortOpen && "rotate-180")} />
+      </button>
+      {lastResortOpen ? <button
         type="button"
         data-testid="vault-delete-and-start-fresh"
         className="min-h-11 inline-flex items-start justify-center font-semibold leading-5 text-[color:var(--app-destructive)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
@@ -1654,7 +1716,7 @@ function OwnerVaultFlow({
         disabled={lostVaultDeleteBusy}
       >
         Delete account and start fresh
-      </button>
+      </button> : null}
     </div>
   ) : null;
   const hasUnlockMethodAlternative =
@@ -2002,7 +2064,7 @@ function OwnerVaultFlow({
     const primaryLabel = step === "create" ? "Create password" :
       step === "recovery" && recoveryKey ? "I’ve saved my recovery key" : "Unlock";
     const primaryEnabled = step === "create" ? canCreatePassphrase :
-      step === "unlock" ? shouldShowPassphraseUnlock && !isUnlocking && !!passphrase && !passphraseComposing :
+      step === "unlock" ? shouldShowPassphraseUnlock && !isUnlocking && (!!passphrase || passwordAutofilled) && !passphraseComposing :
       step === "recovery" && recoveryKey ? !isUnlocking && !!passphrase && !passphraseComposing :
       step === "recovery" ? !isUnlocking && !!recoveryKeyInput : false;
     const showGeneratedUnlock = step === "unlock"
@@ -2055,7 +2117,7 @@ function OwnerVaultFlow({
     return fields;
   }, [availableGeneratedMethod, biometricLabel, canCreatePassphrase, compactGeneratedUnlockLabel, confirmPassphrase,
     copied, createQuickUnlockLabel, createQuickUnlockMethod, createWantsQuickUnlock, error, generatedUnlockLabel,
-    hasActiveGeneratedWrapper, isHardGate, isSigningOut, isUnlocking, onSignOut, passphrase, passphraseComposing,
+    hasActiveGeneratedWrapper, isHardGate, isSigningOut, isUnlocking, onSignOut, passphrase, passphraseComposing, passwordAutofilled,
     pendingUnlockKey, recoveryKey, recoveryKeyInput, recoveryStepHasPasskeyAlternative, recommendedQuickMethod,
     shouldShowPassphraseUnlock, showPasskeyFallbackAlternative, step, unlockWithPassphraseFallback,
     webPrfAutoPromptBlocked, webPasskeyUnsupported]);
@@ -2198,7 +2260,17 @@ function OwnerVaultFlow({
                       type={showPassphrase ? "text" : "password"}
                       placeholder="Create password"
                       value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setPassphrase(nextValue);
+                        if (!nextValue) setPasswordAutofilled(false);
+                      }}
+                      onInput={(e) => {
+                        const nextValue = e.currentTarget.value;
+                        if (nextValue !== passphrase) setPassphrase(nextValue);
+                        if (nextValue) setPasswordAutofilled(true);
+                        else setPasswordAutofilled(false);
+                      }}
                       onCompositionStart={() => {
                         passphraseComposingRef.current = true;
                         setPassphraseComposing(true);
@@ -2375,12 +2447,23 @@ function OwnerVaultFlow({
                   >
                     <AccentedKeyIcon size={18} className="shrink-0" />
                     <Input
+                      ref={unlockPasswordRef}
                       id="unlock-passphrase"
                       type={showPassphrase ? "text" : "password"}
                       placeholder="Your password"
                       aria-label="Vault password"
                       value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setPassphrase(nextValue);
+                        if (!nextValue) setPasswordAutofilled(false);
+                      }}
+                      onInput={(e) => {
+                        const nextValue = e.currentTarget.value;
+                        if (nextValue !== passphrase) setPassphrase(nextValue);
+                        if (nextValue) setPasswordAutofilled(true);
+                        else setPasswordAutofilled(false);
+                      }}
                       onCompositionStart={() => {
                         passphraseComposingRef.current = true;
                         setPassphraseComposing(true);
@@ -2395,6 +2478,15 @@ function OwnerVaultFlow({
                         event.preventDefault();
                         void handleUnlockPassphrase();
                       }}
+                      onAnimationStart={(event) => {
+                        if (event.animationName === "vault-password-autofilled") {
+                          setPasswordAutofilled(true);
+                          if (event.currentTarget.value) setPassphrase(event.currentTarget.value);
+                        } else if (event.animationName === "vault-password-autofill-cleared") {
+                          setPasswordAutofilled(false);
+                        }
+                      }}
+                      data-vault-password=""
                       autoFocus
                       autoComplete="current-password"
                       autoCorrect="off"
@@ -2422,9 +2514,9 @@ function OwnerVaultFlow({
                     effect="fill"
                     size="default"
                     fullWidth
-                    className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
+                    className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,opacity,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-45 disabled:!bg-[var(--app-accent)] disabled:!text-[var(--app-accent-fg)] disabled:!shadow-none"
                     onClick={() => void handleUnlockPassphrase()}
-                    disabled={isUnlocking || !passphrase || passphraseComposing}
+                    disabled={isUnlocking || (!passphrase && !passwordAutofilled) || passphraseComposing}
                   >
                     {isUnlocking ? (
                       <>
@@ -2630,7 +2722,24 @@ function OwnerVaultFlow({
                     id="recovery-disclosure-passphrase"
                     type="password"
                     value={passphrase}
-                    onChange={(event) => setPassphrase(event.target.value)}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setPassphrase(nextValue);
+                      if (!nextValue) setPasswordAutofilled(false);
+                    }}
+                    onInput={(event) => {
+                      const nextValue = event.currentTarget.value;
+                      if (nextValue !== passphrase) setPassphrase(nextValue);
+                    }}
+                    onAnimationStart={(event) => {
+                      if (event.animationName === "vault-password-autofilled") {
+                        setPasswordAutofilled(true);
+                        if (event.currentTarget.value) setPassphrase(event.currentTarget.value);
+                      } else if (event.animationName === "vault-password-autofill-cleared") {
+                        setPasswordAutofilled(false);
+                      }
+                    }}
+                    data-vault-password=""
                     onCompositionStart={() => {
                       passphraseComposingRef.current = true;
                       setPassphraseComposing(true);

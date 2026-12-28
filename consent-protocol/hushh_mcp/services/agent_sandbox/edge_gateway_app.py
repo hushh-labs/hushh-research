@@ -1145,13 +1145,24 @@ def _overlay_response_headers(
     resp_headers.update(cors_hdrs)
 
 
-def _b64url_decode_strict(segment: str) -> bytes | None:
+def _b64url_decode_strict(segment: str, *, hct: bool = False) -> bytes | None:
+    # issue_token retains padding on the HCT payload. Keep PST, OIDC and
+    # owner bindings unpadded, and never rewrite the forwarded credential.
+    original = segment
+    if hct:
+        segment = segment.rstrip("=")
     if not segment or not _B64URL_RE.fullmatch(segment):
         return None
     try:
-        return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
-    except Exception:  # noqa: BLE001
+        decoded = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    except ValueError:
         return None
+    if hct:
+        # Reject partial/excess padding and aliases with nonzero unused bits.
+        canonical = base64.urlsafe_b64encode(decoded).decode("ascii")
+        if original not in (canonical, canonical.rstrip("=")):
+            return None
+    return decoded
 
 
 def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
@@ -1182,13 +1193,15 @@ def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
     return keys
 
 
-def _verify_ed25519_if_key_held(payload: bytes, signature: str, keys: dict[str, bytes]) -> bool:
+def _verify_ed25519_if_key_held(
+    payload: bytes, signature: str, keys: dict[str, bytes], *, hct: bool = False
+) -> bool:
     if not signature.startswith("ed25519."):
         return False
     kid, sep, encoded = signature[len("ed25519.") :].partition(".")
     if not sep or not kid or not encoded:
         return False
-    sig_bytes = _b64url_decode_strict(encoded)
+    sig_bytes = _b64url_decode_strict(encoded, hct=hct)
     if sig_bytes is None or len(sig_bytes) != 64:
         return False
     public_raw = keys.get(kid)
@@ -1244,7 +1257,7 @@ def _validate_hct_token(
     encoded, sep, sig = token[4:].partition(".")
     if not sep or not encoded or not sig:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
-    raw_bytes = _b64url_decode_strict(encoded)
+    raw_bytes = _b64url_decode_strict(encoded, hct=True)
     if raw_bytes is None:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     try:
@@ -1265,7 +1278,7 @@ def _validate_hct_token(
     if expires_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000:
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     if sig.startswith("ed25519.") and not _verify_ed25519_if_key_held(
-        raw.encode("utf-8"), sig, ed25519_keys
+        raw_bytes, sig, ed25519_keys, hct=True
     ):
         return 401, SANDBOX_CALLER_UNAUTHORIZED
     return None

@@ -1,6 +1,13 @@
 import { Capacitor } from "@capacitor/core";
 
-/** Owner-local audio policy. iOS defaults safe; explicit choices remain authoritative. */
+/**
+ * Owner-local audio policy.
+ *
+ * Native iOS supports the dedicated AVAudioSession `.voiceChat` hardware AEC
+ * lease, so it defaults to full-duplex (`false`). Non-native iOS browsers
+ * (Mobile Safari without a native `.voiceChat` lease) still default to safe
+ * half-duplex (`true`). Explicit user choices always remain authoritative.
+ */
 const SPEAKERPHONE_SAFE_KEY_PREFIX = "one_voice_preferences_v1:";
 const SPEAKERPHONE_SAFE_KEY_SUFFIX = ":speakerphone_safe";
 
@@ -10,18 +17,47 @@ const speakerphoneListenersByUser = new Map<
   Set<(value: boolean) => void>
 >();
 
+export type SpeakerphonePreferenceOptions = {
+  /** Override native iOS `.voiceChat` hardware AEC availability (e.g. when a lease fails). */
+  nativeHardwareAecSupported?: boolean;
+};
+
+export function supportsNativeVoiceChatHardwareAec(): boolean {
+  return (
+    typeof Capacitor.isNativePlatform === "function" &&
+    Capacitor.isNativePlatform() &&
+    Capacitor.getPlatform() === "ios"
+  );
+}
+
+export function defaultSpeakerphoneSafePreference(
+  options?: SpeakerphonePreferenceOptions,
+): boolean {
+  const platform = Capacitor.getPlatform();
+  // Safari reports "web", including desktop-mode Safari on a touch iPad.
+  if (platform === "web" && typeof navigator !== "undefined") {
+    return /\b(iPhone|iPad|iPod)\b/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+  if (platform !== "ios") return false;
+  const nativeAecSupported =
+    options?.nativeHardwareAecSupported ?? supportsNativeVoiceChatHardwareAec();
+  return !nativeAecSupported;
+}
+
 export function speakerphoneSafePreferenceKey(userId: string): string {
   return `${SPEAKERPHONE_SAFE_KEY_PREFIX}${userId}${SPEAKERPHONE_SAFE_KEY_SUFFIX}`;
 }
 
-/** True when the person asked Live to stay half-duplex on this device. */
+/** True when Live should stay half-duplex on this device by explicit choice or platform fallback. */
 export function readSpeakerphoneSafePreference(
   userId: string | null | undefined,
+  options?: SpeakerphonePreferenceOptions,
 ): boolean {
   if (!userId) return false;
   const runtime = speakerphoneRuntimeByUser.get(userId);
   if (typeof runtime === "boolean") return runtime;
-  const fallback = Capacitor.getPlatform() === "ios";
+  const fallback = defaultSpeakerphoneSafePreference(options);
   if (typeof window === "undefined") return fallback;
   try {
     const stored = window.localStorage.getItem(speakerphoneSafePreferenceKey(userId));
@@ -81,8 +117,9 @@ export function forgetSpeakerphoneSafePreference(
       // Nothing further to do -- the runtime value is already cleared.
     }
   }
+  const fallback = defaultSpeakerphoneSafePreference();
   for (const listener of speakerphoneListenersByUser.get(userId) ?? []) {
-    listener(false);
+    listener(fallback);
   }
 }
 

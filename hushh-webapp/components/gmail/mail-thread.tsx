@@ -2,20 +2,22 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ArrowBendUpLeft, ChevronDown, Paperclip } from "@/components/icons";
+import { ChevronDown } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { emailPage } from "@/lib/mail/email-page";
 import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 import { openIntent } from "@/lib/mail/open-intent";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
+import { forwardOf, type MailFile, type MailForward } from "@/lib/mail/mail-forward";
 import { plainSubject, toLine } from "@/lib/mail/mail-inbox-copy";
 import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { readableEmailText } from "@/lib/mail/readable-email-text";
 import { MailFollowupsService, type MailConversationPage } from "@/lib/services/mail-followups-service";
-import { downloadFileBlob } from "@/lib/utils/native-download";
 import { MailEmailFrame } from "./mail-email-frame";
 import { MailLinkedText } from "./mail-linked-text";
+import { MailThreadFiles } from "./mail-thread-files";
+import { useMailFile } from "./use-mail-file";
 import styles from "./mail-thread.module.css";
 
 type Props = {
@@ -32,6 +34,9 @@ type Props = {
   /** Opens the email that was asked for as well as the newest one, when it is not the newest. */
   keepOpen?: boolean;
   onReply?: (source: string) => void;
+  onReplyAll?: (source: string) => void;
+  /** Opens the compose window with this email in it. Where an email can be passed on it can also be summarized. */
+  onForward?: (prefill: MailForward) => void;
   /** Where the emails are read from. It must stay the same object between renders. */
   mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document" | "images">;
 };
@@ -39,7 +44,10 @@ type Props = {
 type Email = Pick<MailConversationPage["items"][number], "source" | "subject" | "sender" | "received_at"> &
   Partial<MailConversationPage["items"][number]> & { preview?: string };
 /** One email's text read on its own: an older one, or the rest of one that was cut short. */
-type Text = { state: "loading" | "failed" } | { state: "ready"; body: string; html?: string; body_truncated: boolean; files: string[] };
+type Text = { state: "loading" | "failed" } | ({ state: "ready" } & Whole);
+type Whole = { body: string; html?: string; body_truncated: boolean; files: MailFile[] };
+/** Asked for by the owner, and kept, so showing it again asks for nothing. */
+type Summary = { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; text: string; partial: boolean; open: boolean };
 
 /** A conversation longer than this folds its middle. */
 const UNFOLDED = 5;
@@ -51,7 +59,7 @@ export function MailThread(props: Props): ReactNode {
   return <Thread key={`${props.box.account}:${props.box.connection}:${props.source}`} {...props} />;
 }
 
-function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, mail = MailFollowupsService }: Props) {
+function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, onReplyAll, onForward, mail = MailFollowupsService }: Props) {
   const { account, connection, address } = box;
   const mailbox = useMemo(() => ({ account, connection, address }), [account, connection, address]);
   const [read, setRead] = useState<{ page?: MailConversationPage; failed?: boolean }>({});
@@ -59,7 +67,9 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [unfolded, setUnfolded] = useState(false);
   const [texts, setTexts] = useState<Record<string, Text>>({});
-  const [downloading, setDownloading] = useState(false);
+  const files = useMailFile(mailbox, mail);
+  const [summaries, setSummaries] = useState<Record<string, Summary>>({});
+  const [forwarding, setForwarding] = useState<string | null>(null);
   const lifetime = useRef<AbortSignal | null>(null);
   const prefix = useId();
   const view = useRef<HTMLElement>(null);
@@ -75,7 +85,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     const keep = (text: Text) => { if (!signal.aborted) setTexts((now) => ({ ...now, [from]: text })); };
     keep({ state: "loading" });
     mail.open(mailbox, from, signal).then(
-      ({ body, html, body_truncated, files }) => keep({ state: "ready", body, html, body_truncated, files }),
+      (email) => keep({ state: "ready", ...wholeOf(email, email.body) }),
       () => keep({ state: "failed" }),
     );
   }, [mailbox, mail]);
@@ -86,9 +96,9 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     lifetime.current = signal;
     setRead({});
     let early = false;
-    mail.conversation(mailbox, source, signal, ({ body, html, body_truncated, files }) => {
+    mail.conversation(mailbox, source, signal, (email) => {
       early = true;
-      setTexts((now) => ({ ...now, [source]: { state: "ready", body, html, body_truncated, files } }));
+      setTexts((now) => ({ ...now, [source]: { state: "ready", ...wholeOf(email, email.body) } }));
     }).then(
       (page) => {
         if (signal.aborted) return;
@@ -138,18 +148,30 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     if (email.body === undefined && !texts[email.source] && busy < 2) readText(email.source, lifetime.current);
   }
 
-  async function download(name: string, from: string) {
+  function summarize(from: string) {
     const signal = lifetime.current;
-    if (!signal || downloading) return;
-    setDownloading(true);
+    const now = summaries[from];
+    if (!signal || now?.state === "loading") return;
+    const keep = (summary: Summary) => { if (!signal.aborted) setSummaries((all) => ({ ...all, [from]: summary })); };
+    if (now?.state === "ready") return keep({ ...now, open: !now.open });
+    keep({ state: "loading" });
+    MailFollowupsService.summary(mailbox, from, signal).then(
+      (found) => keep({ state: "ready", ...found, open: true }),
+      (error: unknown) => keep({ state: "failed", why: error instanceof Error ? error.message : "Couldn’t summarize this email. Try again." }),
+    );
+  }
+
+  /** Its files are fetched first, so the window opens with everything it will send. */
+  async function forward(email: Email, whole: Whole) {
+    const signal = lifetime.current;
+    if (!signal || forwarding) return;
+    setForwarding(email.source);
     try {
-      const { content } = await mail.document(mailbox, from, name, signal);
-      const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
-      await downloadFileBlob(new Blob([bytes], { type: "application/octet-stream" }), name, () => !signal.aborted);
+      onForward?.(await forwardOf(mailbox, { ...email, ...whole }, MailFollowupsService, signal));
     } catch {
-      if (!signal.aborted) toast.error("Couldn’t open this file. Try again.");
+      if (!signal.aborted) toast.error("Couldn’t forward this email. Try again.");
     } finally {
-      setDownloading(false);
+      setForwarding(null);
     }
   }
 
@@ -181,7 +203,12 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
     }
     const open = single || opened.has(email.source);
     const text = texts[email.source];
-    const body = text?.state === "ready" ? text.body : email.body;
+    /** What was read of it. Null while it is not here or could not be read. */
+    const whole = text?.state === "ready" ? text : email.body === undefined || email.unreadable ? null : wholeOf(email, email.body);
+    const body = whole?.body ?? email.body;
+    /** The rest of a long email is still on its way. */
+    const partly = Boolean(email.body_truncated && text?.state === "loading");
+    const summary = summaries[email.source];
     const about = (
       <span className={styles.head}>
         <Byline sender={email.sender} at={email.received_at} />
@@ -203,19 +230,39 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
+            {onForward && whole?.body.trim() ? (
+              <button type="button" className={styles.link} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
+                aria-busy={summary?.state === "loading"} onClick={() => summarize(email.source)}>
+                {summary?.state === "loading" ? "Summarizing…" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}
+              </button>
+            ) : null}
+            {summary?.state === "failed" ? <p role="alert">{summary.why}</p> : null}
+            {summary?.state === "ready" && summary.open ? (
+              <div role="status" className={styles.summary}>
+                <MailLinkedText text={summary.text} />
+                {summary.partial ? <p className={styles.quiet}>This email is long, so only its first part was summarized.</p> : null}
+              </div>
+            ) : null}
             <Words source={email.source} heights={heights} pictures={pictures} onPictures={onPictures} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
               cut={text?.state === "ready" ? text.body_truncated : email.body_truncated}
               onRead={() => readText(email.source, lifetime.current)} />
-            {(text?.state === "ready" ? text.files : email.files ?? []).map((name, at) => (
-              <button key={at} type="button" className={styles.file} disabled={downloading}
-                onClick={() => void download(name, email.source)}>
-                <Paperclip size={16} aria-hidden="true" />{name}
-              </button>
-            ))}
-            {onReply ? (
-              <button type="button" className={styles.reply} aria-label={`Reply to ${email.sender}`} onClick={() => onReply(email.source)}>
-                <ArrowBendUpLeft size={16} aria-hidden="true" />Reply
-              </button>
+            <MailThreadFiles files={whole?.files ?? filesOf(email)} busy={files.busy} read={(file) => files.read(file, email.source)}
+              onDownload={(file) => void files.download(file, email.source)} />
+            {onReply || onForward ? (
+              <div className={styles.answers}>
+                {onReply ? (
+                  <button type="button" className={styles.reply} aria-label={`Reply to ${email.sender}`} onClick={() => onReply(email.source)}>Reply</button>
+                ) : null}
+                {onReplyAll && email.reply_all ? (
+                  <button type="button" className={styles.reply} onClick={() => onReplyAll(email.source)}>Reply all</button>
+                ) : null}
+                {onForward ? (
+                  <button type="button" className={styles.reply} disabled={!whole || partly || forwarding !== null} aria-busy={forwarding === email.source}
+                    onClick={() => { if (whole) void forward(email, whole); }}>
+                    {forwarding === email.source && whole?.files.length ? "Adding files…" : "Forward"}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -281,6 +328,11 @@ function holdInPlace(view: HTMLElement | null, row: HTMLElement | null, top: num
   scroll();
   if (moved() >= 1) view.style.paddingBottom = "";
 }
+
+type Read = { html?: string; body_truncated?: boolean; files?: string[]; file_details?: MailFile[] };
+/** An older agent gives only the names. */
+const filesOf = ({ files = [], file_details }: Read): MailFile[] => file_details ?? files.map((name) => ({ name, size: null }));
+const wholeOf = (email: Read, body: string): Whole => ({ body, html: email.html, body_truncated: Boolean(email.body_truncated), files: filesOf(email) });
 
 const firstWords = (body: string) => splitQuotedHistory(readableEmailText(body)).fresh.replace(/\s+/g, " ").slice(0, 160);
 

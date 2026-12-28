@@ -647,6 +647,36 @@ it("applies only reviewed choices on tap and retries the failed row alone", asyn
 });
 
 
+it("shows only the replies asked for, already chosen, and applies them with one tap", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { readReview } = await import("@/lib/calendar/invitation-review");
+  const events = ["Standup","Review","Huddle"].map((title,i)=>({...pending, title, id:String(i).repeat(64),
+    review_ref:String(i).repeat(64),review_revision:"a".repeat(64),series_available:false,conflict_summary:"No conflicts",conflicts:[]}));
+  const rows=events.map(event=>({ref:event.review_ref,revision:event.review_revision,proof:"b".repeat(64)}));
+  const sent={card:"1893456000."+"c".repeat(24),chat:"chat",total:3,asked:[events[0]!.review_ref,events[2]!.review_ref],rows:[
+    {...rows[0]!,decision:"accepted" as const,reason:""},rows[1]!,{...rows[2]!,decision:"declined" as const,reason:"",note:"I am away."}]};
+  const review=readReview(sent,"chat")!;
+  expect(review.asked).toHaveLength(2);
+  expect(readReview({...sent,asked:["f".repeat(64)]},"chat")).toBeUndefined();
+  expect(readReview({...sent,rows:sent.rows.map(row=>({...row,note:5}))},"chat")).toBeUndefined();
+  const requests: {ref:string;response:string;note:string}[][]=[];
+  mock.pod.mockImplementation(async (_path:string,init:RequestInit)=>{
+    const items=JSON.parse(String(init.body)).items; requests.push(items);
+    return Response.json({results:items.map((item:typeof requests[number][number])=>({...item,status:item.response}))});
+  });
+  const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,current:()=>true};
+  render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async()=>"test"} onBusyChange={()=>undefined}/>);
+  expect(screen.getAllByRole("article").map(card=>card.getAttribute("aria-label"))).toEqual(["Standup","Huddle"]);
+  expect(screen.queryByText(/Refresh this review/)).toBeNull();
+  expect(screen.getByText("Note included")).toBeVisible();
+  expect(requests).toHaveLength(0);
+  const apply=screen.getByRole("button",{name:"Apply 2 replies"});
+  fireEvent.click(apply);fireEvent.click(apply);
+  expect(await screen.findByText("2 replies confirmed")).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.map(({ref,response,note})=>[ref[0],response,note])).toEqual([["0","accepted",""],["2","declined","I am away."]]);
+});
+
 it("guards the shared batch transport against expired sessions, stale revisions and invalid results",async()=>{
   const {submitInvitations,readReview}=await import("@/lib/calendar/invitation-review");
   const ref="d".repeat(64),revision="e".repeat(64),proof="a".repeat(64);

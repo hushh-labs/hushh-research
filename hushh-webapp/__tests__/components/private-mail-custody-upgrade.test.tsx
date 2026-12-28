@@ -82,6 +82,7 @@ describe("PrivateMailState custody upgrade", () => {
     const onRetry = vi.fn();
     const { rerender } = render(
       <PrivateMailState
+        onShowAll={() => {}}
         cause="upgrade"
         email="owner@example.test"
         onReconnect={onReconnect}
@@ -101,6 +102,7 @@ describe("PrivateMailState custody upgrade", () => {
 
     rerender(
       <PrivateMailState
+        onShowAll={() => {}}
         cause="upgrade"
         email={null}
         onReconnect={onReconnect}
@@ -235,4 +237,23 @@ describe("hub-bridged Google connector upgrade path", () => {
       expect.objectContaining({ upgradeCustody: true }),
     );
   });
+});
+
+it("offers every mailbox when the chosen one is gone", () => {
+  const all = vi.fn();
+  render(<PrivateMailState cause="choose" onReconnect={() => {}} onAdd={() => {}} onRetry={() => {}} onShowAll={all} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show all mailboxes" }));
+  expect(all).toHaveBeenCalledOnce();
+});
+
+it("offers the other mailboxes beside signing in again, when there are any", () => {
+  const all = vi.fn(), again = vi.fn();
+  const expired = (onShowAll?: () => void) => <PrivateMailState cause="expired" email="owner@example.test" onReconnect={again} onAdd={() => {}} onRetry={() => {}} onShowAll={onShowAll} />;
+  const { rerender } = render(expired(all));
+  fireEvent.click(screen.getByRole("button", { name: "Show all mailboxes" }));
+  expect(all).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+  expect(again).toHaveBeenCalledOnce();
+  rerender(expired());
+  expect(screen.queryByRole("button", { name: "Show all mailboxes" })).toBeNull();
 });

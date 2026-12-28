@@ -47,6 +47,7 @@ LOCATION = {
     "ownerGrants": [{"id": "g1"}],
     "receivedGrants": [],
     "publicInvites": [],
+    "circleInvites": [],
     "requests": [],
     "capabilityScopes": [],
 }

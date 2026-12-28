@@ -4,12 +4,16 @@ import { filtersForAgent, isFiltered, type MailFilters } from "@/lib/mail/mail-f
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import {
   MAIL_PAGE_SIZE,
+  mailChoiceSchema,
   mailInboxActionResultSchema,
   mailInboxPageSchema,
+  mailMenuSchema,
+  type MailChoice,
   type MailFolder,
   type MailInboxAction,
   type MailInboxActionResult,
   type MailInboxPage,
+  type MailMenu,
 } from "@/lib/mail/mail-inbox-model";
 import { receiptMonthSchema, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 import { forgetConversations } from "@/lib/mail/prepared-conversation";
@@ -64,6 +68,21 @@ async function failureCode(response: Response): Promise<string | null> {
   return parsed.success ? parsed.data.detail.code : null;
 }
 
+/** A list of email: a folder, a search, or one of the owner's own labels in this mailbox. */
+export type MailListAsked = { folder: MailFolder; query?: string; filters?: MailFilters; label?: string };
+
+function listBody(box: FollowupMailbox, { folder, query: words, filters, label }: MailListAsked) {
+  const query = words?.trim();
+  return {
+    account: box.account,
+    connection: box.connection,
+    folder,
+    ...(label && { label }),
+    ...(query && { query }),
+    ...(filters && isFiltered(filters) && { filters: filtersForAgent(filters) }),
+  };
+}
+
 /** The errors that mean the same thing for a read and for a change. Nothing was changed by either. */
 function knownFailure(code: string | null): Error | null {
   if (code === "GMAIL_MODIFY_PERMISSION_REQUIRED")
@@ -115,18 +134,13 @@ export const MailInboxService = {
   /** One page of conversations. `folder` "all" with a query is search. */
   async page(
     box: FollowupMailbox,
-    input: { folder: MailFolder; query?: string; filters?: MailFilters; cursor?: string | null; limit?: number },
+    input: MailListAsked & { cursor?: string | null; limit?: number },
     signal: AbortSignal,
   ): Promise<MailInboxPage> {
     signal.throwIfAborted();
-    const query = input.query?.trim();
     const narrowed = Boolean(input.filters && isFiltered(input.filters));
     const body = {
-      account: box.account,
-      connection: box.connection,
-      folder: input.folder,
-      ...(query && { query }),
-      ...(narrowed && { filters: filtersForAgent(input.filters!) }),
+      ...listBody(box, input),
       ...(input.cursor && { cursor: input.cursor }),
       ...(input.limit && { limit: input.limit }),
     };
@@ -142,7 +156,7 @@ export const MailInboxService = {
       // An older agent only knows whole pages.
       if (code === "INVALID_MAIL_REQUEST" && input.limit) return MailInboxService.page(box, { ...input, limit: undefined }, signal);
       // An older agent knows the Inbox but not its newer sections or filters, and refuses both.
-      if (code === "INVALID_MAIL_REQUEST" && (narrowed || ["important", "promotions", "receipts"].includes(input.folder)))
+      if (code === "INVALID_MAIL_REQUEST" && (narrowed || ["important", "promotions", "receipts", "label"].includes(input.folder)))
         throw new MailInboxNotAvailableError("Your private agent needs an update to show this.");
       if (code === "MAIL_PAGE_TOKEN_EXPIRED")
         throw new MailPageExpiredError("This list is out of date. Load it again.");
@@ -151,6 +165,28 @@ export const MailInboxService = {
     const page = mailInboxPageSchema.parse(await response.json());
     signal.throwIfAborted();
     return page;
+  },
+
+  /** The newest conversations of a list, up to 500, by name alone. None of them is read. */
+  async choose(box: FollowupMailbox, input: MailListAsked, signal: AbortSignal): Promise<MailChoice> {
+    signal.throwIfAborted();
+    const response = await post("gmail/followups/inbox", { ...listBody(box, input), choose: true }, signal, () => !signal.aborted);
+    if (!response.ok) {
+      const code = await failureCode(response);
+      // An older agent does not know this.
+      if (response.status === 404 || code === "INVALID_MAIL_REQUEST")
+        throw new MailInboxNotAvailableError("Your private agent needs an update to select more.");
+      throw knownFailure(code) ?? new Error("Couldn't select more. Try again.");
+    }
+    return mailChoiceSchema.parse(await response.json());
+  },
+
+  /** The receipts count and the owner's own labels of one mailbox. An older agent refuses this. */
+  async menu(box: FollowupMailbox, signal: AbortSignal): Promise<MailMenu> {
+    signal.throwIfAborted();
+    const response = await post("gmail/followups/account", { account: box.account, connection: box.connection, mail_menu: true }, signal, () => !signal.aborted);
+    if (!response.ok) throw new Error("Couldn't load labels.");
+    return z.object({ menu: mailMenuSchema }).parse(await response.json()).menu;
   },
 
   /**

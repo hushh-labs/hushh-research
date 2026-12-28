@@ -122,7 +122,7 @@ describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
 
     const model = buildPortfolioDataModel(csvResource, true);
     expect(model.totalValue).toBe("$205,815.82");
-    expect(model.investedValue).toBe("$72,000.00");
+    expect(model.investedValue).toBe("$164,436.00");
     expect(model.cashValue).toBe("$41,379.82");
     const rows = model.holdingsRows as string[][];
     expect(rows[0]?.[4]).not.toBe("--");

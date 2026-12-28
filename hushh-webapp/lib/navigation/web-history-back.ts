@@ -30,7 +30,7 @@ import {
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { resolveProfilePaneUrlState, profilePaneHistoryDepth, personPreviewHistoryEntry } from "@/lib/navigation/profile-pane";
-import { dismissTopmostOverlay, hasBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { dismissTopmostOverlay, hasBackLayer, hasUnsavedWork, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { isPersonProfilePreviewOpen } from "@/lib/connections/person-profile-preview";
 
 export type RouteLocation = { pathname: string; search: string };
@@ -182,6 +182,17 @@ export function dismissPersonPreviewOverlayOnBack(params: {
   return backward && isOverlayAbovePersonPreview(doc) && dismissTopmostOverlay(doc);
 }
 
+/**
+ * How many entries to go forward so that Back keeps unsaved work on screen, or null when it may pass.
+ * The work asks first, as if the owner had closed it. A browser without entry numbers is taken at its word.
+ */
+export function returnToUnsavedWork(previousIndex: number | null, revealedIndex: number | null, doc: Document = document): number | null {
+  if (!hasUnsavedWork()) return null;
+  const known = previousIndex !== null && revealedIndex !== null;
+  if (known && !isBackwardHistoryTraversal(previousIndex, revealedIndex)) return null;
+  return dismissTopmostOverlay(doc) ? (known ? previousIndex - revealedIndex : 1) : null;
+}
+
 function isTopmostConfirmationOpen(doc: Document): boolean {
   const overlays = doc.querySelectorAll<HTMLElement>(
     '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
@@ -278,6 +289,12 @@ export function useWebHistoryBack(pathname: string, search: string): void {
       }
     };
 
+    // Next never sees the popped page, and the entry that Back left is shown again.
+    const restoreEntry = (event: PopStateEvent, forward: number) => {
+      event.stopImmediatePropagation();
+      window.history.go(forward);
+    };
+    let returning = false;
     const onPopState = (event: PopStateEvent) => {
       // Profile writes its history synchronously, while Next's query render
       // can settle later. Keep the snapshot at the owner's actual entry so
@@ -311,17 +328,22 @@ export function useWebHistoryBack(pathname: string, search: string): void {
         // Run before Next observes the popped parent. Return to the original
         // entry so its pane metadata and any existing Forward history survive.
         // The returning pop has equal depth and follows normal pane handling.
-        event.stopImmediatePropagation();
-        window.history.go(
-          restorePersonPreview ? 1 : profilePaneHistoryDepth(previousHistoryState) -
-          profilePaneHistoryDepth(event.state),
-        );
+        restoreEntry(event, restorePersonPreview ? 1 : profilePaneHistoryDepth(previousHistoryState) -
+          profilePaneHistoryDepth(event.state));
         return;
       }
       if (personPreviewHistoryEntry(previousHistoryState) !== null || personPreviewHistoryEntry(event.state) !== null) {
         lastSettled = { pathname: window.location.pathname, search: window.location.search };
         lastSettledIndex = navigationEntryIndex();
         lastSettledHistoryState = event.state;
+        return;
+      }
+      // The pop that brings unsaved work's own entry back is not another Back.
+      const forward = returning ? null : returnToUnsavedWork(previousIndex, revealedIndex);
+      returning = forward !== null;
+      if (forward !== null) {
+        // Before Next sees the popped page, which would take the work off the screen.
+        restoreEntry(event, forward);
         return;
       }
       lastSettled = revealed;

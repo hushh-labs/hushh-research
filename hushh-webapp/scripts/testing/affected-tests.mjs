@@ -79,6 +79,7 @@ const TRUE_REPO_WIDE_SCANNERS = [
   "__tests__/components/iconography-motion.contract.test.ts",
   "__tests__/components/press-ripple.contract.test.tsx",
   "__tests__/components/shared-sheet-consumers.contract.test.tsx",
+  "__tests__/contracts/app-css-variable-definitions.test.ts",
   "__tests__/lib/auth/application-owner-ratchet.contract.test.ts",
   "__tests__/lib/pkm/reserved-branches.test.ts",
   "__tests__/services/agent-intro-private-runtime.test.ts",

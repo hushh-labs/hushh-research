@@ -280,3 +280,157 @@ final class OneCommandRecording {
 
     deinit { cancel() }
 }
+
+/// Sanitized hardware audio route category for live voice diagnostics.
+/// Never carries user-authored Bluetooth/device names.
+public enum OneVoiceLiveAudioRoute: String, Equatable {
+    case speaker
+    case receiver
+    case bluetoothHFP = "bluetooth_hfp"
+    case headphones
+    case other
+    case `default`
+
+    static func classify(_ portType: AVAudioSession.Port?) -> OneVoiceLiveAudioRoute {
+        guard let portType else { return .default }
+        switch portType {
+        case .builtInSpeaker:
+            return .speaker
+        case .builtInReceiver:
+            return .receiver
+        case .bluetoothHFP:
+            return .bluetoothHFP
+        case .headphones, .usbAudio, .bluetoothA2DP, .bluetoothLE:
+            return .headphones
+        default:
+            return .other
+        }
+    }
+}
+
+protocol LiveVoiceAudioSessionAdapter: AnyObject {
+    func activateVoiceChat(preferSpeaker: Bool) throws -> OneVoiceLiveAudioRoute
+    func deactivateVoiceChat(notifyOthers: Bool)
+}
+
+final class SystemLiveVoiceAudioSessionAdapter: LiveVoiceAudioSessionAdapter {
+    private let audioSession: AVAudioSession
+
+    init(audioSession: AVAudioSession = .sharedInstance()) {
+        self.audioSession = audioSession
+    }
+
+    func activateVoiceChat(preferSpeaker: Bool) throws -> OneVoiceLiveAudioRoute {
+        // `.voiceChat` engages Apple's hardware VoiceProcessingIO acoustic echo
+        // cancellation (AEC), AGC, and bidirectional Bluetooth HFP routing.
+        // Do not combine `.allowBluetoothA2DP`, which conflicts with HFP mic return.
+        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP]
+        if preferSpeaker {
+            options.insert(.defaultToSpeaker)
+        }
+        try audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+        try audioSession.setActive(true, options: [])
+        return OneVoiceLiveAudioRoute.classify(audioSession.currentRoute.outputs.first?.portType)
+    }
+
+    func deactivateVoiceChat(notifyOthers: Bool) {
+        let options: AVAudioSession.SetActiveOptions = notifyOthers ? .notifyOthersOnDeactivation : []
+        try? audioSession.setActive(false, options: options)
+    }
+}
+
+/// Dedicated native iOS full-duplex audio session lease for One Live Voice.
+///
+/// Coordinated through `NativeAudioOwnership` (`.liveVoice`) so it stays strictly
+/// isolated from CallKit (`.callKit`) and one-shot `.measurement` command capture
+/// (`.foregroundVoice`). Activating `.playAndRecord` + `.voiceChat` enables
+/// hardware AEC for WKWebView `getUserMedia` + WebAudio playback on speakerphone.
+final class OneVoiceLiveAudioSessionLease {
+    enum LeaseError: Error, Equatable {
+        case audioSessionBusy
+    }
+
+    let sessionID: String
+    private let adapter: any LiveVoiceAudioSessionAdapter
+    private let stateLock = NSLock()
+    private var active = false
+    private var speakerPreferred = true
+    private var route: OneVoiceLiveAudioRoute = .default
+
+    init(
+        sessionID: String,
+        adapter: (any LiveVoiceAudioSessionAdapter)? = nil
+    ) {
+        self.sessionID = sessionID
+        self.adapter = adapter ?? SystemLiveVoiceAudioSessionAdapter()
+    }
+
+    deinit {
+        stop(notifyOthers: false)
+    }
+
+    var isActive: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return active
+    }
+
+    var preferSpeaker: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return speakerPreferred
+    }
+
+    var currentRoute: OneVoiceLiveAudioRoute {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return route
+    }
+
+    @discardableResult
+    func start(preferSpeaker: Bool = true) throws -> OneVoiceLiveAudioRoute {
+        stateLock.lock()
+        if active && speakerPreferred == preferSpeaker {
+            let existingRoute = route
+            stateLock.unlock()
+            return existingRoute
+        }
+        let alreadyOwned = active
+        stateLock.unlock()
+
+        if !alreadyOwned {
+            guard NativeAudioOwnership.claim(self, kind: .liveVoice) else {
+                throw LeaseError.audioSessionBusy
+            }
+        }
+
+        do {
+            let resolvedRoute = try adapter.activateVoiceChat(preferSpeaker: preferSpeaker)
+            stateLock.lock()
+            active = true
+            speakerPreferred = preferSpeaker
+            route = resolvedRoute
+            stateLock.unlock()
+            return resolvedRoute
+        } catch {
+            if !alreadyOwned {
+                NativeAudioOwnership.release(self)
+            }
+            throw error
+        }
+    }
+
+    func stop(notifyOthers: Bool = true) {
+        stateLock.lock()
+        guard active else {
+            stateLock.unlock()
+            return
+        }
+        active = false
+        route = .default
+        stateLock.unlock()
+
+        adapter.deactivateVoiceChat(notifyOthers: notifyOthers)
+        NativeAudioOwnership.release(self)
+    }
+}

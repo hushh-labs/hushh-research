@@ -246,7 +246,7 @@ const CATEGORY_LABELS = [
   "Health",
   "Shops",
   "Hotels",
-  "Stays",
+  "Rentals",
   "Education",
   "Leisure",
   "Transit",

@@ -57,6 +57,7 @@ import {
   AgentActivityMark,
   type AgentActivityIcon,
 } from "@/components/agent/agent-turn-stream-panel";
+import { MailRowsProvider, mailRowsOf } from "@/components/agent/mail-answer-rows";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
@@ -195,7 +196,7 @@ export function GmailInformationRequestAttachment({
         onClick={() => void toggle()}
         aria-expanded={open}
         aria-controls={open ? previewId : undefined}
-        className="group relative flex min-h-14 w-full items-center gap-3 rounded-[inherit] px-3 py-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70"
+        className="group relative flex min-h-14 w-full touch-manipulation items-center gap-3 overflow-hidden rounded-[inherit] px-3 py-2.5 text-left transition active:enabled:duration-0 active:enabled:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70"
       >
         <MaterialRipple variant="none" effect="fill" />
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-black/[0.12] text-white shadow-sm">
@@ -291,6 +292,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** What the owner's calendar did after this reply: out of date, or a change to undo. */
+  calendarNote?: ReactNode;
   /** Said by the app under One's words, for the same reply. */
   memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
@@ -391,6 +394,7 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    areSlotNodesEqual(prev.calendarNote, next.calendarNote) &&
     (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
     (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
@@ -467,6 +471,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  calendarNote,
   memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
@@ -580,6 +585,7 @@ export const AgentBubble = memo(function AgentBubble({
     (event) => event.label !== "Memory" && event.label !== "Add to Memory",
   );
   const structuredExperiences = chatStructuredExperienceItems(message);
+  const mailRows = isUser ? undefined : mailRowsOf(structuredExperiences);
   // Use the activity surface only while a turn is active or when the settled
   // turn has safe, inspectable activity. Plain completed answers stay readable.
   const hasStreamContent =
@@ -738,7 +744,7 @@ export const AgentBubble = memo(function AgentBubble({
               type="button"
               onClick={() => onRate?.(liked ? null : "up")}
               className={cn(
-                "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                "relative grid h-7 w-7 touch-manipulation place-items-center overflow-hidden rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
                 liked
                   ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
                   : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
@@ -754,7 +760,7 @@ export const AgentBubble = memo(function AgentBubble({
               type="button"
               onClick={() => onRate?.(disliked ? null : "down")}
               className={cn(
-                "relative grid h-7 w-7 place-items-center rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                "relative grid h-7 w-7 touch-manipulation place-items-center overflow-hidden rounded-md border transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
                 disliked
                   ? "border-transparent bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
                   : "border-transparent text-[rgba(0,0,0,0.46)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200",
@@ -780,7 +786,7 @@ export const AgentBubble = memo(function AgentBubble({
             type="button"
             onClick={onRetry}
             disabled={retryDisabled}
-            className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
+            className="relative ml-1 inline-flex h-7 shrink-0 touch-manipulation items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
             aria-label={retryLabel}
             title={retryLabel}
           >
@@ -828,7 +834,7 @@ export const AgentBubble = memo(function AgentBubble({
               aria-expanded={thoughtExpandedInline || thoughtOpen}
               title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
               className={cn(
-                "group relative inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+                "group relative inline-flex min-h-7 [@media(pointer:coarse)]:min-h-11 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
               {isThinkingStreaming ? (
@@ -877,9 +883,10 @@ export const AgentBubble = memo(function AgentBubble({
                   setThoughtExpandedInline(false);
                   setThoughtOpen(true);
                 }}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-[120ms] hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="relative inline-flex size-6 [@media(pointer:coarse)]:size-11 shrink-0 touch-manipulation items-center justify-center overflow-hidden rounded-md text-muted-foreground/60 transition-[color,background-color,opacity] duration-[120ms] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <Maximize2 className="size-3" aria-hidden="true" />
+                <MaterialRipple variant="none" effect="glass" />
               </button>
             </div>
           ) : null}
@@ -1198,6 +1205,7 @@ export const AgentBubble = memo(function AgentBubble({
             </p>
           ))}
           {renderThoughtDisclosure()}
+          <MailRowsProvider rows={mailRows} onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}>
           {shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
               showAgentTrace={showAgentTrace}
@@ -1311,6 +1319,7 @@ export const AgentBubble = memo(function AgentBubble({
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
             <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
+          </MailRowsProvider>
           {!isUser && message.calendarReplyLookup && conversationId ? <CalendarReplyHistory locator={message.calendarReplyLookup} chat={conversationId}/> : null}
           {!isUser && isError && message.errorNotice ? (
             <div className="flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px_18px_18px_18px] border border-[color:color-mix(in_oklab,var(--destructive)_20%,var(--border))] bg-[color:color-mix(in_oklab,var(--destructive)_5%,var(--background))] px-[clamp(0.875rem,2.2vw,1rem)] py-2.5">
@@ -1364,9 +1373,10 @@ export const AgentBubble = memo(function AgentBubble({
                         window.location.reload();
                       }
                     }}
-                    className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                    className="relative inline-flex h-8 touch-manipulation items-center overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                   >
                     Refresh One
+                    <MaterialRipple variant="none" effect="glass" />
                   </button>
                 </div>
               );
@@ -1385,9 +1395,10 @@ export const AgentBubble = memo(function AgentBubble({
                       { returnsToOrigin: true },
                     );
                   }}
-                  className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className="relative inline-flex h-8 touch-manipulation items-center overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
                   {recoveryAction === "software-updates" ? "Open Agent updates" : "Open Hosting"}
+                  <MaterialRipple variant="none" effect="glass" />
                 </button>
               </div>
             );
@@ -1419,6 +1430,7 @@ export const AgentBubble = memo(function AgentBubble({
         {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} besideCard={exportBesideCard} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
+        {!isUser ? calendarNote : null}
         {!isUser && followUpsSection ? (
           <section aria-label="Suggested follow-ups" className="min-w-0">
             {followUpsSection}
@@ -1620,12 +1632,12 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
     return () => window.clearTimeout(timer);
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
-  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    <span className={`flex min-w-0 items-center gap-1 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon || display.working ? <span className="flex shrink-0">
+  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="m-0 flex max-w-[260px] items-center justify-center gap-1.5 truncate text-xs leading-4 text-muted-foreground sm:max-w-[340px]">
+    <span className={`flex min-w-0 items-center justify-center gap-1.5 leading-4 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="inline-flex h-4 min-w-3 shrink-0 items-center justify-center self-center leading-none">
         {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
       </span> : null}
-      <span className="truncate">{display.text}</span>
+      <span className="truncate leading-4">{display.text}</span>
     </span>
   </p>;
 }
@@ -1644,9 +1656,13 @@ export function chatHeaderSubtitle(input: {
   isPuppySurface: boolean;
   activeToolCalls: readonly ActiveToolCall[];
   statusText: string | null;
+  nonDefaultModelLabel?: string | null;
 }): string {
   if (input.isPuppySurface) return "";
   const current = input.activeToolCalls.at(-1);
   if (current) return `${current.activity || current.label}…`;
+  if (input.statusText === "Ready" && input.nonDefaultModelLabel) {
+    return `Ready · ${input.nonDefaultModelLabel}`;
+  }
   return input.statusText || IDLE_AGENT_SUBTITLE;
 }

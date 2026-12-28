@@ -164,7 +164,7 @@ for (const { width, height, dark } of [
 
     const cards = page.locator('[data-direct-message-page] [data-ui-role="grouped-card"]');
     await expect(cards.filter({ hasText: "No chats yet" })).toBeVisible();
-    const threadCard = cards.filter({ hasText: "Your messages" });
+    const threadCard = cards.filter({ hasText: "Start a conversation" });
     if (width >= 768) await expect(threadCard).toBeVisible();
     else await expect(threadCard).toBeHidden();
     const primary = page.getByRole("button", { name: "Start a new chat", exact: true });
@@ -1923,6 +1923,13 @@ for (const width of [390, 1280]) for (const dark of [false, true]) {
     const row = preview.locator('xpath=ancestor::button[1]');
     await expect(row.getByLabel("3 unread messages")).toBeVisible();
     await expect(row.locator("time")).toBeVisible();
+    const emptyRow = page.getByRole("group", { name: "Team circle", exact: true });
+    await expect(emptyRow.locator("time")).toBeVisible();
+    await expect(emptyRow.locator("time")).toHaveAttribute("datetime", "2026-10-01T08:30:00Z");
+    await expect(emptyRow).toContainText("6 members");
+    await expect(emptyRow.getByLabel(/unread messages/)).toHaveCount(0);
+    const emptyGeometry = await emptyRow.evaluate(node => ({ width: node.clientWidth, content: node.scrollWidth }));
+    expect(emptyGeometry.content).toBeLessThanOrEqual(emptyGeometry.width + 1);
     const geometry = await row.evaluate(node => ({ width: node.clientWidth, content: node.scrollWidth }));
     expect(geometry.content).toBeLessThanOrEqual(geometry.width + 1);
     expect(errors).toEqual([]);

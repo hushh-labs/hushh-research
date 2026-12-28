@@ -21,11 +21,12 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@hushh/morphy/ui/button";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 // 1. Defined standard class names at the top for better maintainability
 const FIELD_TRIGGER_CLASSNAME =
-  "flex min-h-10 w-full items-center justify-between gap-3 rounded-[16px] border px-3 py-2 text-left text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+  "relative flex min-h-10 w-full touch-manipulation items-center justify-between gap-3 overflow-hidden rounded-[16px] border px-3 py-2 text-left text-sm outline-none transition-[background-color,border-color,color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
 const COMMAND_ITEM_CLASSNAME =
   "rounded-[18px] border border-transparent px-3 py-3 transition-[background-color,border-color,color,transform] duration-100 ease-out hover:bg-[color:var(--app-accent-surface)] hover:text-foreground data-[selected=true]:bg-[color:var(--app-accent-surface)] data-[selected=true]:text-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45";
@@ -171,6 +172,7 @@ export function CommandPickerField<T = unknown>({
         >
           <span className="truncate font-medium tracking-tight">{triggerValue || placeholder}</span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+          <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
         </button>
         {allowClear && value ? (
           <Button
@@ -304,7 +306,7 @@ export function PopupTextEditorField({
         aria-expanded={open}
         onClick={() => setOpen(true)}
         className={cn(
-          "group flex min-h-[76px] w-full items-start justify-between gap-3 rounded-[16px] border px-3 py-3 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          "group relative flex min-h-[76px] w-full touch-manipulation items-start justify-between gap-3 overflow-hidden rounded-[16px] border px-3 py-3 text-left outline-none transition-[background-color,border-color,color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
           invalid ? "border-rose-300 dark:border-rose-500/50" : "border-border/80 bg-background hover:border-border",
           triggerClassName
         )}
@@ -323,6 +325,7 @@ export function PopupTextEditorField({
         <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition group-hover:bg-muted" aria-hidden="true">
           <FilePenLine className="h-4 w-4" />
         </span>
+        <MaterialRipple variant="none" effect="fade" disableHover className="z-0" />
       </button>
 
       <Dialog

@@ -28,6 +28,7 @@ import {
   type AgentSection,
 } from "@/lib/navigation/agent-sections";
 import { useKaiSession } from "@/lib/stores/finance-session-store";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
@@ -85,7 +86,7 @@ export function AgentSectionDropdown({
           data-testid="top-agent-section-dropdown"
           data-voice-control-id="top_agent_section_dropdown"
           className={cn(
-            "group inline-flex h-9 max-w-[9.75rem] min-w-0 items-center justify-center gap-1.5 rounded-full px-1 text-[14px] font-medium tracking-normal text-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:max-w-[12rem] sm:gap-2 sm:text-base",
+            "group relative inline-flex h-9 max-w-[9.75rem] min-w-0 touch-manipulation items-center justify-center gap-1.5 overflow-hidden rounded-full px-1 text-[14px] font-medium tracking-normal text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:max-w-[12rem] sm:gap-2 sm:text-base",
             className,
           )}
         >
@@ -97,6 +98,7 @@ export function AgentSectionDropdown({
           />
           <span className="truncate">{currentSection.label}</span>
           <ChevronDown className="h-4 w-4 shrink-0 text-current/70 transition-colors group-hover:text-current" />
+          <MaterialRipple variant="none" effect="glass" />
         </button>
       </PopoverTrigger>
       {/* The switcher sits in the centered header lane. Aligning its panel to

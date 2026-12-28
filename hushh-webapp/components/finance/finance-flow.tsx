@@ -107,6 +107,12 @@ import { trackEvent } from "@/lib/observability/client";
 import { preferPassphraseUnlockForAutomation } from "@/lib/testing/native-test";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
+import { FinanceImportReviewDraftService } from "@/lib/services/finance-import-review-draft-service";
+import { firebaseUidForOwner } from "@/lib/auth/session-owner";
+import {
+  isVaultUnlockGenerationCurrent,
+  snapshotVaultUnlockGeneration,
+} from "@/lib/vault/session-epoch";
 
 // =============================================================================
 // TYPES
@@ -119,7 +125,7 @@ const PortfolioReviewView = dynamic(
   () => loadReviewView().then((module) => module.PortfolioReviewView),
   {
     ssr: false,
-    loading: () => <ImportProgressView stage="complete" />,
+    loading: () => <ImportProgressView stage="validating" />,
   },
 );
 
@@ -361,6 +367,11 @@ function clearImportBackgroundSnapshot(userId: string): void {
   removeSessionItem(KAI_IMPORT_BACKGROUND_KEY);
 }
 
+function clearImportArtifacts(userId: string): Promise<void> {
+  clearImportBackgroundSnapshot(userId);
+  return FinanceImportReviewDraftService.clear(userId);
+}
+
 // =============================================================================
 // NORMALIZATION HELPERS
 // =============================================================================
@@ -596,13 +607,31 @@ export function KaiFlow({
 }: KaiFlowProps) {
   const nativePortfolioActive = useNativeFinancePaneActive("portfolio");
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, userId: activeAuthUserId } = useAuth();
   const {
     vaultKey,
+    isVaultUnlocked,
     vaultOwnerToken: contextVaultOwnerToken,
     tokenExpiresAt,
     unlockVault,
   } = useVault();
+  const vaultSessionUnlocked = Boolean(vaultKey) && isVaultUnlocked !== false;
+  const ownerMatchesActiveAuth = activeAuthUserId
+    ? activeAuthUserId === userId
+    : !user?.uid || user.uid === firebaseUidForOwner(userId);
+  const activeVaultSessionRef = useRef({
+    userId,
+    vaultKey: vaultSessionUnlocked ? vaultKey : null,
+    unlocked: vaultSessionUnlocked,
+    ownerMatchesActiveAuth,
+  });
+  activeVaultSessionRef.current = {
+    userId,
+    vaultKey: vaultSessionUnlocked ? vaultKey : null,
+    unlocked: vaultSessionUnlocked,
+    ownerMatchesActiveAuth,
+  };
+  const reviewDraftRestoreSeqRef = useRef(0);
   const initialVaultOwnerToken =
     vaultOwnerToken.trim().length > 0 ? vaultOwnerToken : null;
   const effectiveVaultOwnerToken =
@@ -751,7 +780,13 @@ export function KaiFlow({
   const [resumeImportAfterVault, setResumeImportAfterVault] = useState(false);
   const [pendingPlaidConnection, setPendingPlaidConnection] = useState(false);
   const [plaidConnectionError, setPlaidConnectionError] = useState<string | null>(null);
+  const [plaidNotice, setPlaidNotice] = useState<string | null>(null);
+  const [plaidStage, setPlaidStage] = useState<"idle" | "preparing" | "open" | "saving">("idle");
   const plaidConnectInFlight = useRef(false);
+  const plaidCancelRequestedRef = useRef(false);
+  const plaidActiveHandlerRef = useRef<{ destroy?: () => void } | null>(null);
+  const reviewDraftRestoreInFlightRef = useRef(false);
+  const [reviewDraftRestoring, setReviewDraftRestoring] = useState(false);
   const [pendingPlaidEnvironment, setPendingPlaidEnvironment] = useState<string | null>(null);
   const [resumePlaidAfterVault, setResumePlaidAfterVault] = useState(false);
   const [pendingSchemaPreload, setPendingSchemaPreload] = useState(false);
@@ -1064,13 +1099,28 @@ export function KaiFlow({
     role: voicePublisherRole,
   });
 
+  // Warm the review chunk early when the import flow mounts so sample/statement
+  // transitions don't stall on a secondary "Ready to review 100%" placeholder screen.
+  useEffect(() => {
+    if (state === "import_required" || state === "importing" || state === "reviewing") {
+      void loadReviewView().catch(() => undefined);
+    }
+  }, [state]);
+
+  const hasParsedPortfolioRef = useRef(Boolean(flowData.parsedPortfolio));
+  hasParsedPortfolioRef.current = Boolean(flowData.parsedPortfolio);
+
   const importRecoveryActive =
     mode === "import" ||
     requestedStage === "importing" ||
-    state === "importing";
+    requestedStage === "reviewing" ||
+    requestedStage === "import_complete" ||
+    state === "importing" ||
+    state === "reviewing";
 
   useEffect(() => {
-    if (!importRecoveryActive) return;
+    if (!importRecoveryActive) return undefined;
+    let disposed = false;
     const snapshot = loadImportBackgroundSnapshot(userId);
     if (!snapshot) {
       importResumeAppliedRef.current = false;
@@ -1078,7 +1128,74 @@ export function KaiFlow({
       activeImportTaskIdRef.current = null;
       activeImportRunIdRef.current = null;
       activeImportCursorRef.current = 0;
-      return;
+
+      // Restore an encrypted in-progress review (sample or completed statement)
+      // after a page reload / vault re-unlock, strictly bound to the active
+      // owner and unlocked vault session.
+      const wantsReviewRestore =
+        requestedStage === "reviewing" ||
+        requestedStage === "import_complete" ||
+        stateRef.current === "reviewing";
+      if (
+        wantsReviewRestore &&
+        !saveCompletedNavRef.current &&
+        !hasParsedPortfolioRef.current &&
+        userId &&
+        vaultSessionUnlocked &&
+        ownerMatchesActiveAuth
+      ) {
+        const restoreSeq = ++reviewDraftRestoreSeqRef.current;
+        const restoreOwnerId = userId;
+        const restoreVaultKey = vaultKey;
+        const restoreUnlockGeneration = snapshotVaultUnlockGeneration();
+        reviewDraftRestoreInFlightRef.current = true;
+        setReviewDraftRestoring(true);
+        void FinanceImportReviewDraftService.load(restoreOwnerId)
+          .then((draft) => {
+            const currentSession = activeVaultSessionRef.current;
+            if (
+              disposed ||
+              reviewDraftRestoreSeqRef.current !== restoreSeq ||
+              saveCompletedNavRef.current ||
+              !draft?.portfolio ||
+              !isVaultUnlockGenerationCurrent(restoreUnlockGeneration) ||
+              !currentSession.unlocked ||
+              !currentSession.ownerMatchesActiveAuth ||
+              currentSession.userId !== restoreOwnerId ||
+              currentSession.vaultKey !== restoreVaultKey
+            ) {
+              return;
+            }
+            if (draft.fileName || draft.fileSize) {
+              setResumedImportFileMeta({
+                fileName: draft.fileName,
+                fileSize: draft.fileSize,
+              });
+            }
+            setFlowData((prev) => ({
+              ...prev,
+              parsedPortfolio: prev.parsedPortfolio ?? draft.portfolio,
+            }));
+            setError(null);
+            if (stateRef.current !== "reviewing") {
+              setState("reviewing");
+            }
+          })
+          .finally(() => {
+            if (reviewDraftRestoreSeqRef.current === restoreSeq) {
+              reviewDraftRestoreInFlightRef.current = false;
+              if (!disposed) setReviewDraftRestoring(false);
+            }
+          });
+      }
+      return () => {
+        disposed = true;
+        reviewDraftRestoreSeqRef.current += 1;
+        if (reviewDraftRestoreInFlightRef.current) {
+          reviewDraftRestoreInFlightRef.current = false;
+          setReviewDraftRestoring(false);
+        }
+      };
     }
 
     if (snapshot.fileName || snapshot.fileSize) {
@@ -1108,11 +1225,11 @@ export function KaiFlow({
       if (stateRef.current !== "reviewing") {
         setState("importing");
       }
-      return;
+      return undefined;
     }
 
     if (snapshot.status === "completed" && snapshot.parsedPortfolio) {
-      if (requestedStage === "import_required") return;
+      if (requestedStage === "import_required") return undefined;
       setFlowData((prev) => ({
         ...prev,
         parsedPortfolio: stateRef.current === "reviewing" && prev.parsedPortfolio
@@ -1123,7 +1240,7 @@ export function KaiFlow({
       if (stateRef.current !== "reviewing") {
         setState("reviewing");
       }
-      return;
+      return undefined;
     }
 
     if (snapshot.status === "failed" && snapshot.errorMessage) {
@@ -1133,7 +1250,16 @@ export function KaiFlow({
         setState("import_required");
       }
     }
-  }, [importRecoveryActive, requestedStage, setState, userId]);
+    return undefined;
+  }, [
+    importRecoveryActive,
+    ownerMatchesActiveAuth,
+    requestedStage,
+    setState,
+    userId,
+    vaultKey,
+    vaultSessionUnlocked,
+  ]);
 
   useEffect(() => {
     if (!importRecoveryActive) return;
@@ -1320,7 +1446,7 @@ export function KaiFlow({
           controller.signal.throwIfAborted();
         if (!response.ok) {
           if (response.status === 404 || response.status === 410) {
-            clearImportBackgroundSnapshot(userId);
+            void clearImportArtifacts(userId);
             importResumeAppliedRef.current = false;
             importSnapshotUpdatedAtRef.current = null;
             activeImportTaskIdRef.current = null;
@@ -1703,6 +1829,7 @@ export function KaiFlow({
         holdings: normalizedCachedHoldings,
       };
       setPortfolioData(userId, normalizedCachedPortfolio);
+      void clearImportArtifacts(userId);
       setFlowData({
         hasFinancialData: true,
         holdingsCount: normalizedCachedPortfolio.holdings?.length || 0,
@@ -2083,7 +2210,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2100,7 +2227,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2131,7 +2258,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2142,7 +2269,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2159,7 +2286,7 @@ export function KaiFlow({
           if (snapshot.taskId) {
             AppBackgroundTaskService.dismissTask(snapshot.taskId);
           }
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           activeImportTaskIdRef.current = null;
@@ -2395,7 +2522,6 @@ export function KaiFlow({
         let chunkLineBuffer = "";
         let parsedPortfolio: ReviewPortfolioData | null = null;
         let terminalStreamFailureMessage: string | null = null;
-        let terminalStreamFailureDetails: string | undefined;
         const validStages = new Set<ImportStage>([
           "idle",
           "uploading",
@@ -2934,12 +3060,11 @@ export function KaiFlow({
                 break;
               }
               case "aborted": {
-                const message =
+                const baseMessage =
                   "Import was interrupted before completion. Please retry.";
+                const details = formatQualityGateDetails(payload.quality_gate);
+                const message = details ? `${baseMessage} (${details})` : baseMessage;
                 terminalStreamFailureMessage = message;
-                terminalStreamFailureDetails = formatQualityGateDetails(
-                  payload.quality_gate,
-                );
                 applyStreaming((prev) => ({
                   ...prev,
                   stage: "error",
@@ -2958,16 +3083,15 @@ export function KaiFlow({
                 break;
               }
               case "error": {
-                const message = sanitizeInvestorCopy(
+                const baseMessage = sanitizeInvestorCopy(
                   typeof payload.message === "string"
                     ? payload.message
                     : "Import could not be completed for this statement.",
                   "Import could not be completed for this statement.",
                 );
+                const details = formatQualityGateDetails(payload.quality_gate);
+                const message = details ? `${baseMessage} (${details})` : baseMessage;
                 terminalStreamFailureMessage = message;
-                terminalStreamFailureDetails = formatQualityGateDetails(
-                  payload.quality_gate,
-                );
                 applyStreaming((prev) => ({
                   ...prev,
                   stage: "error",
@@ -3010,12 +3134,6 @@ export function KaiFlow({
             );
           }
           setError(terminalStreamFailureMessage);
-          toast.error(
-            terminalStreamFailureMessage,
-            terminalStreamFailureDetails
-              ? { description: terminalStreamFailureDetails }
-              : undefined,
-          );
           setState("importing");
           return;
         }
@@ -3078,7 +3196,6 @@ export function KaiFlow({
               "Import stalled with no backend updates. Please retry this statement.";
             trackImportTerminalTelemetry("error");
             setError(stalledMessage);
-            toast.error(stalledMessage);
             setStreaming((prev) => ({
               ...prev,
               stage: "error",
@@ -3099,7 +3216,6 @@ export function KaiFlow({
               "Import was interrupted before completion. Please retry.";
             trackImportTerminalTelemetry("error");
             setError(interruptedMessage);
-            toast.error(interruptedMessage);
             setStreaming((prev) => ({
               ...prev,
               stage: "error",
@@ -3129,7 +3245,7 @@ export function KaiFlow({
           }
 
           persistBackgroundSnapshot("canceled");
-          clearImportBackgroundSnapshot(userId);
+          void clearImportArtifacts(userId);
           importResumeAppliedRef.current = false;
           importSnapshotUpdatedAtRef.current = null;
           if (importTaskId) {
@@ -3155,7 +3271,6 @@ export function KaiFlow({
           : "We could not import your portfolio. Please try again.";
         trackImportTerminalTelemetry("error");
         setError(safeError);
-        toast.error(safeError);
         applyStreaming((prev) => ({
           ...prev,
           stage: "error",
@@ -3268,6 +3383,35 @@ export function KaiFlow({
     effectiveVaultOwnerToken,
   ]);
 
+  // Seal active review portfolio in encrypted device storage so refresh/re-unlock
+  // restores the review screen instead of dropping back to empty Add portfolio.
+  useEffect(() => {
+    if (
+      state !== "reviewing" ||
+      !flowData.parsedPortfolio ||
+      !userId ||
+      !vaultSessionUnlocked ||
+      !ownerMatchesActiveAuth ||
+      saveCompletedNavRef.current
+    ) {
+      return;
+    }
+    void FinanceImportReviewDraftService.save({
+      userId,
+      portfolio: flowData.parsedPortfolio,
+      fileName: lastImportFileRef.current?.name ?? resumedImportFileMeta.fileName,
+      fileSize: lastImportFileRef.current?.size ?? resumedImportFileMeta.fileSize,
+    });
+  }, [
+    flowData.parsedPortfolio,
+    ownerMatchesActiveAuth,
+    resumedImportFileMeta.fileName,
+    resumedImportFileMeta.fileSize,
+    state,
+    userId,
+    vaultSessionUnlocked,
+  ]);
+
   // Drop a finished (or abandoned) extraction: the stored snapshot, its
   // background task, and the parsed result. Without this the snapshot restore
   // reopens the same review on the next render or visit.
@@ -3276,7 +3420,7 @@ export function KaiFlow({
     if (snapshot?.taskId) {
       AppBackgroundTaskService.dismissTask(snapshot.taskId);
     }
-    clearImportBackgroundSnapshot(userId);
+    void clearImportArtifacts(userId);
     importResumeAppliedRef.current = false;
     importSnapshotUpdatedAtRef.current = null;
     activeImportTaskIdRef.current = null;
@@ -3320,7 +3464,7 @@ export function KaiFlow({
     activeImportCursorRef.current = 0;
     importResumeAppliedRef.current = false;
     importSnapshotUpdatedAtRef.current = null;
-    clearImportBackgroundSnapshot(userId);
+    void clearImportArtifacts(userId);
     setBusyOperation("portfolio_import_stream", false);
     setState(flowData.portfolioData ? "dashboard" : "import_required");
     setStreaming(createInitialStreamingState());
@@ -3355,7 +3499,7 @@ export function KaiFlow({
     }
     activeImportRunIdRef.current = null;
     activeImportCursorRef.current = 0;
-    clearImportBackgroundSnapshot(userId);
+    void clearImportArtifacts(userId);
     setError(null);
     const retryFile = lastImportFileRef.current;
     setStreaming(createInitialStreamingState());
@@ -3383,6 +3527,12 @@ export function KaiFlow({
       CacheSyncService.onPortfolioUpserted(userId, portfolioData);
 
       saveCompletedNavRef.current = true;
+      // Transition out of "reviewing" synchronously before clearing parsedPortfolio
+      // so the fallback <ImportProgressView stage="validating" /> (95% progressbar)
+      // never flashes into the DOM or accessibility tree after Save.
+      setState("dashboard");
+      setStreaming(createInitialStreamingState());
+      const clearArtifactsPromise = clearImportArtifacts(userId);
       setFlowData({
         hasFinancialData: true,
         holdingsCount: savedData.holdings?.length || 0,
@@ -3390,7 +3540,6 @@ export function KaiFlow({
         portfolioData,
         parsedPortfolio: undefined, // Clear parsed data
       });
-      clearImportBackgroundSnapshot(userId);
       setResumedImportFileMeta({});
       importResumeAppliedRef.current = false;
       importSnapshotUpdatedAtRef.current = null;
@@ -3400,24 +3549,19 @@ export function KaiFlow({
         AppBackgroundTaskService.dismissTask(activeImportTaskIdRef.current);
         activeImportTaskIdRef.current = null;
       }
+      await clearArtifactsPromise;
       trackEvent("import_save_completed", {
         result: "success",
       });
 
       if (mode === "import") {
         if (await finishFinanceSetupIfActive("statement")) {
-          // The setup route keeps this flow mounted; leave the review stage
-          // or the parsed portfolio we just cleared renders as a loader.
-          setState("dashboard");
           return;
         }
         setOnboardingFlowActiveCookie(false);
-        setState("dashboard");
         router.replace(ROUTES.KAI_DASHBOARD);
         return;
       }
-
-      setState("dashboard");
     },
     [
       finishFinanceSetupIfActive,
@@ -3436,6 +3580,7 @@ export function KaiFlow({
       skipSourceInFlight.current = true;
       setIsSkippingSource(true);
       PreVaultSensitiveDraftService.clearFinanceIntent(userId);
+      void clearImportArtifacts(userId);
       try {
         if (await finishFinanceSetupIfActive("later")) return;
         setOnboardingFlowActiveCookie(false);
@@ -3449,6 +3594,7 @@ export function KaiFlow({
       return;
     }
 
+    void clearImportArtifacts(userId);
     setState("dashboard");
     // Only reset flowData if there's no existing portfolio data
     // This preserves data when user clicks "Upload New Statement" then skips
@@ -3489,6 +3635,10 @@ export function KaiFlow({
         return;
       }
       plaidConnectInFlight.current = true;
+      plaidCancelRequestedRef.current = false;
+      setPlaidNotice(null);
+      setPlaidConnectionError(null);
+      setPlaidStage("preparing");
       setIsConnectingPlaid(true);
       let stage: "preparing" | "opening" | "saving" = "preparing";
       try {
@@ -3498,6 +3648,10 @@ export function KaiFlow({
         const vaultLink = await runKaiStepWithTimeout("Preparing bank connection", createVaultLink({
           vaultOwnerToken: effectiveVaultOwnerToken,
         }));
+        if (plaidCancelRequestedRef.current) {
+          setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
+          return;
+        }
         if (!vaultLink.linkToken) throw new Error("Plaid Link token missing.");
         if (onSetupSourceSettled) {
           const journey = await runKaiStepWithTimeout(
@@ -3506,6 +3660,10 @@ export function KaiFlow({
               force: true,
             }),
           );
+          if (plaidCancelRequestedRef.current) {
+            setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
+            return;
+          }
           if (isActiveFinanceSetupJourney(journey)) {
             shouldSettleSetupSource = true;
             onboardingAttemptId =
@@ -3533,8 +3691,16 @@ export function KaiFlow({
             // workspace. Do not mutate setup journey state, but do allow Plaid.
           }
         }
+        if (plaidCancelRequestedRef.current) {
+          setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
+          return;
+        }
         stage = "opening";
         const Plaid = await loadPlaidLink();
+        if (plaidCancelRequestedRef.current) {
+          setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
+          return;
+        }
         // Web OAuth banks leave the page; the return page finishes from here.
         rememberVaultOAuthReturn({ userId, link: vaultLink, onboardingAttemptId });
         await new Promise<void>((resolve, reject) => {
@@ -3546,19 +3712,25 @@ export function KaiFlow({
             if (settled) return;
             settled = true;
             clearOpenTimeout();
+            plaidActiveHandlerRef.current = null;
             callback();
           };
 
           const handler = Plaid.create({
             token: vaultLink.linkToken,
             onEvent: (eventName: string) => {
-              if (eventName === "OPEN") clearOpenTimeout();
+              if (eventName === "OPEN") {
+                clearOpenTimeout();
+                // Hide background "Preparing Plaid..." text once Plaid's modal is open.
+                setPlaidStage("open");
+              }
             },
             onSuccess: (publicToken: string) => {
               if (settled || saving) return;
               saving = true;
               clearOpenTimeout();
               stage = "saving";
+              setPlaidStage("saving");
               void sealVaultPlaidConnection({
                 userId,
                 vaultKey,
@@ -3568,6 +3740,7 @@ export function KaiFlow({
               })
                 .then(({ status }) => {
                   clearPlaidOAuthResumeSession();
+                  void clearImportArtifacts(userId);
                   setPlaidStatus(status);
                   const plaidPortfolio =
                     status?.aggregate?.portfolio_data || null;
@@ -3641,6 +3814,10 @@ export function KaiFlow({
             },
             onExit: (exitError: Record<string, unknown> | null) => {
               if (saving) return;
+              // Re-enable all choices immediately on exit before background cleanup settles.
+              plaidConnectInFlight.current = false;
+              setIsConnectingPlaid(false);
+              setPlaidStage("idle");
               finish(() => {
                 handler.destroy?.();
                 clearPlaidOAuthResumeSession();
@@ -3648,6 +3825,7 @@ export function KaiFlow({
                   reject(new Error("Plaid Link closed with an error."));
                   return;
                 }
+                setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
                 if (onboardingAttemptId) {
                   const settledAttemptId = onboardingAttemptId;
                   void runKaiStepWithTimeout(
@@ -3665,6 +3843,7 @@ export function KaiFlow({
             },
           });
 
+          plaidActiveHandlerRef.current = handler;
           if (vaultLink.platform === "web") {
             openTimeout = setTimeout(() => finish(() => {
               handler.destroy?.();
@@ -3704,6 +3883,7 @@ export function KaiFlow({
       } finally {
         plaidConnectInFlight.current = false;
         setIsConnectingPlaid(false);
+        setPlaidStage("idle");
         void loadPlaidStatusSnapshot().catch((statusError) => {
           console.warn("[KaiFlow] Could not refresh Plaid status after connection:", statusError);
         });
@@ -3726,6 +3906,17 @@ export function KaiFlow({
       vaultKey,
     ],
   );
+
+  const handleCancelPlaid = useCallback(() => {
+    plaidCancelRequestedRef.current = true;
+    plaidActiveHandlerRef.current?.destroy?.();
+    plaidActiveHandlerRef.current = null;
+    plaidConnectInFlight.current = false;
+    setIsConnectingPlaid(false);
+    setPlaidStage("idle");
+    setPlaidConnectionError(null);
+    setPlaidNotice("Plaid connection cancelled. You can try again or upload a statement.");
+  }, []);
 
   useEffect(() => {
     if (!resumePlaidAfterVault) return;
@@ -3768,6 +3959,7 @@ export function KaiFlow({
     // clobber yet -- because this hasn't set state to "reviewing" yet --
     // would otherwise still win the race).
     discardImportResult();
+    saveCompletedNavRef.current = false;
     PreVaultSensitiveDraftService.clearFinanceIntent(userId);
     setIsPreloadingSchema(true);
     setError(null);
@@ -3885,16 +4077,18 @@ export function KaiFlow({
       saveCompletedNavRef.current ||
       state !== "reviewing" ||
       flowData.parsedPortfolio ||
-      isPreloadingSchema
+      isPreloadingSchema ||
+      reviewDraftRestoring ||
+      reviewDraftRestoreInFlightRef.current
     ) {
       return;
     }
     const timer = window.setTimeout(() => {
-      if (saveCompletedNavRef.current) return;
+      if (saveCompletedNavRef.current || reviewDraftRestoreInFlightRef.current) return;
       setState(mode === "import" ? "import_required" : "dashboard");
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [flowData.parsedPortfolio, isPreloadingSchema, mode, setState, state]);
+  }, [flowData.parsedPortfolio, isPreloadingSchema, mode, reviewDraftRestoring, setState, state]);
 
   if (state === "checking") {
     return (
@@ -3925,6 +4119,9 @@ export function KaiFlow({
           onSkip={handleSkipImport}
           onPreloadSchema={() => void handlePreloadSchema()}
           onConnectPlaid={(environment) => void handleConnectPlaid(environment)}
+          onCancelPlaid={handleCancelPlaid}
+          plaidStage={plaidStage}
+          plaidNotice={plaidNotice}
           isUploading={isPreparingStatement}
           isSkippingSource={isSkippingSource}
           isPreloadingSchema={isPreloadingSchema}
@@ -3977,6 +4174,8 @@ export function KaiFlow({
           onStageComplete={
             deferSensitiveActionsUntilSetupFinalized && mode === "import"
               ? async () => {
+                  saveCompletedNavRef.current = true;
+                  await clearImportArtifacts(userId);
                   if (await finishFinanceSetupIfActive("statement")) return;
                   router.push(setupRecoveryRoute);
                 }
@@ -4027,6 +4226,10 @@ export function KaiFlow({
             onConnectPlaid={(environment) =>
               void handleConnectPlaid(environment)
             }
+            onCancelPlaid={handleCancelPlaid}
+            plaidStage={plaidStage}
+            plaidNotice={plaidNotice}
+            plaidConnectionError={plaidConnectionError}
             isUploading={isPreparingStatement}
             isPreloadingSchema={isPreloadingSchema}
             isConnectingPlaid={isConnectingPlaid}

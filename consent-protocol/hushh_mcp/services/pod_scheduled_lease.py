@@ -25,6 +25,7 @@ class ScheduledExecutionLease:
         self.quiescent = True
         self.settled = False
         self.tasks: set[asyncio.Task] = set()
+        self.last_telemetry: dict[str, object] = {}
 
     def _current(self, rows: dict) -> dict:
         row = rows.get(self.claimed["id"])

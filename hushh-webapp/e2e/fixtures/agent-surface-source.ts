@@ -133,10 +133,9 @@ const profilePhotoClass = one(
   WORKSPACE_PATH,
 )[1];
 
-one(header, /<ModelRuntimeCombobox\b/, "unified model and runtime control", WORKSPACE_PATH);
-if (/<(?:SegmentedControl|SelectTrigger)\b/.test(header) ||
-    header.indexOf("<ModelRuntimeCombobox") > header.indexOf('data-testid="profile-open-button"')) {
-  fail("one model and runtime control before Profile", WORKSPACE_PATH);
+one(workspace, /modelControl=\{\s*<ModelRuntimeCombobox\b/, "model and runtime control in One's sheet", WORKSPACE_PATH);
+if (/<(?:SegmentedControl|SelectTrigger|ModelRuntimeCombobox)\b/.test(header)) {
+  fail("a header with only History, One and Profile", WORKSPACE_PATH);
 }
 
 // The transcripts stay mounted during the cross-slide. The composer has its own guard.

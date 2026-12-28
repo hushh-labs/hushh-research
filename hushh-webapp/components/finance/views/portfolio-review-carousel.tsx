@@ -35,11 +35,12 @@ export function PortfolioReviewCarousel({ takeaway, model, netDeposits, missing,
   const swipeStart = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const [touching, setTouching] = useState(false);
   const [selection, setSelection] = useState<Slide["id"] | null>(null);
-  const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
+  // Default to paused so cards never rotate out from under the reader unless resumed explicitly.
+  const [pauseOverride, setPauseOverride] = useState<boolean | null>(true);
   const [hovered, setHovered] = useState(false);
   const [reading, setReading] = useState(false);
   const [visible, setVisible] = useState(true);
-  const paused = pauseOverride ?? reducedMotion;
+  const paused = pauseOverride ?? (reducedMotion || true);
   const rotationLabel = paused ? "Resume review rotation" : "Pause review rotation";
   const scenario = useMemo(() => portfolioDownsideFacts(model), [model]);
   const slides: Slide[] = [];

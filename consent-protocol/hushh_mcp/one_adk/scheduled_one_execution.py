@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -25,6 +24,7 @@ from hushh_mcp.one_adk.mcp_call_approval import (
 )
 from hushh_mcp.one_adk.mcp_pending_call import pending_resume_scope, private_pending_call_scope
 from hushh_mcp.one_adk.mcp_turn_scope import McpTurnResources, bind_mcp_turn
+from hushh_mcp.one_adk.memory_telemetry import record_schedule_event
 from hushh_mcp.one_adk.request_secrets import (
     consume_request_secret,
     resolve_request_secret,
@@ -54,12 +54,14 @@ _SCHEDULED_RUN_TIMEOUT_SECONDS = 240.0
 
 
 class _AccessPlugin(BasePlugin):
-    def __init__(self, check, *, gemini_model=None, allow_result_repair=False):
+    def __init__(self, check, *, gemini_model=None, allow_result_repair=False, goal_linked=False):
         super().__init__(name="scheduled_owner_access")
         self.check = check
+        self.goal_linked = goal_linked
         self.gemini_model = gemini_model
         self.recovered_forced_call = False
         self.allow_result_repair = allow_result_repair
+        self.llm_calls = 0
 
     @staticmethod
     def _allow_automatic_choice(request):
@@ -82,6 +84,7 @@ class _AccessPlugin(BasePlugin):
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        self.llm_calls += 1
         if (
             callback_context.agent_name == "one"
             and "propose_scheduled_gmail_send" in llm_request.tools_dict
@@ -104,9 +107,11 @@ class _AccessPlugin(BasePlugin):
         self.allow_result_repair = False
         await self.check()
 
-    async def _infer_once(self, context, request):
+    async def _infer_once(self, context, request, *, event: str):
         await self.check()
         context._invocation_context.increment_llm_call_count()
+        self.llm_calls += 1
+        record_schedule_event(event, goal_linked=self.goal_linked)
         async with aclosing(
             self.gemini_model.generate_content_async(request, stream=False)
         ) as responses:
@@ -137,8 +142,7 @@ class _AccessPlugin(BasePlugin):
         if not self._allow_automatic_choice(retry):
             return None
         self.recovered_forced_call = True
-        logging.getLogger(__name__).info("scheduled_model.rejected_forced_call_retry")
-        response = await self._infer_once(callback_context, retry)
+        response = await self._infer_once(callback_context, retry, event="model_retry")
         if response is None or response.get_function_calls():
             return response
         # AUTO can stop with prose. Only a fresh task with no tool invocation
@@ -157,7 +161,6 @@ class _AccessPlugin(BasePlugin):
             or not scheduled_finish_tool(retry.tools_dict.get("finish_task"), callback_context)
         ):
             return None
-        logging.getLogger(__name__).info("scheduled_model.missing_terminal_correction")
         retry.append_instructions(
             [
                 "The previous response did not return a task result. Call finish_task once. "
@@ -166,7 +169,7 @@ class _AccessPlugin(BasePlugin):
                 "and explain the next step. Never report an unperformed action as completed."
             ]
         )
-        corrected = await self._infer_once(callback_context, retry)
+        corrected = await self._infer_once(callback_context, retry, event="terminal_correction")
         if (
             corrected
             and not corrected.error_code
@@ -188,6 +191,10 @@ class _Owner:
 
 
 class _Segment:
+    _access_plugin: _AccessPlugin | None = None
+    _resolved_provider: str = ""
+    _resolved_model: str = ""
+
     def __init__(self, capability: ScheduledOneTask, lease: ScheduledExecutionLease):
         self.capability, self.lease = capability, lease
         self.invocation = capability.grants.invocation(lease)
@@ -206,6 +213,9 @@ class _Segment:
         # The app's sealed memory.md copy; when there is one it is the only memory.
         self._document: Any = None
         self._review_model: Any = None
+        self._access_plugin: _AccessPlugin | None = None
+        self._resolved_provider = ""
+        self._resolved_model = ""
 
     async def check(self):
         await self.lease.check()
@@ -246,8 +256,22 @@ class _Segment:
         )
         stack.push_async_callback(self.scope.close)
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+        from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
         from hushh_mcp.one_adk.wiki_recall_tools import optional_pod_wiki_library
+
+        self._resolved_provider = str(resolved.binding.provider or "")
+        self._resolved_model = str(resolved.binding.model or "")
+        self._access_plugin = _AccessPlugin(
+            self.check,
+            gemini_model=model if resolved.binding.provider == "gemini" else None,
+            goal_linked=bool(self.lease.claimed["terms"].get("goal_id")),
+            allow_result_repair=(
+                self.owner.authority.environment == "dev"
+                # A reclaimed approval always carries its sealed checkpoint.
+                and self.lease.claimed.get("checkpoint") is None
+            ),
+        )
 
         self._document = await self._memory_document()
         single_memory = self._document is not None
@@ -278,15 +302,8 @@ class _Segment:
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
                     plugins=[
-                        _AccessPlugin(
-                            self.check,
-                            gemini_model=model if resolved.binding.provider == "gemini" else None,
-                            allow_result_repair=(
-                                self.owner.authority.environment == "dev"
-                                # A reclaimed approval always carries its sealed checkpoint.
-                                and self.lease.claimed.get("checkpoint") is None
-                            ),
-                        ),
+                        ToolOutcomeTelemetryPlugin(),
+                        self._access_plugin,
                         SafeSchemaRetryToolPlugin(),
                         *product_activity_plugins("agent_one"),
                     ],
@@ -466,6 +483,14 @@ class _Segment:
             await self.check()
             return await self.outcome()
         finally:
+            lease = getattr(self, "lease", None)
+            if lease is not None:
+                access_plugin = getattr(self, "_access_plugin", None)
+                lease.last_telemetry = {
+                    "provider": getattr(self, "_resolved_provider", ""),
+                    "model": getattr(self, "_resolved_model", ""),
+                    "llm_calls_used": access_plugin.llm_calls if access_plugin else 0,
+                }
             for ref in ephemeral_refs:
                 consume_request_secret(ref)
 

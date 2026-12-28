@@ -427,6 +427,10 @@ export class CacheSyncService {
       }
     }
     cache.invalidate(`pkm_domain_resource_${userId}_available_scopes`);
+    // Synchronously evict in-memory PkmDomainResource entries BEFORE emitting
+    // domain-stored events so listeners (e.g. usePortfolioReview) never peek
+    // stale pre-save preferences while the async dynamic import resolves.
+    cache.invalidatePattern(`pkm_domain_resource_${userId}_${domain}_`);
     void import("@/lib/pkm/pkm-domain-resource")
       .then(({ PkmDomainResourceService }) => {
         PkmDomainResourceService.invalidateDomain(userId, domain, {
@@ -700,11 +704,21 @@ export class CacheSyncService {
     this.onKaiMarketContextChanged(userId);
   }
 
-  static onConsentMutated(userId: string): void {
-    const cache = CacheService.getInstance();
-    // Reads right after this change must not take the web proxy's hot copy
-    // from before it (see consent-read-after-write.ts).
+  static availableScopesCacheKey(userId: string): string {
+    return `pkm_domain_resource_${userId}_available_scopes`;
+  }
+
+  /** Retire this owner's pending reads before eviction notifies cache observers. */
+  static invalidateScopeDiscovery(userId: string): void {
     noteConsentMutated(userId);
+    CacheService.getInstance().invalidate(this.availableScopesCacheKey(userId));
+  }
+
+  static onConsentMutated(userId: string, publishManifest?: () => void): void {
+    const cache = CacheService.getInstance();
+    // Consent Center also uses this generation to revalidate the proxy's hot copy.
+    this.invalidateScopeDiscovery(userId);
+    publishManifest?.();
     this.onFeedChanged(userId);
     // Consent changes alter which lifecycle cards and safe descriptors are
     // authoritative. The Chat-history owner clears its own snapshot without
@@ -1026,7 +1040,9 @@ export class CacheSyncService {
   /** Message events invalidate inactive snapshots; the active view reconciles in place. */
   static onDirectMessagesMutated(userId: string): void {
     CacheService.getInstance().invalidateMany([
-      CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId), CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_INBOX(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
     ]);
   }
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent } from "react";
-import { snapMinutes, type Proposal } from "@/lib/calendar/calendar-invitation-day";
+import { compactRange } from "@/lib/calendar/calendar-invitation-model";
+import { dayBlocks, snapMinutes, type NamedMeeting, type Proposal } from "@/lib/calendar/calendar-invitation-day";
 import { dayBounds, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import styles from "./calendar-proposal.module.css";
 
@@ -10,12 +11,32 @@ export type TimelineColumn = {
   key: string; label: string; hint?: string;
   /** `unknown` draws the column hatched: a calendar that was not read is never drawn as free. */
   state: "known" | "unknown"; busy: ScheduleInterval[]; summary: string;
+  /** What the busy time is called, where the owner may see it. Busy time without a name reads "Busy". */
+  events?: NamedMeeting[];
 };
 
 const HOUR_PX = 44;
+/** The shortest block that still holds one line of text, and one line of it. */
+const BLOCK_PX = 16;
+const LINE_PX = 15;
 const STEP = 15;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+
+/** One person's meetings for the day: solid blocks with the meeting's name, and its time when there is room for it. */
+function DayBlocks({ column, day, zone, y }: { column: TimelineColumn; day: ScheduleInterval; zone: string; y: (instant: number) => number }) {
+  const blocks = useMemo(() => dayBlocks(column.busy, column.events), [column.busy, column.events]);
+  return blocks.map(block => {
+    if (block.start >= day.end || block.end <= day.start) return null;
+    const top = y(block.start), height = Math.max(y(block.end) - top - 1, BLOCK_PX);
+    const lines = Math.floor((height - 4) / LINE_PX);
+    return <span key={`${block.start}:${block.end}:${block.title}`} className={styles.busy} data-event-title={block.title} data-short={lines < 2 || undefined}
+      style={{ top, height, left: `calc(${(block.lane / block.lanes) * 100}% + 2px)`, width: `calc(${100 / block.lanes}% - 4px)` }}>
+      <b style={{ WebkitLineClamp: Math.max(1, lines - 1) }}>{block.title}</b>
+      {lines > 1 ? <small>{compactRange(block, zone)}</small> : null}
+    </span>;
+  });
+}
 
 function hourLabel(hour: number): string {
   if (hour === 0) return "12 am";
@@ -25,7 +46,7 @@ function hourLabel(hour: number): string {
 
 /**
  * The day as a column per person, the way Google's Propose a new time shows it. It only draws
- * what it is given (busy blocks, the requested time, the proposal) and turns a click, a drag or
+ * what it is given (each person's meetings, the requested time, the proposal) and turns a click, a drag or
  * the arrow keys into a new proposal; it never decides what is free.
  */
 export function ProposalTimeline({ date, zone, columns, original, proposal, minutes, now, disabled, onPick }: {
@@ -111,13 +132,13 @@ export function ProposalTimeline({ date, zone, columns, original, proposal, minu
         {hours.map(hour => <span key={hour} style={{ top: hour * HOUR_PX }}>{hour === 0 ? "" : hourLabel(hour)}</span>)}
       </div>
       {columns.map((column, index) => <div key={column.key} className={styles.col} style={{ height, gridColumn: index + 2, gridRow: 2 }} data-state={column.state} role="group" aria-label={`${column.label}: ${column.summary}`}>
-        {column.busy.map((block, position) => block.start < day.end && block.end > day.start
-          ? <span key={position} className={styles.busy} style={{ top: y(block.start), height: Math.max(y(block.end) - y(block.start), 3) }} /> : null)}
+        {/* Past time is shaded under the meetings, so their names stay easy to read. */}
+        {pastTo ? <div className={styles.past} style={{ top: 0, height: pastTo }} /> : null}
+        <DayBlocks column={column} day={day} zone={zone} y={y} />
       </div>)}
       <div ref={hit} className={styles.hit} style={{ height, gridColumn: `2 / span ${columns.length}`, gridRow: 2 }} role="application" tabIndex={disabled ? -1 : 0} data-disabled={disabled || undefined}
         aria-label="Day timeline. Click a time to propose it, drag to choose the length, or use the up and down arrow keys to move the proposed time."
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} onKeyDown={key}>
-        {pastTo ? <div className={styles.past} style={{ top: 0, height: pastTo }} /> : null}
         {band ? <div className={`${styles.band} ${styles.original}`} style={{ top: y(band.start), height: Math.max(y(band.end) - y(band.start), 6) }}><span>Requested</span></div> : null}
         {chosen ? <div className={`${styles.band} ${styles.proposed}`} style={{ top: y(chosen.start), height: Math.max(y(chosen.end) - y(chosen.start), 6) }}><span>Proposed</span></div> : null}
       </div>

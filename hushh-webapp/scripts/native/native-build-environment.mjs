@@ -34,13 +34,30 @@ export function nativeProfileMetadata(rawProfile) {
   }
 }
 
+export function assertNoStaleOverlayDrift({ overlay, overlayName, localEnv }) {
+  const overlayProject = String(overlay?.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "").trim();
+  const localProject = String(localEnv?.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "").trim();
+  if (overlayProject && localProject && overlayProject !== localProject) {
+    throw new Error(
+      `Stale ${overlayName} targets Firebase project ${overlayProject}, conflicting with .env.local (${localProject}). Pass APP_RUNTIME_PROFILE=dev|uat|prod|local or remove ${overlayName}.`,
+    );
+  }
+}
+
 export function resolveNativeBuildEnvironment({ appRoot, env = process.env, audit = false }) {
   const overlayPath = path.join(appRoot, ".env.native.ios.local");
+  const localPath = path.join(appRoot, ".env.local");
   // Preserve the saved native release overlay only when no explicit profile
-  // was selected. It can never fill missing fields for another profile.
+  // was selected. Fail closed if a stale overlay disagrees with .env.local so
+  // unprofiled local simulator builds never silently target a foreign Firebase project.
   if (!audit && !env.APP_RUNTIME_PROFILE) {
-    const overlay = fs.existsSync(overlayPath) ? buildValues(parseEnvFile(overlayPath)) : {};
-    return { ...env, ...overlay };
+    const localEnv = fs.existsSync(localPath) ? buildValues(parseEnvFile(localPath)) : {};
+    if (fs.existsSync(overlayPath)) {
+      const overlay = buildValues(parseEnvFile(overlayPath));
+      assertNoStaleOverlayDrift({ overlay, overlayName: ".env.native.ios.local", localEnv });
+      return { ...env, ...overlay };
+    }
+    return { ...env, ...localEnv, ...buildValues(env) };
   }
   const metadata = nativeProfileMetadata(env.APP_RUNTIME_PROFILE || "uat");
   const selectedPath = path.join(appRoot, metadata.source);

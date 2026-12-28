@@ -84,10 +84,11 @@
 .filters .time > [aria-hidden] { visibility: hidden; }
 .filters .clear { background: transparent; color: var(--app-accent-deep); }
 /* What a filter opens. */
-.choose[data-slot="popover-content"] { width: min(300px, calc(100vw - 32px)); padding: 8px; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); }
+.narrow { min-width: 0; }
+.choose { max-width: 360px; margin-block: 4px 8px; padding: 8px; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); }
 .choose input { width: 100%; min-height: 44px; padding-inline: 14px; border: 0; border-radius: var(--mail-radius-button); background: var(--app-neutral-fill); color: var(--app-label); font: inherit; font-size: var(--mail-input-size); }
 .choose input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
-.choose .option { width: 100%; margin-top: 4px; border: 0; background: transparent; color: var(--app-label); font: inherit; font-size: 14px; text-align: start; overflow-wrap: anywhere; }
+.choose .option { width: 100%; min-width: 0; margin-top: 4px; border: 0; background: transparent; color: var(--app-label); font: inherit; font-size: 14px; text-align: start; overflow-wrap: anywhere; }
 .choose .option:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
 .times[data-slot="dropdown-menu-content"] { min-width: 176px; border-radius: var(--mail-radius); }
 .times [role="menuitem"] { min-height: 44px; font-size: 14px; }
@@ -100,6 +101,8 @@
 .main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main b { font-size: 14px; line-height: 20px; font-weight: 550; }
 .main small { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+/* A searched word in a row. Weight as well as colour, so it does not rest on colour alone. */
+.mark { background: var(--app-accent-tint); color: inherit; font-weight: 650; }
 .when { display: flex; align-items: center; gap: 6px; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .when svg { width: 14px; height: 14px; }
 .status { margin: 0; padding: 8px 10px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }

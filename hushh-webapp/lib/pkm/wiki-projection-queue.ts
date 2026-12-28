@@ -1,3 +1,7 @@
+import {
+  classifyWikiProjectionError,
+  recordWikiProjectionSync,
+} from "@/lib/agent/memory-autowriter-telemetry";
 import { loadMarkdownMemory, peekMarkdownMemory, subscribeMarkdownMemory } from "./markdown-memory";
 import { isMemoryV2Markdown } from "./memory-v2";
 import { publishProjectionStatus } from "./wiki-projection-status";
@@ -10,6 +14,11 @@ type Change = {
   explicitChatSave?: boolean;
   surface?: "chat" | "web";
 };
+type QueuedChange = Change & { trigger: "saved" | "backfill" };
+
+function isAbortLike(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
 
 /** Owned by the unlocked runtime. Keep only the newest waiting snapshot in RAM.
  * A gap in the diff chain (including a failed write) requires full reconciliation. */
@@ -17,7 +26,7 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let last: string | undefined;
-  let pending: Change | undefined;
+  let pending: QueuedChange | undefined;
   let running = false;
   // Cache notifications may fire during the cold read. Only a fresh read or
   // a confirmed write can establish this runtime's first baseline.
@@ -35,6 +44,7 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
         const session = getSession();
         if (!session || session.userId !== owner) return;
         publishProjectionStatus(owner, "compiling");
+        const started = performance.now();
         try {
           const { syncWikiPageProjections } = await import("./wiki-page-projection");
           const check = () => {
@@ -42,7 +52,7 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
           };
           check();
           const delta = last !== undefined && change.previousMarkdown === last;
-          await syncWikiPageProjections({
+          const counts = await syncWikiPageProjections({
             owner, vaultKey: session.vaultKey, ownerToken: session.vaultOwnerToken, check,
           }, {
             ...change, signal, surface: change.surface ?? "web",
@@ -52,9 +62,32 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
           check();
           last = change.markdown;
           publishProjectionStatus(owner, "idle", true);
-        } catch {
+          const materializedCount = counts?.materializedCount ?? 0;
+          const candidateCount = counts?.candidateCount ?? 0;
+          const conflictedCount = counts?.conflictedCount ?? 0;
+          const retractedCount = counts?.retractedCount ?? 0;
+          const touched =
+            materializedCount + candidateCount + conflictedCount + retractedCount;
+          recordWikiProjectionSync({
+            trigger: change.trigger,
+            outcome: touched > 0 ? "synced" : "unchanged",
+            materializedCount,
+            candidateCount,
+            conflictedCount,
+            retractedCount,
+            elapsedMs: performance.now() - started,
+          });
+        } catch (error) {
           last = undefined;
           if (!signal.aborted) publishProjectionStatus(owner, "error");
+          if (!signal.aborted && session.isCurrent() && !isAbortLike(error)) {
+            recordWikiProjectionSync({
+              trigger: change.trigger,
+              outcome: "error",
+              errorCode: classifyWikiProjectionError(error),
+              elapsedMs: performance.now() - started,
+            });
+          }
         }
       }
     } finally {
@@ -62,12 +95,16 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
     }
   }
 
-  function saved(change: Change) {
+  function enqueue(change: QueuedChange) {
     if (signal.aborted || !isMemoryV2Markdown(change.markdown)) return;
     generation++;
     hasBaseline = true;
     pending = change;
     if (!running) void drain();
+  }
+
+  function saved(change: Change) {
+    enqueue({ ...change, trigger: "saved" });
   }
 
   // Also cover restores, direct page edits and other-device changes. Let the
@@ -87,20 +124,35 @@ export function createWikiProjectionQueue(owner: string, getSession: () => Sessi
     const session = getSession();
     if (!session || session.userId !== owner || signal.aborted) return;
     const started = ++generation;
+    const startedAt = performance.now();
     const current = () => started === generation && !signal.aborted && session.isCurrent();
     try {
       const doc = await loadMarkdownMemory({ ...session, forceRefresh: true });
       if (!current()) return;
       if (!doc) {
         publishProjectionStatus(owner, "error");
+        recordWikiProjectionSync({
+          trigger: "backfill",
+          outcome: "error",
+          errorCode: "WIKI_PKM_LOAD_FAILED",
+          elapsedMs: performance.now() - startedAt,
+        });
         return;
       }
       hasBaseline = true;
       if (doc.persisted && (!doc.syncStatus || doc.syncStatus === "synced")) {
-        saved({ markdown: doc.markdown });
+        enqueue({ markdown: doc.markdown, trigger: "backfill" });
       }
     } catch {
-      if (current()) publishProjectionStatus(owner, "error");
+      if (current()) {
+        publishProjectionStatus(owner, "error");
+        recordWikiProjectionSync({
+          trigger: "backfill",
+          outcome: "error",
+          errorCode: "WIKI_PKM_LOAD_FAILED",
+          elapsedMs: performance.now() - startedAt,
+        });
+      }
     }
   }
   return {

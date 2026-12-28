@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Brain, ChevronDown } from "@/components/icons";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { puppyThoughtLabel } from "@/lib/agent/puppy-turn-copy";
 import { cn } from "@/lib/utils";
 
@@ -33,11 +34,12 @@ export function PuppyThinkingTrail({ text, thoughtMs }: { text: string; thoughtM
         aria-expanded={open}
         aria-controls={open ? regionId : undefined}
         onClick={() => setUserChoice(!open)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+        className="relative inline-flex min-h-8 touch-manipulation items-center gap-1.5 overflow-hidden rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
       >
-        <Brain className={cn("size-4", live && "motion-safe:animate-pulse")} aria-hidden />
+        <Brain className={cn("size-4 shrink-0", live && "motion-safe:animate-pulse")} aria-hidden />
         {puppyThoughtLabel(live ? null : thoughtMs ?? 0)}
-        <ChevronDown className={cn("size-3 transition-transform", open && "rotate-180")} aria-hidden />
+        <ChevronDown className={cn("size-3 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
+        <MaterialRipple variant="none" effect="glass" />
       </button>
       {open ? (
         <div

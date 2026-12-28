@@ -453,4 +453,16 @@ describe("hub wiring", () => {
       "status.grantCount === 1 && Boolean(status.stoppableGrantId)",
     );
   });
+
+  it("drops corrupted self-grants where ownerUserId equals recipientUserId", () => {
+    const selfGrant = grant({
+      id: "grant_self",
+      ownerUserId: "user_a",
+      recipientUserId: "user_a",
+    });
+    const groups = groupGrantsByCounterpart([selfGrant, ordinary], "owner");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.counterpartUserId).toBe("user_b");
+    expect(summarizeShareAudience([selfGrant, ordinary]).peopleCount).toBe(1);
+  });
 });

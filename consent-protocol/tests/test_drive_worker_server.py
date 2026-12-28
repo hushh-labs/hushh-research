@@ -4,6 +4,7 @@ import asyncio
 import logging
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,11 +18,30 @@ def enable_selected_indexing_for_worker_readiness(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("DRIVE_DOCUMENT_INDEXING", "true")
     monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "false")
+    monkeypatch.setenv("CONNECTOR_UAT_ALL_USERS", "false")
     monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", "owner")
     import server_drive_worker as worker
 
     # Admission tests stub the request planner warm-up; its own tests replace it.
     monkeypatch.setattr(worker, "warm_semantic_request_planner", lambda: None)
+
+
+@pytest.fixture
+async def startup_deadline(monkeypatch):
+    """Control only admission, leaving the planner and test watchdogs on real time."""
+    import server_drive_worker as worker
+
+    deadline = asyncio.timeout(worker.STARTUP_TIMEOUT_SECONDS)
+
+    def timeout(seconds):
+        if seconds == worker.STARTUP_TIMEOUT_SECONDS:
+            return deadline
+        return asyncio.timeout(seconds)
+
+    local_asyncio = SimpleNamespace(**vars(asyncio))
+    local_asyncio.timeout = timeout
+    monkeypatch.setattr(worker, "asyncio", local_asyncio)
+    return deadline
 
 
 @pytest.mark.asyncio
@@ -44,18 +64,22 @@ async def test_worker_without_indexing_needs_no_model_or_scanner(monkeypatch, tm
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scanner_fails", [False, True])
 async def test_protected_intake_requires_scanner_without_enabling_indexing(
-    monkeypatch, tmp_path, scanner_fails
+    monkeypatch, tmp_path, scanner_fails, startup_deadline
 ):
     import server_drive_worker as worker
 
     monkeypatch.setenv("DRIVE_DOCUMENT_INDEXING", "false")
     monkeypatch.setenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "true")
     monkeypatch.setattr(worker, "BAKED_MODEL_DIR", str(tmp_path / "missing"))
-    monkeypatch.setattr(worker, "STARTUP_TIMEOUT_SECONDS", 0.01)
     embedding = AsyncMock()
-    scanner = AsyncMock(
-        side_effect=DriveReadError("scanner_unavailable") if scanner_fails else None
-    )
+
+    async def unavailable():
+        # Expire admission only once the failed probe has reached its retry path.
+        if not startup_deadline.expired():
+            startup_deadline.reschedule(asyncio.get_running_loop().time())
+        raise DriveReadError("scanner_unavailable")
+
+    scanner = AsyncMock(side_effect=unavailable if scanner_fails else None)
     monkeypatch.setattr(worker.IsolatedDocumentEmbedding, "admit", embedding)
     monkeypatch.setattr(worker.ClamAvScanner, "check_ready", scanner)
     if scanner_fails:
@@ -179,7 +203,7 @@ async def test_worker_model_failures_never_admit(monkeypatch, tmp_path, errors):
 @pytest.mark.trace_loop
 @pytest.mark.parametrize("blocked_stage", ["embedding", "scanner"])
 async def test_worker_total_budget_cancels_unfinished_readiness(
-    monkeypatch, tmp_path, blocked_stage
+    monkeypatch, tmp_path, blocked_stage, startup_deadline
 ):
     import server_drive_worker as worker
 
@@ -187,6 +211,7 @@ async def test_worker_total_budget_cancels_unfinished_readiness(
 
     async def never_ready(*_args, **_kwargs):
         try:
+            startup_deadline.reschedule(asyncio.get_running_loop().time())
             await asyncio.Event().wait()
         finally:
             cancelled.set()
@@ -194,7 +219,6 @@ async def test_worker_total_budget_cancels_unfinished_readiness(
     query = AsyncMock(side_effect=never_ready if blocked_stage == "embedding" else None)
     check_ready = AsyncMock(side_effect=never_ready if blocked_stage == "scanner" else None)
     monkeypatch.setattr(worker, "BAKED_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(worker, "STARTUP_TIMEOUT_SECONDS", 0.01)
     monkeypatch.setattr(worker.IsolatedDocumentEmbedding, "admit", query)
     monkeypatch.setattr(worker.ClamAvScanner, "check_ready", check_ready)
     with pytest.raises(RuntimeError, match="exceeded its startup readiness budget"):
@@ -204,7 +228,9 @@ async def test_worker_total_budget_cancels_unfinished_readiness(
 
 
 @pytest.mark.asyncio
-async def test_worker_timeout_waits_for_async_child_cleanup(monkeypatch, tmp_path):
+async def test_worker_timeout_waits_for_async_child_cleanup(
+    monkeypatch, tmp_path, startup_deadline
+):
     import server_drive_worker as worker
 
     cleaning = asyncio.Event()
@@ -213,6 +239,7 @@ async def test_worker_timeout_waits_for_async_child_cleanup(monkeypatch, tmp_pat
 
     async def model(*_args, **_kwargs):
         try:
+            startup_deadline.reschedule(asyncio.get_running_loop().time())
             await asyncio.Event().wait()
         finally:
             cleaning.set()
@@ -228,7 +255,6 @@ async def test_worker_timeout_waits_for_async_child_cleanup(monkeypatch, tmp_pat
                 pytest.fail("Timed out readiness admitted the worker")
 
     monkeypatch.setattr(worker, "BAKED_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(worker, "STARTUP_TIMEOUT_SECONDS", 0.01)
     monkeypatch.setattr(worker.IsolatedDocumentEmbedding, "admit", AsyncMock(side_effect=model))
     monkeypatch.setattr(worker.ClamAvScanner, "check_ready", AsyncMock(side_effect=scanner))
     startup = asyncio.create_task(enter())
@@ -337,18 +363,13 @@ async def test_worker_failure_cancels_and_settles_sibling(monkeypatch, tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_worker_hard_failure_disarms_deadline_before_child_cleanup(monkeypatch, tmp_path):
+async def test_worker_hard_failure_disarms_deadline_before_child_cleanup(
+    monkeypatch, tmp_path, startup_deadline
+):
     import server_drive_worker as worker
 
     started, cleaning, release_cleanup, settled = (asyncio.Event() for _ in range(4))
-    real_timeout = asyncio.timeout
-    deadlines = []
     cancellation_counts = []
-
-    def timeout(seconds):
-        deadline = real_timeout(seconds)
-        deadlines.append(deadline)
-        return deadline
 
     async def model(*_args, **_kwargs):
         started.set()
@@ -370,7 +391,6 @@ async def test_worker_hard_failure_disarms_deadline_before_child_cleanup(monkeyp
                 pytest.fail("Failed admission entered the worker")
 
     monkeypatch.setattr(worker, "BAKED_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(worker.asyncio, "timeout", timeout)
     monkeypatch.setattr(worker.IsolatedDocumentEmbedding, "admit", AsyncMock(side_effect=model))
     monkeypatch.setattr(worker.ClamAvScanner, "check_ready", AsyncMock(side_effect=scanner))
     startup = asyncio.create_task(enter())
@@ -379,7 +399,7 @@ async def test_worker_hard_failure_disarms_deadline_before_child_cleanup(monkeyp
         try:
             # Fire the real deadline precisely during asynchronous cleanup.
             # Correct ownership has already exited it, refusing rescheduling.
-            deadlines[0].reschedule(asyncio.get_running_loop().time())
+            startup_deadline.reschedule(asyncio.get_running_loop().time())
         except RuntimeError:
             pass
         await asyncio.sleep(0)

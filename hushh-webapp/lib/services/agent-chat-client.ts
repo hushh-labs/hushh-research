@@ -1,3 +1,4 @@
+import { isMemoryShare } from "@/lib/agent/memory-share";
 import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
 import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
@@ -119,7 +120,8 @@ import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
-import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
+import { whileNotAborted } from "@/lib/agent/puppy-abort";
+import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError, sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
 import {
   ChatEnrollmentRefusal,
@@ -589,6 +591,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "core_files.apply_edit": "Update Core File",
   "tasks.create": "Create task",
   "tasks.complete": "Complete task",
+  "tasks.reschedule": "Move reminder",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
   "messages.send_direct": "Send message",
@@ -632,6 +635,9 @@ function localClientActionNeedsCard(actionId: string, payload: Record<string, un
  * Either side alone keeps it.
  */
 function directiveApproval(actionId: string, payload: Record<string, unknown> | null, slots: Record<string, unknown>, needsCard: boolean) {
+  if (actionId === "messages.send_direct" && isMemoryShare(slots)) {
+    return { requiresConfirmation: true, trustedActivationRequired: true };
+  }
   const autoRun = needsCard && payload?.needsConfirmation === false && payload.trustedActivationRequired !== true &&
     approvalTier(actionId, slots) === "auto_execute";
   return {
@@ -652,6 +658,7 @@ export function parseNativeClientDirectiveToToolEvent(
   const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
   if (!actionId || (!action && !localActionLabel)) return null;
   const explicitSlots = asRecord(payload.slots);
+  if (explicitSlots && actionId === "messages.send_direct" && isMemoryShare(payload)) return null;
   const slots: Record<string, unknown> = explicitSlots ? { ...explicitSlots } : { ...payload };
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
@@ -671,7 +678,7 @@ export function parseNativeClientDirectiveToToolEvent(
     action?.execution_policy === "confirm_required");
   const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
-    payload.trustedActivationRequired === true ||
+    approval.trustedActivationRequired === true || payload.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
   const directiveId = directive.id;
   const callId = `${threadId}:native-directive:${directiveId}`;
@@ -710,6 +717,7 @@ export function parseStateActionDirective(
   const payload = asRecord(record.payload);
   const actionId = String(payload?.actionId || "").trim();
   const explicitSlots = asRecord(payload?.slots);
+  if (payload && explicitSlots && actionId === "messages.send_direct" && isMemoryShare(payload)) return null;
   const action = getKaiActionById(actionId);
   const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
   if (!actionId || (!action && !localActionLabel)) return null;
@@ -737,7 +745,7 @@ export function parseStateActionDirective(
     action?.execution_policy === "confirm_required");
   const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
-    payload?.trustedActivationRequired === true ||
+    approval.trustedActivationRequired === true || payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
   const directiveId = path.slice("/".length);
   const callId = `${threadId}:state:${directiveId}`;
@@ -1686,6 +1694,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Tasks",
     message: "Marking the task complete.",
     activity: "Completing a task",
+  },
+  reschedule_task: {
+    label: "Tasks",
+    message: "Moving the reminder.",
+    activity: "Moving a reminder",
   },
   propose_remove_task: {
     label: "Tasks",
@@ -4288,7 +4301,7 @@ async function streamAgentChatAttempt(input: {
           }, parked.slots, parked.needsConfirmation || action?.execution_policy === "confirm_required");
           const parkedRequiresConfirmation = approval.requiresConfirmation;
           const parkedTrustedActivationRequired =
-            parked.trustedActivationRequired ||
+            approval.trustedActivationRequired === true || parked.trustedActivationRequired ||
             action?.activation_policy === "trusted_activation_required";
           handlers.onToolWaiting?.({
             callId: `${event.toolCallId}:directive`,
@@ -5104,17 +5117,68 @@ export type AgentChatConversationList = AgentChatConversation[] & {
   _countMeta?: AgentChatConversationCountMeta;
 };
 
+/** Only the two read-only history GETs may wait for the initial Pod hydration.
+ * Keep one authority snapshot across all attempts and the final JSON decode. */
+async function readChatHistoryPage(
+  input: { userId?: string; signal?: AbortSignal },
+  send: () => Promise<Response>,
+): Promise<unknown> {
+  const owner = snapshotAuthSessionGeneration();
+  const epoch = snapshotVaultSessionEpoch();
+  const { signal } = input;
+  const checkSession = (checkVault = true) => {
+    signal?.throwIfAborted();
+    if ((owner && !isValidatedAuthSessionOwnerCurrent(owner)) ||
+        (owner?.userId && input.userId && owner.userId !== input.userId) ||
+        (checkVault && !isVaultSessionEpochCurrent(epoch))) {
+      throw new DOMException("Chat history session changed", "AbortError");
+    }
+  };
+  const response = await sendWhileAgentWakes(async () => {
+    checkSession();
+    const result = await sendWithChatKey(async () => {
+      const request = send();
+      const reply = await (signal ? whileNotAborted(request, signal) : request);
+      // Allow the chat-key handler to classify late refusals as stale.
+      checkSession(reply.ok);
+      return reply;
+    });
+    checkSession();
+    if (result.ok) return result;
+    // A sleeping Pod also advertises "waking". A background GET cannot
+    // start it. Never poll a sleeping Pod or retry ordinary JSON refusals.
+    if (owner?.userId && (result.status === 409 || result.status === 503)) {
+      const state = result.headers.get("x-hussh-pod-state")?.trim().toLowerCase();
+      const payload = asRecord(await result.clone().json().catch(() => null));
+      checkSession();
+      const code = refusalCode(asRecord(payload?.detail), payload ? readString(payload, "code") : "");
+      if (state !== "unavailable" && state !== "error" &&
+          ((result.status === 409 && code === "POD_NOT_READY") ||
+           (result.status === 503 && (code === "SANDBOX_WAKING" || (!code && state === "waking"))))) {
+        void result.body?.cancel().catch(() => undefined);
+        throw new PodNotReachedError();
+      }
+    }
+    throw Object.assign(new Error(await readError(result)), { status: result.status });
+  }, {
+    signal,
+    isOwnerAgent: async () => Boolean(owner?.userId),
+    onWaking: () => undefined,
+  });
+  checkSession();
+  const payload = await response.json();
+  checkSession();
+  return payload;
+}
+
 export async function listAgentChatConversations(input: {
   userId: string;
   vaultOwnerToken: string;
   vaultKey: string;
   limit?: number;
+  signal?: AbortSignal;
 }): Promise<AgentChatConversationList> {
-  const response = await sendWithChatKey(() => ApiService.listAgentChatConversations(input));
-  if (!response.ok) {
-    throw new Error(await readError(response));
-  }
-  const payload = (await response.json()) as {
+  const payload = await readChatHistoryPage(input, () => ApiService.listAgentChatConversations(input)) as {
     conversations?: AgentChatConversation[];
     total_count?: number;
     focused_count?: number;
@@ -5154,14 +5218,9 @@ export async function getAgentChatHistory(input: {
   vaultKey: string;
   limit?: number;
   before?: string;
+  signal?: AbortSignal;
 }): Promise<AgentChatHistoryList> {
-  const response = await sendWithChatKey(() => ApiService.getAgentChatHistory(input));
-  if (!response.ok) {
-    const error = new Error(await readError(response)) as Error & { status?: number };
-    error.status = response.status;
-    throw error;
-  }
-  const payload = (await response.json()) as {
+  const payload = await readChatHistoryPage(input, () => ApiService.getAgentChatHistory(input)) as {
     conversation_id?: unknown;
     messages?: Array<Omit<AgentChatMessage, "metadata"> & {
       metadata?: {

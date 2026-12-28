@@ -51,7 +51,7 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
               logo={position.showCompanyLogo ?? holdingHasCompanyLogo(position)} size="sm" />
             <div className="min-w-0">
               <p title={position.symbol} className={cn("font-semibold truncate", position.pending_delete && "line-through")}>{position.symbol}</p>
-              <p title={position.name} className="truncate text-muted-foreground">
+              <p title={position.name} className="line-clamp-2 break-words text-muted-foreground">
                 {position.name || "Unnamed security"}{side === "long" ? "" : " · " + side}
               </p>
               {position.entries.length > 1 ? (
@@ -65,44 +65,61 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
     },
     {
       id: "position",
-      header: "Share Price",
+      header: () => <span className="block text-right">Share Price</span>,
       cell: ({ row: { original: position } }) => {
         const isCash = isCashEquivalentHolding(position);
         const quantity = Math.abs(position.quantity);
-        if (isCash && (quantity === 0 || position.price === 0 || position.price_unavailable)) {
-          return <p className="text-muted-foreground">—</p>;
+        if (isCash) {
+          return <p className="text-right text-muted-foreground tabular-nums">—</p>;
         }
         const priceMissing =
           Boolean(position.price_unavailable) ||
           !Number.isFinite(position.price) ||
           position.price <= 0;
         return (
-          <>
+          <div className="text-right tabular-nums">
             <p>{priceMissing ? "—" : formatReviewMoney(position.price, position.currency || position.iso_currency_code)}</p>
             <p className="text-muted-foreground">
               {quantity.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quantity === 1 ? "share" : "shares"}
             </p>
-          </>
+          </div>
         );
       },
     },
     {
       accessorKey: "market_value",
-      header: "Market Value",
+      header: () => <span className="block text-right">Market Value</span>,
       cell: ({ row: { original: position } }) => (
-        <span className="font-semibold">{formatReviewMoney(position.market_value_unavailable ? null : position.market_value, position.currency || position.iso_currency_code)}</span>
+        <span className="block text-right font-semibold tabular-nums">{formatReviewMoney(position.market_value_unavailable ? null : position.market_value, position.currency || position.iso_currency_code)}</span>
       ),
     },
     {
-      accessorKey: "unrealized_gain_loss",
-      header: "Gain / Loss",
+      id: "unrealized_gain_loss",
+      accessorFn: (position) => {
+        if (isCashEquivalentHolding(position)) return undefined;
+        return typeof position.unrealized_gain_loss === "number" &&
+          Number.isFinite(position.unrealized_gain_loss)
+          ? position.unrealized_gain_loss
+          : undefined;
+      },
+      sortUndefined: "last",
+      header: () => <span className="inline-block text-right">Gain / Loss</span>,
       cell: ({ row: { original: position } }) => (
-        <div className="flex items-center justify-end gap-1 sm:gap-2">
-          <HoldingGainLoss holding={toHoldingViewModel(position, totalValue)} formatAmount={formatReviewMoney} className="min-w-0 font-semibold" />
+        <div className="flex items-center justify-end">
+          <HoldingGainLoss holding={toHoldingViewModel(position, totalValue)} formatAmount={formatReviewMoney} className="min-w-0 font-semibold tabular-nums" />
+        </div>
+      ),
+    },
+    {
+      id: "actions",
+      enableSorting: false,
+      header: () => <span className="sr-only">Actions</span>,
+      cell: ({ row: { original: position } }) => (
+        <div className="flex justify-end">
           <ShellActionSurface
             variant="icon"
-            className="size-11 border-transparent bg-transparent shadow-none hover:bg-transparent"
-            contentClassName="size-8 rounded-full bg-[color:var(--app-glass-surface)] text-foreground group-hover/shell-action:bg-[color:var(--app-shell-surface-bg-hover)]"
+            className="size-10 border-transparent bg-transparent shadow-none hover:bg-transparent"
+            contentClassName="size-8 rounded-full border border-border/70 bg-muted/70 text-foreground group-hover/shell-action:bg-muted"
             aria-label={"Manage entries for " + (position.symbol || "holding")}
             aria-haspopup="dialog"
             onClick={() => onManageEntries(position.client_id)}

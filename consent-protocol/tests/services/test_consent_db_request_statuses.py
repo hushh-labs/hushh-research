@@ -61,6 +61,8 @@ class _DB:
         ("get_pending_requests", ("subject",)),
         ("get_audit_log", ("subject",)),
         ("get_request_statuses", ("subject", ["req-1"])),
+        ("get_request_status", ("subject", "req-1")),
+        ("get_resolved_request", ("subject", "req-1")),
         ("list_internal_request_events", (["req-1"],)),
         ("get_recent_consent_events", ("subject", 0)),
         ("get_active_internal_tokens", ("subject",)),
@@ -183,3 +185,31 @@ async def test_batched_statuses_carry_the_owner_the_export_binding_checks():
     statuses = await service.get_request_statuses("subject", ["req-1"])
 
     assert statuses["req-1"]["user_id"] == "subject"
+
+
+@pytest.mark.asyncio
+async def test_a_pending_request_is_found_off_the_api_loop_without_reading_export_reads():
+    db, threads = _DB([_row("req-1", "REQUESTED", 5)]), []
+    execute = db.query.execute
+    db.query.execute = lambda: threads.append(threading.get_ident()) or execute()
+    service = ConsentDBService()
+    service._get_db = lambda: db
+
+    await service.get_pending_request_for_scope("subject", agent_id="one_person:viewer", scope="s")
+
+    assert threads and threading.get_ident() not in threads
+    assert ("neq", ("action", "EXPORT_READ")) in db.query.calls
+
+
+@pytest.mark.asyncio
+async def test_a_scope_catalog_is_read_off_the_api_loop():
+    from hushh_mcp.consent.scope_generator import DynamicScopeGenerator
+
+    query, threads = _Query([]), []
+    query.select = lambda *_columns: query
+    query.execute = lambda: threads.append(threading.get_ident()) or SimpleNamespace(data=[])
+    generator = DynamicScopeGenerator.__new__(DynamicScopeGenerator)
+    generator._db = SimpleNamespace(table=lambda _name: query)
+
+    assert await generator._get_user_scope_catalog("subject") == {}
+    assert len(threads) == 3 and threading.get_ident() not in threads

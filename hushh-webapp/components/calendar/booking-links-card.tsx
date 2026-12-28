@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { Check, Link2, MoreHorizontal, Plus, Share2 } from "@/components/icons";
+import { Check, Link2, MoreHorizontal, Plus } from "@/components/icons";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -211,7 +211,11 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     if (await copyWhenReady(Promise.resolve(linkAddress(link)))) setCopied(link.id); else setNotice("Your browser blocked copying. Open the link instead.");
   });
   // Revoking is permanent: the link and the grant behind it stop working for guests, and it can never be reopened.
-  const revoke = (link: Link) => perform(async () => replaced(await saveLink({ id: link.id, event: { is_active: false } })));
+  // Its ready step goes too, so an address that no longer works can never be copied or shared from the dialog.
+  const revoke = (link: Link) => perform(async () => {
+    replaced(await saveLink({ id: link.id, event: { is_active: false } }));
+    setReadyLink(current => current?.id === link.id ? undefined : current);
+  });
   const singleUse = (link: Link) => perform(() => copySingleUse({ ...link.event, is_active: true, max_uses: 1 }));
   const answer = (id: string, action: "approve" | "decline") => perform(async () => {
     await ownerRequest(await getToken.current(), { action, id });
@@ -252,7 +256,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
           : link.event.expires_at && Date.parse(link.event.expires_at) <= Date.now() ? "Expired"
           : limit && link.uses >= limit ? "Used"
           : limit === 1 ? "Single use" : "";
-        return <li key={link.id} className="flex items-center gap-2 px-4 py-3" data-booking-link={link.id}>
+        return <li key={link.id} className="flex min-w-0 items-center gap-2 px-2 py-3" data-booking-link={link.id}>
           <div className="min-w-0 flex-1">
             <p className="truncate text-one-label font-medium">{link.event.title}</p>
             <p className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-one-caption ${secondary}`}>
@@ -260,16 +264,13 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
               {state ? <span>{state}</span> : null}
             </p>
           </div>
-          {shareable ? <Button className="rounded-[9px] text-[14px]" variant="outline" size="compact" disabled={busy} aria-label={`Copy link for ${link.event.title}`} onClick={() => void copyExisting(link)}>
-            {copied === link.id ? <><Check aria-hidden="true" />Copied</> : "Copy link"}
-          </Button> : null}
-          {shareable ? <Button className="rounded-[9px] text-[14px]" variant="ghost" size="compact" disabled={busy} aria-haspopup="dialog" aria-label={`Share link for ${link.event.title}`}
-            onClick={event => { trigger.current = event.currentTarget; setSharingExisting(true); setReadyLink(link); }}>
-            <Share2 aria-hidden="true" />Share
+          {shareable ? <Button className="shrink-0 rounded-[9px] text-[13px]" variant="outline" size="compact" disabled={busy} aria-label={`Copy link for ${link.event.title}`} onClick={() => void copyExisting(link)}>
+            {copied === link.id ? <><Check aria-hidden="true" />Copied</> : "Copy"}
           </Button> : null}
           {link.event.is_active ? <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button className="rounded-[9px] text-[14px]" variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
+            <DropdownMenuTrigger asChild><Button className="shrink-0 rounded-[9px] text-[14px]" variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`} title="More actions"><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} collisionPadding={16} data-one-type-scale="16-14-12">
+              {shareable ? <DropdownMenuItem onSelect={() => { setSharingExisting(true); setReadyLink(link); }}>Share link</DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
               <DropdownMenuItem variant="destructive" onSelect={() => setRevoking(link)}>Revoke link</DropdownMenuItem>
@@ -296,16 +297,19 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     {notice ? <p role="status" className={`border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>{notice}</p> : null}
     <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>
   </>;
+  // Exclude the currently displayed ready link from the Manage list inside LinkReady to avoid repeating it.
+  const listedLinks = readyLink ? links.filter(item => item.id !== readyLink.id) : links;
   const dialog = (creating || readyLink) ? <BookingLinkDialog busy={busy} error={formError} canCreate={canCreate}
     unavailableMessage={unavailableMessage} link={readyLink} startSharing={sharingExisting}
-    manage={variant === "pill" || variant === "banner" ? manageBody : undefined} manageCount={links.length + pending.length}
+    manage={variant === "pill" || variant === "banner" ? (listedLinks.length || pending.length || loadError ? manageBody : undefined) : undefined} manageCount={listedLinks.length + pending.length}
     onSubmit={fields => void submitNew(fields)} onClose={closeDialog} onRestoreFocus={() => trigger.current?.focus()} /> : null;
 
   if (variant === "pill" || variant === "banner") return <>
     <button type="button" aria-haspopup="dialog" disabled={busy} data-calendar-booking-trigger={variant}
+      title="Create and manage shareable booking links"
       className={variant === "banner" ? BOOKING_BANNER_CLASS : "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-[9px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-surface)] px-3.5 text-[14px] font-semibold leading-5 text-[color:var(--app-accent-deep)] [html[data-accent=gold]:not(.dark)_&]:text-[color:color-mix(in_oklab,var(--app-accent-deep)_76%,black)] transition-[background-color,opacity] duration-150 hover:bg-[color:var(--app-accent-surface-strong)] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)] disabled:opacity-60 dark:text-[color:color-mix(in_srgb,var(--app-accent)_72%,white)]"}
       onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}>
-      <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking
+      <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking links
       {pending.length ? <span className="ml-0.5 grid min-w-5 place-items-center rounded-full bg-[color:var(--app-accent-deep)] [html[data-accent=gold]:not(.dark)_&]:bg-[color:color-mix(in_oklab,var(--app-accent-deep)_76%,black)] dark:bg-[color:color-mix(in_srgb,var(--app-accent-deep)_90%,black)] px-1.5 text-[12px] font-semibold leading-5 text-[color:var(--app-accent-fg)]" aria-label={`${pending.length} booking ${pending.length === 1 ? "request needs" : "requests need"} your approval`}>{pending.length}</span> : null}
     </button>
     <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>

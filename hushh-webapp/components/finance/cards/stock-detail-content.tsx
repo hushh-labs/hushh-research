@@ -14,6 +14,7 @@ import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-s
 import type { SavedAnalysisDecision } from "@/lib/services/finance-history-service";
 
 import { formatMoney } from "@/lib/finance/market-value-format";
+import { formatShortWrittenDate, isSameLocalCalendarDay } from "@/lib/finance/market-quote-time";
 export type { StockHistoryLoader } from "@/components/finance/charts/stock-history-panel";
 const ratio = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}×` : "Unavailable";
 const positiveRatio = (value: number | null | undefined) =>
@@ -113,22 +114,33 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   const savedSummaryFirstSentence = savedDecision?.summary?.trim()
     ? savedDecision.summary.trim().split(/(?<=[.!?])\s+/)[0]
     : null;
+  const quoteTimestamp = activeLiveQuote?.quotedAt || row.quoted_at || row.as_of || null;
+  const quoteIsToday =
+    isSameLocalCalendarDay(quoteTimestamp) &&
+    !activeLiveQuote?.stale &&
+    !row.degraded;
+  const writtenQuoteDate = formatShortWrittenDate(quoteTimestamp);
+  const sessionTimingPhrase = quoteIsToday
+    ? "today"
+    : writtenQuoteDate
+      ? `on ${writtenQuoteDate}`
+      : "in the latest session";
   const soWhatLine: string | null =
     verdictSource === "saved" && savedVerdictAction
       ? savedSummaryFirstSentence || `Your latest analysis on ${row.company_name || symbol} recommends ${savedVerdictAction}.`
       : verdictSource === "curated" && verdictAction
         ? thesisFirstSentence
-          ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
+          ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move (${sessionTimingPhrase}): ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
           : effectiveChangePct !== null
             ? effectiveChangePct >= 2
-              ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today; wait for a calmer entry or run full analysis below.`
+              ? `${row.company_name || symbol} moved up +${effectiveChangePct.toFixed(2)}% ${sessionTimingPhrase}; wait for a calmer entry or run full analysis below.`
               : effectiveChangePct <= -2
-                ? `${row.company_name || symbol} is down ${Math.abs(effectiveChangePct).toFixed(2)}% today; review full analysis below before adding.`
-                : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today); run full analysis below for a full Buy, Hold, or Sell call.`
+                ? `${row.company_name || symbol} moved down ${Math.abs(effectiveChangePct).toFixed(2)}% ${sessionTimingPhrase}; review full analysis below before adding.`
+                : `${row.company_name || symbol} traded steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% ${sessionTimingPhrase}); run full analysis below for a full Buy, Hold, or Sell call.`
             : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
         : hasEffectivePrice
           ? effectiveChangePct !== null
-            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${Math.abs(effectiveChangePct).toFixed(2)}%`} today. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
+            ? `${row.company_name || symbol} moved ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${Math.abs(effectiveChangePct).toFixed(2)}%`} ${sessionTimingPhrase}. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
             : `Preliminary Hold view on ${row.company_name || symbol}; run full analysis below for a full Buy, Hold, or Sell call.`
           : null;
   const showHistoryWithDecision = Boolean(
@@ -189,10 +201,10 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
           liveQuote={activeLiveQuote}
           enableLiveIntraday={Boolean(loadQuote)}
           decision={
-            verdictAction
+            !soWhatLine && verdictAction
               ? {
                   action: verdictAction,
-                  detail: thesisFirstSentence || soWhatLine || undefined,
+                  detail: thesisFirstSentence || undefined,
                 }
               : null
           }

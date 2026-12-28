@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -11,10 +11,11 @@ import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
 import { advisorServiceLabel } from "@/lib/advisor-review/matching";
 import {
+  advisorMatchesCountry,
   buildAdvisorPersonaFitLine,
   formatAdvisorNumericFee,
   formatAdvisorRatingState,
-  rankAdvisorsForPersona,
+  rankAdvisorsWithScores,
   type AdvisorPersonaKind,
   type AdvisorPortfolioSignals,
 } from "@/lib/advisor-review/persona-ranking";
@@ -39,11 +40,18 @@ type Search =
   | ({ scope: "nearby"; radiusMiles: number } & ({ postalCode: string } | { latitude: number; longitude: number }));
 type Tab = "connections" | "nearby" | "all";
 
-const SEARCH_RADIUS_OPTIONS = [
+const SEARCH_RADIUS_OPTIONS_MILES = [
   { value: "0.25", label: "0.25 miles" },
   { value: "1", label: "1 mile" },
   { value: "5", label: "5 miles" },
   { value: "25", label: "25 miles" },
+] as const;
+
+const SEARCH_RADIUS_OPTIONS_KM = [
+  { value: "1", label: "1.6 km" },
+  { value: "5", label: "8 km" },
+  { value: "10", label: "16 km" },
+  { value: "25", label: "40 km" },
 ] as const;
 
 export function AdvisorDiscovery({
@@ -62,6 +70,8 @@ export function AdvisorDiscovery({
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
+  const [nearbyCountry, setNearbyCountry] = useState<AdvisorCountryCode>("US");
+  const [countryTouched, setCountryTouched] = useState(false);
   const [postalCode, setPostal] = useState("");
   const [radius, setRadius] = useState("5");
   const [result, setResult] = useState<(Result & { search: Search; page: number }) | null>(null);
@@ -141,10 +151,14 @@ export function AdvisorDiscovery({
           search: criteria, page,
         }));
       }
-    } catch {
+    } catch (caughtError) {
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
         failed.current = { criteria, page };
-        setError("Advisors could not be loaded. Please try again.");
+        const message =
+          caughtError instanceof Error && caughtError.message.trim()
+            ? caughtError.message.trim()
+            : "Advisors could not be loaded. Please try again.";
+        setError(message);
       }
     } finally {
       if (run.current === version && !controller.signal.aborted) {
@@ -202,40 +216,83 @@ export function AdvisorDiscovery({
   const loading = (recommending ? recommendations.busy : busy) || staleQuery;
   const failure = recommending ? recommendations.error : error;
 
-  const primaryMatchedRows = recommending
-    ? rankAdvisorsForPersona(
+  const effectiveSignals = useMemo<AdvisorPortfolioSignals | undefined>(() => {
+    const base = portfolioSignals ?? {};
+    return {
+      ...base,
+      locality: recommendations.locationSummary ?? base.locality ?? null,
+      countryCode: recommending ? recommendations.country : tab === "nearby" ? nearbyCountry : base.countryCode ?? null,
+    };
+  }, [nearbyCountry, portfolioSignals, recommendations.country, recommendations.locationSummary, recommending, tab]);
+
+  const rawPrimaryMatchedRows = recommending
+    ? rankAdvisorsWithScores(
         dedupeAdvisors(recommendations.matches.map(match => match.advisor)),
         persona,
-        portfolioSignals,
-      ).map(advisor => {
+        effectiveSignals,
+      ).map(({ advisor, rank, score }) => {
         const match = recommendations.matches.find(item => item.advisor.personRef === advisor.personRef);
-        return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
+        return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor", rank, score };
       })
+    : [];
+  const activeCountryFilter = recommendations.appliedLocation?.country ?? (countryTouched ? recommendations.country : null);
+  const countryScopedFilteringActive = Boolean(
+    recommending && activeCountryFilter && activeCountryFilter !== "GLOBAL" && activeCountryFilter !== "US",
+  );
+  const primaryMatchedRows = countryScopedFilteringActive && activeCountryFilter
+    ? rawPrimaryMatchedRows.filter((row) => advisorMatchesCountry(row.person, activeCountryFilter))
+    : rawPrimaryMatchedRows;
+  const remoteCountryPrimaryRows = countryScopedFilteringActive && activeCountryFilter
+    ? rawPrimaryMatchedRows.filter((row) => !advisorMatchesCountry(row.person, activeCountryFilter))
     : [];
   const primaryRefSet = new Set(primaryMatchedRows.map(item => item.person.personRef));
   const fallbackRecommendedRows = recommending
-    ? rankAdvisorsForPersona(
-        dedupeAdvisors(recommendations.fallbackMatches.map(match => match.advisor))
-          .filter(advisor => !primaryRefSet.has(advisor.personRef)),
-        persona,
-        portfolioSignals,
-      ).map(advisor => {
+    ? [
+        ...remoteCountryPrimaryRows,
+        ...rankAdvisorsWithScores(
+          dedupeAdvisors(recommendations.fallbackMatches.map(match => match.advisor))
+            .filter(
+              (advisor) =>
+                !primaryRefSet.has(advisor.personRef) &&
+                !remoteCountryPrimaryRows.some((r) => r.person.personRef === advisor.personRef),
+            ),
+          persona,
+          effectiveSignals,
+        ).map(({ advisor, rank, score }) => {
           const match = recommendations.fallbackMatches.find(item => item.advisor.personRef === advisor.personRef);
-          return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
-        })
+          return {
+            person: advisor,
+            description: match?.reason || advisor.bio || "Verified advisor",
+            rank: primaryMatchedRows.length + remoteCountryPrimaryRows.length + rank,
+            score,
+          };
+        }),
+      ]
     : [];
-  const rankedBrowseItems = !recommending
-    ? rankAdvisorsForPersona(result?.items ?? [], persona, portfolioSignals)
+  const rankedBrowseEntries = !recommending
+    ? rankAdvisorsWithScores(result?.items ?? [], persona, effectiveSignals)
     : [];
-  const browseRows = rankedBrowseItems.map(person => ({
+  const browseRows = rankedBrowseEntries.map(({ advisor: person, rank, score }) => ({
     person,
     description: person.bio || "Verified advisor",
+    rank,
+    score,
   }));
   const totalRenderedRows = recommending
     ? primaryMatchedRows.length + fallbackRecommendedRows.length
     : browseRows.length;
 
-  const renderPersonRow = ({ person, description }: { person: AdvisorCandidate; description: string }) => {
+  const renderPersonRow = ({
+    person,
+    description,
+    rank,
+    score,
+  }: {
+    person: AdvisorCandidate;
+    description: string;
+    rank: number;
+    score: number;
+  }) => {
     const notCurrentlyRegistered = /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/i.test(
       `${person.firmName || ""} ${(person as { regulatorStatus?: string | null }).regulatorStatus || ""}`,
     );
@@ -249,6 +306,12 @@ export function AdvisorDiscovery({
     const feeLabel = formatAdvisorNumericFee(person);
     const ratingLabel = formatAdvisorRatingState(person, notCurrentlyRegistered);
     const personaFitLine = buildAdvisorPersonaFitLine(person, persona, portfolioSignals);
+    const fitBadge =
+      totalRenderedRows > 1 && rank === 1 && !notCurrentlyRegistered
+        ? `Best match · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
+        : totalRenderedRows > 1 && !notCurrentlyRegistered
+          ? `#${rank} · Fit ${Math.max(1, Math.min(99, Math.round(score)))}`
+          : null;
     const trustParts = [
       person.firmName || null,
       regLabel,
@@ -272,7 +335,7 @@ export function AdvisorDiscovery({
         }
         title={person.name}
         description={
-          <span className="block space-y-1 whitespace-normal break-words">
+          <span className="block space-y-0.5 whitespace-normal break-words">
             <span
               className="block whitespace-normal break-words leading-snug text-[11px] font-medium text-foreground/80"
               data-testid="advisor-trust-metadata"
@@ -283,9 +346,9 @@ export function AdvisorDiscovery({
               className="block whitespace-normal break-words leading-snug text-[11px] font-medium text-primary/90"
               data-testid="advisor-persona-fit-line"
             >
-              {personaFitLine}
+              {fitBadge ? `${fitBadge} · ${personaFitLine}` : personaFitLine}
             </span>
-            <span className="block whitespace-normal break-words ui-text-helper-text">
+            <span className="line-clamp-2 whitespace-normal break-words ui-text-helper-text">
               {person.ready ? description : "Secure introduction unavailable"}
             </span>
           </span>
@@ -368,33 +431,56 @@ export function AdvisorDiscovery({
           data-testid="advisor-recommend-scope-bar"
           onSubmit={(event) => {
             event.preventDefault();
+            const trimmedPostal = recommendations.postalInput.trim();
+            if (recommendations.country === "US" && !/^\d{5}(?:-\d{4})?$/.test(trimmedPostal)) {
+              setError("Enter a valid 5-digit US ZIP code (e.g. 98033).");
+              return;
+            }
+            if (recommendations.country === "IN" && !/^\d{6}$/.test(trimmedPostal)) {
+              setError("Enter a valid 6-digit Indian PIN code (e.g. 560001).");
+              return;
+            }
+            setError(null);
             recommendations.applyPostalLocation();
           }}
         >
           <div className={styles.recommendLocationGrid}>
-            <MorphyCombobox
-              aria-label="Recommendation country"
-              searchPlaceholder="Search country..."
-              value={recommendations.country}
-              onValueChange={(next) =>
-                recommendations.setCountry(next as AdvisorCountryCode)
-              }
-              options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
-            />
-            <Input
-              aria-label="Recommendation ZIP or PIN code"
-              placeholder={recommendations.countryMeta.placeholder}
-              maxLength={12}
-              value={recommendations.postalInput}
-              onChange={(event) => recommendations.setPostalInput(event.target.value)}
-            />
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-muted-foreground">Country</label>
+              <MorphyCombobox
+                aria-label="Recommendation country"
+                searchPlaceholder="Search country..."
+                value={recommendations.country}
+                onValueChange={(next) => {
+                  setError(null);
+                  setCountryTouched(true);
+                  recommendations.setCountry(next as AdvisorCountryCode);
+                }}
+                options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-muted-foreground">
+                {recommendations.countryMeta.postalLabel}
+              </label>
+              <Input
+                aria-label="Recommendation ZIP or PIN code"
+                placeholder={recommendations.countryMeta.placeholder}
+                maxLength={12}
+                value={recommendations.postalInput}
+                onChange={(event) => {
+                  setError(null);
+                  recommendations.setPostalInput(event.target.value);
+                }}
+              />
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <ShellActionSurface
                 type="submit"
                 variant="pill"
-                className={styles.discoveryAction}
+                className={`${styles.discoveryAction} disabled:opacity-45 disabled:cursor-not-allowed`}
                 disabled={loading || recommendations.postalInput.trim().length < 3}
               >
                 Apply location
@@ -437,27 +523,69 @@ export function AdvisorDiscovery({
             <Input aria-label="Advisor name" placeholder={recommending ? "Filter matched advisors" : "Search advisors"} maxLength={100} value={query}
               className={`pl-10 ${query ? "pr-11" : "pr-3.5"}`}
               onChange={event => { setQuery(event.target.value); }} />
-            {query ? <ShellActionSurface variant="icon" aria-label="Clear search" className="absolute right-0 top-0" onClick={() => setQuery("")}><X className="size-4" /></ShellActionSurface> : null}
+            {query ? (
+              <ShellActionSurface
+                variant="icon"
+                aria-label="Clear search"
+                wrapperClassName="absolute right-1 top-1/2 -translate-y-1/2"
+                onClick={() => setQuery("")}
+              >
+                <X className="size-4" />
+              </ShellActionSurface>
+            ) : null}
           </div>
         </div>
       ) : null}
       {tab === "nearby" ? <>
-        <form className={styles.row} onSubmit={event => {
-          event.preventDefault();
-          if (postalCode.trim().length >= 3) { reset(); void search({ scope: "nearby", postalCode: postalCode.trim(), radiusMiles: Number(radius) }); }
-        }}>
-          <Input aria-label="Postal code" placeholder="Postal code" maxLength={12} value={postalCode} onChange={event => setPostal(event.target.value)} />
+        <div className="space-y-2">
           <MorphyCombobox
-            aria-label="Search radius"
-            value={radius}
-            onValueChange={setRadius}
-            options={SEARCH_RADIUS_OPTIONS}
-            className="w-auto min-w-[7.75rem] shrink-0"
+            aria-label="Country"
+            value={nearbyCountry}
+            onValueChange={(value) => setNearbyCountry(value as AdvisorCountryCode)}
+            options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
+            className="w-full"
           />
-          <ShellActionSurface type="submit" variant="pill" className={styles.discoveryAction} disabled={busy || postalCode.trim().length < 3}>Search nearby</ShellActionSurface>
-        </form>
-        <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={locate}>Use my location</ShellActionSurface>
+          {nearbyCountry !== "US" ? (
+            <p className="ui-text-helper-text text-muted-foreground" role="status">
+              Nearby office search currently covers US FINRA ZIP codes. Switch to All to browse verified advisors serving India and cross-border clients, or choose United States to search by US ZIP code.
+            </p>
+          ) : (
+            <>
+              <form className={styles.row} onSubmit={event => {
+                event.preventDefault();
+                const trimmed = postalCode.trim();
+                if (!/^\d{5}(?:-\d{4})?$/.test(trimmed)) {
+                  setError("Enter a valid 5-digit US ZIP code (e.g. 98033).");
+                  return;
+                }
+                reset();
+                void search({ scope: "nearby", postalCode: trimmed, radiusMiles: Number(radius) });
+              }}>
+                <Input aria-label="Postal code" placeholder="US ZIP code (e.g. 98033)" maxLength={12} value={postalCode} onChange={event => { setError(null); setPostal(event.target.value); }} />
+                <MorphyCombobox
+                  aria-label="Search radius"
+                  value={radius}
+                  onValueChange={setRadius}
+                  options={nearbyCountry === "US" ? SEARCH_RADIUS_OPTIONS_MILES : SEARCH_RADIUS_OPTIONS_KM}
+                  className="w-auto min-w-[7.75rem] shrink-0"
+                />
+                <ShellActionSurface type="submit" variant="pill" className={`${styles.discoveryAction} disabled:opacity-45 disabled:cursor-not-allowed`} disabled={busy || postalCode.trim().length < 5}>Search nearby</ShellActionSurface>
+              </form>
+              <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={locate}>Use my location</ShellActionSurface>
+              {!result && !busy && !error ? (
+                <p className="rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="advisor-nearby-initial-prompt">
+                  Enter a 5-digit US ZIP code or tap <strong>Use my location</strong> to discover nearby FINRA-registered advisors.
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
       </> : null}
+      {tab === "connections" && !loading && totalRenderedRows > 0 ? (
+        <p className="ui-text-helper-text text-muted-foreground" role="status">
+          Showing {totalRenderedRows} verified {totalRenderedRows === 1 ? "advisor" : "advisors"} in your connected network. Switch to All to browse every verified advisor.
+        </p>
+      ) : null}
       {loading ? <p role="status" className="ui-text-helper-text">Finding advisors…</p> : null}
       {failure && !recommendations.choosing ? <div role="alert">
         <p className="ui-text-helper-text">{failure}</p>
@@ -495,7 +623,13 @@ export function AdvisorDiscovery({
             {primaryMatchedRows.map(renderPersonRow)}
             {fallbackRecommendedRows.length > 0 ? (
               <div className="space-y-1">
-                {primaryMatchedRows.length > 0 ? (
+                {countryScopedFilteringActive ? (
+                  <p className="pt-2 text-xs font-semibold text-muted-foreground" data-testid="advisor-remote-region-heading">
+                    {primaryMatchedRows.length > 0
+                      ? "Other remote / international advisors"
+                      : `No advisors registered in ${recommendations.countryMeta.label} matched yet; showing remote / US verified advisors`}
+                  </p>
+                ) : primaryMatchedRows.length > 0 ? (
                   <p className="pt-2 text-xs font-semibold text-muted-foreground">
                     Other verified advisors available
                   </p>

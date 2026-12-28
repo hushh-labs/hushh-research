@@ -25,6 +25,10 @@ export type SegmentedPillOption = {
   /** A count when sets are exactly countable, or a dot for attention unions
    * whose sources may overlap. */
   badge?: number | "dot";
+  /** What the badge means, in words. Read out after the label: "Feed, 3 unread". */
+  badgeLabel?: string;
+  /** The highest count shown as itself; above it reads "9+" or "99+". Default 9. */
+  badgeMax?: number;
   tone?: "default" | "accent";
   disabled?: boolean;
   dataTourId?: string;
@@ -167,10 +171,8 @@ export const SegmentedPill = React.forwardRef<
       options.length,
       1,
     );
-    const activeIndex = Math.max(
-      0,
-      options.findIndex((option) => option.value === value),
-    );
+    const selectedIndex = options.findIndex((option) => option.value === value);
+    const activeIndex = Math.max(0, selectedIndex);
     const formatIndicatorTransform = React.useCallback(
       (slotPos: number, slotVel: number) => {
         const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
@@ -390,6 +392,8 @@ export const SegmentedPill = React.forwardRef<
           ref={indicatorRef}
           aria-hidden
           data-segment-indicator
+          // Nothing is chosen, so nothing is marked.
+          hidden={selectedIndex < 0}
           className={cn(
             "pointer-events-none absolute left-1 top-1 bottom-1 origin-center overflow-hidden rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] will-change-transform dark:bg-white/[0.14] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]",
             liquidGlide
@@ -418,8 +422,14 @@ export const SegmentedPill = React.forwardRef<
             typeof option.badge === "number" ? option.badge : null;
           const hasNumericBadge = numericBadge !== null && numericBadge > 0;
           const numericBadgeText =
-            numericBadge !== null && numericBadge > 9 ? "9+" : numericBadge;
+            numericBadge !== null && numericBadge > (option.badgeMax ?? 9)
+              ? `${option.badgeMax ?? 9}+`
+              : numericBadge;
           const hasDotBadge = option.badge === "dot";
+          const spokenBadge =
+            option.badgeLabel && (hasNumericBadge || hasDotBadge)
+              ? `${option.label}, ${option.badgeLabel}`
+              : undefined;
           const button = (
             <button
               key={option.value}
@@ -427,6 +437,7 @@ export const SegmentedPill = React.forwardRef<
               role="radio"
               aria-checked={isActive}
               aria-disabled={isDisabled}
+              aria-label={spokenBadge}
               data-tour-id={option.dataTourId}
               disabled={isDisabled}
               onPointerDown={(event) => {
@@ -496,7 +507,20 @@ export const SegmentedPill = React.forwardRef<
                     />
                   ) : null}
                   {hasNumericBadge ? (
-                    <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-background bg-red-500 px-1 text-[11px] font-bold leading-none text-white">
+                    <span
+                      className={cn(
+                        "absolute",
+                        // A longer count grows away from the label: to the right above it, to
+                        // the left beside it. The navigation puts a stacked label beside its
+                        // icon from the same `sm` width.
+                        option.badgeMax === undefined
+                          ? "-right-1"
+                          : isStacked
+                            ? "left-1/2 sm:left-auto sm:right-1/2"
+                            : "right-1/2",
+                        "-top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-background bg-red-500 px-1 text-[11px] font-bold leading-none text-white",
+                      )}
+                    >
                       {numericBadgeText}
                     </span>
                   ) : null}

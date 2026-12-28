@@ -40,6 +40,31 @@ const page = {
 
 beforeEach(() => { pod.mockReset(); });
 
+describe("the owner's labels and a wide choice", () => {
+  it("names a label by its id, and says an older agent needs an update for it", async () => {
+    pod.mockResolvedValueOnce(Response.json(page)).mockResolvedValueOnce(refused(422, "INVALID_MAIL_REQUEST"));
+    await MailInboxService.page(box, { folder: "label", label: "Label_7" }, signal());
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toEqual({ account: box.account, connection: box.connection, folder: "label", label: "Label_7" });
+    await expect(MailInboxService.page(box, { folder: "label", label: "Label_7" }, signal())).rejects.toBeInstanceOf(MailInboxNotAvailableError);
+  });
+
+  it("chooses with one read, and an older agent chooses nothing", async () => {
+    const choice = { items: [{ source: sid("a"), thread_ref: "t1", unread: true }], more: true };
+    pod.mockResolvedValueOnce(Response.json(choice)).mockResolvedValueOnce(refused(422, "INVALID_MAIL_REQUEST"));
+    await expect(MailInboxService.choose(box, { folder: "inbox" }, signal())).resolves.toEqual(choice);
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toMatchObject({ folder: "inbox", choose: true });
+    await expect(MailInboxService.choose(box, { folder: "inbox" }, signal())).rejects.toBeInstanceOf(MailInboxNotAvailableError);
+    expect(pod).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a menu whose label id is not one of the owner's own labels", async () => {
+    const menu = (id: string) => Response.json({ menu: { receipts: { count: 500, more: true }, labels: [{ id, name: "Trips", count: 3 }] } });
+    pod.mockResolvedValueOnce(menu("Label_7")).mockResolvedValueOnce(menu("TRASH"));
+    await expect(MailInboxService.menu(box, signal())).resolves.toMatchObject({ labels: [{ id: "Label_7" }] });
+    await expect(MailInboxService.menu(box, signal())).rejects.toThrow();
+  });
+});
+
 describe("a page of conversations", () => {
   it("asks for one folder and returns the page, its next position and total", async () => {
     pod.mockResolvedValueOnce(Response.json(page));

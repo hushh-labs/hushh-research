@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AmbientChromeController } from "../../components/app-ui/ambient-chrome-mask";
+import { AppBottomShell } from "../../components/app-ui/app-bottom-shell";
 import { AgentChatWorkspace } from "../../components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "../../components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "../../components/agent/agent-bar-surface";
@@ -14,6 +15,7 @@ import { Toaster } from "../../components/ui/sonner";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 import { OneModelConnection } from "../../components/agent/one-model-connection";
 import { ApiService } from "../../lib/services/api-service";
+import { useKaiBottomChromeProgressCssVar } from "../../lib/navigation/finance-bottom-chrome-visibility";
 
 import { PreVaultUserStateService, type PreVaultUserState } from "../../lib/services/pre-vault-user-state-service";
 
@@ -71,8 +73,29 @@ function ChatRoute() {
   }, []);
   return open ? <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} /> : null;
 }
+/** Chat under the bottom shell the app mounts, which owns the message bar and the navigation. */
+function ShellChat() {
+  useKaiBottomChromeProgressCssVar(true);
+  return <AgentDockProvider>
+    <AmbientChromeController enabled />
+    <VoiceSessionProvider enabled><AppBottomShell model={SHELL_MODEL} /></VoiceSessionProvider>
+    <div data-app-shell-root="true" data-app-chat-active="true" style={SHELL_MODEL.retainedChatHeightScoped ? RETAINED_CHAT_STYLE : undefined}><ChatRoute /></div>
+    <Toaster />
+  </AgentDockProvider>;
+}
+// The two heights the retained tab deck sets on Chat's own pane.
+const RETAINED_CHAT_STYLE = {
+  "--app-top-content-offset": "0px",
+  "--app-bottom-shell-height": "calc(var(--app-bottom-fixed-ui, 0px) + var(--app-safe-area-bottom-effective, 0px))",
+} as CSSProperties;
+const SHELL_MODEL = {
+  navigationHidden: false, agentBarHidden: true,
+  // On phones and tablets Chat stays mounted between tabs, and the shell counts the bar's height.
+  retainedChatHeightScoped: location.search.includes("retained=1"),
+};
 const root = createRoot(document.getElementById("root")!);
-if (location.search.includes("model_frame=1")) {
+if (location.search.includes("shell=1")) root.render(<ShellChat />);
+else if (location.search.includes("model_frame=1")) {
   root.render(<div style={{ width: "min(100%, 340px)" }}><OneModelConnection fullWidth connection={{
     user_id: "new-chat-test-owner", selected_model: null, source: "owner_pod", choices: [],
     effective_provider: "azure_openai", effective_model: "a-long-private-deployment-name", verification: "unverified",

@@ -126,8 +126,10 @@ export const evidenceSchema = z.object({
   /** The body as its sender formatted it: untrusted, shown only through `emailPage`. Absent from older pods. */
   html: z.string().optional(),
   files: z.array(z.string()),
-  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods. */
-  file_details: z.array(z.object({ name: z.string(), size: z.number().int().nonnegative().nullable() })).optional(),
+  /** Each attachment's name and size in bytes (null when Gmail did not say). Absent from older pods, and so are its type and its place on the email. */
+  file_details: z.array(z.object({
+    name: z.string(), size: z.number().int().nonnegative().nullable(), type: z.string().nullish(), index: z.number().int().positive().nullish(),
+  })).optional(),
 });
 
 /** What became of the follow-up the owner approved, read from its scheduled send. */
@@ -181,18 +183,22 @@ export const openAsks = ({ obligations = [] }: Pick<AttentionItem, "obligations"
  * What the owner has to do, and what someone else does, each listed once. One tracks single requests by itself
  * while their card stays on the Overview. The card is then the one that is shown, except for a file to check or a
  * draft that was kept, which only the follow-up holds.
- * A card whose requests are all tracked goes where its follow-ups are.
+ * A card whose requests are all tracked goes where its follow-ups are. One with a request that is not tracked stays,
+ * because nothing else lists that request; so does one the owner tracked by hand and then took off again. An email keeps its id when its mailbox is
+ * connected again, but the board does not list what was tracked before, so that must not hide the card either.
  */
-export function splitAttention<T extends AttentionItem>(cards: readonly T[], tasks: readonly TodoItem[], board: readonly BoardTask[]) {
-  const tracked = new Set(tasks.flatMap(({ mailFollowup }) => mailFollowup ? taskAsks(mailFollowup) : []));
+export function splitAttention<T extends AttentionItem>(cards: readonly T[], tasks: readonly TodoItem[], board: readonly BoardTask[],
+  mailboxes: readonly Pick<FollowupMailbox, "account" | "connection">[]) {
+  const tracked = new Set(tasks.flatMap(({ status, mailFollowup: item }) =>
+    item && (item.automatic || status !== "deleted") && mailboxes.some((box) => box.account === item.account && box.connection === item.connection) ? taskAsks(item) : []));
   // ponytail: a scheduled send counts as on its way. Only Follow-ups reads whether it failed.
   const owed = board.filter(({ column, item }) => column === "To Do" && (item.arrived || !item.scheduleId));
   const asksOf = (rows: readonly BoardTask[]) => new Set(rows.flatMap(({ task }) => taskAsks(task.mailFollowup!)));
   const holds = ({ item }: BoardTask) => Boolean(item.arrived || item.draft);
   const held = asksOf(owed.filter(holds)), replies = asksOf(owed);
   const followed = (card: T) => { const asks = openAsks(card); return asks.length > 0 && asks.every((ask) => tracked.has(ask)); };
-  const mine = cards.filter((card) => ownerActs(card) && !openAsks(card).some((ask) => held.has(ask)) &&
-    (!followed(card) || openAsks(card).some((ask) => replies.has(ask))));
+  const mine = cards.filter((card) => ownerActs(card) &&
+    (!followed(card) || (openAsks(card).some((ask) => replies.has(ask)) && !openAsks(card).some((ask) => held.has(ask)))));
   const shown = new Set(mine.flatMap(openAsks));
   return {
     mine,
@@ -207,7 +213,7 @@ export function splitAttention<T extends AttentionItem>(cards: readonly T[], tas
  * rows under "Needs your attention", which the Overview banner counts.
  */
 export function needsOwner(cards: readonly AttentionItem[], tasks: readonly TodoItem[], box: Pick<FollowupMailbox, "account" | "connection">, now: Date): number {
-  const { mine, owed } = splitAttention(visibleAttention(cards, tasks, box, now), tasks, mailboxTasks(tasks, [box], undefined, now));
+  const { mine, owed } = splitAttention(visibleAttention(cards, tasks, box, now), tasks, mailboxTasks(tasks, [box], undefined, now), [box]);
   return mine.length + owed.length;
 }
 

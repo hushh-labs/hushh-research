@@ -21,6 +21,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.events import Event
 from google.adk.runners import Runner
@@ -29,6 +30,7 @@ from google.genai import types as genai_types
 
 from hushh_mcp.constants import GEMINI_MODEL
 from hushh_mcp.hushh_adk.events import bounded_adk_events
+from hushh_mcp.hushh_adk.telemetry import private_telemetry
 from hushh_mcp.one_adk.agent_tree import (
     ONE_APP_NAME,
     STATE_CONSENT_TOKEN,
@@ -46,6 +48,7 @@ from hushh_mcp.one_adk.agent_tree import (
     build_one_intro_text_agent,
     build_one_text_agent,
 )
+from hushh_mcp.one_adk.run_errors import CALL_LIMIT_CODE, CALL_LIMIT_RUN_ERROR
 from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
 from hushh_mcp.runtime_providers import (
     ManagedGeminiRuntimeBinding,
@@ -148,6 +151,12 @@ class OneTextStreamEvent:
     # recalls ({queryChars, hits, backend}), the catch-up review (counts), how many
     # records the turn wrote, and the provider outcome vocabulary. Shape only.
     memory: dict[str, Any] | None = None
+
+
+class OneTextCallLimitError(RuntimeError):
+    """The turn exhausted its model calls and must not replay in another region."""
+
+    code = CALL_LIMIT_CODE
 
 
 class OneTextEmptyResponseError(RuntimeError):
@@ -828,12 +837,17 @@ async def _stream_one_text_turn_once(
     if single_memory:
         # Sent with the message: a new session drops keys that last one turn.
         turn_state[STATE_SINGLE_MEMORY] = True
+    is_puppy = str(runtime_provider or "").strip().lower() == "puppy"
     source = runner.run_async(
         state_delta=turn_state or None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,
-        run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+        run_config=RunConfig(
+            streaming_mode=StreamingMode.SSE,
+            max_llm_calls=16 if is_puppy else 32,
+            telemetry=private_telemetry(),
+        ),
     )
     first_event_timeout = _FIRST_EVENT_TIMEOUT_SECONDS
     between_event_timeout = _BETWEEN_EVENT_TIMEOUT_SECONDS
@@ -1160,6 +1174,8 @@ async def stream_one_text_turn(
                     location,
                 )
             return
+        except LlmCallsLimitExceededError:
+            raise OneTextCallLimitError(CALL_LIMIT_RUN_ERROR.message) from None
         except Exception as error:  # noqa: BLE001 - provider boundary
             status = getattr(error, "code", None)
             status_code = (
@@ -1244,6 +1260,7 @@ async def stream_one_intro_text_turn(
                 run_config=RunConfig(
                     streaming_mode=StreamingMode.SSE,
                     max_llm_calls=_INTRO_MAX_LLM_CALLS,
+                    telemetry=private_telemetry(),
                 ),
             )
         ) as events:

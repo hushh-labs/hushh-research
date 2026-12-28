@@ -71,3 +71,15 @@ describe("back closes a Circle flow instead of leaving Connect", () => {
     expect(back?.mode).toBe("push");
   });
 });
+
+describe("Circle flows entered from Location", () => {
+  it.each(["create-circle", "join-circle", "circle-detail"])("closes %s in Location without following a stale origin", action => {
+    const back = resolveTopShellBackAction({
+      pathname: ROUTES.ONE_LOCATION,
+      searchParams: new URLSearchParams({ action, circleId: "test" }),
+      sectionOrigin: ROUTES.CONNECT,
+    });
+    expect(back?.href).toBe(`${ROUTES.ONE_LOCATION}?view=now`);
+    expect(back?.mode).toBe("replace");
+  });
+});

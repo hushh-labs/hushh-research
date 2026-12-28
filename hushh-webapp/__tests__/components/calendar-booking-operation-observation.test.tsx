@@ -4,6 +4,7 @@ import type { CalendarBoardBookingReview, GoogleCalendarAccount } from "@/lib/se
 
 const state = vi.hoisted(() => ({ review: vi.fn(), execute: vi.fn(), track: vi.fn(), confirmed: vi.fn(), closed: vi.fn(), epoch: 1 }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: { reviewBoardBooking: state.review, executeProposal: state.execute } }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => null }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: state.track }));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: vi.fn() }));
 vi.mock("@/components/calendar/calendar-person-avatar", () => ({ CalendarPersonAvatar: () => null }));

@@ -2,7 +2,6 @@
 
 import {
   SpinnerGapIcon as Loader2,
-  ArrowsClockwiseIcon as RefreshCw,
   ShieldIcon as ShieldCheck,
   ShieldWarningIcon as ShieldAlert,
 } from "@/components/icons";
@@ -110,9 +109,7 @@ export function PkmUpgradeStatusCard({
           >
             {resumeBusy ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <RefreshCw className="mr-2 h-4 w-4" />
-            )}
+            ) : null}
             Retry update
           </Button>
         ) : null}

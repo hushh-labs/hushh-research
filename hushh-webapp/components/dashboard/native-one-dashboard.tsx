@@ -9,7 +9,7 @@ import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
-import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { scheduledStateLabel, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { formatLocalScheduleDateTime, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
@@ -46,10 +46,10 @@ function LauncherOwner(props: OneAgentRosterProps) {
     className="relative isolate bg-[color:var(--one-launcher-background)] [--app-page-content-bottom-gap:12px]" data-one-launcher-root="true"
     nativeTest={{ routeId: ROUTES.ONE_HOME, marker: "native-route-one-home", authState: "authenticated", dataState: "loaded" }}>
     <WalletEntryWarmup />
+    <EmailOptInBanner />
     {customNativePresentationEnabled()
       ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} frame={frame} fallback={fallback} />
       : fallback}
-    <EmailOptInBanner />
   </AppPageShell>;
 }
 type LauncherModel = {
@@ -96,8 +96,8 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
 }
 
 /** Show the next run on the clock the reminder was saved with, not the phone's. */
-export function nativeScheduledTaskDetail(task: Pick<ScheduledTask, "state" | "next_run_at" | "timezone">) {
-  return `${scheduledTaskLabels[task.state]} · ${formatLocalScheduleDateTime(task.next_run_at, task.timezone)}`;
+export function nativeScheduledTaskDetail(task: Pick<ScheduledTask, "state" | "next_run_at" | "timezone" | "run_now_pending" | "approval_needed">) {
+  return `${scheduledStateLabel(task)} · ${formatLocalScheduleDateTime(task.next_run_at, task.timezone)}`;
 }
 
 /** Keep the launcher interactive while its destinations warm one at a time. */

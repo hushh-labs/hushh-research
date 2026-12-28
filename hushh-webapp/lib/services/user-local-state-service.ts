@@ -2,6 +2,8 @@
 
 import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
+import { forgetKeptReminderChoices } from "@/lib/calendar/calendar-reminders";
+import { forgetSends } from "@/lib/mail/mail-send-attempts";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
@@ -64,6 +66,7 @@ export class UserLocalStateService {
     if (!userId) return;
     // The encrypted chat keeps the record, so the next sign-in still knows.
     forgetChatCardLedger(userId);
+    forgetSends(userId, { deleted: options.deleteDurableReceipts });
     const messageDraftCleanup = MessagesDraftService.clearForUser(userId);
     void messageDraftCleanup.catch(() => undefined);
 
@@ -92,6 +95,7 @@ export class UserLocalStateService {
       // Chat Mail nudge choices are opaque keys and times; like Feed's, they
       // survive sign-out and leave with Reset or deletion.
       forgetMailAttentionDismissals(userId);
+      forgetKeptReminderChoices(userId);
       // The deleted owner's id must not stay on the device; sign-out keeps the seen notice.
       clearLiveActivityNotice(userId);
     }

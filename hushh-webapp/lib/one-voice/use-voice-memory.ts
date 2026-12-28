@@ -7,7 +7,7 @@ import { useEffect, useRef } from "react";
 import type { TranscriptItem } from "@/lib/one-voice/session-types";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-/** The last line may still be growing while the owner speaks. */
+/** The last line, or one still being transcribed, may grow while the owner speaks. */
 const SETTLED_MS = 8_000;
 
 /**
@@ -48,8 +48,10 @@ export function useVoiceMemory(input: {
       }).catch(() => items.forEach((item) => sent.current.delete(item.id)));
     };
     const last = transcript.at(-1);
-    void remember(said.filter((item) => item !== last));
-    const timer = last && said.includes(last) ? setTimeout(() => void remember([last]), SETTLED_MS) : undefined;
+    const settled = said.filter((item) => item.final && item !== last);
+    const growing = said.filter((item) => !settled.includes(item));
+    void remember(settled);
+    const timer = growing.length ? setTimeout(() => void remember(growing), SETTLED_MS) : undefined;
     return () => { cancelled = true; clearTimeout(timer); };
   }, [userId, vaultKey, getToken, transcript]);
 }

@@ -376,6 +376,14 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
 
     // Pick a Personal Wiki page: emits a 0ms ready reference pointer, zero synthetic File upload.
     const wikiBtn = await screen.findByTestId("attach-wiki-page-wpg_0123456789abcdef");
+    // Rows are named in plain words, and never show a line of what a page says.
+    expect(wikiBtn).toHaveTextContent("Founder Notes");
+    expect(wikiBtn).not.toHaveTextContent("Key priorities");
+    for (const [file, label] of [["memory.md", "Memory"], ["identity.md", "Identity"], ["soul.md", "Soul"], ["style.md", "Style"]] as const) {
+      const row = screen.getByTestId(`attach-wiki-core-${file}`);
+      expect(row).toHaveTextContent(label);
+      expect(row).not.toHaveTextContent(file);
+    }
     fireEvent.click(wikiBtn);
     await waitFor(() => expect(onSelectOneFile).toHaveBeenCalledTimes(1));
     expect(onSelectLocalFiles).not.toHaveBeenCalled();
@@ -431,5 +439,49 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
       "/one/files?folder=personal-wiki&page=wpg_0123456789abcdef",
     );
     expect(sentLink).toHaveTextContent("Personal Wiki");
+  });
+
+  it("filters Personal Wiki options inline without probing body text and offers Upload from device in empty One Files", async () => {
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
+    try {
+      render(
+        <AgentAttachmentLeadingControls
+          vaultUnlocked={true}
+          ownerId="owner-1"
+          vaultKey="vk-1"
+          vaultOwnerToken="vot-1"
+          attachmentCount={0}
+          onSelectLocalFiles={vi.fn()}
+          onSelectOneFile={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
+      expect(screen.getByTestId("attach-source-personal-wiki")).toHaveTextContent("Memory and wiki notes");
+      expect(screen.getByTestId("attach-source-one-files")).toHaveTextContent("Your encrypted Files library");
+
+      fireEvent.click(screen.getByTestId("attach-source-personal-wiki"));
+      const searchInput = await screen.findByTestId("attach-wiki-search-input");
+      fireEvent.change(searchInput, { target: { value: "Founder" } });
+      expect(screen.getByTestId("attach-wiki-page-wpg_0123456789abcdef")).toBeInTheDocument();
+      expect(screen.queryByTestId("attach-wiki-core-memory.md")).not.toBeInTheDocument();
+
+      // Body text ("Ship 2-beat onboarding") must not match picker search.
+      fireEvent.change(searchInput, { target: { value: "onboarding" } });
+      expect(screen.getByText(/No wiki notes match/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(screen.getByTestId("attach-wiki-core-memory.md")).toBeInTheDocument();
+
+      // Back to sources -> open One Files empty state -> click Upload from device.
+      runtime.filesList.mockResolvedValueOnce({ entries: [], cursor: "", chunkBytes: 1024 });
+      fireEvent.click(screen.getByRole("button", { name: "Back to attachment sources" }));
+      fireEvent.click(screen.getByTestId("attach-source-one-files"));
+      const uploadCta = await screen.findByTestId("attach-one-files-upload-cta");
+      expect(uploadCta).toHaveTextContent("Upload from device");
+      fireEvent.click(uploadCta);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clickSpy.mockRestore();
+    }
   });
 });

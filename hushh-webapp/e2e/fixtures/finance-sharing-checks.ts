@@ -30,11 +30,11 @@ for (const width of [393, 1024]) {
       await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     }
     await sharing.screenshot({ path: test.info().outputPath(`finance-empty-portfolio-${width}.png`), animations: "disabled" });
-    await sharing.getByRole("button", { name: "Share portfolio", exact: true }).click();
+    await expect(sharing.getByRole("button", { name: "Share portfolio", exact: true })).toBeDisabled();
     await expect(sharing.getByRole("status")).toHaveText("Add a portfolio to share.");
     await sharing.getByRole("button", { name: "Manage sharing", exact: true }).click();
     const manager = page.getByRole("dialog", { name: "Finance sharing", exact: true });
-    await expect(manager.getByText("Shared by you", { exact: true })).toHaveCount(0);
+    await expect(manager.getByText("Shared by you", { exact: true })).toBeVisible();
     await expect(manager.getByRole("heading", { name: "Sample sender", exact: true })).toBeVisible();
     const view = manager.getByRole("button", { name: "View", exact: true });
     await expect(view).toBeVisible();

@@ -35,11 +35,13 @@ class LegacyMarketDataAdapter:
             return await fetchers._legacy_fetch_market_session_history(list(request.symbols))
         if request.operation == "daily_history":
             from hushh_mcp.market_data.history import (
+                daily_history_max_points,
                 daily_history_snapshot,
                 require_us_equity_listing,
             )
 
-            rows = await fetchers._fetch_yahoo_quotes([symbol], range_period="1mo")
+            range_period = "1y" if request.days_back >= 365 else "1mo"
+            rows = await fetchers._fetch_yahoo_quotes([symbol], range_period=range_period)
             row = rows[0] if rows else {}
             listing = {
                 key: row.get(key) for key in ("ticker", "currency", "instrument_type", "exchange")
@@ -51,6 +53,7 @@ class LegacyMarketDataAdapter:
                     row.get("sparkline_points") or [],
                     source="Yahoo Chart (Batch)",
                     allow_single=True,
+                    max_points=daily_history_max_points(request.days_back),
                 ),
                 "listing": listing,
             }

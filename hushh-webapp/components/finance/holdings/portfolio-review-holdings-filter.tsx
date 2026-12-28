@@ -35,8 +35,9 @@ export function PortfolioReviewHoldingsFilter({ value, onChange }: {
         value={value}
         onValueChange={select}
         options={options}
+        variant="filter"
         ariaLabel="Filter holdings"
-        className="hidden md:grid"
+        className="hidden md:flex"
       />
     </>
   );

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryKnowledgeHub } from "@/components/profile/memory-knowledge-hub";
-import * as markdownMemory from "@/lib/pkm/markdown-memory";
+import { clearMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 
 vi.mock("@/components/secrets/secrets-list-group", () => ({ SecretsListGroup: () => <div>Secrets</div> }));
@@ -10,6 +11,12 @@ const hosting = vi.hoisted(() => ({ format: "v1" as "v1" | "v2" }));
 vi.mock("@/lib/pkm/memory-format", () => ({
   resolveMemoryFormat: async () => hosting.format,
   peekMemoryFormat: () => null,
+  noteStoredMemoryV2: vi.fn(),
+}));
+
+const readDomain = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
+  PkmDomainResourceService: { getStaleFirst: readDomain },
 }));
 
 const wikiOverviewMock = vi.fn();
@@ -85,6 +92,11 @@ vi.mock("@/lib/pkm/markdown-memory", async (importOriginal) => {
 });
 
 describe("MemoryKnowledgeHub", () => {
+  afterEach(() => {
+    clearMarkdownMemory("usr_hub_1");
+    readDomain.mockReset();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     wikiOverviewMock.mockResolvedValue({
@@ -167,13 +179,13 @@ describe("MemoryKnowledgeHub", () => {
   it("counts the pages of the one memory.md for Hussh Shared and lists style.md", async () => {
     hosting.format = "v2";
     const markdown = spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Builds AI tools");
-    const load = vi.spyOn(markdownMemory, "loadMarkdownMemory")
-      .mockResolvedValue({ markdown } as Awaited<ReturnType<typeof markdownMemory.loadMarkdownMemory>>);
+    // Let the real loader publish its snapshot to the same store the hub observes.
+    readDomain.mockResolvedValueOnce({ data: { [MEMORY_V2_SLOT]: { markdown } } });
     render(<MemoryKnowledgeHub onNavigate={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("memory-open-personal-wiki")).toHaveTextContent("5 pages"));
     expect(screen.getByTestId("memory-open-core-style")).toBeInTheDocument();
     expect(wikiOverviewMock).not.toHaveBeenCalled();
-    load.mockRestore();
+    expect(readDomain).toHaveBeenCalledWith(expect.objectContaining({ userId: "usr_hub_1", domain: "one_memory" }));
   });
 
   it("keeps style.md for Private Pod", async () => {

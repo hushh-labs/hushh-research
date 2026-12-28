@@ -39,9 +39,6 @@
 .detailHeading h2 { --foundation-title2-size: var(--profile-type-dialog-title-size, 20px); --foundation-title2-line: var(--profile-type-dialog-title-line, 28px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); margin: 0; letter-spacing: 0; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .meeting { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, normal); }
 .meetingProvider { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.meeting > a { display: inline-flex; align-items: center; justify-content: center; min-width: 88px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 4px; text-decoration: none; background: transparent; color: var(--app-accent); font-size: var(--profile-type-action-size, 12px); line-height: var(--profile-type-action-line, 18px); font-weight: var(--profile-type-action-weight, 550); }
-.meeting > a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.meeting > a:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .detailSection { padding: 16px; border-top: 1px solid var(--app-separator); }
 .detailSection .sectionLabel { font-size: var(--app-side-pane-section-size, 14px); line-height: var(--app-side-pane-section-line, 22px); font-weight: var(--app-side-pane-section-weight, 600); color: var(--app-secondary-label); margin-bottom: 10px; letter-spacing: var(--app-side-pane-section-tracking, normal); }
 .detailSection p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }

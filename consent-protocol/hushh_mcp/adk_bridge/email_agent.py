@@ -133,6 +133,7 @@ def _email_result(task: A2ATask, out: dict) -> SpecialistTurnResult:
             else None
         ),
         mail_cards=(out.get("cards") or None) if structured.status == "ok" else None,
+        mail_rows=(out.get("rows") or None) if structured.status == "ok" else None,
         reading_is_all=structured.status == "ok" and out.get("reading_is_all") is True,
         drive_links=(out.get("drive_links") or None) if structured.status == "ok" else None,
     )

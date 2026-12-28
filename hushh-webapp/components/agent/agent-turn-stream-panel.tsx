@@ -1,5 +1,6 @@
 "use client";
 
+import { answerListsMail } from "@/lib/agent/mail-rows";
 import { chatStructuredExperienceItems, latestMailQuickActionId, onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 
@@ -640,8 +641,9 @@ export function AgentTurnStreamPanel({
     : driveCompilation?.status === "running";
   const experienceItems = useMemo(
     () =>
-      onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience })),
-    [structuredExperience, structuredExperiences],
+      onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience }))
+        .filter(({ experience }) => !answerListsMail(experience, responseText, isStreaming)),
+    [structuredExperience, structuredExperiences, responseText, isStreaming],
   );
 
   const liveMailActionId = latestMailQuickActionId(experienceItems);

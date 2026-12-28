@@ -9,8 +9,10 @@ import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { buildMemoryTabRoute, TOP_SHELL_TAB_REGISTRY, type MemoryTab } from "@/lib/navigation/top-shell-tabs";
-import { ArrowLeft, FolderSimpleIcon } from "@/components/icons";
+import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
+import { ArrowLeft, FolderSimpleIcon, Pencil } from "@/components/icons";
 import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -141,7 +143,8 @@ export function MemoryFilesHome(props: MemoryHomeProps) {
 
 function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
   const router = useRouter();
-  const { vaultKey, vaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
+  const [editing, setEditing] = useState(false);
   const unlocked = Boolean(ownerId && vaultKey && vaultOwnerToken);
   const memoryFormat = useMemoryFormat(ownerId ?? null, unlocked);
   const { pages, loading, failed, retry } = useMemoryPages({
@@ -180,6 +183,8 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
 
   const pagesPending = memoryFormat === "v2" && loading;
   const pagesFailed = memoryFormat === "v2" && failed;
+  // Edit Files opens the Personal wiki's Update with One chat: describe a change, One edits the files.
+  const canEdit = memoryFormat === "v2" && Boolean(ownerId && vaultKey && vaultOwnerToken);
   const selectTab = (value: string, commit: boolean) => {
     const selected = MEMORY_TABS.tabs.find((item) => item.value === value);
     if (!selected) return;
@@ -211,38 +216,50 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
         <div className="px-[var(--app-bottom-shell-inline-inset)]">
           {tab === "files" ? (
             <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
-              {path.length > 0 ? (
+              {path.length > 0 || canEdit ? (
                 <div className="flex min-h-11 items-center gap-2 px-1">
-                  <button
-                    type="button"
-                    onClick={() => setPath((current) => current.slice(0, -1))}
-                    aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
-                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
-                    data-testid="memory-files-back"
-                  >
-                    <ArrowLeft className="size-4" />
-                  </button>
-                  <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
-                    {["Files", ...path].map((segment, index, all) => {
-                      const last = index === all.length - 1;
-                      return (
-                        <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
-                          {index > 0 ? <span aria-hidden>/</span> : null}
-                          {last ? (
-                            <span className="font-medium text-foreground" aria-current="page">{segment}</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
-                              onClick={() => setPath((current) => current.slice(0, index))}
-                            >
-                              {segment}
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-                  </nav>
+                  {path.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPath((current) => current.slice(0, -1))}
+                        aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
+                        className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
+                        data-testid="memory-files-back"
+                      >
+                        <ArrowLeft className="size-4" />
+                      </button>
+                      <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
+                        {["Files", ...path].map((segment, index, all) => {
+                          const last = index === all.length - 1;
+                          return (
+                            <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
+                              {index > 0 ? <span aria-hidden>/</span> : null}
+                              {last ? (
+                                <span className="font-medium text-foreground" aria-current="page">{segment}</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
+                                  onClick={() => setPath((current) => current.slice(0, index))}
+                                >
+                                  {segment}
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </nav>
+                    </>
+                  ) : null}
+                  {canEdit ? (
+                    <Button type="button" variant="outline" size="compact" className="ml-auto shrink-0"
+                      disabled={pagesPending || pagesFailed} aria-haspopup="dialog"
+                      data-testid="memory-files-update-with-one" onClick={() => setEditing(true)}>
+                      <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                      Edit Files
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -315,6 +332,10 @@ function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
           {tab === "sharing" ? <div data-testid="memory-sharing-tab">{sharing}</div> : null}
         </div>
       </SwipeViews>
+      {canEdit && ownerId && vaultKey ? (
+        <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
+          vaultKey={vaultKey} getToken={getVaultOwnerToken} backRoute={ROUTES.PKM} />
+      ) : null}
     </div>
   );
 }

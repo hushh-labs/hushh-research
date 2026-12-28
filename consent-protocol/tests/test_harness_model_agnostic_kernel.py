@@ -299,6 +299,7 @@ def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> Non
         "core_files.apply_edit",
         "tasks.create",
         "tasks.complete",
+        "tasks.reschedule",
         "tasks.remove",
         "feed.dismiss_item",
         "messages.send_direct",

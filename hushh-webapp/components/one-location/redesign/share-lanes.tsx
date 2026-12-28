@@ -25,6 +25,12 @@ import {
   type OneLocationGrantLaneGroup,
 } from "@/lib/one-location/grant-lanes";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
+import {
+  formatLocationPrecisionLabel,
+  formatShareEndsAt,
+  parseTimestamp,
+  resolveEffectiveGrantPrecision,
+} from "@/lib/one-location/share-countdown";
 import type { OneLocationGrant } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 import {
@@ -60,6 +66,7 @@ export function ShareLaneRow({
   action = "stop",
   layout = "list",
   avatar,
+  accountPrecision,
 }: {
   grant: OneLocationGrant;
   counterpartName: string;
@@ -79,8 +86,20 @@ export function ShareLaneRow({
   action?: "stop" | "remove";
   layout?: "list" | "comparison" | "category";
   avatar?: ReactNode;
+  /** Owner's account precision preference; when passed, surfaces per-grant precision. */
+  accountPrecision?: string | null;
 }) {
   const isSms = isSmsTriggeredGrant(grant);
+  const effectivePrecision =
+    action === "stop" && (accountPrecision !== undefined || isSms || Boolean(grant.precision))
+      ? resolveEffectiveGrantPrecision(grant, accountPrecision)
+      : null;
+  const rowPrecisionLabel =
+    effectivePrecision && effectivePrecision !== "unknown"
+      ? formatLocationPrecisionLabel(effectivePrecision)
+      : null;
+  const endsAtMs =
+    grant.durationMode === "until_stopped" ? null : parseTimestamp(grant.expiresAt);
   const removing = action === "remove";
   const comparison = layout === "comparison";
   const category = layout === "category";
@@ -135,8 +154,16 @@ export function ShareLaneRow({
           ) : formatEndsAt && grant.expiresAt ? (
             `Access until ${formatEndsAt(grant.expiresAt)}`
           ) : (
-            <ShareCountdownText expiresAt={grant.expiresAt} />
+            <>
+              <ShareCountdownText expiresAt={grant.expiresAt} />
+              {endsAtMs !== null ? (
+                <span>{` · Ends ${formatShareEndsAt(endsAtMs)}`}</span>
+              ) : null}
+            </>
           )}
+          {rowPrecisionLabel ? (
+            <span data-testid="one-location-share-lane-precision">{` · ${rowPrecisionLabel}`}</span>
+          ) : null}
         </p>
       </div>
       <div className={category ? cn("flex min-w-0 items-center", isSms ? "col-start-3 row-start-1 justify-end" : "col-start-2 col-span-2 row-start-2 flex-wrap justify-between gap-x-2 gap-y-1") : comparison ? "flex flex-wrap items-center gap-x-2" : ACTIVE_SHARE_LANE_ACTIONS_CLASSNAME}>
@@ -176,6 +203,7 @@ export function ActiveShareComparison({
   onStopGrant,
   revokingGrantId,
   onChangeEndTime,
+  accountPrecision,
 }: {
   groups: OneLocationGrantLaneGroup[];
   recipientName: (grant: OneLocationGrant) => string;
@@ -183,6 +211,7 @@ export function ActiveShareComparison({
   onStopGrant: (grantId: string) => void;
   revokingGrantId: string | null;
   onChangeEndTime: (grantId: string, trigger: HTMLElement) => void;
+  accountPrecision?: string | null;
 }) {
   const isMobile = useIsMobile();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -226,6 +255,7 @@ export function ActiveShareComparison({
                     layout="category"
                     avatar={renderAvatar(group, name)}
                     counterpartName={name}
+                    accountPrecision={accountPrecision}
                     stopping={revokingGrantId === grant.id}
                     onStop={() => onStopGrant(grant.id)}
                     onChangeEndTime={!isSms ? (trigger) => onChangeEndTime(grant.id, trigger) : undefined}
@@ -265,6 +295,7 @@ export function ActiveShareComparison({
                         grant={grant}
                         layout="comparison"
                         counterpartName={name}
+                        accountPrecision={accountPrecision}
                         stopping={revokingGrantId === grant.id}
                         onStop={() => onStopGrant(grant.id)}
                         onChangeEndTime={!isSms ? (trigger) => onChangeEndTime(grant.id, trigger) : undefined}

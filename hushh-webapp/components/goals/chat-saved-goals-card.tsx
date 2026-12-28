@@ -111,7 +111,7 @@ function GoalProgress({
         ) : null}
       </div>
       {overdueTasks.length > 0 ? (
-        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-one-caption font-medium text-amber-800 dark:text-amber-300">
+        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-[color:var(--app-warning-border)] bg-[color:var(--app-warning-tint)] px-3 py-2 text-one-caption font-medium text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
@@ -147,7 +147,7 @@ function GoalProgress({
                     </div>
                   </div>
                   {isDone ? (
-                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-one-caption font-medium text-emerald-800 dark:text-emerald-300">
+                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-[color:var(--app-success-tint)] px-2.5 py-0.5 text-one-caption font-medium text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]">
                       Done
                     </span>
                   ) : goal.status === "active" && onCompleteStep ? (
@@ -453,13 +453,35 @@ export function ChatSavedGoalsCard({
                   <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} nested />
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+                {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
+                  <Button
+                    className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={saving}
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
+                  >
+                    Choose another item
+                  </Button>
+                )}
+                {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
+                  <Button
+                    className="h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={controlsDisabled}
+                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
+                  >
+                    Undo
+                  </Button>
+                )}
                 {isGoal(selected) && offer.intent !== "complete" && (
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
-                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        ? "h-auto min-h-11 rounded-full px-4 py-2"
+                        : "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
                     }
                     type="button"
                     variant={offerSteps ? undefined : "plain"}
@@ -477,8 +499,8 @@ export function ChatSavedGoalsCard({
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
-                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
+                        ? "h-auto min-h-11 rounded-full border border-border/80 bg-background px-4 py-2 text-foreground hover:bg-muted"
+                        : "h-auto min-h-11 rounded-full px-4 py-2"
                     }
                     type="button"
                     variant={offerSteps ? "plain" : undefined}
@@ -486,28 +508,6 @@ export function ChatSavedGoalsCard({
                     onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}
                   >
                     {saving ? "Saving…" : completeLabel}
-                  </Button>
-                )}
-                {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
-                  <Button
-                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
-                    type="button"
-                    variant="plain"
-                    disabled={controlsDisabled}
-                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
-                  >
-                    Undo
-                  </Button>
-                )}
-                {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
-                  <Button
-                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
-                    type="button"
-                    variant="plain"
-                    disabled={saving}
-                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
-                  >
-                    Choose another item
                   </Button>
                 )}
               </div>
@@ -520,7 +520,7 @@ export function ChatSavedGoalsCard({
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
                   <span className="flex w-full items-center justify-between gap-2">
                     <span className="min-w-0 flex-1 font-medium text-foreground">{item.title}</span>
-                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-foreground/75">{itemDetail(item)}</span>}
+                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-[color:var(--app-secondary-label)]">{itemDetail(item)}</span>}
                   </span>
                 </Button>
               ))}

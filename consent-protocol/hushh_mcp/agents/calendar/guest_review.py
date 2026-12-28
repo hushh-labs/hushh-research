@@ -1117,7 +1117,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
 ) -> Review:
     """Check one call against the owner's request. ``capture_only`` accepts an empty list.
 
-    ``already_invited`` holds an existing event's own guests, whom a full replacement list
+    ``already_invited`` holds an existing event's own guests, whom a call
     may repeat without the owner naming each one again.
     """
     contact_picks = [
@@ -1716,6 +1716,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         guest.asked = guest.asked or placed.get(id(guest), "")
         if not guest.asked and guest.source == "selected" and not evidence.only_owner:
             guest.asked = guest.name  # Taken from a list the owner was shown.
+        if not guest.asked and guest.email.casefold() in already_invited:
+            guest.asked = guest.email  # Already on the event, so nobody new is invited.
         if not guest.asked:
             unrequested.append(guest.name)
     if unrequested:

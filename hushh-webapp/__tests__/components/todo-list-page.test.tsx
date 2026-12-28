@@ -10,11 +10,12 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Capacitor } from "@capacitor/core";
 import * as privacy from "@/lib/capacitor/session-privacy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from "@/lib/services/auth-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
-import { FILE_ORGANIZATION_TEMPLATE, ONE_TASK_TEMPLATE, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
+import { FILE_ORGANIZATION_TEMPLATE, ONE_TASK_TEMPLATE, PodScheduledTasksClient, PodScheduleError, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
 import {
   TodoListPage,
@@ -509,6 +510,54 @@ describe("TodoListPage row actions", () => {
           expect(mocks.replace).toHaveBeenCalledWith("/one/tasks?from=chat", { scroll: false });
         }
       }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("asks for approval again after an agent update, from the notice link, with one tap", async () => {
+    const id = `schedule_${"a".repeat(32)}`;
+    const due = Math.floor(new Date(2030, 0, 15, 12).getTime() / 1000);
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    mocks.search = `scheduled=${id}&occurrence=${"b".repeat(32)}`;
+    try {
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      const held: ScheduledTask = {
+        id, title: "Weekly goal check", capability: ONE_TASK_TEMPLATE, revision: 3,
+        state: "needs_review", approval_needed: true, repeat: "weekly", timezone: "UTC",
+        next_run_at: due, authorization_expires_at: 2_000_000_000, last_run: null,
+      };
+      vi.spyOn(PodScheduledTasksClient.prototype, "status").mockResolvedValue({
+        available: true, code: null, authorization_limit_at: 2_000_000_000,
+        templates: [ONE_TASK_TEMPLATE], tasks: [held],
+      });
+      const { approval_needed: _held, ...approved } = held;
+      const control = vi.spyOn(PodScheduledTasksClient.prototype, "control")
+        .mockRejectedValueOnce(new PodScheduleError("SCHEDULE_MODEL_CHANGED"))
+        .mockResolvedValue({ ...approved, revision: 5, state: "scheduled" });
+      const toast = vi.spyOn(morphyToast, "promise");
+      render(<TodoListPage />);
+      const details = await screen.findByRole("region", { name: "Scheduled run details" });
+      expect(await within(details).findByText("Needs your approval again")).toBeVisible();
+      expect(within(details).getByText(/Your agent was updated, so this is on hold/)).toBeVisible();
+      expect(within(details).getByText(/^Ends /)).toBeVisible();
+      expect(within(details).queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+      expect(control).not.toHaveBeenCalled();
+
+      // A refusal says what to do and leaves the schedule on hold.
+      fireEvent.click(within(details).getByRole("button", { name: "Approve again" }));
+      await waitFor(() => expect((toast.mock.calls[0]![1] as { error: string }).error)
+        .toBe("This work changed since you approved it. Cancel it and set it up again."));
+      const retry = within(details).getByRole("button", { name: "Approve again" });
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      expect(await within(details).findByText(/^Next run: /)).toBeVisible();
+      expect(control).toHaveBeenLastCalledWith(held, "approve_again", expect.any(AbortSignal));
+      expect(within(details).queryByRole("button", { name: "Approve again" })).not.toBeInTheDocument();
+      expect(within(details).queryByText("This run is no longer available.")).not.toBeInTheDocument();
     } finally {
       vi.unstubAllEnvs();
     }

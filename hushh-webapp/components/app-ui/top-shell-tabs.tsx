@@ -129,7 +129,8 @@ function TopShellTabsBody({
     tabSet.id === "finance" ||
     tabSet.id === "ria" ||
     tabSet.id === "files" ||
-    tabSet.id === "gmail-workspace";
+    tabSet.id === "gmail-workspace" ||
+    tabSet.id === "feed";
   const usesNarrowSpacing = tabSet.id === "connect-views" || tabSet.id === "memory";
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";
@@ -289,7 +290,7 @@ function TopShellTabsBody({
               //
               // Wallet joined 2026-12 and no longer has a wider rail of its own:
               // its shell, its top bar and this strip are all the agent column.
-              "min-h-11 h-auto w-full max-w-[var(--app-workspace-content-width,calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard)))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              "min-h-9 h-auto w-full max-w-[var(--app-workspace-content-width,calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard)))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -318,7 +319,9 @@ function TopShellTabsBody({
               tabIndex={isActive ? 0 : -1}
               className={cn(
                 "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
-                usesModuleSegmentedTabs ? "min-h-11 h-auto self-center" : "h-full",
+                usesModuleSegmentedTabs
+                  ? "min-h-8 h-auto self-stretch rounded-[8px] py-1 overflow-visible pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[6px] pointer-coarse:after:content-['']"
+                  : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 usesNarrowSpacing &&
@@ -395,6 +398,15 @@ function TopShellTabsBody({
                 ) : (
                   tab.label
                 )}
+                {tab.badge && tab.badge > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    data-testid="top-shell-tab-badge"
+                    className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[color:var(--app-accent)] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[color:var(--app-accent-fg)] tabular-nums align-middle"
+                  >
+                    {tab.badge > 99 ? "99+" : tab.badge}
+                  </span>
+                ) : null}
               </span>
             </button>
           );

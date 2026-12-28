@@ -2,14 +2,20 @@ import Foundation
 import UIKit
 import WebKit
 
-/// Calls and One Voice share the process audio session. Neither may deactivate
-/// the other's session during capture teardown.
+/// Calls, one-shot command capture, and live voice share the process audio
+/// session. None of them may hijack or deactivate another active owner's
+/// session during capture or teardown.
 enum NativeAudioOwnership {
-    enum Kind { case foregroundVoice, callKit }
+    enum Kind: Equatable { case foregroundVoice, liveVoice, callKit }
     private static let lock = NSLock()
     private static var owner: ObjectIdentifier?
     private static var kind: Kind?
     private static var callKitActivated = false
+
+    static var currentKind: Kind? {
+        lock.lock(); defer { lock.unlock() }
+        return kind
+    }
 
     static func claim(_ instance: AnyObject, kind requested: Kind = .foregroundVoice) -> Bool {
         lock.lock(); defer { lock.unlock() }

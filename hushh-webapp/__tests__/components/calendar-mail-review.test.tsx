@@ -9,7 +9,9 @@ vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () =>
 vi.mock("@/components/calendar/calendar-followups-dialog", () => ({
   RequestDetail: ({ links }: { links: { label: string; run: () => void }[] }) =>
     <>{links.map(link => <button key={link.label} type="button" onClick={link.run}>{link.label}</button>)}</>,
-  RequestEmail: ({ onReply }: { onReply: (source: string) => void }) => <>
+}));
+vi.mock("@/components/gmail/mail-email-dialog", () => ({
+  MailEmailDialog: ({ onReply }: { onReply: (source: string) => void }) => <>
     <button type="button" onClick={() => onReply("message-a")}>Reply to the request</button>
     <button type="button" onClick={() => onReply("message-b")}>Reply to a later message</button>
   </>,

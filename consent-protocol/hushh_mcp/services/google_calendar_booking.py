@@ -334,7 +334,7 @@ def review_event(plan: dict[str, Any], event: dict[str, Any], *, execution: bool
     """Bind an occurrence to its provider identity, never a guessed series scope."""
     if event.get("id") != plan["event_id"]:
         raise GoogleConnectionError("Calendar event changed. Review it again.", status_code=409)
-    if event.get("recurrence"):
+    if event.get("recurrence") and not plan.get("undo_of"):
         raise GoogleConnectionError(
             "Choose one occurrence of this recurring meeting before reviewing a change.",
             status_code=422,
@@ -815,6 +815,8 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
             sorted(str(email).casefold() for email in plan.get("attendees") or []),
             plan.get("meeting_type", "google_meet"),
             *(["focus"] if plan.get("focus_block") else []),
+            # Booking a cancelled event again is a new event. Its old id is spent.
+            *(["undo", plan["undo_of"]] if plan.get("undo_of") else []),
         ]
     )
     digest = hashlib.sha256(intent.encode()).digest()[:20]
@@ -892,6 +894,7 @@ async def execute_create(
         link_booking_id is None
         and plan.get("booking_source") != "board"
         and not plan.get("shared_opening_selection")
+        and not plan.get("undo_of")
     ):
         calendar._reject_new_conflicts(
             planned=plan.get("primary_conflicts", plan.get("conflicts")),
@@ -1014,6 +1017,7 @@ def event_payload(plan: dict[str, Any]) -> dict[str, Any]:
         body["end"] = {"date": plan["end_date"]}
     if plan.get("recurrence"):
         body["recurrence"] = plan["recurrence"]
+    body.update(plan.get("kept_fields") or {})
     if "reminders" in plan:
         body["reminders"] = plan["reminders"]
     if plan.get("meeting_type", "google_meet") == "google_meet":

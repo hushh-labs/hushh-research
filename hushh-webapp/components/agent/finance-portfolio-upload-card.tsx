@@ -342,8 +342,12 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                   : "Unlock your vault to upload a statement or link a brokerage account."}
               </p>
               {unlocked ? (
-                <p className="text-xs text-muted-foreground">
-                  Confirming an import sets it as your active portfolio snapshot while keeping earlier saved statements available under Sources.
+                <p
+                  role="note"
+                  data-testid="finance-upload-replace-warning"
+                  className="mt-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200"
+                >
+                  Heads up: Confirming a new import replaces your active portfolio. Earlier saved statements remain available under Sources.
                 </p>
               ) : null}
             </div>

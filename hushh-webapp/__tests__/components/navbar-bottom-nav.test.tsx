@@ -122,6 +122,13 @@ describe("Navbar bottom utilities", () => {
     unmount();
   });
 
+  it("marks no tab in Mail, which has none", () => {
+    navigationMock.pathname = ROUTES.GMAIL;
+    const { container } = render(<Navbar />);
+    for (const tab of screen.getAllByRole("radio")) expect(tab).toHaveAttribute("aria-checked", "false");
+    expect(container.querySelector("[data-segment-indicator]")).not.toBeVisible();
+  });
+
   it("keeps Dashboard selected inside Profile and routes the primary utilities", () => {
     navigationMock.pathname = ROUTES.PROFILE;
     render(<Navbar />);
@@ -227,48 +234,38 @@ describe("Navbar bottom utilities", () => {
     },
   );
 
-  it("uses one attention dot when pending and unread notification sets overlap", () => {
-    notificationMock.pendingConsents = 3;
-    notificationMock.feedUnreadCount = 2;
+  it.each([
+    { pending: 0, unread: 3, shown: "3", name: "Feed, 3 unread" },
+    { pending: 1, unread: 0, shown: "1", name: "Feed, 1 request needs you" },
+    { pending: 2, unread: 3, shown: "3", name: "Feed, 2 requests need you, 3 unread" },
+    { pending: 5, unread: 1, shown: "5", name: "Feed, 5 requests need you, 1 unread" },
+    { pending: 0, unread: 99, shown: "99", name: "Feed, 99 unread" },
+    { pending: 0, unread: 240, shown: "99+", name: "Feed, 240 unread" },
+    // The other source is still loading: only what is known is said.
+    { pending: null, unread: 2, shown: "2", name: "Feed, 2 unread" },
+    { pending: 4, unread: null, shown: "4", name: "Feed, 4 requests need you" },
+  ])("shows $shown on Feed for $pending requests and $unread unread", ({ pending, unread, shown, name }) => {
+    notificationMock.pendingConsents = pending;
+    notificationMock.feedUnreadCount = unread;
     render(<Navbar />);
 
-    expect(screen.getByRole("radio", { name: "New activity Feed" })).toBeInTheDocument();
-    expect(screen.queryByText("5")).toBeNull();
+    const feed = screen.getByRole("radio", { name });
+    expect(within(feed).getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText("New activity")).toBeNull();
+    // The two sets overlap, so their sum is never shown.
+    if (pending && unread) expect(screen.queryByText(String(pending + unread))).toBeNull();
   });
 
   it.each([
-    { pending: null, unread: 2 },
-    { pending: 4, unread: null },
-  ])(
-    "keeps the attention dot while the other notification source is loading ($pending/$unread)",
-    ({ pending, unread }) => {
-      notificationMock.pendingConsents = pending;
-      notificationMock.feedUnreadCount = unread;
-      render(<Navbar />);
-
-      expect(
-        screen.getByRole("radio", { name: "New activity Feed" }),
-      ).toBeInTheDocument();
-    },
-  );
-
-  it("keeps unresolved consent work badged after chronological Feed rows are read", () => {
-    notificationMock.pendingConsents = 3;
-    notificationMock.feedUnreadCount = 0;
+    { pending: 0, unread: 0 },
+    { pending: null, unread: null },
+    { pending: null, unread: 0 },
+  ])("shows no badge on Feed for $pending requests and $unread unread", ({ pending, unread }) => {
+    notificationMock.pendingConsents = pending;
+    notificationMock.feedUnreadCount = unread;
     render(<Navbar />);
 
-    expect(
-      screen.getByRole("radio", { name: "New activity Feed" }),
-    ).toBeInTheDocument();
-  });
-
-  it("removes the attention dot only after both sources settle at zero", () => {
-    notificationMock.pendingConsents = 0;
-    notificationMock.feedUnreadCount = 0;
-    render(<Navbar />);
-
-    expect(screen.getByRole("radio", { name: "Feed" })).toBeInTheDocument();
-    expect(screen.queryByText("New activity")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Feed" })).toHaveTextContent(/^Feed$/);
   });
 
   it("uses the ChatCircle glyph (never Sparkle) for the One orchestrator bottom tab", () => {

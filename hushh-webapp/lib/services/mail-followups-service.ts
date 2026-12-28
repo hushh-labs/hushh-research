@@ -6,6 +6,7 @@ import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-g
 import { ApiService } from "./api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { forgetConversations, heldConversation, readConversationAhead } from "@/lib/mail/prepared-conversation";
+import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { chosenFiles, fileToBase64, recipientsOf, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
@@ -36,6 +37,8 @@ export type SmartReply = { label: string; body: string };
 /** What the writer and the mailbox want the owner to see beside a draft. */
 export type DraftNotes = {
   missing: string[];
+  /** Which of those ask for someone's address. */
+  missingPeople?: MissingPerson[];
   /** The other people on the email, whom Reply all would add. Never added without the owner's choice. */
   replyAllCc: string[];
   /** Alternative replies, only when the email asks the owner a question or for a decision. */
@@ -113,9 +116,16 @@ function sameFiles(prepared: unknown, reviewed: readonly MailAttachment[]): bool
 }
 
 /** The pod answered that it does not know a field this build sent: it is an older revision. */
-class OlderPodRefusedRequest extends Error {}
+class OlderPodRefusedRequest extends Error {
+  override name = "OlderPodRefusedRequest";
+}
 /** While a pod is known to be older, drafts are asked for in the shape it knows. */
 let olderPodUntil = 0;
+/**
+ * A check that says nothing for this long has lost its connection. The agent speaks every few seconds while
+ * it reads; the longest it can be silent is one AI answer, four minutes. What it did is saved on its side.
+ */
+const CHECK_SILENCE_MS = 5 * 60_000;
 
 /** What an Overview card already established and quoted, so recording it never needs a model. */
 export type KnownPromise = {
@@ -226,6 +236,8 @@ const conversationSchema = z.object({
       source: sealedSource,
       /** Its text could not be decoded. The rest of the conversation could. */
       unreadable: z.boolean().optional(),
+      /** Reply all would reach someone a reply does not. Absent when it would not, and from older pods. */
+      reply_all: z.boolean().optional(),
       to: z.string().nullish(),
       received_at: z.string().nullish(),
       files: z.array(z.string()).optional(),
@@ -242,6 +254,8 @@ const REPLY_REFUSALS: Record<string, string> = {
   REPLY_TARGET_IS_OWNER: "This email is from you. Write a new email instead.",
   REPLY_TARGET_AMBIGUOUS: "One can’t tell who this should go to. Reply in Gmail.",
 };
+const SUMMARY_NEEDS_UPDATE = "Your agent can’t summarize emails yet. Check for an update.";
+const SUMMARY_FAILED = "Couldn’t summarize this email. Try again.";
 const QUIET_RETRY_MS = 400;
 const conversationKey = (box: FollowupMailbox, source: string) => JSON.stringify([box.account, box.connection, source]);
 
@@ -268,7 +282,7 @@ function mailFollowupsClient() {
       undefined,
       () => !signal.aborted,
     );
-    const response = ["brief", "recent", "search", "open", "thread", "check", "draft"].includes(path)
+    const response = ["brief", "recent", "people", "search", "open", "thread", "check", "draft"].includes(path)
       ? await readOwnerConnectorWithWake(request, signal, true)
       : await request();
     if (!response.ok) {
@@ -280,7 +294,7 @@ function mailFollowupsClient() {
       }
       // Earlier agents reject these options before reading Gmail. Never remove a
       // restriction to retry: even a summary-only request could become a full scan.
-      if (path === "brief" && response.status === 422 && code === "INVALID_MAIL_REQUEST" &&
+      if (path === "brief" && response.status === 422 && ["INVALID_MAIL_REQUEST", "INVALID_MAIL_RANGE"].includes(code) &&
           ["summary_only", "background", "read_now", "history_days", "history_since", "extend_since"]
             .some(field => Object.hasOwn(body, field))) {
         signal.throwIfAborted();
@@ -288,10 +302,16 @@ function mailFollowupsClient() {
       }
       if (["draft", "track", "check"].includes(path) && response.status === 422 && code === "INVALID_MAIL_REQUEST")
         throw new OlderPodRefusedRequest("older pod");
-      if (path === "thread" && [404, 405, 422].includes(response.status))
+      if (path === "open" && Object.hasOwn(body, "summarize")) {
+        if (response.status === 422) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
+        throw new Error(SUMMARY_FAILED);
+      }
+      if (["thread", "people"].includes(path) && [404, 405, 422].includes(response.status))
         throw new OlderPodRefusedRequest("older pod");
+      if (path === "track" && code === "MAIL_ATTACHMENT_MISSING")
+        throw new Error("No file is attached to this email. Describe what you’re waiting for.");
       if (path === "track" && response.status === 422)
-        throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+        throw new Error("One found no promise in this email. Choose another email, or say what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
         throw new Error("The AI service couldn’t authorize this draft. Try again.");
       if (path === "draft" && REPLY_REFUSALS[code]) throw new ReplyRefused(REPLY_REFUSALS[code]);
@@ -448,7 +468,13 @@ function mailFollowupsClient() {
       olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
       result = await readDraft({ ...selection(box), source, expectation }, answer, signal, extra.onProgress);
     }
-    const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
+    // The agent's first note says that this person's address was not found.
+    const nobody = result.delegate?.found === false && result.missing?.[0];
+    const notes: DraftNotes = {
+      missing: result.missing ?? [],
+      ...(nobody ? { missingPeople: [{ field: "to", name: result.delegate!.name, question: nobody }] } : {}),
+      replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [],
+    };
     // The email asked the owner to pass this on: the message is for that person, composed to the address
     // the pod found, and never a reply (so neither Reply all nor a hand-over applies to it).
     const written: DraftShape = result.delegate
@@ -461,6 +487,8 @@ function mailFollowupsClient() {
           // The pod found that the owner is taking over: the reply goes to the person waiting, with the
           // people already on the email, and is sent the same way.
           ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
+          // The owner's own email went to more than one person, and so does its reply.
+          ...(!extra.replyAll && !result.hand_over && result.cc?.length ? { cc: result.cc } : {}),
         };
     // Revalidate free time on reopen. The pod reuses the text if the options
     // still match. An intent and the immediate click still share one request.
@@ -553,6 +581,48 @@ function mailFollowupsClient() {
     }
     const { proposalId, reviewHash } = await prepareReply(box, input, signal);
     return confirmReview(proposalId, reviewHash);
+  }
+  function dropFiles(files: readonly MailAttachment[]) {
+    if (!files.length) return;
+    const ids = files.map((file) => file.id);
+    chosenFiles.forget(ids);
+    void discardFiles(ids);
+  }
+  /**
+   * The pod holds files in memory only, so a restart loses them. Nothing has been sent in that case;
+   * with every file still in this tab they are put back once, checked by digest, and `run` is asked
+   * again with the same reply. Anything else is the owner's to decide.
+   */
+  async function withFilesBack<T>(
+    draft: NonNullable<MailFollowup["draft"]>,
+    signal: AbortSignal,
+    run: (draft: NonNullable<MailFollowup["draft"]>, again: boolean) => Promise<T>,
+    onRestaged?: (files: MailAttachment[]) => void,
+  ): Promise<T> {
+    try {
+      return await run(draft, false);
+    } catch (cause) {
+      const files = draft.attachments ?? [];
+      if (
+        !(cause instanceof SendRefused) ||
+        (cause.code !== "GMAIL_ATTACHMENT_EXPIRED" && cause.code !== "GMAIL_ATTACHMENT_CHANGED") ||
+        !files.length ||
+        files.some((file) => !chosenFiles.find(file.id))
+      ) throw cause;
+      const restored: MailAttachment[] = [];
+      for (const file of files) {
+        const original = chosenFiles.find(file.id) as File;
+        const again = await attachFile(original, signal).catch(() => null);
+        if (!again || again.sha256 !== file.sha256 || again.size !== file.size) {
+          dropFiles(again ? [...restored, again] : restored);
+          throw cause;
+        }
+        chosenFiles.keep(again.id, original);
+        restored.push(again);
+      }
+      onRestaged?.(restored);
+      return run({ ...draft, attachments: restored }, true);
+    }
   }
   /** Has the pod prepare exactly this reply, and checks that it is what was reviewed. Sends nothing. */
   async function prepareReply(
@@ -703,10 +773,14 @@ function mailFollowupsClient() {
         signal.addEventListener("abort", cancelRead, {once: true});
         const decoder = new TextDecoder();
         let tail = "";
+        let silence: ReturnType<typeof setTimeout> | undefined;
         try {
           signal.throwIfAborted();
           for (;;) {
-            const part = await reader.read();
+            const part = await Promise.race([reader.read(), new Promise<never>((_, lost) => {
+              silence = setTimeout(() => lost(new MailOverviewError("retryable")), CHECK_SILENCE_MS);
+            })]);
+            clearTimeout(silence);
             signal.throwIfAborted();
             if (part.done) throw new Error("Mail scan stopped before it finished.");
             const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
@@ -730,8 +804,10 @@ function mailFollowupsClient() {
             }
           }
         } finally {
+          clearTimeout(silence);
           signal.removeEventListener("abort", cancelRead);
-          await reader.cancel().catch(() => undefined);
+          // Not waited for: a connection that is gone may never answer this either.
+          void reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
       };
@@ -742,7 +818,10 @@ function mailFollowupsClient() {
       const fields = {
         ...selection(box),
         ...(typeof history === "number" ? { extend_since: history }
-          : history && "days" in history ? { history_days: history.days }
+          : history && "days" in history ? {
+              history_days: history.days,
+              ...(history.days === 1 && { history_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+            }
           : history ? { history_since: history.since } : {}),
         // Sent only when the owner asks: read the mail that is waiting.
         ...(options?.readNow ? { read_now: true } : {}),
@@ -762,6 +841,22 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    /** Names and addresses from recent Sent and Inbox mail, headers only. Null from an agent that cannot say. */
+    recentPeople: (box: FollowupMailbox, signal: AbortSignal) =>
+      read("people", selection(box), z.object({ people: z.array(z.object({ name: z.string(), address: z.string() })) }), signal).then(
+        ({ people }) => people,
+        (error) => {
+          if (error instanceof OlderPodRefusedRequest) return null;
+          throw error;
+        },
+      ),
+    /** Who wrote and about what, for conversations the agent itself named. Asks nothing of the AI. */
+    conversationRows: (box: FollowupMailbox, conversations: readonly string[], signal: AbortSignal) =>
+      read("recent", { ...selection(box), conversations }, z.object({
+        items: z.array(z.object({
+          source: sealedSource, conversation: sealedSource, subject: z.string(), sender: z.string(), received_at: z.string().nullish(),
+        })),
+      }), signal),
     folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
       const count = z.number().int().nonnegative().safe();
       const result = await read("account", { ...selection(box), folder_counts: true }, z.object({
@@ -770,6 +865,8 @@ function mailFollowupsClient() {
         counts: z.object({
           inbox: count.nullable(),
           drafts: count,
+          /** Conversations with sent mail. An older agent does not say. */
+          sent: count.nullish(),
           inbox_after: count.positive().optional(),
           inbox_days: count.positive().nullish(),
         }),
@@ -816,6 +913,12 @@ function mailFollowupsClient() {
     },
     open: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
       read("open", { ...selection(box), source }, evidenceSchema, signal),
+    /** Written with AI, so only when the owner asks for it. `partial` when the email was too long to read whole. */
+    summary: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
+      const { summary, body_truncated } = await read("open", { ...selection(box), source, summarize: true }, z.object({ summary: z.string().optional(), body_truncated: z.boolean() }), signal);
+      if (!summary) throw new OlderPodRefusedRequest(SUMMARY_NEEDS_UPDATE);
+      return { text: summary, partial: body_truncated };
+    },
     check: (box: FollowupMailbox, item: MailFollowup, signal: AbortSignal, askedNow = false) => {
       const ask = (now: boolean) => read(
         "check",
@@ -868,10 +971,12 @@ function mailFollowupsClient() {
       source: string,
       filename: string,
       signal: AbortSignal,
+      /** Its place on the email, where the agent gave one: names can repeat. */
+      index?: number | null,
     ) =>
       read(
         "document",
-        { ...selection(box), source, filename },
+        { ...selection(box), source, filename, ...(index ? { index } : {}) },
         z.object({ content: z.string().min(1) }),
         signal,
       ),
@@ -895,8 +1000,10 @@ function mailFollowupsClient() {
     blankReply: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
       const found = await read("draft", { ...selection(box), source, expectation: "Reply", blank: true }, z.object({
         to: z.string().email(), subject: z.string().max(998), reply_all_cc: z.array(z.string().email()),
+        cc: z.array(z.string().email()).optional(),
       }), signal);
-      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc };
+      // A reply to the owner's own email goes to everyone in its To. Those after the first are in Cc.
+      return { to: found.to, subject: found.subject, replyAllCc: found.reply_all_cc, ...(found.cc?.length ? { cc: found.cc } : {}) };
     },
     /**
      * A reply written from the whole conversation, today's date in the owner's time zone, and what One
@@ -981,11 +1088,17 @@ function mailFollowupsClient() {
       input: { owner: string; source: string; draft: NonNullable<MailFollowup["draft"]>; sendAt: Date },
       signal: AbortSignal,
     ) => {
-      if (input.draft.attachments?.length) throw new SendRefused("A scheduled send cannot carry files. Remove them to schedule.");
-      return EmailDeliveryService.schedulePrepared({
-        sendAt: input.sendAt.toISOString(), recipient: input.draft.to, subject: input.draft.subject,
-        prepare: () => prepareReply(box, input, signal),
-      });
+      let restored: MailAttachment[] = [];
+      try {
+        return await EmailDeliveryService.schedulePrepared({
+          sendAt: input.sendAt.toISOString(), recipient: input.draft.to, subject: input.draft.subject,
+          files: Boolean(input.draft.attachments?.length),
+          prepare: () => withFilesBack(input.draft, signal, (draft) => prepareReply(box, { ...input, draft }, signal), (files) => { restored = files; }),
+        });
+      } finally {
+        // Once scheduled the agent keeps its own copy. Otherwise the window still has the files it can put back.
+        dropFiles(restored);
+      }
     },
     sendReply: async (
       box: FollowupMailbox,
@@ -1002,35 +1115,9 @@ function mailFollowupsClient() {
       },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
-      try {
-        return await sendOnce(box, input, signal);
-      } catch (cause) {
-        // The pod holds files in memory only, so a restart loses them. Nothing has been sent in that
-        // case; with every file still in this tab they are put back once, checked by digest, and the
-        // same reply is prepared again. Anything else is the owner's to decide.
-        const files = input.draft.attachments ?? [];
-        if (
-          !(cause instanceof SendRefused) ||
-          (cause.code !== "GMAIL_ATTACHMENT_EXPIRED" && cause.code !== "GMAIL_ATTACHMENT_CHANGED") ||
-          !files.length ||
-          files.some((file) => !chosenFiles.find(file.id))
-        ) throw cause;
-        const restored: MailAttachment[] = [];
-        for (const file of files) {
-          const original = chosenFiles.find(file.id) as File;
-          const again = await attachFile(original, signal).catch(() => null);
-          if (!again || again.sha256 !== file.sha256 || again.size !== file.size) {
-            if (again) restored.push(again);
-            chosenFiles.forget(restored.map((item) => item.id));
-            void discardFiles(restored.map((item) => item.id));
-            throw cause;
-          }
-          chosenFiles.keep(again.id, original);
-          restored.push(again);
-        }
-        input.onRestaged?.(restored);
-        return await sendOnce(box, { ...input, resume: undefined, draft: { ...input.draft, attachments: restored } }, signal);
-      }
+      return withFilesBack(input.draft, signal,
+        (draft, again) => sendOnce(box, { ...input, draft, ...(again ? { resume: undefined } : {}) }, signal),
+        input.onRestaged);
     },
     reconcileSend,
     /**
@@ -1075,7 +1162,7 @@ function mailFollowupsClient() {
           return await read("track", plain, followupSchema, signal);
         } catch (error) {
           if (error instanceof OlderPodRefusedRequest)
-            throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+            throw new Error("One found no promise in this email. Choose another email, or say what you’re waiting for.");
           throw error;
         }
       };

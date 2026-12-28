@@ -70,7 +70,7 @@ def test_the_server_copy_matches_the_apps_list() -> None:
     }
     always = {rule.split('"')[1] for rule in rows.values() if "always: true" in rule}
 
-    assert len(rows) == 85
+    assert len(rows) == 86
     assert auto == policy.AUTO_EXECUTE_ACTIONS
     assert smart == policy.SMART_APPROVAL_ACTIONS
     assert always == policy.ALWAYS_ALLOW_CATEGORIES
@@ -143,7 +143,10 @@ def test_always_allow_never_covers_an_action_that_needs_a_tap() -> None:
 
 @pytest.mark.asyncio
 async def test_remove_my_task_runs_without_a_card_unless_other_text_was_read() -> None:
-    port = SimpleNamespace(get_task=AsyncMock(return_value={"task_id": "t1", "title": "Grocery"}))
+    port = SimpleNamespace(
+        get_task=AsyncMock(return_value={"task_id": "t1", "title": "Grocery"}),
+        remove_task=AsyncMock(return_value=True),
+    )
     for read, asks in ((False, False), (True, True)):
         context = _ctx(read=read)
         with patch.object(tasks_feed_tools, "_active_tasks_port", return_value=port):

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { PlusIcon, ShieldCheck, Trophy, UsersThreeIcon as Users } from "@/components/icons";
+import { ShieldCheck, Trophy, UsersThreeIcon as Users } from "@/components/icons";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { CircleWarsOverview, CircleWarsStandings } from "./circle-wars-view";
 import styles from "./circle-wars.module.css";
@@ -318,7 +318,7 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
                   <input type="radio" name="circle-wars-circle" value={circle.id} checked={selected === circle.id} onChange={() => select(circle.id)} disabled={busy} />
                 </label>)}
               </fieldset>}
-          <Button variant="muted" className="w-full" onClick={openCreate} disabled={busy}><PlusIcon className="mr-2 size-4" aria-hidden="true" />Create New Circle</Button>
+          <Button variant="muted" className="w-full" onClick={openCreate} disabled={busy}>Create New Circle</Button>
           <div className={styles.joinNote}><ShieldCheck aria-hidden="true" /><p>By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately.</p></div>
           <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining…" : "Join with this Circle"}</Button>
         </div>}

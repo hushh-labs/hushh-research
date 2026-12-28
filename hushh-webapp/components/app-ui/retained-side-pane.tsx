@@ -35,6 +35,39 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 const FOCUSABLE_SELECTOR =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const HIGHER_TIER_OVERLAY_SELECTOR =
+  '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="drawer-content"], [data-slot="combobox-content"]';
+
+function isInsideHigherTierOverlay(
+  target: EventTarget | null,
+  panelNode: HTMLDivElement | null,
+): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(HIGHER_TIER_OVERLAY_SELECTOR)) return true;
+  const sheet = target.closest('[data-slot="sheet-content"]');
+  return Boolean(sheet && sheet !== panelNode);
+}
+
+function hasOwnedOpenPopup(panelNode: HTMLDivElement | null): boolean {
+  if (!panelNode || typeof document === "undefined") return false;
+  const expandedTriggers = panelNode.querySelectorAll<HTMLElement>(
+    '[aria-expanded="true"][aria-controls]',
+  );
+  for (const trigger of expandedTriggers) {
+    const controlsId = trigger.getAttribute("aria-controls");
+    if (!controlsId) continue;
+    const controlled = document.getElementById(controlsId);
+    if (
+      controlled &&
+      !panelNode.contains(controlled) &&
+      controlled.getAttribute("data-state") !== "closed"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
@@ -163,10 +196,8 @@ export function RetainedSidePane({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target;
       if (
-        target instanceof Element &&
-        target.closest(
-          '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]',
-        )
+        isInsideHigherTierOverlay(target, panelNodeRef.current) ||
+        hasOwnedOpenPopup(panelNodeRef.current)
       ) {
         return;
       }
@@ -193,15 +224,14 @@ export function RetainedSidePane({
       if (event.key === "Escape") {
         const target = event.target;
         if (
-          target instanceof Element &&
-          target.closest(
-            '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]',
-          )
+          isInsideHigherTierOverlay(target, panelNodeRef.current) ||
+          hasOwnedOpenPopup(panelNodeRef.current)
         ) {
           return;
         }
         onEscapeKeyDown?.(event);
         if (event.defaultPrevented) return;
+        event.preventDefault();
         event.stopPropagation();
         onOpenChange(false);
         return;

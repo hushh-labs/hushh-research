@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), peek: vi.fn(), pod: vi.fn(),
+const mocks = vi.hoisted(() => ({ undo: vi.fn(), load: vi.fn(), replace: vi.fn(), peek: vi.fn(), pod: vi.fn(),
   toast: Object.assign(vi.fn(), { success: vi.fn(), warning: vi.fn(), error: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load,
-  replaceChatMarkdownMemory: mocks.replace, peekMarkdownMemory: mocks.peek }));
+  replaceMarkdownMemoryDocument: mocks.undo, replaceChatMarkdownMemory: mocks.replace, peekMarkdownMemory: mocks.peek }));
+vi.mock("@/lib/pkm/agent-core-markdown-files", () => ({ clearCoreAgentMarkdownCache: vi.fn(), syncStyleFromMemoryV2: vi.fn() }));
+vi.mock("@/lib/agent/agent-pkm-memory", () => ({ clearAgentPkmContext: vi.fn() }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.pod } }));
 vi.mock("@/lib/auth/firebase-session-owner", () => ({ isFirebaseSessionOwnerCurrent: () => true }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({
@@ -94,6 +96,37 @@ afterEach(() => { closeChat(); runtime?.clear(); runtime = null; expect(isMemory
 
 describe("what the app says after One is asked to forget something", () => {
   const forget = (current: string) => current.replace(`${FACT}\n`, "");
+
+  it("offers Undo while the chat is open and restores just the forgotten item", async () => {
+    const previousMarkdown = markdown;
+    markdown = forget(markdown);
+    const getSession = () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" });
+    await reportMemoryRemoval("owner", { conversationId: "chat", request: "Forget my favourite flower",
+      clear: true, previousMarkdown, markdown, removalPages: ["memory"] }, () => unlocked, getSession);
+    expect(said[0]?.text).toBe(REMOVED);
+    const [title, { action }] = mocks.toast.mock.calls[0]!;
+    expect(title).not.toContain("marigold");
+    expect(action.label).toBe("Undo forget");
+    markdown = pages("- Lives in Pune", "- Plays chess");
+    mocks.undo.mockResolvedValueOnce({ success: true });
+    action.onClick();
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
+    const write = mocks.undo.mock.calls[0]![0];
+    expect(write).toMatchObject({ expectedMarkdown: markdown, revisionReason: "undo" });
+    expect(write.markdown).toContain("- Plays chess");
+    expect(write.markdown).toContain(FACT);
+    expect(memoryRemovalForAgent("chat")).toContain("undid the removal");
+  });
+
+  it("does not offer to reverse another change bundled with a removal", async () => {
+    const previousMarkdown = markdown;
+    markdown = pages("- Plays chess", "- Lives in Pune");
+    await reportMemoryRemoval("owner", { conversationId: "chat", request: "Forget my favourite flower",
+      clear: true, previousMarkdown, markdown, removalPages: ["memory"] }, () => unlocked,
+      () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }));
+    expect(said[0]?.text).toBe(REMOVED);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
 
   it("confirms only after the private agent stored the memory without the fact", async () => {
     let answer!: (response: Response) => void;

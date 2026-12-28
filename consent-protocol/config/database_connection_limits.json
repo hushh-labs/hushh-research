@@ -161,6 +161,11 @@
       "lane": "uat",
       "connections": 2,
       "why": "One admitted Metrics pool per worker; at most two UAT connections, closed before admission is released."
+    },
+    "hushh_mcp/services/vault_delegation/repository.py": {
+      "lane": "dev",
+      "connections": 0,
+      "why": "Unmounted dev-only foundation (VAULT_DELEGATION_ENABLED=true required). PostgresRepository holds at most 1 bounded reconnecting psycopg2 connection per instance when mounted; opens 0 live hub connections until wired into server.py, at which point the mounting PR must budget 1 connection or share db.connection."
     }
   }
 }

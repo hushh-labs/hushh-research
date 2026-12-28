@@ -75,17 +75,23 @@
 .axis span { position: absolute; right: .4rem; transform: translateY(-50%); color: var(--iv-muted); font-size: var(--one-type-caption-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .col { position: relative; min-width: 0; border-inline-start: 1px solid var(--iv-line); background-image: linear-gradient(to bottom, var(--iv-line) 1px, transparent 1px); background-size: 100% 44px; }
 .col[data-state="unknown"] { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--iv-muted) 22%, transparent) 6px 7px), linear-gradient(to bottom, var(--iv-line) 1px, transparent 1px); background-size: auto, 100% 44px; }
-.busy { position: absolute; left: 4px; right: 4px; border-inline-start: 3px solid var(--iv-busy-rule); border-radius: 6px; background: var(--iv-busy-bg); }
+/* A meeting: solid calendar blue with its name, the way Google Calendar draws one. */
+.busy { position: absolute; display: grid; align-content: start; overflow: hidden; padding: 2px 6px; border-radius: 6px; background: var(--iv-action); color: var(--iv-on-action); font-size: var(--one-type-caption-size); line-height: 15px; }
+.busy b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; font-weight: 600; overflow-wrap: anywhere; }
+.busy small { overflow: hidden; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.busy[data-short] { padding-block: 0; align-content: center; }
+.busy[data-short] b { display: block; text-overflow: ellipsis; white-space: nowrap; }
 
 .hit { position: relative; z-index: 1; cursor: crosshair; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
 .hit:focus-visible { outline: 2px solid var(--iv-link); outline-offset: -2px; }
 .hit[data-disabled] { cursor: default; }
 .past { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--iv-wash) 72%, transparent); pointer-events: none; }
-.band { position: absolute; left: 3px; right: 3px; border-radius: 8px; pointer-events: none; }
-.band span { position: sticky; top: 3rem; display: inline-block; margin: 2px 6px; padding: 0 .35rem; border-radius: 5px; background: var(--iv-paper); font-size: var(--one-type-caption-size); font-weight: 650; line-height: 1.4; letter-spacing: .02em; }
-.original { border: 1.5px dashed var(--iv-request-rule); background: color-mix(in srgb, var(--iv-request-bg) 55%, transparent); }
+/* The label keeps to the right edge in view, so it never sits on a meeting's name. */
+.band { position: absolute; left: 3px; right: 3px; display: flex; align-items: flex-start; justify-content: flex-end; border-radius: 8px; pointer-events: none; }
+.band span { position: sticky; top: 3rem; right: 6px; margin: 2px 6px; padding: 0 .35rem; border-radius: 5px; background: var(--iv-paper); font-size: var(--one-type-caption-size); font-weight: 650; line-height: 1.4; letter-spacing: .02em; }
+.original { border: 1.5px dashed var(--iv-request-rule); background: color-mix(in srgb, var(--iv-request-bg) 28%, transparent); }
 .original span { color: var(--iv-request-ink); }
-.proposed { border: 2px solid var(--iv-action); background: color-mix(in srgb, var(--iv-action) 18%, transparent); }
+.proposed { border: 2px solid var(--iv-action); box-shadow: 0 0 0 1.5px var(--iv-paper); background: color-mix(in srgb, var(--iv-action) 18%, transparent); }
 .proposed span { color: var(--iv-link); }
 
 .loading { padding: .8rem 1rem; color: var(--iv-muted); font-size: var(--one-type-body-size); }

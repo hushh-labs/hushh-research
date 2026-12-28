@@ -2,8 +2,10 @@
 
 import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { MailRowNumberContext, useMailRows } from "@/components/agent/mail-rows-context";
 import { Check, Copy } from "@/components/icons";
 import { classifyChatHref, formatBareUrlLabel, isBareChatLink, parseInAppMailActionHref } from "@/lib/agent/chat-links";
+import { mailNumberOf } from "@/lib/agent/mail-rows";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
@@ -112,15 +114,26 @@ export function ChatMarkdownLink({
   const url = href?.trim() ?? "";
   const inAppPrompt = parseInAppMailActionHref(url);
   const kind = classifyChatHref(url);
+  const mail = useMailRows();
+  const rowNumber = useContext(MailRowNumberContext);
+  const email = mailNumberOf(url);
+  const opens = email !== null && Boolean(mail?.rows.has(email));
   const bare = isBareChatLink(textOf(children), url);
   const { copied, copy } = useCopyConfirmation(url);
 
+  // The row of this email already has a Reply button.
+  if (rowNumber !== null && url.toLowerCase() === `#one-mail-reply-${rowNumber}`) return null;
   // A Mail action this reply can no longer run is words, not a link that does nothing.
-  if (kind === "unsafe" || (inAppPrompt && !onChatAction)) return <span>{children}</span>;
+  if (kind === "unsafe" || (inAppPrompt && !onChatAction && !opens)) return <span>{children}</span>;
 
   const external = kind === "external";
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainPrimaryClick(event)) return;
+    if (opens) {
+      event.preventDefault();
+      mail?.open(email);
+      return;
+    }
     if (inAppPrompt) {
       event.preventDefault();
       onChatAction?.(inAppPrompt);

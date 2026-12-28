@@ -2,6 +2,7 @@
 
 import { Component, useCallback, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { Button } from "@hushh/morphy/ui/button";
 import { ArrowLeft } from "@/components/icons";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/use-auth";
@@ -47,6 +48,7 @@ export function PersonProfilePreview() {
   const closing = useRef(false);
   const returnFocus = useRef<HTMLElement | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
+  const networkTitle = useRef<HTMLHeadingElement>(null);
   const currentEntry = useRef(entry);
   currentEntry.current = entry;
   const restoredKey = useRef<number | null>(null);
@@ -202,12 +204,26 @@ export function PersonProfilePreview() {
   return <TypographyScopeProvider className={active?.presentation === "connect" ? connectTypography.surface : undefined}><Dialog modal open={Boolean(active)} onOpenChange={open => { if (!open) close(); }}>
     {active ? <DialogContent data-person-profile-preview data-connect-type-scale={calendar ? "page" : undefined} aria-label={networkMode ? title : "Person profile"} showCloseButton={false}
       className={cn(calendar && calendarPresentation.portal, "!h-[min(42rem,calc(100dvh-2rem))] !w-[calc(100%-1rem)] !max-w-[var(--app-shell-reading,47.5rem)] !gap-0 !overflow-hidden !p-0 [--preview-gutter:0.75rem] sm:!w-[calc(100%-2rem)] sm:[--preview-gutter:1.25rem]")}
+      onOpenAutoFocus={event => {
+        if (!networkMode || !networkTitle.current) return;
+        event.preventDefault();
+        networkTitle.current.focus({ preventScroll: true });
+      }}
       onCloseAutoFocus={event => { event.preventDefault(); if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true }); }}>
-      <div className="flex shrink-0 items-center gap-2 border-b bg-background px-[var(--preview-gutter)] py-2">
-        <button type="button" aria-label="Back to previous screen" className="flex size-11 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring" onClick={close}><ArrowLeft aria-hidden="true" className="size-5 rtl:rotate-180" /></button>
-        <DialogTitle>{title}</DialogTitle>
+      <div className="flex shrink-0 items-center gap-1 border-b bg-background px-[var(--preview-gutter)] py-2">
+        <Button
+          type="button"
+          variant="plain"
+          size="icon-touch"
+          aria-label="Back to previous screen"
+          className="-ms-3 min-h-11 min-w-11 shrink-0 p-0 text-foreground focus-visible:ring-inset"
+          onClick={close}
+        >
+          <ArrowLeft aria-hidden="true" className="size-5 rtl:rotate-180" />
+        </Button>
+        <DialogTitle ref={networkTitle} tabIndex={networkMode ? -1 : undefined} className="outline-none">{title}</DialogTitle>
       </div>
-      <div ref={scroll} data-network-scroll-owner className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--preview-gutter)] pt-3 pb-4 [scrollbar-gutter:stable] sm:pt-4 sm:pb-5">
+      <div ref={scroll} data-network-scroll-owner className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--preview-gutter)] pt-3 pb-4 sm:pt-4 sm:pb-5", !networkMode && "[scrollbar-gutter:stable]")}>
         {active.networkList ? <PreviewBoundary key={active.key} unavailable="This connection list is unavailable."><Suspense fallback={<p data-connect-role="description" role="status" className="text-sm text-muted-foreground">Loading connections…</p>}><NetworkList key={active.key} mode={active.networkList} personRef={active.personRef ?? undefined} visitKey={`journey:${active.key}`} embedded retainedPages={active.listPages} onReady={restoreVisit} onDismiss={close} /></Suspense></PreviewBoundary>
           : personRef ? <PreviewBoundary key={active.key} unavailable="This profile is unavailable."><Suspense fallback={<p data-connect-role="description" role="status" className="text-sm text-muted-foreground">Loading profile…</p>}><Profile key={`${active.key}:${personRef}`} personRef={personRef} initialProfile={null} embedded calendarPresentation={calendar} onNetworkReady={restoreVisit} /></Suspense></PreviewBoundary>
           : <p data-connect-role="description" role={resolved?.key === active.key ? "alert" : "status"} className="text-sm text-muted-foreground">{resolved?.key === active.key ? "This profile is unavailable." : "Loading profile…"}</p>}

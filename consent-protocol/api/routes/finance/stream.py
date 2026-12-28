@@ -3209,9 +3209,16 @@ async def analyze_stream_generator(
             if committee_payload.get("artifact_persisted")
             else None
         )
+        distinct_short_rec = str(synth_map.get("short_recommendation") or "").strip()
         synthesis_payload: Dict[str, Any] = {
             "thesis": str(synth_map.get("thesis") or committee_summary),
-            "short_recommendation": committee_summary,
+            "short_recommendation": (
+                distinct_short_rec
+                if distinct_short_rec
+                and distinct_short_rec.lower()
+                != str(synth_map.get("thesis") or committee_summary).strip().lower()
+                else ""
+            ),
             "key_drivers": list(
                 synth_map.get("key_drivers") or committee_payload.get("key_drivers") or []
             ),

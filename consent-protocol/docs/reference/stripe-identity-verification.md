@@ -14,6 +14,7 @@ refreshes status. Stripe's result authorizes every verification state change.
 | --- | --- |
 | `POST /api/one/identity-verification/session` | Create or resume the owner’s hosted verification session |
 | `GET /api/one/identity-verification/status` | Read owner status, a bounded retry code, and verification time. UAT retrieves the bound session from Stripe before returning. |
+| `POST /api/one/identity-verification/reset` | Shared UAT testing only (404 elsewhere): redact the owner’s bound Stripe session and mark it canceled so they can verify again |
 | `POST /api/one/identity-verification/webhook` | Verify the Stripe signature and reconcile the bound session |
 
 The backend keeps only the owner’s current session reference, mode, state,
@@ -42,6 +43,14 @@ on subsequent status checks. This keeps the shared Stripe account's other
 Identity flows out of UAT. A prior sandbox result is replaced when the
 owner starts a live session. Confirm the Stripe return and verified badge
 with a signed-in live test, including the native return for native acceptance.
+
+For repeat testing on shared UAT, the status response sets `resetAvailable`
+and the KYC page shows a **Reset verification** button for a verified or
+blocked check. Reset asks Stripe to redact the owner’s session (Stripe deletes
+its ID and selfie data), then keeps the redacted reference as `canceled`. The
+next start derives its idempotency key from that reference, so Stripe opens a
+new session instead of replaying an earlier creation. A session Stripe is
+still processing cannot be reset until the review finishes.
 
 The provider integration adapts the [MIT Stripe Python redirect sample](https://github.com/stripe-samples/identity/blob/main/redirect/server/python/server.py).
 The [upstream license notice](../../hushh_mcp/services/stripe_identity_sample.LICENSE.txt)

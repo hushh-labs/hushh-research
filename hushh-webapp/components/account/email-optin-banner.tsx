@@ -36,8 +36,8 @@ export function EmailOptInBanner() {
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  // Offered on the Dashboard only, in the page below the agents, so it can never
-  // cover another screen's controls. The Dashboard stays mounted behind other tabs.
+  // Offered on the Dashboard only, centered cleanly at the top of the page above
+  // the roster, so it stays visible without floating over the top bar or controls.
   const isOfferRoute = normalizedPath === ROUTES.ONE_HOME;
   // Checked again on each navigation, so the offer returns once sharing ends.
   const isSharingLocation = useMemo(
@@ -135,52 +135,38 @@ export function EmailOptInBanner() {
       role="region"
       aria-label="Email reminders"
       data-testid="one-email-optin-banner"
-      className="mx-auto mt-6 w-full max-w-md rounded-2xl border border-[color:var(--app-separator)] bg-card/80 px-4 py-3.5 text-card-foreground"
+      className="mx-auto mb-2.5 w-full max-w-xl rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-1 text-[color:var(--app-primary-label)] shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:px-3.5"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 sm:flex-nowrap">
+        <div className="flex min-w-[165px] flex-1 items-center gap-2.5 py-1">
+          <span
+            aria-hidden="true"
+            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
+          >
+            <Mail className="size-3.5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">
+            <h2 className="text-xs font-semibold leading-4 text-[color:var(--app-primary-label)]">
               Get email reminders?
             </h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              Optional backup emails for pending requests. Push notifications stay on.
+            <p className="text-xs leading-4 text-[color:var(--app-secondary-label)]">
+              Optional backup emails for pending requests.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={dismiss}
-          disabled={busy}
-          aria-label="Dismiss email reminders prompt"
-          className="rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      {submitError || lifecycle.error || marketing.error ? (
-        <p role="alert" className="mt-2.5 text-xs text-destructive">
-          {submitError ?? lifecycle.error ?? marketing.error}
-        </p>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <Link
-          href="/one/profile/account#email-updates"
-          onClick={dismiss}
-          className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          More options
-        </Link>
-        <div className="flex items-center gap-2">
+        <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 sm:flex-nowrap">
+          <Link
+            href="/one/profile/account#email-updates"
+            onClick={dismiss}
+            className="inline-flex min-h-11 items-center px-1.5 text-xs font-medium text-[color:var(--app-secondary-label)] underline-offset-4 transition-colors hover:text-[color:var(--app-primary-label)] hover:underline"
+          >
+            More options
+          </Link>
           <Button
             type="button"
             variant="ghost"
             size="sm"
+            className="h-11 min-h-11 px-2.5 text-xs font-medium text-[color:var(--app-secondary-label)]"
             disabled={busy}
             onClick={dismiss}
           >
@@ -188,14 +174,31 @@ export function EmailOptInBanner() {
           </Button>
           <Button
             type="button"
+            variant="ghost"
             size="sm"
+            className="h-11 min-h-11 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-xs font-semibold text-[color:var(--app-accent)] hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] hover:text-[color:var(--app-accent)]"
             disabled={busy}
             onClick={() => void handleAllowEmails()}
           >
             {busy ? "Saving..." : "Allow emails"}
           </Button>
+          <button
+            type="button"
+            onClick={dismiss}
+            disabled={busy}
+            aria-label="Dismiss email reminders prompt"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
+
+      {submitError || lifecycle.error || marketing.error ? (
+        <p role="alert" className="pb-1.5 pt-0.5 text-xs text-destructive">
+          {submitError ?? lifecycle.error ?? marketing.error}
+        </p>
+      ) : null}
     </aside>
   );
 }

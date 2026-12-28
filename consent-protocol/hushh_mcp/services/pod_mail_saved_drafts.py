@@ -242,7 +242,20 @@ class SavedDrafts:
             found = await self._get(f"/drafts/{draft_id}", format="raw")
         except GmailApiError as exc:
             raise gone() from None if exc.status_code == 404 else exc
-        return parse(draft_id, found["message"], address=self._address)
+        draft = parse(draft_id, found["message"], address=self._address)
+        if draft.read_only == "sender" and (usual := await self._usual_sender()):
+            # What this window writes names no sender, so Gmail puts the owner's default there.
+            return parse(draft_id, found["message"], address=usual)
+        return draft
+
+    async def _usual_sender(self) -> str:
+        """The address Gmail sends from when an email names none. It can be another one of the owner's."""
+        try:
+            found = await self._get("/settings/sendAs", fields="sendAs(sendAsEmail,isDefault)")
+        except GmailApiError:
+            return ""
+        rows = found.get("sendAs") or []
+        return next((str(row.get("sendAsEmail") or "") for row in rows if row.get("isDefault")), "")
 
     async def find(self, message_id: str) -> SavedDraft:
         """The draft with this message, or the one in this message's conversation."""
@@ -268,14 +281,24 @@ class SavedDrafts:
             raise gone()
         return await self.read(str(exact["id"]))
 
-    async def with_content(self, digests: Sequence[str]) -> SavedDraft | None:
-        """A recent draft with exactly this content: a save whose answer was lost."""
+    async def with_content(
+        self, digests: Sequence[str], answering: GmailReplyContext | None
+    ) -> SavedDraft | None:
+        """The recent draft a save whose answer was lost made: this content, answering this email.
+
+        The same words can be in another conversation. When two drafts fit, neither is taken.
+        """
         rows = (await self._get("/drafts", maxResults=_NEWEST)).get("drafts") or []
+        fits = []
         for row in rows[:_NEWEST]:
             found = await self.read(str(row["id"]))
-            if found.digest() in digests:
-                return found
-        return None
+            if found.digest() not in digests:
+                continue
+            if found.in_reply_to == (answering.in_reply_to if answering else None) and (
+                not answering or found.thread_id == answering.thread_id
+            ):
+                fits.append(found)
+        return fits[0] if len(fits) == 1 else None
 
     async def answered(self, draft: SavedDraft) -> str | None:
         """The message a reply draft answers. An extra: without it, One asks what to write."""

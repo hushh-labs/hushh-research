@@ -80,10 +80,10 @@ function titleizeSegment(segment: string): string {
 const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   share: "Share location",
   ask: "Ask for location",
-  invite: "Invite to Circle",
+  invite: "Connection invite",
   "temp-link": "Public link",
-  "check-in": "Check-In",
-  "places-visited": "Places you've been",
+  "check-in": "Check in",
+  "places-visited": "Place ratings",
   "private-check-in": "Private Check-In",
   "active-shares": "Active shares",
   "shared-with-me": "Shared with me",
