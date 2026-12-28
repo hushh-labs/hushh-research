@@ -446,7 +446,8 @@ subagents:
       person must act, participant when waiting and neither for an FYI.
       For action_items, include a request actually
       directed to the mailbox owner, not merely an unread email or a suggestion
-      that someone else act. When a person may be waiting on the owner and you
+      that someone else act. draft true marks a message the owner never sent:
+      never report it as sent, answered or completed. When a person may be waiting on the owner and you
       cannot tell, report it with state unclear. For meetings, include mail
       evidence of an invitation or an update; this is not a Calendar search. For payments_due, include a
       bill, invoice or payment request addressed to the owner with a due or

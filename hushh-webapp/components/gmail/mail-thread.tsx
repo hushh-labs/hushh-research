@@ -35,8 +35,10 @@ type Props = {
   keepOpen?: boolean;
   onReply?: (source: string) => void;
   onReplyAll?: (source: string) => void;
-  /** Opens the compose window with this email in it. Where an email can be passed on it can also be summarized. */
+  /** Opens the compose window with this email in it. */
   onForward?: (prefill: MailForward) => void;
+  /** Summarize is offered wherever an email opens, except on Spam and Trash. */
+  canSummarize?: boolean;
   /** Where the emails are read from. It must stay the same object between renders. */
   mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document" | "images">;
 };
@@ -59,7 +61,7 @@ export function MailThread(props: Props): ReactNode {
   return <Thread key={`${props.box.account}:${props.box.connection}:${props.source}`} {...props} />;
 }
 
-function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, onReplyAll, onForward, mail = MailFollowupsService }: Props) {
+function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, onReplyAll, onForward, canSummarize = true, mail = MailFollowupsService }: Props) {
   const { account, connection, address } = box;
   const mailbox = useMemo(() => ({ account, connection, address }), [account, connection, address]);
   const [read, setRead] = useState<{ page?: MailConversationPage; failed?: boolean }>({});
@@ -230,7 +232,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
-            {onForward && whole?.body.trim() ? (
+            {canSummarize && whole?.body.trim() ? (
               <button type="button" className={styles.link} aria-expanded={summary?.state === "ready" ? summary.open : undefined}
                 aria-busy={summary?.state === "loading"} onClick={() => summarize(email.source)}>
                 {summary?.state === "loading" ? "Summarizing…" : summary?.state !== "ready" ? "Summarize" : summary.open ? "Hide summary" : "Show summary"}

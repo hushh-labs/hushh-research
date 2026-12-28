@@ -3342,7 +3342,8 @@ async def open_gmail_reply_draft(
 ) -> dict[str, Any]:
     """Open a source-bound editable reply, reply-all, or Sent follow-up draft to an email shown in chat.
 
-    Write the complete reply in ``body``.
+    Write the complete reply in ``body``. Greet the reader by first name when known, else
+    start with the message; never a bare Hello.
 
     Security boundary: accepts ONLY ``ordinal`` (1-based position from the
     latest Mail list/read in this conversation), ``body``, ``reply_all``,

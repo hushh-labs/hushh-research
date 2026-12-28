@@ -1834,7 +1834,8 @@ async def open_gmail_email_draft(
     """Open an editable Gmail draft for an explicit personal-email request.
 
     Write a complete, ready-to-review subject and body in every call, never blank for a
-    second pass. To revise the open draft in PENDING MAIL DRAFT, always call this again with
+    second pass. Greet the reader by first name when known, else start with the message;
+    never a bare Hello. To revise the open draft in PENDING MAIL DRAFT, always call this again with
     the complete fields (unchanged to, cc, bcc, subject, body and drive_file_id carried
     forward); never claim in chat that a draft was updated without calling this tool. An
     empty string removes Cc, Bcc or the attached file; one left out stays.

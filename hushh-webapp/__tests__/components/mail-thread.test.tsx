@@ -229,6 +229,16 @@ it("summarizes once when asked, hides and shows it again, and says why when it c
   expect(summary).toHaveBeenCalledTimes(2);
 });
 
+it("offers Summarize wherever an email opens, except where it is turned off", async () => {
+  const page = { truncated: false, earlier: [], items: [message("m1")] };
+  const view = show(page, {});
+  expect(await screen.findByRole("button", { name: "Summarize" })).toBeVisible();
+  view.unmount();
+  show(page, { canSummarize: false });
+  expect(await screen.findByText("Words of m1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Summarize" })).toBeNull();
+});
+
 it("forwards the words and files with no one in To, and names a file that could not come", async () => {
   const held = { id: `att_${"a".repeat(24)}`, name: "Plan.pdf", mime: "application/pdf", size: 5, sha256: "0".repeat(64) };
   vi.spyOn(MailFollowupsService, "document").mockResolvedValueOnce(bytes("plans")).mockRejectedValueOnce(new Error("offline"));
