@@ -468,7 +468,10 @@ async def test_detached_answer_push_is_a_bare_signal(monkeypatch) -> None:
 
     assert len(sent) == 1
     push = sent[0]
-    assert (push["title"], push["body"]) == ("Hussh One", "One replied")
+    assert (push["title"], push["body"]) == (
+        "Your answer is ready",
+        "Tap to read what One put together for you.",
+    )
     assert push["notification_type"] == "one_reply"
     assert set(push["data"]) == {"conversation_id", "message_id"}
     assert push["data"]["conversation_id"] == "thread"

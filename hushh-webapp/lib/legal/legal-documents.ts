@@ -340,7 +340,7 @@ const PRIVACY_SECTIONS: LegalSection[] = [
     title: "Notifications",
     blocks: [
       p(
-        "If you allow notifications, we store a token for your device and send notifications through Google Firebase Cloud Messaging, which uses Apple’s push service for iPhones. Notifications can show who is asking and a short description, for example that a person asked to see your information and which business or person they are, that someone shared their location with you or sent an emergency alert, or that someone joined a circle. If you leave the app while One is still answering, you may get a notification that says only that One replied, without the reply. You can turn notifications off in your device settings.",
+        "If you allow notifications, we store a token for your device and send notifications through Google Firebase Cloud Messaging, which uses Apple’s push service for iPhones. Notifications can show who is asking and a short description, for example that a person asked to see your information and which business or person they are, that someone shared their location with you or sent an emergency alert, or that someone joined a circle. If you leave the app while One is still answering, you may get a notification letting you know your answer is ready, without including the reply. You can turn notifications off in your device settings.",
       ),
     ],
   },
