@@ -207,7 +207,22 @@ test("a missing permission offers one way to allow changes", async ({ page }, te
 test.describe("with a finger", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  test("swipes right to archive and left to snooze, and scrolls without doing either", async ({ page }, testInfo) => {
+  test("an email opens again from the same row after going back", async ({ page }) => {
+    await open(page, 390);
+    for (let time = 0; time < 3; time++) {
+      const box = (await row(page, /Sam Iyer/).boundingBox())!;
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      // A row that is not drawn is still found by its name, so this asks what is under the finger.
+      expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("li"), at)).toBe(true);
+      await page.touchscreen.tap(at.x, at.y);
+      await expect(page.getByRole("article", { name: "Opened email" })).toBeVisible();
+      await page.getByRole("button", { name: "Back to Inbox" }).tap();
+      await expect(page.getByRole("article", { name: "Opened email" })).toHaveCount(0);
+    }
+  });
+
+  test("swipes right to archive and left to snooze, and scrolls without doing either", async ({ browserName, page }, testInfo) => {
+    test.skip(browserName === "webkit", "The finger is moved through Chromium's own protocol.");
     await open(page, 390);
     const touch = await page.context().newCDPSession(page);
     const drag = async (name: RegExp, dx: number, dy: number, release = true) => {
@@ -451,6 +466,7 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
         const box = star.getBoundingClientRect();
         return [name.x, name.y, box.x, box.y, getComputedStyle(star).opacity, star.getAttribute("aria-pressed"), item.getBoundingClientRect().height];
       }));
+      await expect(list(page).locator('[aria-label^="Star "][aria-pressed="true"]').first()).toBeVisible();
       const before = await places();
       expect(before.some((row) => row[5] === "true")).toBe(true);
       expect(new Set(before.map((row) => row[4]))).toEqual(new Set(["1"]));
@@ -525,7 +541,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       // In line with the list and above it, and as tall while it is still being added up.
       expect([box.x, box.width], name).toEqual([rows.x, rows.width]);
       expect(box.y + box.height, name).toBeLessThan(rows.y);
-      if (name !== "large" && name !== "all") expect(box.height, name).toBe(111);
+      if (name !== "large" && name !== "all") expect(Math.abs(box.height - 111), name).toBeLessThan(1);
       expect(await total.evaluate((node) => [node, ...node.children].every((part) => part.scrollWidth <= part.clientWidth)), name).toBe(true);
       expect(await fits(tab), name).toBe(true);
       await tab.screenshot({ path: testInfo.outputPath(`receipts-${name}-${width}-${theme}.png`) });

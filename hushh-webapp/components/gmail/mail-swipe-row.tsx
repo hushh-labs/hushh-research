@@ -10,6 +10,22 @@ const COMMIT_PX = 84;
 const AXIS_LOCK_PX = 10;
 /** The system's own Back swipe starts here. */
 const EDGE_PX = 28;
+/** As many rows as a tall screen shows. */
+const ROWS_SEEN = 14;
+
+/** The rows below a row that left slide up into its place. Without motion they are simply there. */
+function closeGap(from: HTMLElement, act: () => void) {
+  const { transitionDuration: duration, transitionTimingFunction: easing } = getComputedStyle(from);
+  const row = from.closest("li");
+  const height = row?.offsetHeight ?? 0;
+  const below: Element[] = [];
+  for (let next = row?.nextElementSibling; next && below.length < ROWS_SEEN; next = next.nextElementSibling) below.push(next);
+  act();
+  requestAnimationFrame(() => {
+    if (!row || row.isConnected || !parseFloat(duration)) return;
+    for (const next of below) next.animate?.([{ transform: `translateY(${height}px)` }, { transform: "none" }], { duration: parseFloat(duration) * 1000, easing });
+  });
+}
 
 export type SwipeAction = { label: string; icon: ReactNode; tone: "accent" | "danger"; run: () => void };
 
@@ -66,7 +82,8 @@ export function MailSwipeRow({ right, left, disabled = false, children }: {
     if (!held || held.id !== event.pointerId) return;
     gesture.current = null;
     paint(0, false);
-    if (commit && Math.abs(held.dx) >= COMMIT_PX) (held.dx > 0 ? right : left)?.run();
+    const action = held.dx > 0 ? right : left;
+    if (commit && action && Math.abs(held.dx) >= COMMIT_PX) closeGap(event.currentTarget as HTMLElement, action.run);
   };
 
   return (

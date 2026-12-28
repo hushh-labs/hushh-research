@@ -1380,7 +1380,14 @@ describe("Inbox actions", () => {
       pointer(target, "pointerup", 200 + dx, 200 + dy);
       if (!dy) fireEvent.click(target);
     };
+    // The rows below slide into its place.
+    const slid = vi.fn();
+    const motion = document.head.appendChild(document.createElement("style"));
+    motion.textContent = "div { transition-duration: 0.27s; transition-timing-function: ease }";
+    row(/work subject 3,/).closest("li")!.animate = slid;
     swipe(/work subject 2,/, 100);
+    await waitFor(() => expect(slid).toHaveBeenCalledExactlyOnceWith(expect.any(Array), { duration: 270, easing: "ease" }));
+    motion.remove();
     swipe(/work subject 3,/, -100);
     swipe(/work subject 4,/, 50);
     await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["archive", "trash"]));
