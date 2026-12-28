@@ -42,8 +42,9 @@ class RewriteMemoryRequest(BaseModel):
     # used by the Hussh-managed hub chat.
     format: Literal["v1", "v2"] = "v1"
     # chat: ambient consolidation; edit: an explicit owner instruction from the
-    # Edit memory box; import: an owner-supplied .md file to merge.
-    mode: Literal["chat", "edit", "import"] = "chat"
+    # Edit memory box; import: an owner-supplied .md file to merge; feed: the app
+    # asks for the Feed page alone, rebuilt from what the document already holds.
+    mode: Literal["chat", "edit", "import", "feed"] = "chat"
 
     @model_validator(mode="after")
     def bounded_source(self):

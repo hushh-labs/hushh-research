@@ -344,6 +344,7 @@ async def _close_fences(store: ObjectStore) -> None:
         COMMANDS_OBJECT,
         MCP_OBJECT,
     )
+    from hushh_mcp.services.pod_feed_for_you import FEED_CARDS_KEY
     from hushh_mcp.services.pod_fold_checkpoint import ACTION_PROPOSALS_KEY as PROPOSALS_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import (
         CALENDAR_BOOKING_KEY as CALENDAR_BOOKING_PROJECTION,
@@ -400,6 +401,7 @@ async def _close_fences(store: ObjectStore) -> None:
         MEMORY_DOCUMENT_KEY,
         MEMORY_DELETIONS_KEY,
         OWNER_RECEIPTS_KEY,
+        FEED_CARDS_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
     for key in (COMMANDS_OBJECT, MCP_OBJECT):

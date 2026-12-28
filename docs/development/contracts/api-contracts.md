@@ -561,6 +561,17 @@ matching, current owner-indexed fact. It can select at most one fact at confiden
 owner's capture setting, review policy, lockdown and deletion fences before storage.
 Ask before saving pauses this exchange when the preference reaches the Pod.
 
+`GET /api/one/pod/feed/for-you` and `POST /api/one/pod/feed/for-you/refresh` open
+strictly through the owner-local app-role Pod session with `pkm.read` (held for the
+refresh). The refresh returns `fresh`, `started` or `running` at once; one generation runs
+at a time. It reads only the `feed` page of the sealed `memory.md` copy, under the same
+background gate as scheduled tasks (no text when `session_only_lockdown` is on or
+`background_prep_enabled` is off), and writes cards to one sealed object
+(`feed/for-you-cards.sealed`, erased with the Pod). Cards are made on the owner's chosen
+AI; a news card links only a URL its own Search returned. The app refreshes when the
+cards are older than six hours, and a sandbox that is awake makes the day's cards after
+7:00 owner time.
+
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
 session (`pkm.read` for reads, `pod.config` with a held incarnation for writes and

@@ -76,6 +76,7 @@ from api.routes.one.pod_chat_tasks import router as pod_chat_tasks_router
 from api.routes.one.pod_circle_rules import router as pod_circle_rules_router
 from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
+from api.routes.one.pod_feed_for_you import router as pod_feed_for_you_router
 from api.routes.one.pod_files import router as pod_files_router
 from api.routes.one.pod_first_tool_replay import router as pod_first_tool_replay_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
@@ -219,6 +220,7 @@ _POD_ROUTERS = (
     pod_circle_rules_router,
     pod_goals_plan_router,
     pod_memory_document_router,
+    pod_feed_for_you_router,
     pod_files_router,
     pod_scheduled_tasks_router,
     pod_commands_router,
@@ -736,6 +738,11 @@ async def _pod_startup() -> None:
     # Memory Bank, off the boot path. Creating the engine is a slow LRO in the
     # person's project; until it resolves, turns recall from the sealed log.
     asyncio.get_running_loop().create_task(_ensure_memory_bank_task())
+    # For you: while awake, the day's cards are made after the owner's morning hour.
+    # The app's refresh on open is the main path; this only fills a quiet morning.
+    from hushh_mcp.services.pod_feed_for_you import run_daily_for_you
+
+    app.state.feed_for_you_daily = asyncio.create_task(run_daily_for_you())
 
 
 @app.on_event("shutdown")
@@ -753,7 +760,7 @@ async def _stop_files_queue() -> None:
 
     await close_pooled_http_clients()
     await close_calendar_http_clients()
-    names = ("files_queue_consumer", "gmail_restart_consumer")
+    names = ("files_queue_consumer", "gmail_restart_consumer", "feed_for_you_daily")
     tasks = [task for name in names if (task := getattr(app.state, name, None)) is not None]
     for task in tasks:
         task.cancel()
