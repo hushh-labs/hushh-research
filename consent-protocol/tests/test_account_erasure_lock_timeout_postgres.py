@@ -44,7 +44,9 @@ def database_url():
     # These tests create and drop public tables. Never accept a caller's runtime
     # URL: even an opted-in rehearsal must not erase existing recovery records.
     if postgres_harness.find_pg_bin() is None:
-        if os.getenv("REQUIRE_ACCOUNT_DELETION_POSTGRES") == "1":
+        if os.getenv("REQUIRE_ACCOUNT_DELETION_POSTGRES") == "1" or os.getenv(
+            "ONE_COMMAND_TEST_DATABASE_URL"
+        ):
             pytest.fail("Account deletion gate requires disposable PostgreSQL")
         pytest.skip("local PostgreSQL unavailable")
     server = postgres_harness.TempPostgres()
@@ -1481,6 +1483,38 @@ async def _assert_account_generation_cycles(conn, database_url, monkeypatch):
     lifecycle_override.start()
     from tests.helpers.workos_generation_rehearsal import GenerationMembershipRehearsal
 
+    async def set_retired_age(retired_row, gen: int, age_seconds: float):
+        # Shift the stored retirement timestamp in this disposable test
+        # database so both sides of the real cutoff are exercised without
+        # sleeping a full minute. Triggers are off for these two updates only.
+        async with conn.transaction():
+            await conn.execute("SET LOCAL session_replication_role = 'replica'")
+            shifted = await conn.fetchval(
+                "SELECT clock_timestamp() - make_interval(secs => $1::double precision)",
+                float(age_seconds),
+            )
+            await conn.execute(
+                "UPDATE account_deletion_tombstones SET generation_retired_at=$1 WHERE user_id_hash=$2",
+                shifted,
+                retired_row["owner_hash"],
+            )
+            await conn.execute(
+                "UPDATE account_generations SET retired_at=$1 WHERE identity_hash=$2 AND generation=$3",
+                shifted,
+                retired_row["identity_hash"],
+                gen,
+            )
+        assert await conn.fetchval("SHOW session_replication_role") == "origin"
+        updated = await conn.fetchrow(
+            "SELECT * FROM account_generations WHERE identity_hash=$1 AND generation=$2",
+            retired_row["identity_hash"],
+            gen,
+        )
+        updated_cutoff = await conn.fetchval(
+            "SELECT public.account_generation_admission_cutoff($1)", updated["retired_at"]
+        )
+        return updated, updated_cutoff
+
     workos = GenerationMembershipRehearsal(engine, identity)
     try:
         for generation in range(2):
@@ -1549,9 +1583,6 @@ async def _assert_account_generation_cycles(conn, database_url, monkeypatch):
                 "SELECT public.account_generation_admission_cutoff($1)", retired["retired_at"]
             )
             assert cutoff >= retired["retired_at"].timestamp() + 60
-            # Exercise the actual clock boundary, including issuer lead. This
-            # is the bounded security regression, not a model/provider sweep.
-            await asyncio.sleep(max(0, cutoff - time.time() + 2.1))
             claims = {
                 "uid": identity,
                 "auth_time": int(time.time()),
@@ -1588,6 +1619,44 @@ async def _assert_account_generation_cycles(conn, database_url, monkeypatch):
             await asyncio.to_thread(settle_mutation, dispatched, "succeeded")
             with pytest.raises(generations.AccountGenerationRefused):
                 await asyncio.to_thread(settle_mutation, dispatched, "succeeded")
+            # Negative boundary: with cleanup confirmed and mutations settled,
+            # any time before the admission cutoff must still refuse sign-in.
+            # Half the wait leaves room for a slow runner to finish these checks.
+            retired, cutoff = await set_retired_age(retired, generation, 30.0)
+            claims["auth_time"] = int(time.time())
+            assert claims["auth_time"] <= cutoff
+            pre_cutoff_status = await asyncio.to_thread(
+                generations.AccountGenerationService.registration_status,
+                claims,
+                operation_id=enrollment,
+                previous_generation=generation,
+            )
+            assert pre_cutoff_status["state"] == "waiting_for_identity"
+            with pytest.raises(generations.AccountGenerationRefused):
+                await asyncio.to_thread(enroll, claims, generation, cleanup, enrollment)
+            pre_cutoff_owner = "acct_" + uuid4().hex
+            with pytest.raises(asyncpg.InsufficientPrivilegeError, match="lineage is unconfirmed"):
+                await conn.execute(
+                    """INSERT INTO account_generations(identity_hash,generation,owner_hash,owner_id,
+                    identity_uid,admitted_after,enrollment_operation,cleanup_operation,
+                    enrollment_authenticated_at,enrollment_review_digest)
+                    VALUES($1,$2,$3,$4,$5,$6,$7::uuid,$8::uuid,$9,
+                    public.account_enrollment_review_digest($1,$2-1,$8::uuid,$7::uuid,$9,$6))""",
+                    lifecycle.account_deletion_user_hash(identity),
+                    generation + 1,
+                    lifecycle.account_deletion_user_hash(pre_cutoff_owner),
+                    pre_cutoff_owner,
+                    identity,
+                    cutoff,
+                    enrollment,
+                    cleanup,
+                    claims["auth_time"],
+                )
+            # Positive boundary: moving stored retirement past the 60s cutoff
+            # unlocks sign-in with the real cutoff check unchanged.
+            retired, cutoff = await set_retired_age(retired, generation, 65.0)
+            claims["auth_time"] = int(time.time())
+            assert claims["auth_time"] - 1 > cutoff
             for invalid_operation, invalid_time in (
                 (None, claims["auth_time"]),
                 (str(uuid4()), int(time.time()) + 300),

@@ -19,6 +19,7 @@ import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow
 import { useProactiveAgentWake } from "@/lib/feed/use-proactive-agent-wake";
 import { resolveAgentFault } from "@/lib/agent/agent-edge-state";
 import { useRotatingWakeLine, WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
+import { useChatAgentWake } from "@/lib/agent/use-chat-agent-wake";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 /**
@@ -95,9 +96,11 @@ function toAgentState(value: unknown): AgentState | null {
     : null;
 }
 
-export function OneAgentPresence({ compact = false }: { compact?: boolean }) {
+/** Opening the dashboard still warms the owner's agent. It shows nothing there. */
+export function OneAgentWake() {
   const { userId } = useAuth();
-  return <OneAgentPresenceForOwner userId={userId} compact={compact} />;
+  useChatAgentWake(userId ?? null, true);
+  return null;
 }
 
 export function OneAgentPresenceForOwner({

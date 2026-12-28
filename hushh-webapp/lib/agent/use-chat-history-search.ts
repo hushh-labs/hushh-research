@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { AgentChatSearchUnavailableError, searchAgentChatHistory, type AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
-import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "./agent-chat-history-events";
+import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT, AGENT_CHAT_TITLES_CHANGED_EVENT } from "./agent-chat-history-events";
 
 export type ChatHistorySearch = {
   titleOnly?: boolean;
@@ -35,13 +35,16 @@ export function useChatHistorySearch(input: {
   });
   const request = useRef<AbortController | null>(null);
   const nextCursor = useRef<string | null>(null);
+  const revalidateTitles = useRef(false);
   const unavailable = useRef<{ owner: string | null; epoch: number } | null>(null);
   const change = useCallback((value: string) => {
     request.current?.abort(); nextCursor.current = null;
+    revalidateTitles.current = false;
     setDraft({ owner: latest.current.owner, epoch: latest.current.epoch, value: value.slice(0, 128) });
   }, []);
   const reset = useCallback(() => {
     request.current?.abort(); nextCursor.current = null; unavailable.current = null;
+    revalidateTitles.current = false;
     setState(previous => ({ ...previous, query: "", results: [], cursor: null }));
     refresh(value => value + 1);
   }, []);
@@ -51,8 +54,20 @@ export function useChatHistorySearch(input: {
       const owner = (event as CustomEvent<{ userId?: string }>).detail?.userId;
       if (!owner || owner === latest.current.owner) reset();
     };
+    const updateTitles = (event: Event) => {
+      const owner = (event as CustomEvent<{ userId?: string }>).detail?.userId;
+      if (!owner || owner !== latest.current.owner || !latest.current.open) return;
+      request.current?.abort();
+      nextCursor.current = null;
+      revalidateTitles.current = true;
+      refresh(value => value + 1);
+    };
     window.addEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, invalidate);
-    return () => window.removeEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, invalidate);
+    window.addEventListener(AGENT_CHAT_TITLES_CHANGED_EVENT, updateTitles);
+    return () => {
+      window.removeEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, invalidate);
+      window.removeEventListener(AGENT_CHAT_TITLES_CHANGED_EVENT, updateTitles);
+    };
   }, [reset]);
   useEffect(() => {
     const normalized = query.trim();
@@ -74,16 +89,19 @@ export function useChatHistorySearch(input: {
     }
     const controller = new AbortController(); request.current = controller;
     const cursor = nextCursor.current; nextCursor.current = null;
+    const preserveResults = revalidateTitles.current;
+    revalidateTitles.current = false;
     const current = () => !controller.signal.aborted && isValidatedAuthSessionOwnerCurrent(auth) &&
       isVaultSessionEpochCurrent(epoch) && latest.current.enabled && latest.current.open &&
       latest.current.owner === owner && latest.current.vaultKey === key;
     setState(previous => ({ owner, epoch, query: normalized,
-      results: cursor && previous.query === normalized ? previous.results : [],
+      results: (cursor || preserveResults) && previous.query === normalized ? previous.results : [],
       pending: true, error: false, incomplete: cursor && previous.query === normalized ? previous.incomplete : false,
       cursor: null }));
     const timer = window.setTimeout(() => {
       void (async () => {
         let continuation = cursor;
+        let replacePriorResults = preserveResults && !cursor;
         const seenConversations = new Set(
           cursor ? stateRef.current.results.map(row => row.conversation.id) : [],
         );
@@ -101,15 +119,18 @@ export function useChatHistorySearch(input: {
             seenConversations.add(row.conversation.id);
             added.push(row);
           }
+          const replace = replacePriorResults && (added.length > 0 || !continuation);
+          if (replace) replacePriorResults = false;
           setState(previous => {
-            const seen = new Set(previous.results.map(row => row.conversation.id));
+            const base = replace ? [] : previous.results;
+            const seen = new Set(base.map(row => row.conversation.id));
             const uniqueNew: AgentChatSearchResult[] = [];
             for (const row of added) {
               if (seen.has(row.conversation.id)) continue;
               seen.add(row.conversation.id);
               uniqueNew.push(row);
             }
-            const results = [...previous.results, ...uniqueNew];
+            const results = [...base, ...uniqueNew];
             return { ...previous, results: results.slice(0, 200), pending: !!continuation && uniqueNew.length === 0,
               cursor: continuation, incomplete: previous.incomplete || page.incomplete };
           });

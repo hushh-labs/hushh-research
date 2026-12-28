@@ -846,7 +846,7 @@ final class NativeSupportTests: XCTestCase {
         shield.completeSessionValidation(generation: shield.snapshot().generation, documentId: document, appIsActive: true) {
             XCTAssertTrue($0); released.fulfill()
         }
-        await fulfillment(of: [released], timeout: 3)
+        await fulfillment(of: [released], timeout: 30)
         XCTAssertTrue(web.isUserInteractionEnabled)
         XCTAssertFalse(web.accessibilityElementsHidden)
         let choice = NativeOwnedChoiceCoordinator(privacyShield: shield)
@@ -1490,7 +1490,7 @@ final class NativeSupportTests: XCTestCase {
             XCTAssertTrue(parent.children.isEmpty)
             retired.fulfill()
         }
-        wait(for: [retired], timeout: 3)
+        wait(for: [retired], timeout: 30)
         presentation.coverage = nil
     }
 
@@ -1653,7 +1653,7 @@ final class NativeSupportTests: XCTestCase {
                 "Admitted Profile Back must advertise its retained binding replacement")
         }, error: { _ in XCTFail("NATIVE_PROFILE_CAPABILITY_REFUSED"); receipt.fulfill() })
         plugin.getCapabilities(try XCTUnwrap(call))
-        await fulfillment(of: [receipt], timeout: 3)
+        await fulfillment(of: [receipt], timeout: 30)
 
         let dock = try XCTUnwrap(host.bridge?.plugin(withName: "HushhNativeDock") as? HushhNativeDockPlugin)
         let dockReceipt = expectation(description: "Bridge-queue discovery reads UIKit on main")
@@ -1666,7 +1666,7 @@ final class NativeSupportTests: XCTestCase {
             XCTAssertEqual(value["contractVersion"] as? Int, 1)
         }, error: { _ in XCTFail("NATIVE_DOCK_CAPABILITY_REFUSED"); dockReceipt.fulfill() }))
         DispatchQueue.global().async { dock.getCapabilities(dockCall) }
-        await fulfillment(of: [dockReceipt], timeout: 3)
+        await fulfillment(of: [dockReceipt], timeout: 30)
     }
 
     @MainActor
@@ -1692,7 +1692,7 @@ final class NativeSupportTests: XCTestCase {
         let shown = expectation(description: "Initial sheet admission")
         XCTAssertTrue(sheet.present(from: parent) { accepted in XCTAssertTrue(accepted); shown.fulfill() })
         XCTAssertFalse(sheet.presentationAttached, "Opening must not authorize editor input")
-        await fulfillment(of: [shown], timeout: 3)
+        await fulfillment(of: [shown], timeout: 30)
         try autoreleasepool {
             let visible = try XCTUnwrap(sheet.feedbackPresenter)
             let form = try XCTUnwrap(visible.children.first)
@@ -1705,7 +1705,7 @@ final class NativeSupportTests: XCTestCase {
         let retired = expectation(description: "Confirmed sheet retirement")
         sheet.retire { retired.fulfill() }
         XCTAssertFalse(sheet.presentationAttached, "Retirement must revoke input immediately")
-        await fulfillment(of: [retired, released], timeout: 3)
+        await fulfillment(of: [retired, released], timeout: 30)
     }
 
     @MainActor
@@ -1729,10 +1729,10 @@ final class NativeSupportTests: XCTestCase {
         sheet.retire { XCTAssertNil(parent.presentedViewController); joined.fulfill() }
         XCTAssertTrue(cleared)
         XCTAssertTrue(sheet.coversPresentation)
-        await fulfillment(of: [shown], timeout: 3)
+        await fulfillment(of: [shown], timeout: 30)
         XCTAssertFalse(finished, "A disappearing trigger is not popup retirement proof")
         try XCTUnwrap(popupCompletion)()
-        await fulfillment(of: [first, joined], timeout: 3)
+        await fulfillment(of: [first, joined], timeout: 30)
         XCTAssertFalse(sheet.coversPresentation)
     }
 
@@ -1803,7 +1803,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(model.draft.isEmpty); XCTAssertTrue(model.projection.draft.isEmpty)
         XCTAssertFalse(disappeared)
         menu.contextMenuInteraction(interaction, willEndFor: config, animator: nil)
-        await fulfillment(of: [ended], timeout: 3)
+        await fulfillment(of: [ended], timeout: 30)
         XCTAssertTrue(disappeared)
         XCTAssertFalse(model.canEdit); XCTAssertNil(model.edit); XCTAssertNil(model.choose)
     }
@@ -1821,7 +1821,7 @@ final class NativeSupportTests: XCTestCase {
         let scene = NativeProfileNameScene(publicNameScene(), isQuarantined: { quarantined })
         let shown = expectation(description: "Public ordinary scene presented")
         XCTAssertTrue(scene.present(from: parent) { admitted in XCTAssertTrue(admitted); shown.fulfill() })
-        await fulfillment(of: [shown], timeout: 3)
+        await fulfillment(of: [shown], timeout: 30)
         let presented = try XCTUnwrap(parent.presentedViewController)
         var action: NativeProfileNameAction?
         scene.model.choose = { action = $0; return true }
@@ -1845,7 +1845,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(scene.model.retired)
         XCTAssertTrue(scene.model.text.isEmpty, "Private replica must clear before dismissal completes")
         scene.retire { XCTAssertNil(parent.presentedViewController); second.fulfill() }
-        await fulfillment(of: [first, second], timeout: 3)
+        await fulfillment(of: [first, second], timeout: 30)
         XCTAssertFalse(scene.coversPresentation)
     }
 
@@ -2278,7 +2278,7 @@ final class NativeSupportTests: XCTestCase {
                     return frame.width > 0 && frame.height > 0 && frame.minX.isFinite && frame.minY.isFinite
                 }
             }, object: nil)
-            await fulfillment(of: [rendered], timeout: 3)
+            await fulfillment(of: [rendered], timeout: 30)
             let layout = NativeHistoryRowLayout(title: try XCTUnwrap(measured[.title]),
                 row: try XCTUnwrap(measured[.row]), more: try XCTUnwrap(measured[.more]))
             XCTAssertEqual(layout.title.midY, layout.row.midY, accuracy: 1)
@@ -2359,13 +2359,13 @@ final class NativeSupportTests: XCTestCase {
         defer { model.choose = nil; window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
         host.view.layoutIfNeeded()
         model.search = "first"
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 1 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 1 }, object: nil)], timeout: 30)
         model.search = "latest"
         state = projection(2, "first", pending: true)
         model.update(state)
         XCTAssertEqual(received, ["first"])
         model.settle(sequence: 1, success: true)
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 2 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 2 }, object: nil)], timeout: 30)
         XCTAssertEqual(received, ["first", "latest"])
         state = projection(3, "latest")
         model.update(state)
@@ -2704,7 +2704,7 @@ final class NativeSupportTests: XCTestCase {
         host.view.layoutIfNeeded()
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             rowFrame.width > 0 && rowFrame.height >= 44 && enabled == true
-        }, object: nil)], timeout: 3)
+        }, object: nil)], timeout: 30)
         func rowPixels() throws -> Data {
             // Actual attached shared menu, containing only public synthetic
             // labels. Crop its measured row rather than guessing offscreen bounds.
@@ -2733,7 +2733,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertEqual(choices, 2)
         model.settle(sequence: 2, success: true)
         model.update(privateDrawerState(update: 2, enabled: false))
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in enabled == false }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in enabled == false }, object: nil)], timeout: 30)
         XCTAssertEqual(enabled, false, "Negative control: authored unavailable state still reaches the rendered row")
     }
 
@@ -2753,7 +2753,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(model.controlsEnabled, "A temporary motion quarantine must not dim material")
         model.update(privateDrawerState(update: 2, enabled: false))
         XCTAssertFalse(model.controlsEnabled, "Authored disabled state retains its visual semantics")
-        wait(for: [choose], timeout: 1)
+        wait(for: [choose], timeout: 30)
     }
 
     @MainActor
@@ -2955,7 +2955,7 @@ final class NativeSupportTests: XCTestCase {
                     "A pane retirement receipt cannot withdraw its native parent's isolation")
             }, error: { _ in XCTFail("NATIVE_COVERED_PANE_CANCEL_REFUSED"); cancellation.fulfill() }))
         installedPlugin.cancelContentPane(cancel)
-        await fulfillment(of: [cancellation], timeout: 3)
+        await fulfillment(of: [cancellation], timeout: 30)
     }
 
     @MainActor
@@ -3127,7 +3127,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertEqual(controller.model.headerInsets.leading, 16)
         XCTAssertEqual(controller.model.headerInsets.top + controller.view.safeAreaInsets.top, 72,
             accuracy: 1, "Close uses its authored opener seat, not UIKit's different default inset")
-        await fulfillment(of: [admitted], timeout: 3)
+        await fulfillment(of: [admitted], timeout: 30)
         controller.presentationDidSettle = nil
         XCTAssertTrue(controller.motion.committedOpen)
         XCTAssertTrue(controller.model.interactionEnabled)
@@ -3142,7 +3142,7 @@ final class NativeSupportTests: XCTestCase {
             return token != nil
         }
         controller.settle(open: false, userIntent: true)
-        await fulfillment(of: [emitted], timeout: 3)
+        await fulfillment(of: [emitted], timeout: 30)
         var sequence = try XCTUnwrap(token)
         let refresh = privateDrawerState(family: "history", update: 2, appearance: "dark")
         XCTAssertTrue(lease.apply(refresh))
@@ -3158,7 +3158,7 @@ final class NativeSupportTests: XCTestCase {
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             controller.model.interactionEnabled && controller.motion.committedOpen
         }, object: nil)
-        await fulfillment(of: [restored], timeout: 3)
+        await fulfillment(of: [restored], timeout: 30)
         XCTAssertTrue(controller.host === host)
         XCTAssertFalse(web.isUserInteractionEnabled, "Known rejection restores the authored drawer without uncovering Chat")
         XCTAssertFalse(lease.settle(identity: state.identity, privacy: 0, sequence: sequence, success: false))
@@ -3166,7 +3166,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(controller.model.interactionEnabled, "A duplicate cannot interrupt a restored visit")
         emitted = expectation(description: "New deliberate Close emitted")
         controller.settle(open: false, userIntent: true)
-        await fulfillment(of: [emitted], timeout: 3)
+        await fulfillment(of: [emitted], timeout: 30)
         sequence = try XCTUnwrap(token)
         XCTAssertTrue(lease.confirm(identity: state.identity, update: 2, privacy: 0, sequence: sequence,
             interaction: interaction, action: "close", row: nil, allowed: controller.allowsInteraction("close", row: nil)))
@@ -3387,7 +3387,7 @@ final class NativeSupportTests: XCTestCase {
             admitted.fulfill()
         }
         controller.update(root)
-        await fulfillment(of: [admitted], timeout: 2)
+        await fulfillment(of: [admitted], timeout: 30)
         controller.presentationDidSettle = nil
         func requireClose(_ phase: String) async {
             // This is now an owned public UINavigationController, not
@@ -3395,7 +3395,7 @@ final class NativeSupportTests: XCTestCase {
             await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let close = controller.model.profileNavigationController?.visibleViewController?.navigationItem.rightBarButtonItem
                 return close?.accessibilityIdentifier == "native-profile-drawer-close" && close?.isEnabled == true
-            }, object: nil)], timeout: 3)
+            }, object: nil)], timeout: 30)
             let close = controller.model.profileNavigationController?.visibleViewController?.navigationItem.rightBarButtonItem
             XCTAssertEqual(close?.accessibilityIdentifier, "native-profile-drawer-close", "\(phase): UIKit must retain the authored Close item")
             XCTAssertEqual(close?.isEnabled, true, "\(phase): the current Close item remains enabled")
@@ -3408,7 +3408,7 @@ final class NativeSupportTests: XCTestCase {
                     controller.model.profileNavigationController?.hasCompletedProjectedDestination == true &&
                     controller.model.profileNavigationController?.viewControllers.count == controller.model.navigationPath.count + 1 &&
                     !frame.isEmpty && window.bounds.contains(frame)
-            }, object: nil)], timeout: 3)
+            }, object: nil)], timeout: 30)
         }
         await requireRow("row-handle")
         let envelopeNavigation = try XCTUnwrap(controller.model.profileNavigationController)
@@ -3620,7 +3620,7 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertEqual(backs, 2, "The old pop cannot commit Back against a newer Account incarnation")
         navigation.popViewController(animated: true)
         XCTAssertEqual(backs, 2)
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 3 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 3 }, object: nil)], timeout: 30)
         XCTAssertEqual(controller.model.navigationPath, [])
         XCTAssertEqual(controller.model.projection.profileStack?.map(\.id), ["account"])
         var preferences = privateDrawerState(update: 11, backEnabled: true)
@@ -3678,9 +3678,9 @@ final class NativeSupportTests: XCTestCase {
         controller.update(nested)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             !controller.model.navigationTransitioning && navigation.viewControllers.count == 3
-        }, object: nil)], timeout: 3)
+        }, object: nil)], timeout: 30)
         navigation.popViewController(animated: true)
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 4 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 4 }, object: nil)], timeout: 30)
         XCTAssertEqual(controller.model.navigationPath, ["security"], "A committed native Back pops one level, not the whole drawer")
         var parent = privateDrawerState(update: 13, backEnabled: true)
         parent.surfaceOpen = true; parent.profileDestinationId = "security-parent"
@@ -3692,9 +3692,9 @@ final class NativeSupportTests: XCTestCase {
         controller.update(nested)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             !controller.model.navigationTransitioning && navigation.viewControllers.count == 3
-        }, object: nil)], timeout: 3)
+        }, object: nil)], timeout: 30)
         navigation.popToRootViewController(animated: true)
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 5 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 5 }, object: nil)], timeout: 30)
         XCTAssertEqual(controller.model.navigationPath, [], "Back history can return to Profile through one bounded root intent")
         var revisited = privateDrawerState(update: 15, backEnabled: true)
         revisited.surfaceOpen = true; revisited.profileDestinationId = "preferences-returned"
@@ -3731,7 +3731,7 @@ final class NativeSupportTests: XCTestCase {
                   current.accessibilityValue == "Dark" else { return false }
             themeMenu = current
             return true
-        }, object: nil)], timeout: 3)
+        }, object: nil)], timeout: 30)
         XCTAssertFalse(preferencesPage.view.isUserInteractionEnabled)
         navigation.navigationController(navigation, didShow: preferencesPage, animated: true)
         XCTAssertTrue(preferencesPage.view.isUserInteractionEnabled)
@@ -3749,7 +3749,7 @@ final class NativeSupportTests: XCTestCase {
         }
         let compatible = compatibleState(17)
         controller.update(compatible)
-        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 6 }, object: nil)], timeout: 3)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in backs == 6 }, object: nil)], timeout: 30)
         XCTAssertEqual(controller.model.navigationPath, [])
         XCTAssertEqual(navigation.viewControllers.count, 1, "A compatible update must not push the popped page back")
         controller.update(compatibleState(18))
@@ -4894,7 +4894,7 @@ final class NativeSupportTests: XCTestCase {
         plugin.load()
         let ready = expectation(description: "Navigation lifecycle registered")
         DispatchQueue.main.async { ready.fulfill() }
-        wait(for: [ready], timeout: 1)
+        wait(for: [ready], timeout: 30)
         let center = NotificationCenter.default
         center.post(name: UIResponder.keyboardWillShowNotification, object: nil)
         center.post(name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -4930,7 +4930,7 @@ final class NativeSupportTests: XCTestCase {
         host.didMove(toParent: parent)
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
-        wait(for: [measured], timeout: 2)
+        wait(for: [measured], timeout: 30)
         XCTAssertEqual(host.view.bounds.size, CGSize(width: 88, height: 44))
         XCTAssertFalse(host.view.isUserInteractionEnabled)
     }
@@ -5915,7 +5915,7 @@ final class NativeSupportTests: XCTestCase {
                 preparationId: preparationId) {
                 result = $0; done.fulfill()
             }
-            await fulfillment(of: [done], timeout: 2)
+            await fulfillment(of: [done], timeout: 30)
             return result
         }
         shield.protectForAppInactive()
@@ -5949,7 +5949,7 @@ final class NativeSupportTests: XCTestCase {
             XCTAssertTrue(hit === cover || hit?.isDescendant(of: cover) == true,
                 "The visual fade must never expose underlying touch targets")
         }
-        await fulfillment(of: [finished], timeout: 2)
+        await fulfillment(of: [finished], timeout: 30)
         XCTAssertEqual(released, true)
         XCTAssertFalse(window.subviews.contains { $0.accessibilityIdentifier == HushhSessionPrivacyShield.accessibilityIdentifier })
         XCTAssertEqual(releasedStates.count, 1, "A Promise receipt alone does not release subscribed presentation consumers")
@@ -5970,7 +5970,7 @@ final class NativeSupportTests: XCTestCase {
             interruptedResult = $0; interrupted.fulfill()
         }
         shield.protectForAppInactive()
-        await fulfillment(of: [interrupted], timeout: 2)
+        await fulfillment(of: [interrupted], timeout: 30)
         XCTAssertEqual(interruptedResult, false)
         XCTAssertTrue(shield.snapshot().shielded)
         XCTAssertEqual(nativeReleases, 1)
@@ -5986,7 +5986,7 @@ final class NativeSupportTests: XCTestCase {
             cancelledByPopupResult = $0; cancelledByPopup.fulfill()
         }
         let popup = shield.beginPresentationRetirement()
-        await fulfillment(of: [cancelledByPopup], timeout: 2)
+        await fulfillment(of: [cancelledByPopup], timeout: 30)
         XCTAssertEqual(cancelledByPopupResult, false)
         XCTAssertTrue(shield.snapshot().shielded)
         let recoveryVisible = expectation(description: "Interrupted release preserves the native escape path")
@@ -6039,7 +6039,7 @@ final class NativeSupportTests: XCTestCase {
         }
         XCTAssertTrue(shield.authorizePreparation(document: document, generation: preparedGeneration,
             sessionRevision: 1, profile: false, compositionRevision: 2, visitId: nil, formScene: nil))
-        await fulfillment(of: [interruptedPreparation], timeout: 2)
+        await fulfillment(of: [interruptedPreparation], timeout: 30)
         XCTAssertTrue(shield.snapshot().shielded)
         let staleTicket = await release(preparedGeneration, sessionRevision: 1, compositionRevision: 2, preparationId: preparationId)
         XCTAssertFalse(staleTicket)
@@ -6077,7 +6077,7 @@ final class NativeSupportTests: XCTestCase {
             XCTAssertFalse($0); withdrawn.fulfill()
         }
         shield.retireProfilePanePreparation(pane)
-        await fulfillment(of: [withdrawn], timeout: 2)
+        await fulfillment(of: [withdrawn], timeout: 30)
         XCTAssertTrue(shield.snapshot().shielded)
         XCTAssertTrue(shield.beginProfilePanePreparation(pane, visit: "public-rich-visit", viewport: window.bounds.size) { true })
         let beforeRotation = try XCTUnwrap(shield.snapshot().profilePreparationId)

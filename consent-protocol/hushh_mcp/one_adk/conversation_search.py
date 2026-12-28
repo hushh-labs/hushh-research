@@ -74,26 +74,6 @@ def _visible_text(row: dict[str, Any]) -> str:
     return text
 
 
-def _visible_title(session: Any, messages: list[dict[str, Any]]) -> str:
-    state = session.state or {}
-    if (
-        main_chat_role(session) is True
-        or state.get("hussh:thread_title")
-        or state.get("hussh:thread_summary_title")
-    ):
-        return _session_title(session)[:160]
-    # Sanitize before truncating: a legacy seed's terminal marker can occur
-    # beyond the first 80 characters of the stored first-user-message title.
-    return next(
-        (
-            _visible_text(row)[:80]
-            for row in messages
-            if row.get("role") == "user" and _visible_text(row)
-        ),
-        "New conversation",
-    )
-
-
 def _excerpt(text: str, query: str) -> str:
     text = " ".join(text.split())
     folded_at = text.casefold().find(query.casefold())
@@ -185,7 +165,7 @@ async def search_conversations(
         category, source = _session_category_projection(session)
         conversation = {
             "id": session.id,
-            "title": _visible_title(session, messages),
+            "title": _session_title(session)[:160],
             "is_main_chat": main_chat_role(session),
             "category": category,
             "category_source": source,

@@ -108,5 +108,21 @@
   :global([data-circle-chat-lane]) .row:not(.own) :is(.bubbleWrap, .pills, .reactionError) { max-width: min(var(--messages-peer-bubble-max-width), calc(100% - var(--messages-action-gutter))); }
 }
 @media (prefers-reduced-motion: reduce) { .addReaction, .messageOptions { transition: none; } }
-:global([data-direct-message-page][data-theme="light"]) .outgoing:active { background: var(--chat-outgoing-pressed); }
-:global([data-direct-message-page][data-theme="light"]) .outgoing:active .meta { color: var(--chat-text); }
+:global([data-circle-chat-lane]) .bubble[data-edge-media="true"],
+.bubble[data-edge-media="true"] {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--chat-text, var(--foreground));
+}
+:global([data-circle-chat-lane]) .outgoing[data-edge-media="true"] .meta,
+.outgoing[data-edge-media="true"] .meta {
+  color: var(--chat-muted, var(--muted-foreground));
+}
+.bubble[data-edge-media="true"] .caption,
+.bubble[data-edge-media="true"] .meta {
+  padding-inline: 4px;
+}
+:global([data-direct-message-page][data-theme="light"]) .outgoing:not([data-edge-media="true"]):active { background: var(--chat-outgoing-pressed); }
+:global([data-direct-message-page][data-theme="light"]) .outgoing:not([data-edge-media="true"]):active .meta { color: var(--chat-text); }
