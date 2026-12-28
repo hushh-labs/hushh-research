@@ -4,11 +4,16 @@ import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
 
 /**
- * Issue 11112: every One screen shares Location's column. The header, the page
- * and the bottom dock of a workspace have the same left and right edges, and
+ * Issue 11112: every One screen shares Location's column. The attached tabs, the
+ * page and the bottom dock of a workspace have the same left and right edges, and
  * moving to a related screen (Goals to Tasks, Memory to Vault) keeps them.
- * Setup screens keep their own width, and their header matches it.
+ * Setup screens keep their own width, and their tabs match it.
+ *
+ * The top row is the same on every screen: from 1024px, Back and the account photo
+ * sit on the screen-edge gutters Agent Chat uses, with the title between them on
+ * the screen's centre line. Below that the column already reaches those gutters.
  */
+const DESKTOP_GUTTER_PX = 24;
 const EDGE_TOLERANCE_PX = 2;
 const WIDTHS = [390, 768, 1280] as const;
 
@@ -83,6 +88,18 @@ for (const theme of ["light", "dark"] as const) {
             header: await edges(page, ".app-top-shell-frame"),
             ...(group === "workspace" ? { dock: await edges(page, ".kai-bottom-nav-pill") } : {}),
           };
+          const row = await edges(page, ".app-top-shell-rail");
+          if (width < 1024) Object.assign(frames, { "top row": row });
+          else {
+            const off = Math.max(Math.abs(row.left - DESKTOP_GUTTER_PX), Math.abs(width - row.right - DESKTOP_GUTTER_PX));
+            if (off > EDGE_TOLERANCE_PX) drift.push(`${path} at ${width}: top row ${Math.round(off)}px off the screen gutter`);
+            const title = page.getByTestId("top-app-bar-breadcrumb-trail");
+            if (await title.count()) {
+              const box = (await title.boundingBox())!;
+              const lean = Math.abs(box.x + box.width / 2 - width / 2);
+              if (lean > EDGE_TOLERANCE_PX) drift.push(`${path} at ${width}: title ${Math.round(lean)}px off centre`);
+            }
+          }
           for (const [name, frame] of Object.entries(frames)) {
             const off = Math.max(Math.abs(frame.left - content.left), Math.abs(frame.right - content.right));
             if (off > EDGE_TOLERANCE_PX) drift.push(`${path} at ${width}: ${name} ${Math.round(off)}px off`);
