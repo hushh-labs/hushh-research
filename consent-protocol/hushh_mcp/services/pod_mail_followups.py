@@ -967,7 +967,29 @@ async def run_mail(
 
 # Rows already read, in memory only, so looking for new mail reads only what changed.
 _ROWS_KEPT = 500
-_rows: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+# The reader keys rows by an opaque grant digest. Namespace those keys by the
+# same owner and mailbox lineage supplied to forget_mailbox on disconnect.
+_InboxRows = OrderedDict[tuple[Any, ...], dict[str, Any]]
+_rows: OrderedDict[tuple[str, str], _InboxRows] = OrderedDict()
+
+
+def forget_inbox_rows(owner: str, mailbox: str) -> None:
+    # Detach first. A suspended reader can write only to its old, unshared bucket.
+    rows = _rows.pop((owner, mailbox), None)
+    if rows is not None:
+        rows.clear()
+
+
+def _trim_inbox_rows() -> None:
+    # Keep one global budget, evicting from the least recently used mailbox first.
+    excess = sum(map(len, _rows.values())) - _ROWS_KEPT
+    while excess > 0:
+        mailbox, rows = next(iter(_rows.items()))
+        if rows:
+            rows.popitem(last=False)
+            excess -= 1
+        if not rows:
+            del _rows[mailbox]
 
 
 async def _inbox_page(
@@ -1008,11 +1030,20 @@ async def _inbox_page(
         except ValueError:
             # Another list's position, or an altered one. Starting again recovers from both.
             raise GmailMetadataError("page_token_expired") from None
-    page = await reader.conversation_page(
-        **asked, page_token=page_token, limit=selection.limit, known=_rows
-    )
-    while len(_rows) > _ROWS_KEPT:
-        _rows.popitem(last=False)
+    mailbox = (place["owner_user_id"], place["account"])
+    known = _rows.setdefault(mailbox, OrderedDict())
+    _rows.move_to_end(mailbox)
+    try:
+        page = await reader.conversation_page(
+            **asked, page_token=page_token, limit=selection.limit, known=known
+        )
+    finally:
+        if _rows.get(mailbox) is not known:
+            known.clear()
+        elif not known:
+            del _rows[mailbox]
+        else:
+            _trim_inbox_rows()
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
     await add_calendar_notices(
