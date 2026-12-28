@@ -59,6 +59,7 @@ from hushh_mcp.services.gmail_sensitive_content import (
     normalize_sensitive_masking,
     redact_sensitive_mail_items,
 )
+from hushh_mcp.services.mail_search_pages import search_place
 from hushh_mcp.services.owner_time import (
     ScheduleTimeError,
     format_schedule_echo,
@@ -374,6 +375,7 @@ def _remember_mail_offer(
     thread_ids: list[str] | None = None,
     ordinal_accounts: list[str] | None = None,
     account_override: str | None = None,
+    search: dict[str, Any] | None = None,
 ) -> None:
     msg_ids = list(message_ids) if message_ids is not None else list(reader.offered_message_ids())
     t_ids = list(thread_ids) if thread_ids is not None else list(reader.offered_thread_ids())
@@ -385,6 +387,7 @@ def _remember_mail_offer(
         "mailbox": mailbox,
         "message_ids": msg_ids[:25],
         "selected_ordinal": selected_ordinal,
+        "search": search,
     }
     if t_ids and len(t_ids) >= len(msg_ids[:25]):
         raw_offer["thread_ids"] = t_ids[: len(msg_ids[:25])]
@@ -1022,6 +1025,7 @@ async def gmail_search_mail(
     sensitive_masking: str = "none",
     timezone: str = "",
     account: str = "",
+    more: bool = False,
 ) -> dict[str, Any]:
     """Search or list the owner's Gmail directly over REST with hybrid semantic re-ranking.
 
@@ -1061,11 +1065,29 @@ async def gmail_search_mail(
             for date-window boundaries and local display timestamps.
         account: Leave empty to search every connected mailbox. Pass one address
             only when the owner names that mailbox.
+        more: Set True for the next emails of the list just shown ("show more").
+            The server continues that same search, so leave ``queries`` empty.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
         return {"status": "unavailable", "message": "Mail chat reads are not available here."}
     user_id, conversation_id = owner
+    place = None
+    if more is True:
+        listed = current_mail_read_offer(
+            tool_context.state.get(_STATE_MAIL_READ_OFFER),
+            owner_id=user_id,
+            conversation_id=conversation_id,
+        )
+        place = listed.search if listed else None
+        if listed is None or place is None:
+            return {
+                "status": "invalid_argument",
+                "message": "No mail list is left to continue. Search again with queries.",
+            }
+        mailbox, account, include_spam = listed.mailbox, place.account, False
+        after_date = before_date = ""
+        limit, read_top_bodies = min(limit, 10) if type(limit) is int else 10, 0
     tz_name = (
         str(timezone or "").strip()
         or str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip()
@@ -1077,11 +1099,11 @@ async def gmail_search_mail(
         max(0, min(read_top_bodies, MAX_BODY_MESSAGES)) if type(read_top_bodies) is int else 3
     )
 
-    pinned_queries: list[str] = []
-    raw_queries = queries if isinstance(queries, list) else []
+    pinned_queries: list[str] = list(place.queries) if place else []
+    raw_queries = pinned_queries if place else queries if isinstance(queries, list) else []
     has_user_queries = any(isinstance(q, str) and q.strip() for q in raw_queries)
     try:
-        for raw_q in raw_queries[:3]:
+        for raw_q in () if place else raw_queries[:3]:
             if not isinstance(raw_q, str):
                 continue
             pinned = _pin_query(
@@ -1128,6 +1150,8 @@ async def gmail_search_mail(
     primary_error_code: str | None = None
     unchecked_accounts: list[dict[str, Any]] = []
     result: dict[str, Any] = {"untrusted_external_content": [], "coverage": {}}
+    searched: list[GmailMetadataReader] = []
+    more_to_show = False
     if include_primary:
         try:
             # Ranked by Gmail's order fused with keywords. No embedding client
@@ -1141,8 +1165,11 @@ async def gmail_search_mail(
                 max_candidates=max(25, bounded_limit),
                 include_spam=bool(include_spam),
                 pure_recency=not has_user_queries,
+                skip_ids=place.shown if place else (),
             )
             primary_succeeded = True
+            searched.append(reader)
+            more_to_show = bool(result["coverage"].get("more_to_show"))
             resolved_primary = resolve_owner_gmail_address(user_id) or primary_email_hint
             if resolved_primary:
                 checked_emails.append(resolved_primary)
@@ -1224,6 +1251,7 @@ async def gmail_search_mail(
                     limit=bounded_limit,
                     read_top_bodies=bounded_bodies,
                     include_spam=bool(include_spam),
+                    skip_ids=place.shown if place else (),
                 )
                 for _, _, r in extra_tasks
             ),
@@ -1237,6 +1265,8 @@ async def gmail_search_mail(
         ):
             if isinstance(extra_res, dict):
                 any_extra_succeeded = True
+                searched.append(acct_reader)
+                more_to_show |= bool(extra_res["coverage"].get("more_to_show"))
                 if acct_email:
                     checked_emails.append(acct_email)
                 if not offer_account_override:
@@ -1296,11 +1326,14 @@ async def gmail_search_mail(
             merged_entries.sort(
                 key=lambda entry: str(entry[0].get("received_at") or ""), reverse=True
             )
+            more_to_show |= len(merged_entries) > bounded_limit
             merged_entries = merged_entries[:bounded_limit]
             for pos, (entry_item, _, _, _) in enumerate(merged_entries, start=1):
                 entry_item["source_ref"] = f"mail:{pos}"
 
     raw_items = [entry[0] for entry in merged_entries]
+    if not raw_items and place:
+        return {"status": "ok", "message": "That was all of them. There is no more matching mail."}
     if not raw_items:
         no_match_payload: dict[str, Any] = {
             "status": "no_match",
@@ -1342,6 +1375,18 @@ async def gmail_search_mail(
     merged_tids = [entry[2] for entry in merged_entries if entry[1] and entry[2]]
     merged_accts = [entry[3] for entry in merged_entries if entry[1]]
     has_non_default = any(acct_id != "default" for acct_id in merged_accts)
+    next_page = None
+    if more_to_show and not include_spam:  # Spam is only ever listed when it is asked for.
+        next_page = search_place(
+            {"more_to_show": True},
+            pinned_queries,
+            str(account or "").strip(),
+            [
+                *(place.shown if place else ()),
+                *merged_mids,
+                *(i for r in searched for i in r.passed_ids(merged_mids)),
+            ],
+        )
     _remember_mail_offer(
         tool_context,
         reader=reader,
@@ -1356,6 +1401,7 @@ async def gmail_search_mail(
         ),
         ordinal_accounts=merged_accts if has_non_default else None,
         account_override=offer_account_override,
+        search=next_page,
     )
     window_meta = {
         k: v
@@ -1377,6 +1423,7 @@ async def gmail_search_mail(
             truncated=bool(result.get("truncated")),
             metadata_only=bool(result.get("metadata_only")),
         ),
+        **({"more_mail": True} if next_page else {}),
     }
     response_payload = await _with_mail_rows(
         response_payload, tool_context, user_id=user_id, conversation_id=conversation_id
@@ -1548,6 +1595,7 @@ async def gmail_read_thread(
                 conversation_id=conversation_id,
                 mailbox=offer.mailbox,
                 selected_ordinal=clean_ordinals[0] if len(clean_ordinals) == 1 else None,
+                search=offer.search.model_dump(mode="json") if offer.search else None,
             )
         result = last_result
         out_payload: dict[str, Any] = {

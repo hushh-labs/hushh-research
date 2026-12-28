@@ -235,9 +235,18 @@ _TOOLS_WITH_NEXT_STEPS = frozenset(
 )
 
 
+#: These carry text other people wrote, so they only say that more mail is left. The words are ours.
+_MAIL_LISTS = frozenset({"ask_email_agent", "gmail_search_mail"})
+_MORE_MAIL = ("Show more emails", "Only the unread ones")
+
+
 def tool_next_steps(name: str, response: Any) -> list[dict[str, str]]:
     """The buttons one of our own tools built. Every tap sends the words on the button."""
-    if name not in _TOOLS_WITH_NEXT_STEPS or not isinstance(response, Mapping):
+    if not isinstance(response, Mapping):
+        return []
+    if name in _MAIL_LISTS:
+        return normalize_next_steps(_MORE_MAIL) if response.get("more_mail") is True else []
+    if name not in _TOOLS_WITH_NEXT_STEPS:
         return []
     return normalize_next_steps(response.get("next_steps"), label_is_message=True)
 

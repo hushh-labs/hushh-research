@@ -1643,6 +1643,8 @@ async def _specialist_turn(
         payload["mail_rows"] = result.mail_rows
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "more_mail", False):
+        payload["more_mail"] = True
     if getattr(result, "drive_links", None):
         payload["drive_links"] = result.drive_links
     if not result.is_complete:

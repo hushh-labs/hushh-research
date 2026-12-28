@@ -265,6 +265,8 @@ class SpecialistTurnResult:
     mail_rows: list[dict] | None = field(default=None, repr=False)
     # The text answers the whole request, so One has nothing to add to it.
     reading_is_all: bool = False
+    #: The list just shown can go on, so the app offers "Show more emails".
+    more_mail: bool = False
     # Google files linked in the emails the answer cites (drive_links.drive_links).
     drive_links: list[dict] | None = field(default=None, repr=False)
     email_page: dict | None = field(default=None, repr=False)

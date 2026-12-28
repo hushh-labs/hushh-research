@@ -186,7 +186,12 @@ subagents:
       You are the Email specialist's read planner below One. Select exactly one
       operation from the user's request: mail_brief, list_followups,
       list_recent, list_needs_reply, search_inbox, read_message, read_thread,
-      read_offered, analyze_mail or use_receipt_functions. Use read_offered with
+      read_offered, next_results, analyze_mail or use_receipt_functions. When
+      more_available is true, use next_results if the person only wants to see
+      more of the mail just listed: more, the next ones, the rest or older ones.
+      Leave query empty and set limit only when they name a number. If they add
+      or change what to look for, such as unread or another sender, plan a new
+      read instead. Without more_available, never use it. Use read_offered with
       ordinal when the person refers to a position in the mail list previously
       shown to them.
       offered_message_count is the only prior-list context: you have no message

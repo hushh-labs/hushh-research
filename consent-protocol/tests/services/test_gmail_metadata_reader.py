@@ -109,7 +109,9 @@ async def test_search_is_one_page_metadata_only_and_drops_provider_ids_and_bodie
         assert request.method == "GET"
         if request.url.path.endswith("/messages"):
             assert request.url.params["labelIds"] == "INBOX"
-            assert request.url.params["maxResults"] == "2"
+            # The second list is ids only, to say how many match.
+            assert request.url.params["maxResults"] in {"2", "500"}
+            assert request.url.params["fields"] == "messages(id,threadId),nextPageToken"
             return _response({"messages": [{"id": "message-1"}], "nextPageToken": "private-next"})
         assert request.url.params["format"] == "metadata"
         assert request.url.params.get_list("metadataHeaders") == ["From", "Subject", "Date"]
@@ -118,7 +120,7 @@ async def test_search_is_one_page_metadata_only_and_drops_provider_ids_and_bodie
 
     reader = _reader(_Gmail(), respond)
     result = await reader.read("search_inbox", {"query": "subject:plan", "limit": 2})
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert result["truncated"] and result["metadata_only"] and result["one_page_only"]
     assert result["untrusted_external_content"][0]["subject"] == "Project plan"
     # Counted here, where the reader knows what it fetched and what survived.
@@ -135,6 +137,9 @@ async def test_search_is_one_page_metadata_only_and_drops_provider_ids_and_bodie
         "content_shortened": False,
         "content_depth": "metadata",
         "one_page_only": True,
+        "more_to_show": True,
+        "matches_total": 1,
+        "matches_total_is_minimum": True,
     }
     serialized = json.dumps(result)
     assert all(
