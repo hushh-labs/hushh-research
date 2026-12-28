@@ -14,7 +14,9 @@ import { useMailboxNames } from "@/lib/mail/use-mailbox-names";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { cn } from "@/lib/utils";
 import { Marked } from "./mail-marked";
+import { MailInvitation } from "./mail-invitation";
 import { MailSwipeRow } from "./mail-swipe-row";
+import type { InvitationAnswer, MailInvitation as Invitation } from "./use-mail-invitations";
 import styles from "./mail-inbox.module.css";
 
 export type MailListView = "expanded" | "compact";
@@ -29,6 +31,8 @@ export type MailRowHandlers = {
   onDeleteDraft: (item: InboxItem) => void;
   /** Asks until when. Absent where a snooze cannot be saved. */
   onSnooze?: (item: InboxItem) => void;
+  /** Answers the invitation in an email, or takes the answer back. */
+  onInvitation?: (item: InboxItem, wants: InvitationAnswer | "undo") => void;
 };
 
 /** Why each row is in the results of a search. */
@@ -44,8 +48,9 @@ function foundInside({ words, explain }: MailFoundBy, item: InboxItem, shown: re
 const subjectOf = (item: InboxItem) => item.subject.trim() || "No subject";
 
 /** One conversation. The row opens it; its other actions are buttons beside that one, never inside it. */
-const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, selected, foundBy, previews, on }: {
+const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, selected, foundBy, previews, invitation, on }: {
   item: InboxItem;
+  invitation: Invitation | null | undefined;
   kind: MailRowKind;
   view: MailListView;
   now: Date;
@@ -124,6 +129,8 @@ const MailRow = memo(function MailRow({ item, kind: listed, view, now, mailbox, 
         left={on.onSnooze && kind === "mail" ? { label: "Snooze", icon: <Clock3 />, tone: "accent", run: () => on.onSnooze?.(item) } : { label: "Delete", icon: <Trash2 />, tone: "danger", run: remove }}
       >
         {open}
+        {on.onInvitation && item.invitation && kind === "mail"
+          ? <MailInvitation invitation={invitation} subject={subject} inert={selected !== null} onAct={(wants) => on.onInvitation?.(item, wants)} /> : null}
         {selected === null ? (
             <div className={styles.actions} role="group" aria-label={`Actions for ${subject}`}>
               {kind === "mail" || kind === "sent" ? <button type="button" aria-label="Reply" title="Reply" onClick={() => on.onReply(item)}><ArrowBendUpLeft aria-hidden="true" /><span>Reply</span></button> : null}
@@ -200,8 +207,10 @@ function DraftGroup({ items, view, now, mailbox, previews, children }: { items: 
   );
 }
 
-export function MailMessageList({ items, label, view, now, multiple, kind = "mail", selected, foundBy = NOT_SEARCHED, previews = true, on }: {
+export function MailMessageList({ items, label, view, now, multiple, kind = "mail", selected, foundBy = NOT_SEARCHED, previews = true, invitationOf, on }: {
   items: readonly InboxItem[];
+  /** What the calendar says about the invitation in an email. */
+  invitationOf?: (item: InboxItem) => Invitation | null | undefined;
   label: string;
   view: MailListView;
   now: Date;
@@ -217,7 +226,7 @@ export function MailMessageList({ items, label, view, now, multiple, kind = "mai
 }) {
   const { nameOf } = useMailboxNames();
   const row = (item: InboxItem) => (
-    <MailRow key={item.source} item={item} kind={kind} view={view} now={now} on={on} foundBy={foundBy} previews={previews}
+    <MailRow key={item.source} item={item} kind={kind} view={view} now={now} on={on} foundBy={foundBy} previews={previews} invitation={invitationOf ? invitationOf(item) : null}
       mailbox={multiple ? nameOf(item.box.address) : null} selected={selected ? selected.has(item.source) : null} />
   );
   return (

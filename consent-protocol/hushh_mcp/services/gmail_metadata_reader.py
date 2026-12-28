@@ -57,6 +57,7 @@ from hushh_mcp.services.gmail_semantic_ranker import (
     fuse_query_candidates,
     rerank_mail_candidates,
 )
+from hushh_mcp.services.mail_search_pages import MAX_SHOWN
 
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 _ID = re.compile(r"[A-Za-z0-9_-]{1,200}\Z")
@@ -170,12 +171,15 @@ _NUDGE_QUERY = (
 # Per-message reads for one listing page run concurrently, bounded so a page
 # never opens more than this many provider requests at once.
 _FETCH_CONCURRENCY = 8
+#: The longest an answer waits to say how many emails match.
+_COUNT_SECONDS = 2.0
 # Recent mail read for its people: messages from each of Sent and Inbox, bytes, and people returned.
 _PEOPLE_MESSAGES = 50
 _PEOPLE_BUDGET = 1024 * 1024
 _MAX_PEOPLE = 200
 _HYBRID_FETCH_CONCURRENCY = 16
-_MAX_HYBRID_QUERIES = 3
+#: Three from the model, and a fourth when it goes on with a search the mail specialist made.
+_MAX_HYBRID_QUERIES = 4
 # One hybrid search returns at most this many rows. The chat tool advertises
 # 1 to 50 (a weekly summary asks for 50); the reader must admit the same range.
 MAX_HYBRID_LIMIT = 50
@@ -238,8 +242,8 @@ MailOperation = Literal[
 ]
 _OPERATIONS: dict[str, frozenset[str]] = {
     "list_needs_reply": frozenset({"limit", "mailbox", "min_age_days"}),
-    "list_recent": frozenset({"limit", "mailbox"}),
-    "search_inbox": frozenset({"limit", "query", "mailbox", "also_find"}),
+    "list_recent": frozenset({"limit", "mailbox", "skip_ids"}),
+    "search_inbox": frozenset({"limit", "query", "mailbox", "also_find", "skip_ids"}),
     "read_message": frozenset({"limit", "query", "mailbox", "also_find"}),
     "read_thread": frozenset({"query", "mailbox"}),
     # Reads exactly the messages named, with no listing and so no search. The
@@ -481,6 +485,17 @@ def _also_find(arguments: dict[str, Any]) -> tuple[str, ...]:
     return tuple(query.strip() for query in queries)
 
 
+def _skip_ids(values: Any) -> frozenset[str]:
+    """Emails of this search the owner already saw, so the next ones are listed instead."""
+    if (
+        not isinstance(values, list | tuple)
+        or len(values) > MAX_SHOWN
+        or any(not isinstance(value, str) or not _ID.fullmatch(value) for value in values)
+    ):
+        raise GmailMetadataError("invalid_argument")
+    return frozenset(values)
+
+
 def _recipient_label(value: str, shown: int = 1, owner: str | None = None) -> str:
     """The first recipients' display names or addresses, plus how many others.
 
@@ -712,6 +727,11 @@ class GmailMetadataReader:
         #: Nothing held every word asked for, so the emails found only share some of them.
         self.loosely_matched = False
         self._offered_thread_ids: tuple[str, ...] = ()
+        #: How many emails match a search, and whether that is only the least there are.
+        self._matching: tuple[int, bool] | None = None
+        #: Every email a row of a ranked search stands for, and repeats that got no row.
+        self._stands_for: dict[str, tuple[str, ...]] = {}
+        self._repeats: tuple[str, ...] = ()
         self._left_out: tuple[tuple[str, dict[str, Any]], ...] = ()
         self._written: dict[str, Any] = {}
         self._deadline_at: float | None = None
@@ -764,10 +784,11 @@ class GmailMetadataReader:
     async def read(self, operation: MailOperation, arguments: dict[str, Any]) -> dict[str, Any]:
         limit, query, mailbox, message_ids = _arguments(operation, arguments)
         also_find = _also_find(arguments)
+        skip = _skip_ids(arguments.get("skip_ids", ()))
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
             return await self._read(
-                client, token, operation, limit, query, mailbox, message_ids, also_find
+                client, token, operation, limit, query, mailbox, message_ids, also_find, skip
             )
 
         return await self._session(body, reads_bodies=operation in _BODY_OPERATIONS)
@@ -821,6 +842,7 @@ class GmailMetadataReader:
         include_spam: bool = False,
         embedding_client: Any | None = None,
         pure_recency: bool | None = None,
+        skip_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Pure-REST multi-query recall + in-RAM semantic re-rank + top-K body hydration."""
         if mailbox not in _MAILBOX_LABELS:
@@ -849,6 +871,7 @@ class GmailMetadataReader:
         if len(cleaned_queries) > _MAX_HYBRID_QUERIES:
             raise GmailMetadataError("invalid_argument")
         effective_bodies = 0 if include_spam else read_top_bodies
+        skip = _skip_ids(skip_ids)
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
             return await self._search_hybrid(
@@ -863,9 +886,19 @@ class GmailMetadataReader:
                 include_spam=bool(include_spam),
                 embedding_client=embedding_client,
                 pure_recency=pure_recency,
+                skip=skip,
             )
 
         return await self._session(body, reads_bodies=effective_bodies > 0)
+
+    def passed_ids(self, shown: Sequence[str]) -> list[str]:
+        """The emails a ranked search is done with once these rows were shown.
+
+        A row stands for every matching email of its conversation, and an email delivered twice has
+        one row, so none of them comes back on the next page.
+        """
+        passed = [i for identity in shown for i in self._stands_for.get(identity, (identity,))]
+        return list(dict.fromkeys([*passed, *self._repeats]))
 
     async def folder_counts(self, *, inbox_after: int) -> dict[str, int | None]:
         """Unread conversations in the whole Inbox, and conversations with a draft or sent mail.
@@ -2603,10 +2636,15 @@ class GmailMetadataReader:
         mailbox: str,
         *,
         recheck: bool = True,
+        skip: frozenset[str] = frozenset(),
     ) -> tuple[list[str], dict[str, Any]]:
-        """One page of ids, newest first, deduplicated. No content."""
+        """One page of ids, newest first, deduplicated. No content.
+
+        ``skip`` are emails the owner already saw. One longer list of ids then finds the next page
+        and how many there are, in the same single request.
+        """
         is_threads = operation in {"list_needs_reply", "read_thread"}
-        maximum = 25 if operation == "list_needs_reply" else limit
+        maximum = 25 if operation == "list_needs_reply" else MAX_SHOWN if skip else limit
         params: dict[str, Any] = {
             "maxResults": maximum,
             "includeSpamTrash": "false",
@@ -2659,7 +2697,30 @@ class GmailMetadataReader:
                 if identity not in ids:
                     ids.append(identity)
             listing = {**listing, "nextPageToken": next_listing.get("nextPageToken")}
+        if skip:
+            self._matching = (len(ids), bool(listing.get("nextPageToken")))
+            unseen = [identity for identity in ids if identity not in skip]
+            ids = unseen[:limit]
+            if len(unseen) > limit:
+                listing = {**listing, "nextPageToken": listing.get("nextPageToken") or "dropped"}
         return ids, listing
+
+    async def _count_matches(
+        self, client: httpx.AsyncClient, token: str, query: str, mailbox: str
+    ) -> tuple[int, bool] | None:
+        """How many emails match, and whether there are more than one list holds.
+
+        Ids only, and beside the read itself: a count that is slow or fails is left out, and
+        never costs the owner the emails.
+        """
+        try:
+            async with asyncio.timeout(_COUNT_SECONDS):
+                ids, listing = await self._listing(
+                    client, token, "search_inbox", MAX_SHOWN, query, mailbox, recheck=False
+                )
+        except (GmailMetadataError, GmailApiError, TimeoutError, httpx.HTTPError):
+            return None
+        return len(ids), bool(listing.get("nextPageToken"))
 
     async def _read(
         self,
@@ -2671,6 +2732,7 @@ class GmailMetadataReader:
         mailbox: str = "inbox",
         message_ids: tuple[str, ...] = (),
         also_find: tuple[str, ...] = (),
+        skip: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         is_threads = operation in {"list_needs_reply", "read_thread"}
         reads_bodies = operation in _BODY_OPERATIONS
@@ -2692,7 +2754,7 @@ class GmailMetadataReader:
                     or "category:" in words
                     or not re.search(r"\w", _OPERATOR.sub("", words))
                 ):
-                    return await self._listing(*page, words, mailbox)
+                    return await self._listing(*page, words, mailbox, skip=skip)
                 found, more = await self._listing(*page, f"({words}) {_ORDINARY_MAIL}", mailbox)
                 if len(found) < limit:
                     every, more = await self._listing(*page, words, mailbox)
@@ -2777,7 +2839,21 @@ class GmailMetadataReader:
         fetch_concurrency = (
             _HYBRID_FETCH_CONCURRENCY if operation == "list_needs_reply" else _FETCH_CONCURRENCY
         )
-        payloads = await in_listing_order(ids, fetch, concurrency=fetch_concurrency)
+        counted = operation == "search_inbox" and not also_find
+        counting = (
+            asyncio.create_task(self._count_matches(client, token, query, mailbox))
+            if counted and not skip and listing.get("nextPageToken")
+            else None
+        )
+        try:
+            payloads = await in_listing_order(ids, fetch, concurrency=fetch_concurrency)
+            if counting:
+                self._matching = await counting
+        finally:
+            if counting:
+                counting.cancel()
+        if counted and not skip and not counting:
+            self._matching = (len(ids), False)
         await self.require_current()
         # "Last N" asked for exactly N newest messages, and a body read asked for
         # the newest matches, so older mail beyond the page is not an omission.
@@ -2980,6 +3056,16 @@ class GmailMetadataReader:
             "content_shortened": content_shortened,
             "content_depth": "message" if reads_bodies else "metadata",
             "one_page_only": True,
+            **(
+                {"more_to_show": bool(listing.get("nextPageToken")) or items_omitted}
+                if operation in {"search_inbox", "list_recent"}
+                else {}
+            ),
+            **(
+                {"matches_total": self._matching[0], "matches_total_is_minimum": self._matching[1]}
+                if counted and self._matching
+                else {}
+            ),
         }
         return result
 
@@ -3053,15 +3139,17 @@ class GmailMetadataReader:
         include_spam: bool = False,
         embedding_client: Any | None = None,
         pure_recency: bool | None = None,
+        skip: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         """Parallel multi-query REST recall + in-RAM E5/RRF re-rank + top-K body hydration."""
         label = _MAILBOX_LABELS[mailbox]
         page_size = max(limit, min(25, max_candidates))
+        listed_most = MAX_SHOWN if skip else page_size
         effective_queries: tuple[str, ...] = queries if queries else ("",)
 
         async def list_one(query: str) -> tuple[list[dict[str, str]], bool]:
             params: dict[str, Any] = {
-                "maxResults": page_size,
+                "maxResults": listed_most,
                 "includeSpamTrash": "true" if include_spam else "false",
                 "fields": "messages(id,threadId),nextPageToken",
             }
@@ -3071,7 +3159,7 @@ class GmailMetadataReader:
                 params["q"] = query
             listing = await self._get(client, token, "/messages", params, recheck=False)
             entries = listing.get("messages", [])
-            if not isinstance(entries, list) or len(entries) > page_size:
+            if not isinstance(entries, list) or len(entries) > listed_most:
                 raise GmailMetadataError("invalid_response")
             validated: list[dict[str, str]] = []
             for entry in entries:
@@ -3086,7 +3174,10 @@ class GmailMetadataReader:
                 ):
                     raise GmailMetadataError("invalid_response")
                 validated.append({"id": msg_id, "threadId": thread_id or msg_id})
-            return validated, bool(listing.get("nextPageToken"))
+            # One row stands for a conversation, so its other emails are not a new result.
+            seen = {entry["threadId"] for entry in validated if entry["id"] in skip}
+            unseen = [entry for entry in validated if entry["threadId"] not in seen]
+            return unseen[:page_size], bool(listing.get("nextPageToken")) or len(unseen) > page_size
 
         list_results = await asyncio.gather(*(list_one(q) for q in effective_queries))
         ranked_lists = [entries for entries, _ in list_results]
@@ -3120,6 +3211,12 @@ class GmailMetadataReader:
                 },
             }
 
+        in_thread: dict[str, list[str]] = {}
+        for entry in (entry for entries in ranked_lists for entry in entries):
+            in_thread.setdefault(entry["threadId"], []).append(entry["id"])
+        self._stands_for = {
+            item["id"]: tuple(dict.fromkeys(in_thread[item["threadId"]])) for item in fused
+        }
         candidate_ids = [item["id"] for item in fused]
         meta_request = {
             "format": "metadata",
@@ -3151,6 +3248,13 @@ class GmailMetadataReader:
         dedup_candidates = [raw_candidates[i] for i in dedup_indices]
         dedup_payloads = [meta_payloads[i] for i in dedup_indices]
         dedup_fused = [fused[i] for i in dedup_indices]
+        kept = set(dedup_indices)
+        self._repeats = tuple(
+            identity
+            for index, item in enumerate(fused)
+            if index not in kept
+            for identity in self._stands_for[item["id"]]
+        )
 
         used_semantic = False
         is_pure_recency = (not queries) if pure_recency is None else bool(pure_recency)
@@ -3323,6 +3427,7 @@ class GmailMetadataReader:
             "duplicates_collapsed": duplicates_collapsed,
             "content_depth": "message" if hydrate_count > 0 else "metadata",
             "one_page_only": True,
+            "more_to_show": matches_beyond_page or items_omitted or len(in_thread) > len(fused),
         }
         return result
 
