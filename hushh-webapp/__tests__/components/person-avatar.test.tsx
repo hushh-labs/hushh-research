@@ -58,6 +58,24 @@ describe("PersonAvatar", () => {
     expect(container.querySelector("[data-person-avatar]")).toBeNull();
   });
 
+  it("shows initials after a failed photo and accepts a replacement", async () => {
+    // A broken photo should not leave a blank face or affect the next photo.
+    class Photo extends EventTarget {
+      set src(value: string) {
+        queueMicrotask(() => this.dispatchEvent(new Event(value.endsWith("bad") ? "error" : "load")));
+      }
+    }
+    vi.stubGlobal("Image", Photo);
+    const { container, rerender } = render(<PersonAvatar name="Jordan Lee" photoUrl="/bad" />);
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector('[data-person-avatar="initials"]')?.textContent).toBe("JL");
+    rerender(<PersonAvatar name="Jordan Lee" photoUrl="/good" />);
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/good");
+    rerender(<PersonAvatar name="Jordan Lee" />);
+    expect(container.querySelector('[data-person-avatar="cartoon"]')).not.toBeNull();
+  });
+
   it("uses clean initials only when no face can be generated", () => {
     generation.fail = true;
     render(<PersonAvatar name="Jordan Lee" email="jordan@example.com" />);
