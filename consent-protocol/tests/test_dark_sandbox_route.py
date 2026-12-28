@@ -370,7 +370,8 @@ def test_verify_live_enforces_canonical_hub_and_rejects_stage_hub(monkeypatch):
         route.verify_live(image="repo@sha256:" + "b" * 64)
 
 
-def test_live_production_reconcile_resolves_executable_digest_for_edge_and_gate(tmp_path):
+@pytest.mark.parametrize("environment", ["dev", "uat", "production"])
+def test_live_reconcile_resolves_executable_digest_for_edge_and_gate(tmp_path, environment):
     child = IMAGE.split("@")[1]
     manifest = json.dumps(
         {
@@ -394,15 +395,15 @@ def test_live_production_reconcile_resolves_executable_digest_for_edge_and_gate(
     )
     index_digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
     repo = "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod"
-    # Extract lines 144-166 (the executable-image pin block) directly from reconcile-sandbox-cluster.sh.
+    # Run the executable-image pin block directly from reconcile-sandbox-cluster.sh.
     script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
-    start = script.index('EDGE_IMAGE_REF="$IMAGE_REF"')
+    start = script.index("# Kubernetes consumes the signed index.")
     end = script.index('CA_FILE="${WORK_DIR}/ca.crt"', start)
     snippet = script[start:end]
     runner = f"""
 set -euo pipefail
 WORK_DIR="$OUT"
-DEPLOY_ENV="production"
+DEPLOY_ENV="{environment}"
 DARK_EDGE_TAG=""
 POD_REPO="{repo}"
 EXPECTED_TAG="prod-{"b" * 40}-112233-1"
