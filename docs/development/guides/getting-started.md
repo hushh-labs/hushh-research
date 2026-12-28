@@ -57,7 +57,7 @@ External contributors usually cannot push directly to `hushh-labs/hushh-research
 
 ```powershell
 git checkout -b docs-windows-setup
-git add docs\guides\getting-started.md
+git add docs\development\guides\getting-started.md
 git commit -s -m "Docs: clarify Windows Git setup"
 git remote add fork https://github.com/<your-user>/hushh-research.git
 git push -u fork docs-windows-setup

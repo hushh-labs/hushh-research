@@ -1,6 +1,6 @@
 # Pod backup and recovery: what exists, what runs, and what a person would lose
 
-[Operations](../../README.md)
+[Operations](../README.md)
 
 ## Recovering a retained managed placement
 

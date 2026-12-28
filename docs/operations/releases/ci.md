@@ -155,9 +155,10 @@ actual API, merged-tree and integration selection inventories agree. A behind
 branch alone does not disqualify reuse. Changed code, PR-only lane profiles,
 multiple PRs, missing proof or legacy receipts require combined validation.
 
-Main/Dev/UAT use one native queue build at a time. Their CI concurrency is scoped
-to the destination so a rebuilt temporary ref cancels obsolete checks. Legacy
-speculative destinations retain independent per-ref execution. GitHub does not
+Main, Dev and UAT each build up to five queue entries at once and merge up to five
+together. `config/ci-governance.json` sets both limits. Each temporary queue ref has
+its own concurrency group, so entries run side by side and a newer run cancels only
+an older run on the same ref. GitHub does not
 guarantee event ordering: a late obsolete event can cancel a newer run, requiring
 rebuild/retry; current-source admission still refuses stale results. Inspect the
 current native group before retrying, rather than repeatedly pushing unchanged
@@ -173,9 +174,10 @@ The bounded repair command is `python3 scripts/ci/apply-governance.py --queue-ti
 for inspection, followed by `--apply` for an approved policy change. It validates
 all three scopes first, preserves every other rule and actor, refuses intervening
 changes and verifies each write. It does not deploy or alter team membership. Its retained
-`--queue-timeouts` flag applies only the reviewed response ceiling and build
-concurrency; merge method, merge limits, reviews, bypasses and conditions stay
-unchanged. Missing build policy preserves historical scheduling. Apply only after
+`--queue-timeouts` flag applies only the reviewed response ceiling and the build and
+merge entry limits; merge method, grouping strategy, reviews, bypasses and conditions
+stay unchanged. The policy file does not record the grouping strategy, so read it from
+the live ruleset. Missing build policy preserves historical scheduling. Apply only after
 the reviewed policy lands and active groups settle; record native readback.
 
 ## Manual deployment paths

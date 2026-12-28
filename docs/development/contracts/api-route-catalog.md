@@ -2327,7 +2327,7 @@ Agent One currently exposes a contained Hussh invocation-preview contract at
 `/api/one/a2a/card` and `/api/one/a2a/message`. It intentionally does not publish
 `/.well-known/agent-card.json`, `supportedInterfaces`, a protocol version, or
 official Task semantics. Official A2A v1 remains release-blocked because the
-pinned ADK 2.4 dependency range is incompatible with `a2a-sdk` 1.x. The preview
+locked `a2a-sdk` 0.3.26 is older than the 1.1.0 that A2A v1 needs. The preview
 must not expose internal routing targets. It has two paths:
 
 1. With `X-Consent-Token`, the caller must also authenticate as the developer
