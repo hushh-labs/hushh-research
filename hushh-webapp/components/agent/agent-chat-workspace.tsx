@@ -46,6 +46,7 @@ import {
   FormEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useTransition,
@@ -64,7 +65,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { HistoryPort } from "@/components/agent/native-history-presentation";
-import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+  subscribeAuthSessionGeneration,
+  type AuthSessionOwnerSnapshot,
+} from "@/lib/auth/session-owner";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { agentPkmCaptureJobKey, aggregateAgentPkmCaptures, createAgentPkmCaptureGuard, isAgentPkmCaptureRunning, isAgentPkmProcessingReady, resumedAgentPkmCaptureMessageId, shouldPresentAgentPkmCapture, shouldPublishAgentPkmCapture, type AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
 import {
@@ -577,7 +584,7 @@ import {
   createChatFinalizationWatchdog,
   type ChatFinalizationWatchdog,
 } from "@/lib/agent/chat-finalization-watchdog";
-import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
+import { dispatchAgentChatHistoryInvalidated, dispatchAgentChatTitlesChanged } from "@/lib/agent/agent-chat-history-events";
 import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { executeConfirmedFinanceAnalysis } from "@/lib/agent/finance-chat-confirmation";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
@@ -649,6 +656,7 @@ import {
   attachPodChatLiveStream,
   stopMirroredPodTurn,
   subscribePodChatRunEvents,
+  type PodChatRunEvent,
 } from "@/lib/services/pod-chat-live-mirror";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { createMailReplyBindings, isMailSourceId } from "@/lib/mail/mail-reply-binding";
@@ -1997,6 +2005,11 @@ export function AgentChatWorkspace({
   const searchParams = useSearchParams();
   const localCrmEnabled = isLocalCrmBuildEnabled();
   const { user, userId: applicationOwnerId, loading: authLoading, phoneNumber, sessionVerificationRequired } = useAuth();
+  const authSessionGeneration = useSyncExternalStore(
+    subscribeAuthSessionGeneration,
+    getAuthSessionGeneration,
+    () => null,
+  );
   const renderedWorkspaceOwnerId = applicationOwnerId ?? null;
   const workspaceOwnerIdRef = useRef<string | null>(renderedWorkspaceOwnerId);
   workspaceOwnerIdRef.current = renderedWorkspaceOwnerId;
@@ -7808,16 +7821,21 @@ export function AgentChatWorkspace({
         typeof peekAgentChatHistoryCache === "function"
           ? peekAgentChatHistoryCache(applicationOwnerId)
           : null;
-      if (memCached && memCached.conversations.length > 0) {
-        historyListOwner.current = { auth: owner, epoch };
-        setConversations(memCached.conversations);
-        setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
-        setIsLoadingHistory(false);
-      } else {
-        setIsLoadingHistory(true);
+      const currentList = historyListOwner.current;
+      const preserveVisibleList = force && currentList?.auth.userId === owner.userId &&
+        currentList.epoch === epoch && isValidatedAuthSessionOwnerCurrent(currentList.auth);
+      if (!preserveVisibleList) {
+        if (memCached && memCached.conversations.length > 0) {
+          historyListOwner.current = { auth: owner, epoch };
+          setConversations(memCached.conversations);
+          setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
+          setIsLoadingHistory(false);
+        } else {
+          setIsLoadingHistory(true);
+        }
       }
       try {
-        if (!memCached || memCached.conversations.length === 0) {
+        if (!preserveVisibleList && (!memCached || memCached.conversations.length === 0)) {
           if (typeof hydrateAgentChatHistoryFromEncryptedCache === "function") {
             const hydrated = await hydrateAgentChatHistoryFromEncryptedCache({
               userId: applicationOwnerId,
@@ -8258,6 +8276,8 @@ export function AgentChatWorkspace({
             });
             if (!current() || previousRequest !== historyActionRequest.current.get(id)) return;
             setConversations(rows => rows.map(row => row.id === id ? restored : row));
+            const owner = workspaceOwnerIdRef.current;
+            if (owner) dispatchAgentChatTitlesChanged(owner);
             toast.success("Chat name restored.", { className: CHAT_RENAME_NOTICE });
           } catch {
             if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.", { className: CHAT_RENAME_NOTICE });
@@ -8300,6 +8320,7 @@ export function AgentChatWorkspace({
             conversation.id === targetConversationId ? renamed : conversation,
           ),
         );
+        dispatchAgentChatTitlesChanged(owner.userId);
         if (refreshHistory) void loadConversationList(true).catch(() => undefined);
         const revision = titleRevision(renamed.title_revision);
         if (revision && renamed.is_main_chat === false && renamed.undoable === true) {
@@ -12210,9 +12231,7 @@ export function AgentChatWorkspace({
             finalConversationId,
           ),
           isMainChat: isMainChatTurn ? true : undefined,
-          title: isMainChatTurn
-            ? "One"
-            : userMessages[0]?.text?.trim().slice(0, 64) || undefined,
+          title: isMainChatTurn ? "One" : undefined,
           vaultKey: vaultKeyRef.current ?? undefined,
         });
         const updatedCache = peekAgentChatHistoryCache(userId);
@@ -13673,6 +13692,7 @@ export function AgentChatWorkspace({
               reportUnverified();
               break;
             }
+            dispatchAgentChatTitlesChanged(userId);
             if (revision && chat.is_main_chat === false) offerRenameUndo(id, revision, reviewIsCurrent);
           }
         }).catch(reportUnverified);
@@ -17849,6 +17869,61 @@ export function AgentChatWorkspace({
     ],
   );
 
+  const onOwnerChatEvent = useEffectEvent((
+    event: PodChatRunEvent,
+    ownerId: string,
+    stillCurrent: () => boolean,
+  ) => {
+    if (!stillCurrent()) return;
+    if (event.type === "snapshot") {
+      activeRemoteRunsRef.current = new Set(event.active.map((item) => item.conversationId));
+      const currentConv = conversationIdRef.current;
+      if (currentConv && activeRemoteRunsRef.current.has(currentConv)) attachRemoteLiveTurn(currentConv);
+      // A title change may have committed before this subscription or while it reconnected.
+      dispatchAgentChatTitlesChanged(ownerId);
+      void loadConversationList(true).catch(() => undefined);
+      return;
+    }
+    if (event.type === "conversation_title_changed") {
+      dispatchAgentChatTitlesChanged(ownerId);
+      void loadConversationList(true).catch(() => undefined);
+      return;
+    }
+    if (event.type === "run_started") {
+      activeRemoteRunsRef.current.add(event.conversationId);
+      if (event.conversationId === conversationIdRef.current) {
+        attachRemoteLiveTurn(event.conversationId);
+      } else {
+        void loadConversationList(true).catch(() => undefined);
+      }
+      return;
+    }
+    const wasRemoteRun = activeRemoteRunsRef.current.delete(event.conversationId);
+    const finishedLocallyAt = localTurnFinishedAtRef.current.get(event.conversationId) ?? 0;
+    const isRecentLocalTurn = Date.now() - finishedLocallyAt < 8_000;
+    if (
+      event.conversationId === conversationIdRef.current &&
+      !isLocalTurnBusyRef.current &&
+      activeMirrorRef.current?.conversationId !== event.conversationId &&
+      wasRemoteRun &&
+      !isRecentLocalTurn
+    ) {
+      const latestToken = getVaultOwnerToken();
+      if (latestToken) {
+        const chatEpoch = chatSessionRef.current.value;
+        dispatchAgentChatHistoryInvalidated(ownerId);
+        void restoreConversationMessages(
+          event.conversationId,
+          latestToken,
+          () => stillCurrent() && chatSessionRef.current.isCurrent(chatEpoch) &&
+            conversationIdRef.current === event.conversationId && !isLocalTurnBusyRef.current,
+          true,
+        ).catch(() => undefined);
+      }
+    }
+    void loadConversationList(true).catch(() => undefined);
+  });
+
   useEffect(() => {
     if (!hasChatAccess || isPuppySurface || !applicationOwnerId || !vaultOwnerToken) {
       activeMirrorRef.current?.controller.abort();
@@ -17856,86 +17931,30 @@ export function AgentChatWorkspace({
       activeRemoteRunsRef.current.clear();
       return;
     }
+    const owner = snapshotValidatedAuthSessionOwner();
+    if (!owner || owner.userId !== applicationOwnerId) return;
     const controller = new AbortController();
-    const ownerId = applicationOwnerId;
-    const chatEpoch = chatSessionRef.current.value;
     const stillCurrent = () =>
       isWorkspaceMountedRef.current &&
       !controller.signal.aborted &&
-      chatSessionRef.current.isCurrent(chatEpoch) &&
-      workspaceOwnerIdRef.current === ownerId;
+      isValidatedAuthSessionOwnerCurrent(owner) &&
+      isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      workspaceOwnerIdRef.current === owner.userId;
 
     void subscribePodChatRunEvents({
       vaultOwnerToken,
       isCurrent: stillCurrent,
       signal: controller.signal,
-      onEvent: (event) => {
-        if (!stillCurrent()) return;
-        if (event.type === "snapshot") {
-          activeRemoteRunsRef.current = new Set(
-            event.active.map((item) => item.conversationId),
-          );
-          const currentConv = conversationIdRef.current;
-          if (currentConv && activeRemoteRunsRef.current.has(currentConv)) {
-            attachRemoteLiveTurn(currentConv);
-          }
-          return;
-        }
-        if (event.type === "run_started") {
-          activeRemoteRunsRef.current.add(event.conversationId);
-          if (event.conversationId === conversationIdRef.current) {
-            attachRemoteLiveTurn(event.conversationId);
-          } else {
-            void loadConversationList(true).catch(() => undefined);
-          }
-          return;
-        }
-        if (event.type === "run_finished") {
-          const wasRemoteRun = activeRemoteRunsRef.current.delete(event.conversationId);
-          const finishedLocallyAt =
-            localTurnFinishedAtRef.current.get(event.conversationId) ?? 0;
-          const isRecentLocalTurn = Date.now() - finishedLocallyAt < 8_000;
-          if (
-            event.conversationId === conversationIdRef.current &&
-            !isLocalTurnBusyRef.current &&
-            activeMirrorRef.current?.conversationId !== event.conversationId &&
-            wasRemoteRun &&
-            !isRecentLocalTurn
-          ) {
-            const latestToken = getVaultOwnerToken();
-            if (latestToken) {
-              dispatchAgentChatHistoryInvalidated(ownerId);
-              void restoreConversationMessages(
-                event.conversationId,
-                latestToken,
-                () =>
-                  stillCurrent() &&
-                  conversationIdRef.current === event.conversationId &&
-                  !isLocalTurnBusyRef.current,
-                true,
-              ).catch(() => undefined);
-            }
-          }
-          void loadConversationList(true).catch(() => undefined);
-        }
-      },
+      onEvent: (event) => onOwnerChatEvent(event, owner.userId, stillCurrent),
     });
 
     return () => {
       controller.abort();
       activeMirrorRef.current?.controller.abort();
       activeMirrorRef.current = null;
+      activeRemoteRunsRef.current.clear();
     };
-  }, [
-    applicationOwnerId,
-    attachRemoteLiveTurn,
-    getVaultOwnerToken,
-    hasChatAccess,
-    isPuppySurface,
-    loadConversationList,
-    restoreConversationMessages,
-    vaultOwnerToken,
-  ]);
+  }, [applicationOwnerId, authSessionGeneration, hasChatAccess, isPuppySurface, vaultOwnerToken, vaultSessionEpoch]);
 
   useEffect(() => {
     if (
@@ -18328,6 +18347,10 @@ export function AgentChatWorkspace({
     }
     row.focus({ preventScroll: true });
   }, [messages, isHistoryDrawerOpen, beginTranscriptProgrammaticScroll, transcriptOccluder]);
+  const historyOwner = historyListOwner.current;
+  const hasCurrentHistory = historyOwner !== null &&
+    isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
+  const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
@@ -18337,11 +18360,11 @@ export function AgentChatWorkspace({
   ) => (
     <ChatAuxiliarySectionErrorBoundary
       section="history-sidebar"
-      resetKey={`${agentSurface}:${conversations.length}:${conversationId ?? "draft"}`}
+      resetKey={`${agentSurface}:${displayHistory.length}:${conversationId ?? "draft"}`}
     >
     <AgentHistorySidebar
-      conversations={isPuppySurface ? puppyConversations : conversations}
-      totalFocusedCount={isPuppySurface ? null : totalFocusedConversationsCount}
+      conversations={displayHistory}
+      totalFocusedCount={!isPuppySurface && hasCurrentHistory ? totalFocusedConversationsCount : null}
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
@@ -18383,14 +18406,13 @@ export function AgentChatWorkspace({
   );
   const nativeHistoryPort: HistoryPort = {
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
-    ready: isCanonicalChatActive && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
+    ready: isCanonicalChatActive && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked &&
+      snapshotValidatedAuthSessionOwner()?.userId === renderedWorkspaceOwnerId,
     disabled: !isPuppySurface && historyInteractionDisabled,
     createDisabled: isPuppySurface ? puppyReadOnly : createNewChatDisabled,
     readOnly: isPuppySurface && puppyReadOnly,
     open: isHistoryDrawerOpen, surface: agentSurface,
-    conversations: isPuppySurface ? puppyConversations : historyListOwner.current &&
-      isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) && isVaultSessionEpochCurrent(historyListOwner.current.epoch)
-      ? conversations : [],
+    conversations: displayHistory,
     selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
@@ -18406,6 +18428,9 @@ export function AgentChatWorkspace({
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
+  const headerChat = nativeHistoryPort.ready
+    ? nativeHistoryPort.conversations.find((chat) => chat.id === conversationId && chat.is_main_chat === false)
+    : undefined;
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&
       workspaceOwnerIdRef.current === scope.ownerId && isVaultSessionEpochCurrent(scope.epoch);
@@ -19587,7 +19612,9 @@ export function AgentChatWorkspace({
                     activeToolCalls: headerToolCalls,
                     statusText,
                     nonDefaultModelLabel: formatNonDefaultHeaderModelLabel(modelPreference),
-                  })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                    conversationTitle: headerChat?.title,
+                  })} key={`${renderedWorkspaceOwnerId}:${authSessionGeneration}:${vaultSessionEpoch}:${conversationId}:${Boolean(headerChat)}`}
+                    working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                     icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : activeFinanceSpecialist ? "finance" : undefined)}
                     id={agentHeaderStatusId} />
                 )}

@@ -482,4 +482,46 @@ describe("OneAppNotificationBanner", () => {
     expect(pill.className).toContain("rounded-full");
     expect(pill.className).toContain("h-[42px]");
   });
+
+  it("floats 8px below the top shell plus Feed route-extension tab strip with zero overlap", async () => {
+    setPermission("default");
+    const topShell = document.createElement("div");
+    topShell.setAttribute("data-testid", "app-top-shell-layout");
+    topShell.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 0,
+        right: 1280,
+        bottom: 60,
+        width: 1280,
+        height: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const extension = document.createElement("div");
+    extension.setAttribute("data-testid", "top-bar-route-extension");
+    extension.getBoundingClientRect = () =>
+      ({
+        top: 64,
+        left: 240,
+        right: 1040,
+        bottom: 100,
+        width: 800,
+        height: 36,
+        x: 240,
+        y: 64,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    topShell.appendChild(extension);
+    document.body.appendChild(topShell);
+
+    try {
+      render(<OneAppNotificationBanner pathname="/one/feed" />);
+      const overlay = await screen.findByTestId("one-app-notification-banner");
+      expect(overlay.style.top).toBe("108px");
+    } finally {
+      topShell.remove();
+    }
+  });
 });
