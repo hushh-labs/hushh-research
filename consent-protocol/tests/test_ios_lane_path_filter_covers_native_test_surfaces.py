@@ -483,13 +483,12 @@ def test_simulator_boots_after_package_resolution() -> None:
 @pytest.mark.parametrize(
     ("failure", "expected", "calls"),
     [
-        ("none", 0, ["build", "unit", "cleanup"]),
+        ("none", 0, ["build", "unit"]),
         ("build", 65, ["build"]),
-        ("unit", 65, ["build", "unit", "cleanup"]),
-        ("cleanup", 1, ["build", "unit", "cleanup"]),
+        ("unit", 65, ["build", "unit"]),
     ],
 )
-def test_ios_ci_verifies_host_exit_before_ui_launch(tmp_path, failure, expected, calls):
+def test_ios_ci_builds_once_and_ends_with_the_test_result(tmp_path, failure, expected, calls):
     """Execute the workflow shell, with no Xcode or simulator side effects."""
     steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
     run = _step_running(steps, "xcodebuild test")["run"]
@@ -497,16 +496,12 @@ def test_ios_ci_verifies_host_exit_before_ui_launch(tmp_path, failure, expected,
     upload_step = _first_step_using(steps, "actions/upload-artifact")
     assert "AppUITests.xcresult" not in str(upload_step.get("with", {}).get("path") or "")
     device = "12345678-1234-1234-1234-123456789abc"
-    for tool in ("python3", "xcodebuild"):
-        stub = tmp_path / tool
-        stub.write_text(
-            """#!/bin/bash
+    stub = tmp_path / "xcodebuild"
+    stub.write_text(
+        """#!/bin/bash
 set -eu
 echo "$0 $*" >> "$RUNNER_TEMP/commands"
-if [[ "$0" == */python3 ]]; then
-    [[ "$1" == hushh-webapp/scripts/native/ios-simulator-cleanup.py && "$2" == "$SIMULATOR_ID" ]]
-    stage=cleanup
-elif [[ "${1:-}" == "build-for-testing" ]]; then
+if [[ "${1:-}" == "build-for-testing" ]]; then
     stage=build
 elif [[ "${1:-}" == "test-without-building" && "$*" == *"-only-testing:AppTests"* ]]; then
     stage=unit
@@ -517,12 +512,11 @@ fi
 echo "$stage" >> "$RUNNER_TEMP/stages"
 echo "$stage"
 if [[ "$FAIL_STAGE" == "$stage" ]]; then
-    if [[ "$stage" == cleanup ]]; then exit 1; fi
     exit 65
 fi
 """
-        )
-        stub.chmod(0o700)
+    )
+    stub.chmod(0o700)
     result = subprocess.run(  # noqa: S603 - repository workflow step with stub tools
         ["bash", "--noprofile", "--norc", "-c", run],
         cwd=tmp_path,
@@ -542,8 +536,6 @@ fi
     assert (tmp_path / "stages").read_text().splitlines() == calls
     commands = (tmp_path / "commands").read_text().splitlines()
     for stage, command in zip(calls, commands, strict=True):
-        if stage == "cleanup":
-            continue
         assert f"platform=iOS Simulator,id={device}" in command
         assert f"-derivedDataPath {tmp_path}/derived-data" in command
         assert "-disableAutomaticPackageResolution" in command

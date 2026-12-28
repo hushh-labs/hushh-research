@@ -1952,28 +1952,11 @@ jobs:
           )
           # Compile once for the iOS test scheme, then run core AppTests via
           # test-without-building so Xcode never repeats project loading or
-          # dependency-graph evaluation. AppTests runs inside App.app; verify
-          # the host exits cleanly after the suite finishes.
+          # dependency-graph evaluation. Nothing launches the app afterwards and
+          # the runner is discarded, so the job ends with the test result.
           log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
           xcodebuild build-for-testing "${ios_args[@]}" 2>&1 | tee "$log"
-          # Each suite owns one cleanup, even on failure or cancellation.
-          run_ios_suite() (
-            cleanup_native_test_app() {
-              local test_result=$?
-              local cleanup_result=0
-              trap - EXIT
-              python3 hushh-webapp/scripts/native/ios-simulator-cleanup.py "$SIMULATOR_ID" || cleanup_result=$?
-              if (( test_result != 0 )); then
-                exit "$test_result"
-              fi
-              exit "$cleanup_result"
-            }
-            trap cleanup_native_test_app EXIT
-            trap 'exit 130' INT
-            trap 'exit 143' TERM
-            xcodebuild test-without-building "${ios_args[@]}" "${ios_test_args[@]}" "$@"
-          )
-          run_ios_suite -only-testing:AppTests \
+          xcodebuild test-without-building "${ios_args[@]}" "${ios_test_args[@]}" -only-testing:AppTests \
             -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee -a "$log"
 
       - name: Assert the built app actually ships its App Shortcuts
