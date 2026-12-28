@@ -127,6 +127,23 @@ describe("OneLocationOnboardingFlow introduction", () => {
       );
     }
 
+    it("renders a purposeful pre-permission showcase without prompting GPS on mount, then updates address status after failure", async () => {
+      const onPrepareLocation = vi.fn().mockResolvedValue(false);
+      render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
+
+      expect(onPrepareLocation).not.toHaveBeenCalled();
+      const hero = screen.getByTestId("onboarding-place-prepermission-hero");
+      expect(within(hero).getByText("Ready to find your spot")).toBeTruthy();
+      expect(within(hero).getByText("Allow location access to find your place.")).toBeTruthy();
+      expect(within(hero).getByText("Only used to drop your pin")).toBeTruthy();
+      expect(screen.getByText("Tap to enter address manually")).toBeTruthy();
+      expect(screen.queryByText("Not found yet")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+      await screen.findByText(/Couldn't find your location/);
+      expect(screen.getByText("Not found yet")).toBeTruthy();
+    });
+
     it.each([false, "rejects"] as const)(
       "requests location on a tap and offers a retry after failure (%s)",
       async (outcome) => {
