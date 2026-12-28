@@ -168,9 +168,11 @@ export function RiaPicksList({
   historyOpen = false,
   loadCompanyNews,
   userId,
+  isVaultUnlocked = false,
   savedDecisions,
 }: {
   userId?: string | null;
+  isVaultUnlocked?: boolean;
   savedDecisions?: SavedStockDecisions;
   nativeStatus?: NativeWorkspaceSurfaceRow[];
   onHistory?: () => void;
@@ -987,6 +989,8 @@ export function RiaPicksList({
             news={news}
             loadCompanyNews={loadCompanyNews}
             onLiveQuote={handleDetailLiveQuote}
+            userId={userId}
+            isVaultUnlocked={isVaultUnlocked}
             savedDecision={
               savedDecisions
                 ? savedDecisionForSymbol(savedDecisions, selectedRow.quote_symbol || selectedRow.symbol) ??

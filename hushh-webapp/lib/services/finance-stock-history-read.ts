@@ -1,8 +1,8 @@
 import { normalizePriceHistory, type StockPriceHistory } from "@/lib/finance/price-history";
 
 export async function readKaiStockHistory(userId: string, symbol: string, token: string,
-  apiFetch: (path: string, options: RequestInit) => Promise<Response>, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<StockPriceHistory> {
-  const query = new URLSearchParams({ symbol, ...(market === "IN" ? { market } : {}), ...(period === "1d" ? { period: "1d" } : {}) });
+  apiFetch: (path: string, options: RequestInit) => Promise<Response>, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" | "1y" = "1y"): Promise<StockPriceHistory> {
+  const query = new URLSearchParams({ symbol, ...(market === "IN" ? { market } : {}), ...(period === "1d" || period === "1y" ? { period } : {}) });
   const response = await apiFetch(`/api/finance/market/history/${encodeURIComponent(userId)}?${query}`, {
     signal, headers: { Authorization: `Bearer ${token}` },
   });

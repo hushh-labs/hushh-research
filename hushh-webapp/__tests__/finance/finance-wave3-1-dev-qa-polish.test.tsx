@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -12,7 +12,10 @@ import { toPortfolioData } from "@/lib/finance/plaid-vault/projection";
 import { isCashEquivalentHolding } from "@/lib/finance/holding-validation";
 import { derivePortfolioRiskBucket } from "@/lib/finance/portfolio-risk";
 import { getStatementSnapshotOptions } from "@/lib/finance/brokerage/financial-sources";
+import { resolveLocalPortfolioPosition } from "@/lib/finance/local-portfolio-position";
+import { QuickPersonaForm } from "@/components/finance/onboarding/quick-persona-form";
 import { PersonProfileHero } from "@/components/connections/person-profile-hero";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import type { KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 
 describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
@@ -123,6 +126,7 @@ describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
     const model = buildPortfolioDataModel(csvResource, true);
     expect(model.totalValue).toBe("$205,815.82");
     expect(model.investedValue).toBe("$164,436.00");
+    expect(model.costBasisValue).toBe("$72,000.00");
     expect(model.cashValue).toBe("$41,379.82");
     const rows = model.holdingsRows as string[][];
     expect(rows[0]?.[4]).not.toBe("--");
@@ -340,5 +344,64 @@ describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
 
     const model = buildPortfolioDataModel(resource, true);
     expect(String(model.totalValue)).toContain("₹");
+  });
+
+  it("disables QuickPersonaForm Save profile when Clear answers resets to 0 of 3 answered", () => {
+    render(
+      <QuickPersonaForm
+        initial={{
+          investment_horizon: "short_term",
+          drawdown_response: "buy_more",
+          loss_capacity: "essentials",
+        }}
+        onSave={vi.fn(async () => ({}))}
+        onDone={vi.fn()}
+      />,
+    );
+
+    const saveBtn = screen.getByRole("button", { name: "Save profile" });
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear answers" }));
+    expect(screen.getByText("0 of 3 answered")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save profile" })).toBeDisabled();
+  });
+
+  it("reprices resolveLocalPortfolioPosition against live quote instead of stale statement value", () => {
+    const cache = CacheService.getInstance();
+    cache.set(CACHE_KEYS.PORTFOLIO_DATA("owner-live-pos"), {
+      total_value: 100000,
+      holdings: [
+        {
+          symbol: "NVDA",
+          name: "NVIDIA",
+          quantity: 240,
+          price: 144.8,
+          market_value: 34752,
+          cost_basis: 21180,
+        },
+        {
+          symbol: "CASH",
+          name: "Cash Sweep",
+          quantity: 1,
+          price: 65248,
+          market_value: 65248,
+          is_cash_equivalent: true,
+        },
+      ],
+    });
+
+    const pos = resolveLocalPortfolioPosition({
+      userId: "owner-live-pos",
+      isVaultUnlocked: true,
+      symbol: "NVDA",
+      livePrice: 141.41,
+    });
+    expect(pos?.hasPortfolio).toBe(true);
+    expect(pos && "owned" in pos && pos.owned).toBe(true);
+    if (pos && "owned" in pos && pos.owned) {
+      expect(pos.marketValue).toBeCloseTo(33938.4, 2);
+      expect(pos.isLiveRepriced).toBe(true);
+    }
+    cache.clear();
   });
 });

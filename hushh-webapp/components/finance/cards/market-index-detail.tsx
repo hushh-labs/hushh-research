@@ -90,7 +90,7 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
     <ChartContainer config={{ value: { label: "Index level", color: "currentColor" } }}
       className="aspect-auto w-full" style={{ height }}>
       <AreaChart data={series.map((value, index) => ({ index, value }))} accessibilityLayer={expanded}
-        margin={{ top: 6, right: expanded ? 8 : 2, left: 2, bottom: 2 }}>
+        margin={{ top: 6, right: expanded ? 12 : 2, left: expanded ? 14 : 2, bottom: 2 }}>
         {!flat && <defs>
           <linearGradient id={`${chartId}-line`} x1="0" y1="0" x2="0" y2="1">
             <stop offset={split} stopColor={split === 0 ? down : up} />
@@ -111,7 +111,7 @@ export function IndexSparkline({ tone, series, points, timeZone = "America/New_Y
           axisLine={false}
           ticks={xTicks}
           interval={0}
-          padding={{ left: 6, right: 6 }}
+          padding={{ left: 24, right: 16 }}
           tickFormatter={formatTime}
         />
         <YAxis hide={!expanded} orientation="right" width={expanded ? 64 : 0} tickCount={4} tickLine={false} axisLine={false}

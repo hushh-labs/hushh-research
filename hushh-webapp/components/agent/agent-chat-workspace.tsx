@@ -3578,6 +3578,50 @@ export function AgentChatWorkspace({
   });
   const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
   const [voiceNoticeSeq, setVoiceNoticeSeq] = useState(0);
+  const [composerMicConsentOpen, setComposerMicConsentOpen] = useState(false);
+  const composerMicPermRef = useRef<PermissionState | "unknown">("unknown");
+  const composerMicConsentAllowRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (
+      Capacitor.isNativePlatform() ||
+      typeof navigator === "undefined" ||
+      !navigator.permissions?.query
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let statusObj: PermissionStatus | null = null;
+    const onChange = () => {
+      if (!cancelled && statusObj) {
+        composerMicPermRef.current = statusObj.state;
+      }
+    };
+    void navigator.permissions
+      .query({ name: "microphone" as PermissionName })
+      .then((status) => {
+        if (cancelled) return;
+        statusObj = status;
+        composerMicPermRef.current = status.state;
+        status.addEventListener?.("change", onChange);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      statusObj?.removeEventListener?.("change", onChange);
+    };
+  }, []);
+  useEffect(() => {
+    if (!composerMicConsentOpen || typeof window === "undefined") return;
+    composerMicConsentAllowRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setComposerMicConsentOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [composerMicConsentOpen]);
   useEffect(() => {
     if (!voiceUnavailableNotice || typeof window === "undefined") return;
     const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 5000);
@@ -16258,7 +16302,7 @@ export function AgentChatWorkspace({
   // The persistent Agent Bar owns audio. Chat only surfaces voice feedback on tap.
   const startConversationalVoice = requestAgentConversation;
 
-  const handleComposerVoiceAction = useCallback(() => {
+  const handleComposerVoiceAction = useCallback((skipConsentNotice = false) => {
     const reason = activeVoiceUnavailableReason;
     if (reason || !canToggleVoice) {
       const message = reason ?? "Voice isn’t available right now. You can type instead.";
@@ -16266,6 +16310,23 @@ export function AgentChatWorkspace({
       setVoiceNoticeSeq((seq) => seq + 1);
       toast.info(message);
       return;
+    }
+    if (
+      !skipConsentNotice &&
+      !Capacitor.isNativePlatform() &&
+      typeof window !== "undefined" &&
+      composerMicPermRef.current === "prompt"
+    ) {
+      let acknowledged = false;
+      try {
+        acknowledged = window.localStorage.getItem("one_voice_mic_notice_ack") === "1";
+      } catch {
+        acknowledged = false;
+      }
+      if (!acknowledged) {
+        setComposerMicConsentOpen(true);
+        return;
+      }
     }
     setVoiceUnavailableNotice(null);
     startConversationalVoice();
@@ -21958,6 +22019,61 @@ export function AgentChatWorkspace({
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
+                  </div>
+                ) : null}
+                {composerMicConsentOpen && !showVoiceBar ? (
+                  <div
+                    role="dialog"
+                    aria-label="Microphone permission"
+                    data-testid="one-voice-mic-consent"
+                    className="pointer-events-auto mx-auto mb-1.5 w-full max-w-3xl rounded-[var(--app-radius-xl,20px)] border border-border/80 bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-lg"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="ui-text-row-label-emphasized text-foreground">
+                          Allow microphone for Talk to One?
+                        </p>
+                        <p className="ui-text-row-description text-muted-foreground">
+                          Audio is only captured while Talk to One is active and stops immediately when you close or mute.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss microphone notice"
+                        onClick={() => setComposerMicConsentOpen(false)}
+                        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComposerMicConsentOpen(false);
+                          composerTextareaRef.current?.focus();
+                        }}
+                        className="min-h-11 rounded-full border border-border px-4 ui-text-compact-button-label text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                      >
+                        Type instead
+                      </button>
+                      <button
+                        ref={composerMicConsentAllowRef}
+                        type="button"
+                        onClick={() => {
+                          try {
+                            window.localStorage.setItem("one_voice_mic_notice_ack", "1");
+                          } catch {
+                            // Ignore storage restrictions.
+                          }
+                          setComposerMicConsentOpen(false);
+                          handleComposerVoiceAction(true);
+                        }}
+                        className="min-h-11 rounded-full bg-[var(--app-accent)] px-4 ui-text-compact-button-label text-[var(--app-accent-fg)] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                      >
+                        Allow &amp; talk
+                      </button>
+                    </div>
                   </div>
                 ) : null}
                 {visibleComposerVoiceStatus && !isPuppySurface && !showVoiceBar ? (

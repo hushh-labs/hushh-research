@@ -95,6 +95,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "Vault locked",
       totalDelta: "Zero-knowledge encrypted",
       investedValue: "--",
+      costBasisValue: "--",
       cashValue: "--",
       positionCount: "--",
       holdingsRows: [["--", "Unlock your vault to view holdings", "--", "--", "--"]],
@@ -115,6 +116,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "$0.00",
       totalDelta: "Import a statement or link Plaid",
       investedValue: "$0.00",
+      costBasisValue: "$0.00",
       cashValue: "$0.00",
       positionCount: "0",
       holdingsRows: [["--", "No holdings found yet", "--", "--", "--"]],
@@ -140,6 +142,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       totalValue: "$0.00",
       totalDelta: "No active holdings",
       investedValue: "$0.00",
+      costBasisValue: "$0.00",
       cashValue: "$0.00",
       positionCount: "0",
       holdingsRows: [["--", "No positions in active snapshot", "--", "--", "--"]],
@@ -179,6 +182,32 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
   const cashVal = view.cash ?? fallbackFacts?.cash ?? null;
   const gainPct = view.performance?.unrealized_percent ?? view.gain?.pct ?? fallbackFacts?.changePct ?? null;
   const gainAbs = view.performance?.unrealized_gain ?? view.gain?.gain ?? fallbackFacts?.change ?? null;
+  let explicitCostBasisSum = 0;
+  let explicitCostBasisCount = 0;
+  let nonCashCount = 0;
+  if (!isMixedCurrency && Array.isArray(data.activePortfolio?.holdings)) {
+    for (const holding of data.activePortfolio.holdings) {
+      if (!holding || holding.is_cash_equivalent === true) continue;
+      if (String(holding.symbol || "").trim().toUpperCase() === "CASH") continue;
+      nonCashCount += 1;
+      const basis = Number(holding.cost_basis);
+      if (Number.isFinite(basis) && basis > 0) {
+        explicitCostBasisSum += basis;
+        explicitCostBasisCount += 1;
+      }
+    }
+  }
+  const costBasisVal: number | null = isMixedCurrency
+    ? null
+    : nonCashCount > 0 && explicitCostBasisCount === nonCashCount && explicitCostBasisSum > 0
+      ? Math.round(explicitCostBasisSum * 100) / 100
+      : typeof fallbackFacts?.costBasis === "number" && Number.isFinite(fallbackFacts.costBasis) && fallbackFacts.costBasis > 0
+        ? Math.round(fallbackFacts.costBasis * 100) / 100
+        : typeof investedVal === "number" && typeof gainAbs === "number" && Number.isFinite(investedVal - gainAbs) && investedVal - gainAbs > 0
+          ? Math.round((investedVal - gainAbs) * 100) / 100
+          : explicitCostBasisSum > 0
+            ? Math.round(explicitCostBasisSum * 100) / 100
+            : null;
   const deltaParts: string[] = [];
   if (typeof gainAbs === "number" && Number.isFinite(gainAbs)) {
     deltaParts.push(`${gainAbs >= 0 ? "+" : ""}${formatMoney(gainAbs, currency)}`);
@@ -231,7 +260,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
           value: Number(pt.value) || 0,
         }))
       : [
-          { label: "Cost basis", value: Number(investedVal ?? totalVal ?? 0) || 0 },
+          { label: "Cost basis", value: Number(costBasisVal ?? investedVal ?? totalVal ?? 0) || 0 },
           { label: "Current", value: Number(totalVal ?? 0) || 0 },
         ];
 
@@ -251,6 +280,7 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
     totalValue: formatMoney(totalVal, currency),
     totalDelta: deltaParts.join(" ") || `${view.positions.length} holdings`,
     investedValue: formatMoney(investedVal, currency),
+    costBasisValue: costBasisVal !== null ? formatMoney(costBasisVal, currency) : "--",
     cashValue: formatMoney(cashVal, currency),
     positionCount: String(view.positions.length),
     holdingsRows:
@@ -807,6 +837,7 @@ export function useA2uiVaultFinanceHydration(
         totalValue: "Unavailable",
         totalDelta: "Temporary connection error; refresh to retry",
         investedValue: "--",
+        costBasisValue: "--",
         cashValue: "--",
         positionCount: "--",
         holdingsRows: [["--", "Temporarily unable to load encrypted portfolio", "--", "--", "--"]],
@@ -823,6 +854,7 @@ export function useA2uiVaultFinanceHydration(
         totalValue: "Snapshot replaced",
         totalDelta: "Ask One for your current portfolio to see updated holdings",
         investedValue: "--",
+        costBasisValue: "--",
         cashValue: "--",
         positionCount: "--",
         holdingsRows: [["--", "This historical card's snapshot was replaced or removed", "--", "--", "--"]],
