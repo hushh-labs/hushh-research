@@ -299,9 +299,8 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         if (cancelled) return;
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        const task = pdfjs.getDocument({ data: copy, disableWorker: true } as Parameters<
-          typeof pdfjs.getDocument
-        >[0]);
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+        const task = pdfjs.getDocument({ data: copy });
         const doc = (await task.promise) as unknown as NonNullable<typeof docRef.current>;
         if (cancelled) {
           void doc.destroy?.();
@@ -338,7 +337,10 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         const page = await doc.getPage(pageNumber);
         if (cancelled) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: scale * dpr });
+        // The first size fits the width, so a phone shows the whole page and zooming in makes it wider.
+        const room = (canvas.parentElement?.clientWidth ?? 0) - 24;
+        const fit = room > 0 ? Math.min(1, room / page.getViewport({ scale: 1.1 }).width) : 1;
+        const viewport = page.getViewport({ scale: scale * fit * dpr });
         const context = canvas.getContext("2d");
         if (!context) return;
         canvas.width = Math.max(1, Math.floor(viewport.width));
@@ -346,7 +348,7 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
         canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
         const renderTask = page.render({ canvasContext: context, canvas, viewport });
-        cancelRender = renderTask.cancel;
+        cancelRender = () => renderTask.cancel?.();
         await renderTask.promise;
         if (!cancelled) setRendering(false);
       } catch {
@@ -427,7 +429,7 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
           </Button>
         </div>
       </div>
-      <div className="relative flex min-h-[18rem] flex-1 items-start justify-center overflow-auto rounded-2xl border border-[color:var(--app-card-border-standard)] bg-foreground/[0.025] p-3">
+      <div className="relative flex min-h-[18rem] flex-1 items-start overflow-auto rounded-2xl border border-[color:var(--app-card-border-standard)] bg-foreground/[0.025] p-3">
         {rendering ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -436,7 +438,7 @@ export function PdfCanvasPreview({ bytes }: { bytes: Uint8Array }) {
         <canvas
           ref={canvasRef}
           data-testid="files-pdf-canvas"
-          className="max-w-full rounded-lg bg-white shadow-sm"
+          className="mx-auto shrink-0 rounded-lg bg-white shadow-sm"
         />
       </div>
     </div>
