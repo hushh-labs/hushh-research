@@ -41,6 +41,16 @@ beforeEach(() => {
 afterEach(() => publishValidatedAuthSessionOwner(null));
 
 describe("title", () => {
+  it("does not open a phone's keyboard over the times when Mail filled the title in", () => {
+    const dialog = show({ personal: true, titleHint: "Payment due", reviewFirst: true });
+    expect(title()).toHaveValue("Payment due");
+    expect(dialog).toHaveFocus();
+  });
+  it("starts in the title when the owner schedules in Calendar", () => {
+    show();
+    expect(title()).toHaveFocus();
+  });
+
   it("blocks an empty title without complaining before the owner has done anything", () => {
     show();
     expect(submit()).toBeDisabled();

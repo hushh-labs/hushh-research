@@ -22,7 +22,13 @@ const delivery = vi.hoisted(() => ({ draft: vi.fn() }));
 const drafts = vi.hoisted(() => ({ openSavedDraft: vi.fn(), saveMailDraft: vi.fn(), deleteMailDraft: vi.fn(), readSavedDraft: vi.fn() }));
 const inbox = vi.hoisted(() => ({ page: vi.fn(async (..._: unknown[]) => ({ items: [] as unknown[] })) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn(), getToasts: vi.fn(() => [{}] as object[]) }));
-const pod = vi.hoisted(() => ({ later: false, files: false }));
+const pod = vi.hoisted(() => ({ later: false, files: false, tasks: [] as { id: string; state: string }[], control: vi.fn(async () => ({})) }));
+const phone = vi.hoisted(() => ({ native: false, leave: null as null | (() => void) }));
+vi.mock("@capacitor/core", async (original) => {
+  const core = await original<typeof import("@capacitor/core")>();
+  return { ...core, Capacitor: { ...core.Capacitor, isNativePlatform: () => phone.native } };
+});
+vi.mock("@capacitor/app", () => ({ App: { addListener: async (event: string, run: () => void) => { if (event === "pause") phone.leave = run; } } }));
 vi.mock("@/lib/services/mail-followups-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-followups-service")>(), MailFollowupsService: mail,
 }));
@@ -37,7 +43,7 @@ vi.mock("@/hooks/use-auth", () => {
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "k", vaultOwnerToken: "t" }) }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   areScheduledTasksAvailable: () => true,
-  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, mail_send_later_files: pod.files, tasks: [], templates: [] }); },
+  PodScheduledTasksClient: class { status = async () => ({ available: pod.later, mail_send_later: pod.later, mail_send_later_files: pod.files, tasks: pod.tasks, templates: [] }); control = pod.control; },
 }));
 
 const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
@@ -301,6 +307,20 @@ describe("the 30 seconds before an email goes out", () => {
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
   });
 
+  it("moves the notice off the buttons of a mail window that opens on a wide screen, and back when it closes", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(min-width: 768px)", addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const { view } = await onItsWay();
+    const at = () => (toast.noticeText.mock.lastCall![1] as { position: string }).position;
+    view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(at()).toBe("bottom-center"));
+    view.rerender(<MailComposer request={fresh} boxes={[work]} onClose={onClose} />);
+    await waitFor(() => expect(at()).toBe("top-center"));
+    view.unmount();
+    expect(at()).toBe("bottom-center");
+    await act(async () => hold.over!());
+    vi.unstubAllGlobals();
+  });
+
   it("brings back every word, recipient and file on Undo, and that email is not sent", async () => {
     const { view, undo } = await onItsWay();
     view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
@@ -317,13 +337,65 @@ describe("the 30 seconds before an email goes out", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("sends at once when the owner leaves the iPhone or Android app, and only once", async () => {
+    phone.native = true;
+    try {
+      await onItsWay(fresh, "Sending in 30 seconds.");
+      await waitFor(() => expect(phone.leave).not.toBeNull());
+      expect(mail.sendReply).not.toHaveBeenCalled();
+      await act(async () => phone.leave!());
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+      await act(async () => hold.over!());
+      expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    } finally { phone.native = false; }
+  });
+
+  it("sends at once when the owner left while the email was made ready, and marks it until it is sent", async () => {
+    const mark = globalThis as { mailOnItsWay?: number };
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    phone.native = true;
+    let arrive = () => {};
+    mail.sendReply.mockImplementationOnce(() => new Promise((done) => { arrive = () => done({ status: "sent" } as never); }));
+    try {
+      await onItsWay(fresh, "Sending in 30 seconds.");
+      await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+      expect(mark.mailOnItsWay).toBeGreaterThan(0);
+      await act(async () => arrive());
+      await waitFor(() => expect(mark.mailOnItsWay).toBe(0));
+    } finally { phone.native = false; hidden.mockRestore(); }
+  });
+
+  it("takes the older agent's notice away once that email went out from Drafts", async () => {
+    drafts.saveMailDraft.mockResolvedValueOnce({ content: "c".repeat(64), names: null });
+    const first = show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "Hi Ada.");
+    fireEvent.click(button("Confirm and send"));
+    const stayed = await notice(/^Nothing was sent\./);
+    // The reason is read to its end, not cut at two lines.
+    expect(stayed.classNames).toEqual({ title: "line-clamp-none!" });
+    expect(toast.dismiss).not.toHaveBeenCalledWith("mail-older-agent");
+    first.unmount();
+
+    hold.waits = true;
+    drafts.openSavedDraft.mockResolvedValue(kept);
+    show({ kind: "draft", box: work, source, subject: "Venue" });
+    await screen.findByText("plan.pdf");
+    fireEvent.click(button("Confirm and send"));
+    await notice("Sending in 30 seconds. Keep the app open.");
+    expect(toast.dismiss).not.toHaveBeenCalledWith("mail-older-agent");
+    await act(async () => hold.over!());
+    await waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith("mail-older-agent"));
+  });
+
   it("asks before the page closes while an email waits, and not after", async () => {
     const leave = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     const { view } = await onItsWay();
     view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} />);
     expect(leave()).toBe(true);
     await act(async () => hold.over!());
-    expect(leave()).toBe(false);
+    await waitFor(() => expect(leave()).toBe(false));
   });
 
   it("says that an email was not sent when the app was closed first, once and only to its owner", async () => {
@@ -452,7 +524,7 @@ describe("the 30 seconds before an email goes out", () => {
     await ready();
     type("Message", "The small hall.");
     fireEvent.click(button("Confirm and send"));
-    await notice(/^Nothing was sent\. Your private agent needs an update .* It is in your Gmail Drafts\. Open it there to send it\.$/);
+    await notice(/^Nothing was sent\. Your private agent needs an update\. Send it from Drafts instead\.$/);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(drafts.saveMailDraft).toHaveBeenCalledTimes(1);
     expect(drafts.readSavedDraft).not.toHaveBeenCalled();
@@ -637,9 +709,11 @@ describe("what is asked before an email goes out", () => {
     expect(await screen.findByText(lee)).toBeVisible();
     type("To", "ada@example.test");
     type("Subject", "The hall on Friday");
-    expect(screen.getByText(lee)).toBeVisible();
+    expect(screen.queryByText(lee)).toBeNull();
+    expect(screen.getByText("Check To. It may not have Lee’s address.")).toBeVisible();
     type("To", "ada@example.test, lee@example.test");
     expect(screen.queryByText(lee)).toBeNull();
+    expect(screen.queryByText(/It may not have Lee/)).toBeNull();
     expect(screen.getByText(sam)).toBeVisible();
     fireEvent.click(button("Cc Bcc"));
     type("Add Bcc", "sam@example.test");
@@ -667,6 +741,29 @@ describe("what is asked before an email goes out", () => {
     expect(button("Send later")).toBeDisabled();
     type("To", "ada@example.test");
     expect(button("Send later")).toBeEnabled();
+  });
+
+  it("says why Send later is not there for an email with files", async () => {
+    pod.later = true;
+    drafts.openSavedDraft.mockResolvedValue(kept);
+    show({ kind: "reply", box: work, source, subject: "Venue", to: "ada@example.test" });
+    await screen.findByRole("button", { name: "Send later" });
+    expect(screen.queryByText("Your private agent needs an update to schedule an email with files.")).toBeNull();
+    mail.attach.mockResolvedValue(kept.attachments[0]);
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["plan"], "plan.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("Your private agent needs an update to schedule an email with files.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send later" })).toBeNull();
+  });
+
+  it("says nothing about files when the agent can keep them", async () => {
+    pod.later = pod.files = true;
+    show({ kind: "reply", box: work, source, subject: "Venue", to: "ada@example.test" });
+    mail.attach.mockResolvedValue(kept.attachments[0]);
+    await screen.findByRole("button", { name: "Send later" });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["plan"], "plan.pdf", { type: "application/pdf" })] } });
+    await screen.findByText("plan.pdf");
+    expect(button("Send later")).toBeInTheDocument();
+    expect(screen.queryByText("Your private agent needs an update to schedule an email with files.")).toBeNull();
   });
 
   it("offers ready times, and names the time zone they are in", async () => {
@@ -1236,6 +1333,147 @@ describe("a draft", () => {
     expect(sentDraft()).toMatchObject({ delegate: true, saved: { draft: kept.draft, source: kept.source, tried: [] }, cc: ["lee@example.test"], attachments: [file] });
     // Saved, saved again to be sent, and gone from Drafts.
     await waitFor(() => expect(onDrafts).toHaveBeenCalledTimes(3));
+  });
+
+  it("is scheduled as that same Gmail draft, so no second copy can go out", async () => {
+    pod.later = true;
+    mail.scheduleReply.mockResolvedValue({});
+    await open({ attachments: [] });
+    type("Message", "The small one.");
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for .+\. It stays in Drafts until then\. Changing it stops the send\.$/)));
+    expect(drafts.saveMailDraft.mock.calls[0]![1]).toMatchObject({ saved: { draft: kept.draft }, draft: { body: "The small one." } });
+    expect(mail.scheduleReply.mock.calls[0]![1]).toMatchObject({ source: names.source, draft: { body: "The small one.", saved: { draft: kept.draft, source: names.source } } });
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    expect(onDrafts).toHaveBeenCalled();
+  });
+
+  describe("that is scheduled", () => {
+    const task = { id: `schedule_${"a".repeat(32)}`, state: "scheduled" };
+    const scheduled = { id: task.id, at: Date.parse("2099-01-05T09:30") / 1000, changed: false };
+    const order = () => [pod.control, drafts.saveMailDraft, drafts.deleteMailDraft].map((call) => call.mock.invocationCallOrder[0] ?? 0);
+    beforeEach(() => { pod.tasks = [task]; pod.control.mockReset().mockResolvedValue({}); });
+
+    it("says so, warns before saving, and ends the schedule before the draft changes", async () => {
+      await open({ scheduled });
+      expect(screen.getByText(/^Scheduled for Jan 5, 2099, 9:30.AM\. If you change, send or delete it here, that send stops\.$/)).toBeVisible();
+      type("Message", "The small one.");
+      close();
+      expect(screen.getByRole("group", { name: "Close this email" })).toHaveTextContent(/It will then not be sent on Jan 5, 2099/);
+      expect(pod.control).not.toHaveBeenCalled();
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Saved in Gmail Drafts. It is not scheduled any more."));
+      expect(pod.control).toHaveBeenCalledWith(task, "cancel", expect.anything());
+      const [ended, saved] = order();
+      expect(ended).toBeLessThan(saved!);
+    });
+
+    it("does not promise a send that a change in Gmail already stopped, and clears it", async () => {
+      await open({ scheduled: { ...scheduled, changed: true } });
+      expect(screen.getByText(/^This draft changed after it was scheduled, so it will not be sent on Jan 5, 2099/)).toBeVisible();
+      type("Message", "The small one.");
+      close();
+      expect(screen.getByRole("group", { name: "Close this email" })).not.toHaveTextContent(/It will then not be sent/);
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(pod.control).toHaveBeenCalledWith(task, "cancel", expect.anything()));
+    });
+
+    it("says the schedule is gone when sending it now is undone", async () => {
+      hold.waits = true;
+      drafts.openSavedDraft.mockResolvedValue({ ...kept, scheduled });
+      const view = show({ kind: "draft", box: work, source, subject: "Venue" });
+      await screen.findByText(/^Scheduled for Jan 5/);
+      fireEvent.click(button("Confirm and send"));
+      const { action } = await notice(/^Sending in/);
+      view.rerender(<MailComposer request={null} boxes={[work]} onClose={onClose} onDrafts={onDrafts} />);
+      act(() => action.onClick());
+      expect(await screen.findByText("This email is not scheduled any more.")).toBeVisible();
+    });
+
+    it("keeps its schedule when the changes are discarded", async () => {
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Discard changes"));
+      expect(onClose).toHaveBeenCalled();
+      expect(pod.control).not.toHaveBeenCalled();
+    });
+
+    it("ends the schedule before it is sent now or deleted", async () => {
+      await open({ scheduled });
+      fireEvent.click(button("Confirm and send"));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Sent."));
+      expect(order()[0]).toBeLessThan(order()[1]!);
+      cleanup();
+      vi.clearAllMocks();
+      const now = vi.spyOn(Date, "now");
+      await open({ scheduled });
+      fireEvent.click(button("Delete draft"));
+      expect(screen.getByRole("group", { name: "Delete this draft" })).toHaveTextContent(/It will not be sent on Jan 5, 2099/);
+      now.mockReturnValue(realNow() + 5000);
+      fireEvent.click(button("Delete draft"));
+      await waitFor(() => expect(drafts.deleteMailDraft).toHaveBeenCalled());
+      expect(order()[0]).toBeLessThan(order()[2]!);
+      now.mockRestore();
+    });
+
+    it.each(["running", "refused"])("changes nothing when the schedule cannot be ended (%s)", async (why) => {
+      if (why === "running") pod.tasks = [{ ...task, state: "running" }];
+      else pod.control.mockRejectedValue(new Error("SCHEDULE_REVISION_CONFLICT"));
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Save draft"));
+      expect(await screen.findByText("The scheduled send could not be stopped, so nothing was changed. Try again.")).toBeVisible();
+      expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+      expect(screen.getByText(/^Scheduled for Jan 5/)).toBeVisible();
+    });
+
+    it("still says the schedule ended when the save then fails", async () => {
+      drafts.saveMailDraft.mockRejectedValue(new Error("This draft could not be saved. Try again."));
+      await open({ scheduled });
+      type("Message", "The small one.");
+      close();
+      fireEvent.click(button("Save draft"));
+      expect(await screen.findByText("This email is not scheduled any more.")).toBeVisible();
+      fireEvent.click(button("Save draft"));
+      await waitFor(() => expect(drafts.saveMailDraft).toHaveBeenCalledTimes(2));
+      expect(pod.control).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("is scheduled with its files, and then lets go of them", async () => {
+    pod.later = pod.files = true;
+    mail.scheduleReply.mockResolvedValue({});
+    const copy = { ...file, id: `att_${"r".repeat(24)}` };
+    drafts.readSavedDraft.mockResolvedValue({ ...kept, ...names, attachments: [copy] });
+    await open();
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await waitFor(() => expect(mail.scheduleReply).toHaveBeenCalled());
+    expect(mail.scheduleReply.mock.calls[0]![1]).toMatchObject({ draft: { attachments: [copy] } });
+    await waitFor(() => expect(mail.discardAttachments.mock.calls.flat(2)).toEqual([file.id, copy.id]));
+  });
+
+  it("does not schedule a draft when the vault was locked while it was kept", async () => {
+    pod.later = true;
+    drafts.saveMailDraft.mockImplementation(async () => { advanceVaultSessionEpoch(); return savedAs; });
+    await open({ attachments: [] });
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await screen.findByText(/nothing was scheduled/);
+    expect(mail.scheduleReply).not.toHaveBeenCalled();
+  });
+
+  it("does not schedule a draft that changed in Gmail", async () => {
+    pod.later = true;
+    drafts.saveMailDraft.mockRejectedValue(new DraftRefused("This draft changed in Gmail after you opened it. Nothing was saved.", "GMAIL_DRAFT_CHANGED"));
+    await open({ attachments: [] });
+    await sendLater();
+    fireEvent.click(button("Schedule send"));
+    await screen.findByText(/changed in Gmail/);
+    expect(mail.scheduleReply).not.toHaveBeenCalled();
   });
 
   it("warns once, before changed words lose their formatting", async () => {

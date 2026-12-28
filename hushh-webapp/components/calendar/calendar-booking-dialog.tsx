@@ -375,7 +375,12 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => {
       // Escape closes an open guest list first, not the dialog around it.
       if (busy || (event.target as HTMLElement | null)?.getAttribute?.("aria-expanded") === "true") event.preventDefault();
-    }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
+    }} onInteractOutside={event => { if (busy) event.preventDefault(); }} onOpenAutoFocus={event => {
+      // Mail fills the title in, and a phone's keyboard would cover the times the owner came to check.
+      if (!opening.personal) return;
+      event.preventDefault();
+      (event.currentTarget as HTMLElement).focus();
+    }}>
       <DialogHeader className={styles.header}><DialogTitle className={styles.title}>{title}</DialogTitle><DialogDescription>{original ? (draft.guests.length ? "Guests get an update." : "Change what you need.") : change ? draft.title : opening.personal ? "Check the date and time." : "Review the date, time and guests."}</DialogDescription></DialogHeader>
       <div ref={bodyRef} className={styles.body} data-calendar-booking-body aria-busy={busy}>
       <fieldset className={styles.fields} disabled={busy || Boolean(review)}>
@@ -385,7 +390,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
           <p className={presentationStyles.support}>{CANCEL_GUEST_NOTE}</p>
         </> : null}
         {!change || original ? <div className={styles.titleField}>
-          <label>Title<Input autoFocus required maxLength={512} value={draft.title} onChange={event => { edit({ title: event.target.value }); setTitleTried(true); }} onBlur={leaveTitle} onKeyDown={event => { if (event.key === "Enter") setTitleTried(true); }}
+          <label>Title<Input autoFocus={!opening.personal} required maxLength={512} value={draft.title} onChange={event => { edit({ title: event.target.value }); setTitleTried(true); }} onBlur={leaveTitle} onKeyDown={event => { if (event.key === "Enter") setTitleTried(true); }}
             aria-invalid={titleMissing && titleTried ? true : undefined} aria-describedby={titleMissing && titleTried ? `${fieldId}-title-error` : undefined} placeholder="Project planning meeting" disabled={busy} /></label>
           {titleMissing && titleTried ? <p id={`${fieldId}-title-error`} className={styles.error} role="alert">Enter a meeting title.</p> : null}
         </div> : null}
@@ -424,7 +429,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
       )}</div> : null}
       {error && !uncertain && !liveAlternatives.length && !opening.reviewFirst && !change && checkedAlternatives.length ? <div className={styles.alternatives}><p>Other checked openings on {draft.date}</p>{checkedAlternatives.slice(0, 3).map(window => <Button key={`${window.start_at}:${window.end_at}`} variant="outline" onClick={() => chooseAlternative(window)} disabled={busy}>{displayTime(window.start_at)}</Button>)}</div> : null}
       </div>
-      <div className={styles.actions} data-calendar-booking-actions onPointerDown={pressActions}>
+      <div className={styles.actions} data-calendar-booking-actions data-personal={opening.personal || undefined} onPointerDown={pressActions}>
         <Button variant="outline" onClick={close} disabled={busy}>{uncertain ? "Close" : "Cancel"}</Button>
         {review && !opening.cancelReason ? <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Edit</Button> : null}
         <Button onClick={() => void schedule()} disabled={busy || uncertain || !draft.accountId || titleMissing}>

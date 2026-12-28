@@ -24,7 +24,7 @@ import mailStyles from "./mail-workspace.module.css";
 
 const RECENT_DAYS = 7;
 
-export type UpdateActions<T> = { remove: (items: T[]) => Promise<void>; restore: (items: T[]) => Promise<void> };
+export type UpdateActions<T> = { remove: (items: T[]) => Promise<void>; restore: (items: T[], isCurrent?: () => boolean) => Promise<void> };
 
 type Entry = {
   key: string;
@@ -187,13 +187,12 @@ export function MailUpdates({
       for (const row of rows) if (on) next.add(row.version); else next.delete(row.version);
       return next;
     });
-  const save = (rows: Entry[], change: "remove" | "restore") => actions![change](rows.map((row) => row.mail));
   const clear = (rows: Entry[]) =>
     dismissWithUndo(rows.length === 1 ? `Update dismissed: ${rows[0]!.title}` : `${rows.length} updates cleared`, {
       hide: () => hide(rows, true),
       show: () => hide(rows, false),
-      remove: () => save(rows, "remove"),
-      restore: () => save(rows, "restore"),
+      remove: () => actions!.remove(rows.map((row) => row.mail)),
+      restore: (isCurrent) => actions!.restore(rows.map((row) => row.mail), isCurrent),
     });
 
   return (

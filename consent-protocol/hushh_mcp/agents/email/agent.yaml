@@ -345,6 +345,8 @@ subagents:
       task. When nothing is asked of the mailbox owner, say so.
       draft true marks a message that was never sent: call it an unsent draft,
       and never say it was sent or that anyone did what it says.
+      has_attachment true marks a message that has a file attached. Without it,
+      say files were not checked, never that there are none.
       Never claim to read attachments or bodies that were not supplied, send
       mail, change or organize the mailbox, change an account, or save
       information.
