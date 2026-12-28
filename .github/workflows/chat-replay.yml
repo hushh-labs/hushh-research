@@ -1,41 +1,25 @@
-# Replays the chats from the December 2026 testing report on every change to chat,
-# Mail or Calendar, and checks the same screens at phone and desktop width.
+# Replays the chats from the December 2026 testing report and checks the same screens
+# at phone and desktop width. Run it by hand, once, on the release commit, next to the
+# live model run. Pull requests run only the affected core tests, so it never starts there.
 #
-# Advisory. It is its own workflow, CI Status Gate does not need it, and a miss is a
-# warning with a short summary. Making it block takes seven full days of clean runs
-# and its own reviewed change; nothing here turns on by date.
+# Advisory. A miss is a warning with a short summary, and nothing needs this workflow
+# to pass. Letting it block a release is its own reviewed change.
 #
 # No model is called and no secret is read. The replay plays kept answers, so it
 # shows that the code around the model still does the right thing with them. How a
-# model reads a changed instruction is checked by hand before a release:
+# model reads a changed instruction is checked by hand on the same commit:
 #   cd consent-protocol && python scripts/eval_chat_report.py --live gemini-helium
 
 name: "Chat replay (advisory)"
 
 on:
   workflow_dispatch: {}
-  pull_request:
-    branches: [dev]
-    paths:
-      - ".github/workflows/chat-replay.yml"
-      - "consent-protocol/hushh_mcp/**"
-      - "consent-protocol/scripts/chat_report_tape.py"
-      - "consent-protocol/scripts/eval_chat_report.py"
-      - "consent-protocol/scripts/eval_cases/chat_report/**"
-      - "consent-protocol/uv.lock"
-      - "hushh-webapp/app/globals.css"
-      - "hushh-webapp/app/one/**"
-      - "hushh-webapp/components/**"
-      - "hushh-webapp/e2e/**"
-      - "hushh-webapp/lib/**"
-      - "hushh-webapp/package-lock.json"
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
-  group: chat-replay-${{ github.event.pull_request.number || github.ref }}
+  group: chat-replay-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,27 +28,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: dorny/paths-filter@v4
-        id: changed
-        if: github.event_name == 'pull_request'
-        with:
-          filters: |
-            agent:
-              - ".github/workflows/chat-replay.yml"
-              - "consent-protocol/**"
-
       - uses: actions/checkout@v6
-        if: github.event_name != 'pull_request' || steps.changed.outputs.agent == 'true'
         with:
           persist-credentials: false
 
       - uses: ./consent-protocol/.github/actions/setup-python-uv
-        if: github.event_name != 'pull_request' || steps.changed.outputs.agent == 'true'
         with:
           protocol-dir: ./consent-protocol
 
       - name: Play the kept answers
-        if: github.event_name != 'pull_request' || steps.changed.outputs.agent == 'true'
         working-directory: consent-protocol
         run: |
           set -uo pipefail
@@ -93,28 +65,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: dorny/paths-filter@v4
-        id: changed
-        if: github.event_name == 'pull_request'
-        with:
-          filters: |
-            screens:
-              - ".github/workflows/chat-replay.yml"
-              - "hushh-webapp/**"
-
       - uses: actions/checkout@v6
-        if: github.event_name != 'pull_request' || steps.changed.outputs.screens == 'true'
         with:
           persist-credentials: false
 
       - uses: actions/setup-node@v6
-        if: github.event_name != 'pull_request' || steps.changed.outputs.screens == 'true'
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Check the screens at 390 and 1280 px, light and dark
-        if: github.event_name != 'pull_request' || steps.changed.outputs.screens == 'true'
         working-directory: hushh-webapp
         env:
           PLAYWRIGHT_WORKERS: "3"
