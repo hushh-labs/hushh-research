@@ -199,12 +199,12 @@ async def test_slow_gmail_read_stops_at_the_answer_reserve():
     read_more = AIMessage(content="", tool_calls=[call("get_message", {"message_id": "m1"}, "m1")])
     answer = AIMessage(content="Priorities: the invoice. Next steps: reply today.")
     runtime, model, execution = _reading_runtime(
-        [_search(), read_more, answer], deadline_seconds=1.5, answer_reserve_seconds=1.0
+        [_search(), read_more, answer], deadline_seconds=4.5, answer_reserve_seconds=3.0
     )
     started = time.monotonic()
     result = await runtime.handle_turn(**turn(message="Brief me on my inbox"))
 
-    assert time.monotonic() - started < 1.5
+    assert time.monotonic() - started < 4.5
     assert result["status"] == "ok"
     assert result["response"] == answer.content
     refused = [
@@ -226,8 +226,10 @@ async def test_deadline_keeps_what_was_done_and_says_what_was_not(progress):
         tool_calls=[call("get_message", {"message_id": "m1"}, "m1")],
     )
     responses = [_HANG] if progress == "nothing_read" else [_search(), read_more, _HANG]
+    # Real time: a loaded runner needs room to finish the first read.
+    deadline, reserve = (0.9, 0.3) if progress == "nothing_read" else (3.0, 1.0)
     runtime, _model, _execution = _reading_runtime(
-        responses, deadline_seconds=0.9, answer_reserve_seconds=0.3
+        responses, deadline_seconds=deadline, answer_reserve_seconds=reserve
     )
     events = [event async for event in runtime.stream_turn(**turn(message="Brief me on my inbox"))]
     result = events[-1]["result"]

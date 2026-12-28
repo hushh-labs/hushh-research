@@ -15,7 +15,6 @@ __tests__/app/one/setup/connected-systems-onboarding-setup.test.tsx	CRM setup fi
 __tests__/app/people/public-person-profile-page.test.tsx	Public profile static shell
 __tests__/app/profile/profile-loading-contract.test.ts	Greps loading skeleton choice
 __tests__/app/ria/clients-page-switch-to-nearby.test.tsx	Voice action switches client view
-__tests__/app/ria/clients-page.test.tsx	Advisor client list cache and tabs
 __tests__/components/a11y-uppercase-shortcut.test.tsx	Keyboard shortcut case handling
 __tests__/components/agent-attachment-composer.test.tsx	Attachment composer limits and intents
 __tests__/components/agent-attachment-undo-and-preview.test.tsx	Attachment undo and preview
@@ -67,7 +66,6 @@ __tests__/components/mentor-onboarding.test.tsx	story animation and completion b
 __tests__/components/message-info-dialog.test.tsx	sent and read receipt display
 __tests__/components/messages-circle-management.test.tsx	sheet stacking z-layer
 __tests__/components/mobile-document-date-range.test.tsx	date range picker interaction
-__tests__/components/nearby-check-in-duration-mapping.test.ts	check-in duration and venue formatting
 __tests__/components/onboarding-stepper.test.tsx	stepper accessibility labels
 __tests__/components/one-agent-roster-retention.test.tsx	icon retention across views
 __tests__/components/one-header-pill-geometry.test.ts	header pill geometry
@@ -124,13 +122,11 @@ __tests__/lib/calendar/calendar-connection.test.ts	Account label choice
 __tests__/lib/calendar/calendar-event-status.test.ts	Event ended status display
 __tests__/lib/calendar/calendar-insights-resource.test.ts	Shared request coalescing
 __tests__/lib/calendar/calendar-timeline-model.test.ts	Timeline layout
-__tests__/lib/clipboard.test.ts	Clipboard fallback for dismissed drafts
 __tests__/lib/crm-logo-registry.test.ts	Customer logo lookup
 __tests__/lib/direct-messages-inbox-organization.test.ts	Pinned and archived ordering
 __tests__/lib/direct-messages/use-swipe-to-reply.test.ts	Swipe gesture feel
 __tests__/lib/email-quoted.test.ts	Quoted text folding
 __tests__/lib/feed/feed-location-viewed-lines.test.ts	Hides repeated view rows
-__tests__/lib/feed/feed-sms-contact-lines.test.ts	Row wording
 __tests__/lib/feed/feed-timestamp.test.ts	Timestamp formatting
 __tests__/lib/files/wiki/word-search.test.ts	File search matching
 __tests__/lib/finance-bottom-chrome-visibility.test.ts	Scroll chrome animation
@@ -155,7 +151,6 @@ __tests__/lib/open-ended-timeline.test.ts	Timeline ordering
 __tests__/lib/perf/frame-pacing-experiment.test.ts	Frame pacing experiment
 __tests__/lib/perf/frame-stats.test.ts	Frame statistics maths
 __tests__/lib/perf/idle-scheduler.test.ts	Periodic task scheduling efficiency
-__tests__/lib/pkm/live-activity/live-activity-event-map.test.ts	Event name mapping
 __tests__/lib/pkm/live-activity/live-activity-ring.test.ts	Ring buffer behaviour
 __tests__/lib/profile/profile-ria-regulatory-row.test.ts	Profile row state
 __tests__/lib/referral-circle-wars-clock.test.ts	Countdown clock
@@ -179,7 +174,6 @@ __tests__/navigation/workspace-top-tabs.test.ts	Workspace tab placement
 __tests__/onboarding/finance-setup-admission.test.ts	Finance setup route stays open after skip
 __tests__/one-location/circle-types.test.ts	Circle type label grouping
 __tests__/one-location/map-world-view.test.ts	Map camera arithmetic for blank strip
-__tests__/one-location/share-circle-code.test.ts	Share sheet fallbacks for circle code
 __tests__/one-voice/audio/pcm.test.ts	Audio resampling and frame sizing
 __tests__/one-voice/audio/playback.test.ts	Voice playback scheduling detail
 __tests__/one-voice/clear-chat-view.test.ts	Clear chat view display filtering
@@ -190,7 +184,6 @@ __tests__/scripts/xcresult-metrics.test.ts	Xcode metrics summariser
 __tests__/services/agent-chat-feedback-identity.test.ts	Picks message to attach feedback to
 __tests__/services/one-setup-intent.test.ts	In-memory flag for deliberate setup open
 __tests__/services/pkm-natural-language-fallback.test.ts	Fallback summary sentence wording
-__tests__/services/ria-onboarding-draft-local-service.test.ts	Local adviser onboarding draft persistence
 __tests__/ui/command.test.tsx	Close button visibility only
 __tests__/ui/dialog.test.tsx	Dialog close button and layering only
 __tests__/ui/popover.test.tsx	Popover scrim and focus behaviour only
@@ -198,7 +191,6 @@ __tests__/ui/retained-main-landmark.test.tsx	Page landmark and draft retention s
 __tests__/ui/switch.test.tsx	Switch on and off appearance
 __tests__/utils/top-shell-memory-breadcrumbs.test.ts	Breadcrumb title only
 __tests__/voice/command-executor.test.ts	Voice analysis navigation details
-__tests__/voice/connect-send-request-action.test.ts	Voice alias wording for one action
 __tests__/voice/control-path-actions.test.ts	Two actions resolve and are wired
 __tests__/voice/location-published-actions.test.ts	Voice action list per Location screen
 __tests__/voice/onboarding-journey-phase.test.ts	One onboarding phase return detail
