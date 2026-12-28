@@ -17,7 +17,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 
+from hushh_mcp.services import calendar_guest_notice as guest_notice
 from hushh_mcp.services import calendar_proposal_options as options
+from hushh_mcp.services.calendar_guest_notice import event_time as _event_time
 from hushh_mcp.services.calendar_opening_selection import (
     CalendarOpeningSelection,
     CalendarSharedOpeningSelection,
@@ -823,21 +825,6 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
     return base64.b32hexencode(digest).decode().lower()
 
 
-def _event_time(value: dict[str, Any]) -> date | datetime:
-    if "date" in value and "dateTime" not in value:
-        return date.fromisoformat(value["date"])
-    if "date" in value:
-        raise ValueError("Ambiguous event time")
-    moment = datetime.fromisoformat(value["dateTime"])
-    if moment.tzinfo is None:
-        zone = ZoneInfo(value["timeZone"])
-        local = moment.replace(tzinfo=zone)
-        if local.utcoffset() != local.replace(fold=1).utcoffset():
-            raise ValueError("Ambiguous or nonexistent local time")
-        moment = local
-    return moment.astimezone(UTC)
-
-
 def _reviewed_fields(event: dict[str, Any]) -> tuple:
     start, end = (_event_time(event[key]) for key in ("start", "end"))
     if end <= start:
@@ -929,7 +916,7 @@ async def execute_create(
             access="manage",
             expected_binding=binding,
             params={
-                "sendUpdates": "all" if plan["send_updates"] else "none",
+                "sendUpdates": guest_notice.send_updates(plan["send_updates"], payload),
                 **(
                     {"conferenceDataVersion": 1}
                     if plan.get("meeting_type", "google_meet") == "google_meet"

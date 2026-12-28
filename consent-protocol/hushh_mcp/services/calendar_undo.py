@@ -148,7 +148,10 @@ def _reverse(
         **target,
         "event_id": before["id"],
         "time_zone": zone,
-        "send_updates": told and bool({*guests, *_guests(after)}),
+        # Putting back something only the owner sees, like a reminder, is not news to guests.
+        "send_updates": told
+        and bool({*guests, *_guests(after)})
+        and _state_of(before) != _state_of(after),
         **_window(before, zone),
     }
     for field, source in (("summary", "title"), ("description",) * 2, ("location",) * 2):
@@ -174,6 +177,8 @@ async def prepare_undo(
     """The one-tap way back, or None. A change that worked never fails because of this."""
     if not plan.get("offer_undo") or is_undo(plan) or not can_be_undone(action, plan, before):
         return None
+    if before == after:
+        return None  # The event already was what the owner asked for.
     if plan.get("linked_gmail_reply"):
         return None  # The email that went with it cannot be taken back.
     try:

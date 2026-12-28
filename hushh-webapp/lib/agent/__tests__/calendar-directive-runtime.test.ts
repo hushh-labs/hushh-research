@@ -116,6 +116,8 @@ describe("runCalendarDirective", () => {
     expect(result.detail).toBe(
       "Scheduled Planning with a Google Meet link. It is ready in the Calendar invite. It is also in your To-do list.",
     );
+    // Linking the To-do never goes back to Google, so guests hear about the booking once.
+    expect(GoogleCalendarService.executeProposal).toHaveBeenCalledOnce();
   });
 
   it.each([
