@@ -47,8 +47,8 @@ from hushh_mcp.branding import PRODUCT_NAME
 logger = logging.getLogger(__name__)
 
 FEED_ATTENTION_NOTIFICATION_TYPE = "one_feed_attention"
-FEED_ATTENTION_TITLE = PRODUCT_NAME
-FEED_ATTENTION_BODY = "One has something for you"
+FEED_ATTENTION_TITLE = "Needs your attention"
+FEED_ATTENTION_BODY = "You have an important update waiting. Tap to check."
 FEED_ATTENTION_CATEGORY = "ONE_CHAT"
 # Native-only outside Dev; web parity widens cleanly behind omnichannel rollout gate.
 FEED_ATTENTION_PLATFORMS = frozenset({"ios", "android"})
@@ -196,7 +196,7 @@ def build_background_agency_push(
     )
     return {
         "notification_type": clean_kind,
-        "title": FEED_ATTENTION_TITLE,
+        "title": PRODUCT_NAME,
         "body": body,
         "deep_link": deep_link,
         "notification_tag": f"{clean_kind}:{clean_ref}",

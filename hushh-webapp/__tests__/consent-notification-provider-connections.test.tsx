@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 
 const mocks = vi.hoisted(() => {
-  const toast = Object.assign(vi.fn(), { dismiss: vi.fn() });
+  const toast = Object.assign(vi.fn(), { dismiss: vi.fn(), info: vi.fn() });
   const user = {
     uid: "recipient-user",
     getIdToken: vi.fn().mockResolvedValue("firebase-token"),
@@ -842,5 +842,39 @@ describe("connection-request Feed-first foreground policy", () => {
       expect(mocks.initializeFCM.mock.calls[1][2]).toEqual({ requestPermission: false, getIdToken: expect.any(Function) });
     } finally { now.mockRestore(); }
   });
+
+  it.each([
+    ["review", undefined, "Routine needs approval"],
+    ["finished", "failed", "Routine didn't finish"],
+    ["finished", "completed", "Your routine finished"],
+    ["finished", undefined, "Routine update"],
+  ])(
+    "renders honest routine toast text for transition=%s outcome=%s",
+    async (transition, outcome, expectedTitle) => {
+      mocks.platform.native = false;
+      mocks.platform.value = "web";
+      mocks.toast.info.mockClear();
+      await renderProvider();
+      const occId = `${transition.slice(0, 1)}${(outcome || "x").slice(0, 1)}`.replace(/[^a-f0-9]/g, "a").padEnd(32, "a");
+      const detail = {
+        data: {
+          type: "scheduled_run_update",
+          user_id: "recipient-user",
+          message_id: `sched-msg-${occId}`,
+          schedule_id: `schedule_${"1".repeat(32)}`,
+          occurrence_id: occId,
+          transition,
+          ...(outcome ? { outcome } : {}),
+        },
+        accepted: false,
+      };
+      act(() => window.dispatchEvent(new CustomEvent("fcm-message", { detail })));
+      expect(detail.accepted).toBe(true);
+      expect(mocks.toast.info).toHaveBeenCalledWith(
+        expectedTitle,
+        expect.objectContaining({ id: `scheduled-run:${occId}` }),
+      );
+    },
+  );
 
 });

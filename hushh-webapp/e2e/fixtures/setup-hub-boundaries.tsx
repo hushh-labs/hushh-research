@@ -76,7 +76,7 @@ export const ApiService = {
   getPersonalAgentStatus: async () => ({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }),
   selectHostedCloud: async () => ({ status: "selected" }),
 };
-export const OneAgentPresence = () => null;
+export const OneAgentWake = () => null;
 export const ownerChatMemory = unavailable;
 export const PublicProfileDiscoveryCard = () => null;
 

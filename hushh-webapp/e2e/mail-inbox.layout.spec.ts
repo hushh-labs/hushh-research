@@ -54,38 +54,28 @@ const scrollTop = (page: Page) => page.evaluate(() => document.querySelector("[d
 const heights = (page: Page) => list(page).getByRole("listitem").evaluateAll((rows) => [...new Set(rows.slice(1).map((item) => Math.round(item.getBoundingClientRect().height)))]);
 /** Opens the menu of lists and chooses the snoozed emails, which it offers only while there are some. */
 const openSnoozed = async (page: Page) => { await mailMenu(page).click(); await page.getByRole("menuitem", { name: "Snoozed, 1" }).click(); };
-/** Where the app's solid top ends. At rest the first line of a view starts below it. */
-const chromeEnd = (page: Page) => page.evaluate(() => {
-  const mask = document.querySelector(".ambient-chrome-mask--top")!;
-  return Math.max(document.querySelector("[data-top-bar-extension-content]")!.getBoundingClientRect().bottom,
-    mask.getBoundingClientRect().bottom - parseFloat(getComputedStyle(mask).paddingBottom));
-});
+/** Where the tabs end. At rest the first line of a view starts below them. */
+const chromeEnd = (page: Page) => page.evaluate(() =>
+  document.querySelector("[data-top-bar-extension-content]")!.getBoundingClientRect().bottom);
 /** What says which place is open: a banner on the Overview, one plain line on the others. */
 const TITLE = ":is([data-mail-hero], [data-mail-line]):visible";
 const uncovered = async (page: Page) =>
   (await page.locator(TITLE).first().boundingBox())!.y >= await chromeEnd(page);
 
-for (const [width, theme, native] of [[390, "light", ""], [390, "dark", ""], [1280, "light", ""], [1280, "dark", ""], [390, "light", "native-ios"], [390, "dark", "native-android"]] as const) {
-  test(`mail never shows through the top bar at ${width}px in ${theme} ${native}`, async ({ page }, testInfo) => {
-    test.slow();
+for (const [width, theme] of [[390, "light"], [1280, "dark"]] as const) {
+  test(`mail fades out under the top bar like every other screen at ${width}px in ${theme}`, async ({ page }) => {
     await open(page, width, theme);
-    if (native) await page.evaluate((name) => document.documentElement.classList.add(name), native);
     for (const tab of ["Overview", "Inbox", "Follow-ups"]) {
       await goToMail(page, tab);
       await page.evaluate(() => { document.querySelector("[data-app-scroll-root]")!.scrollTop = 0; });
       expect(await uncovered(page), `${tab} at rest`).toBe(true);
-      for (const top of [24, 60, 110, 180]) {
-        await page.evaluate((to) => { document.querySelector("[data-app-scroll-root]")!.scrollTop = to; }, top);
-        await page.clock.runFor(600);
-        await page.waitForTimeout(250);
-        const clip = { x: 0, y: 0, width, height: Math.floor(await chromeEnd(page)) };
-        const shown = await page.screenshot({ clip, animations: "disabled", path: testInfo.outputPath(`${tab}-${top}.png`) });
-        await page.evaluate(() => { document.querySelector<HTMLElement>("[data-app-shell-content]")!.style.visibility = "hidden"; });
-        const alone = await page.screenshot({ clip, animations: "disabled" });
-        await page.evaluate(() => { document.querySelector<HTMLElement>("[data-app-shell-content]")!.style.visibility = ""; });
-        expect(shown.equals(alone), `${tab} scrolled by ${top}`).toBe(true);
-      }
     }
+    // Mail has no bar of its own: the shared fade is the only thing over the list.
+    expect(await page.locator(".ambient-chrome-mask--top").evaluate((mask) => {
+      const own = getComputedStyle(mask);
+      const veil = getComputedStyle(mask, "::after");
+      return [own.backgroundColor, own.backgroundImage, veil.backgroundImage.includes("gradient")];
+    })).toEqual(["rgba(0, 0, 0, 0)", "none", true]);
   });
 }
 

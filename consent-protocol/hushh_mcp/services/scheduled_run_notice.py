@@ -43,6 +43,7 @@ class ScheduledRunNotice(BaseModel):
     occurrence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     transition_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     transition: Literal["finished", "review"]
+    outcome: Literal["completed", "failed"] | None = None
     settled_at: int = Field(gt=0, le=253402300799)
 
 
@@ -92,10 +93,15 @@ def enqueue_scheduled_run_notice(
     if notice.settled_at + NOTICE_TTL_SECONDS <= now:
         # An expired receipt cannot be recreated after the outbox purges it.
         return
-    revision = json.dumps(
-        [notice.schedule_id, notice.transition, notice.transition_id, pod_id],
-        separators=(",", ":"),
-    )
+    revision_parts: list[str] = [
+        notice.schedule_id,
+        notice.transition,
+        notice.transition_id,
+        pod_id,
+    ]
+    if notice.outcome is not None:
+        revision_parts.append(notice.outcome)
+    revision = json.dumps(revision_parts, separators=(",", ":"))
     if db is None:
         from db.db_client import get_db
 
@@ -122,11 +128,16 @@ def enqueue_scheduled_run_notice(
 
 def scheduled_run_notice_source(conn, event: dict) -> dict[str, str] | None:
     try:
-        schedule_id, transition, transition_id, pod_id = json.loads(event["source_revision"])
+        parts = json.loads(event["source_revision"])
+        if not isinstance(parts, list) or len(parts) not in {4, 5}:
+            return None
+        schedule_id, transition, transition_id, pod_id = parts[:4]
+        outcome = parts[4] if len(parts) == 5 else None
         notice = ScheduledRunNotice(
             schedule_id=schedule_id,
             occurrence_id=UUID(str(event["source_id"])).hex,
             transition=transition,
+            outcome=outcome,
             transition_id=transition_id,
             settled_at=1,
         )
@@ -136,4 +147,11 @@ def scheduled_run_notice_source(conn, event: dict) -> dict[str, str] | None:
         return None
     if not _current_dev_placement(conn, event["recipient_user_id"], pod_id):
         return None
-    return {"schedule_id": notice.schedule_id, "occurrence_id": notice.occurrence_id}
+    result = {
+        "schedule_id": notice.schedule_id,
+        "occurrence_id": notice.occurrence_id,
+        "transition": notice.transition,
+    }
+    if notice.outcome is not None:
+        result["outcome"] = notice.outcome
+    return result
