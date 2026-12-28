@@ -2193,6 +2193,10 @@ jobs:
           fetch-depth: 0
           filter: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && 'blob:none' || '' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+      - &queue_freshness
+        name: Check merge group before backend setup
+        if: github.event_name == 'merge_group' && github.event.merge_group.head_ref != '' && needs['preflight-gate'].outputs.owner_route == 'false' && inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+        run: python3 scripts/ci/stale_queue_group.py
       - *prepare_isolated
       - *prepare_recovery
 
@@ -2321,6 +2325,7 @@ jobs:
         with:
           fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+      - *queue_freshness
       - *prepare_isolated
       - *prepare_recovery
       - uses: ./consent-protocol/.github/actions/setup-python-uv
@@ -2731,6 +2736,7 @@ jobs:
         id: lanes
         env:
           CI_COMPUTE_TELEMETRY_FILE: ${{ runner.temp }}/cloudbuild-telemetry.json
+          GH_TOKEN: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref != 'refs/heads/main' && needs['preflight-gate'].outputs.compute == 'cloudbuild' && needs['preflight-gate'].outputs.owner_route == 'false' && inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' && github.token || '' }}
           CI_COMPUTE_MODE: ${{ needs['preflight-gate'].outputs.compute }}
           CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci/ci_compute_backend.py run --mode "$CI_COMPUTE_MODE"
