@@ -131,7 +131,8 @@ describe("agent chat header layout", () => {
     expect(light.body).toMatch(/border-radius:\s*999px;/);
     expect(light.body).toMatch(/padding:\s*3px 13px;/);
     expect(light.body).toMatch(/border:\s*1px solid/);
-    expect(light.body).toMatch(/color-mix\(\s*in srgb,\s*var\(--one-chat-canvas[^;]*\)\s*94%/);
+    // Opaque in light: the small status line needs 4.5:1 over any content.
+    expect(light.body).toMatch(/background:\s*var\(--one-chat-canvas[^;]*\);/);
 
     const dark = ruleFor(`.dark ${compactPill}`);
     expect(dark.selectors).toContain('.dark .agent-chat-header[data-one-centered-header="true"]');

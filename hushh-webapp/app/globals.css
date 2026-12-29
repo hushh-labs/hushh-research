@@ -1038,17 +1038,9 @@ html.native-keyboard-inset.kb-open
   --app-shell-standard: 90rem;
   --app-shell-expanded: 96rem;
   --top-systembar-row-gap: 4px;
-  /* One top veil for every scrolled surface, matched to a native feel: a soft
-   * tint plus a light progressive blur that ends just below the floating bar. */
-  /* Top and bottom edge veil: the page color covers text behind the bars, then
-   * fades out inside the feather, so there is no line where it ends. No blur. */
-  --top-veil-dim: 0.04;
-  --top-veil-dim-dark: 0.42;
-  --top-veil-matte: 98%;
-  --top-veil-matte-dark: 98%;
+  /* Scrolled content dissolves into the page color this far past the bars. */
+  --edge-dissolve-feather: 40px;
   --top-veil-skirt: 12px;
-  --top-veil-feather-min: 52px;
-  --top-veil-feather-max: 72px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
     var(--top-inset) + var(--top-systembar-row-gap) + var(--top-bar-h) +
@@ -7422,15 +7414,11 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-wash: 100%;
 }
 
-/* Infinity Display Scroll-Viewport Alpha Mask Architecture:
-   - AmbientChromeMask remains mounted strictly as a zero-paint geometry and
-     native status-bar contrast probe (`background: transparent; backdrop-filter: none`).
-   - Zero foreground grey or canvas wash div is ever painted over top or bottom
-     edges. Instead, scrollable stages and inner scroll containers dissolve their
-     own painted content directly to transparent at their physical top (`0px`)
-     and bottom (`100%`) container boundaries via symmetric alpha `mask-image`
-     driven by `--infinity-top-edge` and `--infinity-bottom-edge` (`0` at rest,
-     `1` when content continues past that edge). */
+/* AmbientChromeMask is a geometry and native status-bar contrast probe. Its
+   only paint is the edge dissolve below. Contained lists (panes, sheets and
+   dialogs) blend with their own alpha mask instead, because the surface behind
+   them varies. The edge values are 0 at rest and 1 once content continues past
+   that edge. */
 .ambient-chrome-mask--top {
   position: relative;
   --ambient-chrome-bg: var(--ambient-chrome-material-bg);
@@ -7454,76 +7442,61 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
-/* Edge-to-edge top cover: ONE definition for the app top bar
- * (.ambient-chrome-mask--top::after) and Agent Chat
- * (.agent-chat-header::before). Nothing at rest (scrollTop = 0); once content
- * scrolls under the chrome, the page color covers it from y = 0
- * through --top-veil-chrome-bottom, so no text shows behind the bars, and
- * fades out inside --top-veil-feather. No blur. */
+/* Edge dissolve: ONE curve for the top bar, Agent Chat's header, the bottom bars
+ * and the embedded composer. The page color, never a tint, rises over scrolled
+ * content toward the screen edge, so content reads as fading out while the
+ * canvas stays unchanged. A content mask gives the same picture but makes the
+ * whole scroller an offscreen layer, which drew 2.7 times slower.
+ * Nothing shows at rest. When the bars slide, one transform keeps the edge on
+ * them without a repaint. */
 .ambient-chrome-mask--top::after,
-[data-one-chat-split-section="true"] > .agent-chat-header::before {
+[data-one-chat-split-section="true"] > .agent-chat-header::before,
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  --edge-size: calc(var(--edge-chrome) + var(--edge-dissolve-feather));
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
   z-index: 0;
-  height: calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather));
+  height: var(--edge-size);
   pointer-events: none;
-  opacity: var(--infinity-shell-top-edge, 0);
-  transform: translate3d(0, calc(var(--top-veil-lift, 0px) * -1), 0);
-  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --top-veil-feather: clamp(
-    var(--top-veil-feather-min, 52px),
-    calc(var(--top-veil-chrome-bottom) * 0.85),
-    var(--top-veil-feather-max, 72px)
+  transform-origin: top;
+  /* tan(atan2()) turns the two lengths into the plain ratio scaleY() needs. */
+  transform: scaleY(calc(1 - tan(atan2(var(--edge-travel, 0px), var(--edge-size)))));
+  will-change: transform;
+  background: linear-gradient(
+    var(--edge-toward, to bottom),
+    var(--edge-surface) 0%,
+    color-mix(in srgb, var(--edge-surface) 88%, transparent) 24%,
+    color-mix(in srgb, var(--edge-surface) 52%, transparent) 50%,
+    color-mix(in srgb, var(--edge-surface) 14%, transparent) 76%,
+    color-mix(in srgb, var(--edge-surface) 0%, transparent) 100%
   );
-  --top-chrome-dim: var(--top-veil-dim, 0.04);
-  --top-chrome-matte: var(--top-veil-matte, 98%);
-  --top-veil-matte-color: color-mix(
-    in srgb,
-    var(--top-veil-surface) var(--top-chrome-matte),
-    transparent
-  );
-  /* Covers text behind the bars and fades out just past them. */
-  background:
-    linear-gradient(
-      to bottom,
-      var(--top-veil-matte-color) 0px,
-      color-mix(in srgb, var(--top-veil-matte-color) 99%, transparent) calc(var(--top-veil-chrome-bottom) * 0.5),
-      color-mix(in srgb, var(--top-veil-matte-color) 98%, transparent) var(--top-veil-chrome-bottom),
-      color-mix(in srgb, var(--top-veil-matte-color) 90%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.12),
-      color-mix(in srgb, var(--top-veil-matte-color) 74%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.26),
-      color-mix(in srgb, var(--top-veil-matte-color) 53%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
-      color-mix(in srgb, var(--top-veil-matte-color) 31%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.6),
-      color-mix(in srgb, var(--top-veil-matte-color) 13%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.78),
-      color-mix(in srgb, var(--top-veil-matte-color) 4%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.9),
-      transparent calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
-    ),
-    linear-gradient(
-      to bottom,
-      rgb(0 0 0 / var(--top-chrome-dim)) 0px,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) calc(var(--top-veil-chrome-bottom) * 0.5),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.15)) var(--top-veil-chrome-bottom),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.04)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.3),
-      rgb(0 0 0 / 0) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.7)
-    );
 }
 
-.dark .ambient-chrome-mask--top::after,
-.dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --top-chrome-dim: var(--top-veil-dim-dark, 0.42);
-  --top-chrome-matte: var(--top-veil-matte-dark, 98%);
+.ambient-chrome-mask--top::after,
+[data-one-chat-split-section="true"] > .agent-chat-header::before {
+  opacity: var(--infinity-shell-top-edge, 0);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  --edge-toward: to top;
+  inset: auto 0 0 0;
+  transform-origin: bottom;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 
 /* App top bar input: the chrome ends at the mask's solid edge (status bar +
  * bar + contextual tabs + any TopBarRouteExtension tabs/search, measured into
- * --top-shell-extension-h). The scroll collapse lifts the veil with a
- * transform instead of resizing it, so collapsing never repaints it. */
+ * --top-shell-extension-h). The scroll collapse is the travel. */
 .ambient-chrome-mask--top::after {
-  --top-veil-chrome-bottom: calc(
+  --edge-chrome: calc(
     var(--top-shell-mask-solid-height) + var(--top-chrome-collapse-px, 0px)
   );
-  --top-veil-lift: var(--top-chrome-collapse-px, 0px);
-  --top-veil-surface: var(--app-layout-surface, var(--background));
+  --edge-travel: var(--top-chrome-collapse-px, 0px);
+  --edge-surface: var(--app-layout-surface, var(--background));
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -7635,75 +7608,21 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --ambient-chrome-bottom-tail-wash: 0%;
 }
 
-/* The persistent dock and embedded Chat composer share veil geometry. */
-.ambient-chrome-mask.ambient-chrome-mask--bottom::after,
-[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  z-index: 0;
-  height: calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather));
-  pointer-events: none;
-  transform: translate3d(
-    0,
-    calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)),
-    0
-  );
-  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-  --bottom-veil-chrome-height: var(
+/* The bottom dissolve follows the live stack: as the navigation slides away it
+ * closes down to the Agent Bar, one to one. */
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  --edge-chrome: var(
     --app-bottom-shell-visual-height,
     var(--app-bottom-shell-height, 96px)
   );
-  --bottom-veil-feather: clamp(
-    var(--top-veil-feather-min, 52px),
-    calc(var(--bottom-veil-chrome-height) * 0.85),
-    var(--top-veil-feather-max, 72px)
-  );
-  --bottom-chrome-dim: var(--top-veil-dim, 0.04);
-  --bottom-chrome-matte: var(--top-veil-matte, 98%);
-  --bottom-veil-matte-color: color-mix(
-    in srgb,
-    var(--bottom-veil-surface) var(--bottom-chrome-matte),
-    transparent
-  );
-  background:
-    linear-gradient(
-      to top,
-      var(--bottom-veil-matte-color) 0px,
-      color-mix(in srgb, var(--bottom-veil-matte-color) 99%, transparent) calc(var(--bottom-veil-chrome-height) * 0.5),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 98%, transparent) var(--bottom-veil-chrome-height),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 90%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.12),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 74%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.26),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 53%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.42),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 31%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.6),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 13%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.78),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 4%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.9),
-      transparent calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather))
-    ),
-    linear-gradient(
-      to top,
-      rgb(0 0 0 / var(--bottom-chrome-dim)) 0px,
-      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.5)) calc(var(--bottom-veil-chrome-height) * 0.5),
-      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.15)) var(--bottom-veil-chrome-height),
-      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.04)) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.3),
-      rgb(0 0 0 / 0) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.7)
-    );
-}
-
-.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
-  /* Pinned bottom-only routes have no scroll stage to drive the veil. */
+  --edge-travel: calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px));
+  --edge-surface: var(--app-layout-surface, var(--background));
+  /* Pinned bottom-only routes have no scroll stage to drive the dissolve. */
   opacity: var(--infinity-shell-bottom-edge, 1);
-  --bottom-veil-surface: var(--app-layout-surface, var(--background));
-}
-
-.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
-.dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
-  --bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);
-  --bottom-chrome-matte: var(--top-veil-matte-dark, 98%);
 }
 
 :root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
-  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+  --edge-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
 /* Smoothly settle the bottom dissolve mask on the shared spring token during scroll snap. */
@@ -7722,12 +7641,11 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   z-index: -1;
   opacity: var(--infinity-shell-bottom-edge, 0);
-  transform: none;
-  --bottom-veil-chrome-height: calc(
+  --edge-chrome: calc(
     var(--agent-chat-composer-bottom, 1rem) +
       var(--agent-chat-composer-stack-height, 3.25rem)
   );
-  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+  --edge-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
 html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
@@ -7901,8 +7819,8 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
   --top-fade-active: 0px;
 }
-/* Calendar's canvas strip is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
- * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
+/* Calendar's canvas strip is the whole header. The edge dissolve would soften
+ * that crisp edge, so Calendar does not draw it. */
 [data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
   display: none;
 }
@@ -7916,6 +7834,19 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
  *   3. Contained inner scroll surfaces (`[data-infinity-scroll-self="true"]` on
  *      drawers, sheets, dialogs, Puppy transcripts, tables, and sub-panes) dissolve
  *      at their own container top (`0px`) and bottom (`100%`) bounds. */
+/* Only the scrolling surface itself reads these. Inheriting them restyled its
+ * whole tree on every frame near an edge. */
+@property --infinity-top-edge {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --infinity-bottom-edge {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 [data-infinity-scroll-stage="route"] {
   --infinity-top-chrome: var(
     --top-shell-mask-solid-height,
@@ -7996,8 +7927,8 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
   --infinity-cut-2: 1;
   --infinity-cut-3: 0.92;
   --infinity-cut-4: 0.45;
-  /* Top edge only: content stays fully visible under the floating bar, to the
-   * screen edge; the top dim alone does the receding, as on native. */
+  /* Top edge only: the edge dissolve covers full screens; contained lists
+   * turn these back on for themselves. */
   --infinity-top-cut-0: 0;
   --infinity-top-cut-1: 0;
   --infinity-top-cut-2: 0;
@@ -8093,7 +8024,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 96%,
     transparent
   );
   border: 1px solid rgba(15, 23, 42, 0.09);
@@ -8117,13 +8048,18 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
   box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 
+/* The avatar's own fill is translucent; content must not show through initials. */
+:is([data-app-top-bar], .agent-chat-header) [data-slot="avatar"] {
+  background: var(--one-chat-canvas, var(--app-layout-surface));
+}
+
 html.native-android [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
 html.native-android [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 96%,
     transparent
   );
 }
@@ -8141,11 +8077,6 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   --type-navigation-title-size: 16px;
   --profile-type-header-size: 16px;
   --profile-type-header-line: 22px;
-}
-
-[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"]::before,
-[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-one-brand"]::before {
-  content: none;
 }
 
 /* Feed search is portalled into the top bar and uses the shared Input type. */
@@ -13107,7 +13038,7 @@ html:has([data-profile-type-scale]),
   --one-header-artwork-size: 104px;
   --one-header-body-height: 174px;
   /* Compaction travel of the identity pill (scroll lifts it into the bar
-   * row). Shared by the transform below and the top dim's chrome bottom. */
+   * row). Shared by the transform below and the edge dissolve's chrome bottom. */
   --one-header-pill-lift: 70px;
   --one-header-pill-compact-scale: 0.95;
   height: calc(var(--one-header-body-height) + var(--agent-chat-header-safe-top));
@@ -13192,6 +13123,10 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-identity-pill] > p {
   justify-content: center;
 }
+/* The muted text color is under 4.5:1 on this pill in light mode. */
+.agent-chat-header [data-agent-chat-identity-pill] > p {
+  color: var(--app-secondary-label);
+}
 /* Room for every turn status ("Ready" to "Starting up…"), so the pill holds one
    size through a reply. 232px is the compact row's portrait, buttons and gutters.
    Puppy One shows no status line and keeps its own width. */
@@ -13207,11 +13142,7 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   max-width: 100%;
   border-radius: 999px;
   padding: 3px 13px;
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 94%,
-    transparent
-  );
+  background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
   border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
@@ -13256,11 +13187,9 @@ html.native-android [data-agent-settled-row="true"] {
   }
 }
 
-/* Preserve full-bleed surface colors under floating top controls across both
-   Agent Chat and Route Stages (Feed, Vault, Portfolio, Calendar, Mail, etc.).
-   Erasing the top to alpha=0 turned dark-mode routes into a black curtain;
-   instead, content glides edge-to-edge to y=0 under the shared 12%/28% veil,
-   while the bottom veil covers the dock. Neither edge needs a mask layer. */
+/* Full screens (Agent Chat and route stages) never mask their scroller: the edge
+   dissolve already covers both ends, so a mask here would fade content twice and
+   make the whole screen an offscreen layer on every frame. */
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
@@ -13373,13 +13302,13 @@ html.native-android [data-agent-settled-row="true"] {
   }
 }
 
-/* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):
+/* Agent Chat input to the shared edge dissolve:
  * the chrome is the compact bar row under the safe area. */
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --top-veil-chrome-bottom: calc(
+  --edge-chrome: calc(
     var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)
   );
-  --top-veil-surface: var(--one-chat-canvas, var(--app-layout-surface));
+  --edge-surface: var(--one-chat-canvas, var(--app-layout-surface));
 }
 
 /* During an idle snap the identity animates its transform. Interpolate the
@@ -13397,7 +13326,7 @@ html.native-android [data-agent-settled-row="true"] {
  * top-origin translation and scale, falling back to the safe bar before measurement.
  * Only the depth differs from other screens: the fade itself is the shared one. */
 [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before {
-  --top-veil-chrome-bottom: max(
+  --edge-chrome: max(
     calc(var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)),
     calc(
       var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) * var(--one-header-compact, 0) +
@@ -13426,11 +13355,7 @@ html.native-android [data-agent-settled-row="true"] {
 [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
 [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
   pointer-events: auto;
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 96%,
-    transparent
-  );
+  background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
   border-color: rgba(15, 23, 42, 0.09);
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
@@ -13452,11 +13377,7 @@ html.native-android [data-one-chat-split-section="true"] > .agent-chat-header .s
 html.native-android [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 88%,
-    transparent
-  );
+  background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
 }
 html.native-android.dark [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
 html.native-android.dark [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
@@ -13531,7 +13452,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
     transform: none !important;
   }
-  /* The pill stays put, so the top dim's chrome ends at its resting bottom. */
+  /* The pill stays put, so the dissolve's chrome ends at its resting bottom. */
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] {
     --one-header-pill-lift: 0px;
     --one-header-pill-compact-scale: 1;

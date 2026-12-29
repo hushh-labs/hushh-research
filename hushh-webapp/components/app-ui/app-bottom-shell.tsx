@@ -344,7 +344,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         data-bottom-chrome-progress-consumer=""
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}
       >
-        {/* Shared Option A Exponential Canvas Dissolve anchored beneath the floating bottom chrome. */}
+        {/* Shared edge dissolve anchored beneath the floating bottom chrome. */}
         <div
           aria-hidden
           data-testid="bottom-app-shell-mask-frame"
