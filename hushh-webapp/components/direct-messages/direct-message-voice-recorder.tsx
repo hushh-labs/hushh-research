@@ -290,12 +290,23 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     ) : null}
     <span className={styles.recordingStatus} role="status">
       <span className={styles.recordingDot} data-paused={phase === "paused" || undefined} aria-hidden="true" />
-      <span className={styles.recordingStatusLabel}>
-        {phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : phase === "paused" ? "Paused" : "Recording"}
-      </span>
-      {phase === "recording" || phase === "paused" ? (
-        <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
-      ) : null}
+      {phase === "paused" ? (
+        <>
+          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+          {" · "}
+          <span className={styles.recordingStatusLabel}>Paused</span>
+        </>
+      ) : phase === "recording" ? (
+        <>
+          <span className={styles.recordingStatusLabel}>Recording</span>
+          {" "}
+          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+        </>
+      ) : (
+        <span className={styles.recordingStatusLabel}>
+          {phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : "Pausing…"}
+        </span>
+      )}
     </span>
     <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" title={phase === "starting" ? "Cancel recording" : "Discard recording"} onClick={cancel}>
       <span>Cancel</span>
