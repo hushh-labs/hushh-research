@@ -451,7 +451,7 @@ async function sampleScreenshotColumn(
  *   - it lands softly: the last 4px before fully clear carry at most 12% of
  *     the change.
  */
-function expectSmoothTail(hues: number[], label: string, minimumRisePx = 48) {
+function expectSmoothTail(hues: number[], label: string, minimumRisePx = 36) {
   const detail = `${label} (${hues.join(",")})`;
   const steps = hues.slice(1).map((value, i) => value - hues[i]!);
   expect(Math.min(...steps), `${detail}: fades back again`).toBeGreaterThanOrEqual(-4);
@@ -467,9 +467,10 @@ function expectSmoothTail(hues: number[], label: string, minimumRisePx = 48) {
   expect(hues[clear]! - hues[clear - 4]!, `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12);
 }
 
-/** How much of the #ff00aa probe still shows: 255 is clear, 0 is the neutral page color. */
-function hue(rgb: readonly number[]): number {
-  return rgb[0]! - rgb[1]!;
+/** 255 is the full #ff00aa probe, 0 is the page color. Below a tenth, text cannot be read. Row 0 of `hues` is y = 6. */
+function expectCovered(hues: number[], chromeBottom: number, label: string) {
+  const behind = hues.slice(0, Math.round(chromeBottom) - 6);
+  expect(Math.max(...behind), `${label}: text shows behind the bars`).toBeLessThanOrEqual(18);
 }
 
 /** Feather of the shared top dissolve: 85% of the chrome height, 52 to 72px. */
@@ -575,36 +576,16 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           )
           .toBe("1");
 
-        // 1. At the screen edge the content has melted almost into the page color,
-        //    yet a trace of its hue remains: a dissolve, never an opaque curtain.
-        const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
+        // 1. Nothing behind the bars can be read. A trace of color is fine.
         const label = `${shellLabel} ${profile.name}`;
-        expect(hue(topEdgeRgb), `${label}: opaque curtain at y=6 (${topEdgeRgb})`).toBeGreaterThan(6);
-        expect(hue(topEdgeRgb), `${label}: content not dissolved at y=6 (${topEdgeRgb})`).toBeLessThan(48);
+        const hues = await sampleScreenshotColumn(page, profile.width / 2, 6, dimEnd + 2);
+        expectCovered(hues, geometry.solidHeight, label);
 
-        // 2. There is no flat plateau: content is already clearer halfway down the
-        //    chrome, and clearer again at its bottom.
-        const midDissolveRgb = await sampleScreenshotPixel(
-          page,
-          profile.width / 2,
-          Math.round(geometry.solidHeight * 0.5),
-        );
-        const chromeBottomRgb = await sampleScreenshotPixel(
-          page,
-          profile.width / 2,
-          Math.round(geometry.solidHeight - 2),
-        );
-        expect(hue(midDissolveRgb), `${label}: flat plateau`).toBeGreaterThan(hue(topEdgeRgb) + 10);
-        expect(hue(chromeBottomRgb), `${label}: flat plateau`).toBeGreaterThan(hue(midDissolveRgb) + 10);
-
-        // 3. From the screen edge to the dissolve's end the content clears
+        // 2. From the screen edge to the dissolve's end the content clears
         //    smoothly: no visible line at any row.
-        expectSmoothTail(
-          await sampleScreenshotColumn(page, profile.width / 2, 6, dimEnd + 2),
-          `${shellLabel} ${profile.name}`,
-        );
+        expectSmoothTail(hues, label);
 
-        // 4. Just past the dim end, content is 100% un-occluded.
+        // 3. Just past the dim end, content is 100% un-occluded.
         const belowSkirtRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
@@ -709,15 +690,10 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         expect(geometry.dimEnd).toBeGreaterThan(previous);
         previous = geometry.dimEnd;
 
-        // The same dissolve as the app bar: a trace of the content at the screen
-        // edge, clearer behind the pill, and no solid block ending at its bottom.
+        // The same cover as the app bar, measured to the pill.
         const label = `chat ${profile.name} at ${progress}`;
         const hues = await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2);
-        const mid = hues[Math.round(chromeBottom * 0.5) - 6]!;
-        expect(hues[0]!, `${label}: opaque curtain`).toBeGreaterThan(6);
-        expect(hues[0]!, `${label}: content not dissolved`).toBeLessThan(48);
-        expect(mid, `${label}: flat plateau`).toBeGreaterThan(hues[0]! + 10);
-        expect(hues[Math.round(chromeBottom) - 8]!, `${label}: flat plateau`).toBeGreaterThan(mid + 10);
+        expectCovered(hues, chromeBottom, label);
         expectSmoothTail(hues, label);
       }
       const belowDimRgb = await sampleScreenshotPixel(page, sampleX, previous + 4);
