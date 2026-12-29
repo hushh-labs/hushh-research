@@ -15,7 +15,7 @@ function readMobile(): boolean {
   if (source === window.matchMedia) return mobile
   source = window.matchMedia
   mobile = window.innerWidth < MOBILE_BREAKPOINT
-  window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`).addEventListener("change", () => {
+  window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 0.02}px)`).addEventListener("change", () => {
     mobile = window.innerWidth < MOBILE_BREAKPOINT
     listeners.forEach((notify) => notify())
   })
