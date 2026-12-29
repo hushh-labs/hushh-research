@@ -21,7 +21,7 @@ STORES = {
 
 
 _PART_NAMES = re.compile(
-    r"\b(feet|lids?|replacement|spares?|spouts?|gaskets?|risers?|clips?|keychains?|testers?|sleeves?|covers?)\b",
+    r"\b(feet|bases?|bodies|body|lids?|replacement|spares?|spouts?|gaskets?|risers?|clips?|keychains?|testers?|sleeves?|covers?)\b",
     re.IGNORECASE,
 )
 
@@ -29,7 +29,7 @@ _PART_NAMES = re.compile(
 def _relevant_listing(product: str, title: str, kind: str) -> bool:
     if _PART_NAMES.search(product):
         return True
-    return not (_PART_NAMES.search(title) or kind.lower() in {"internal", "spare parts", "replacement parts"})
+    return not (_PART_NAMES.search(title) or kind.lower() in {"internal", "spare part", "spare parts", "replacement part", "replacement parts"})
 
 
 async def search_offers(product: str, catalog: str, budget_cents: int | None = None) -> dict:
