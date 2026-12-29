@@ -180,6 +180,43 @@ def _lock(owner: str, credential: str) -> asyncio.Lock:
     return held
 
 
+# Gmail reads one mailbox's checks may make in a minute. Gmail allowed about 1,400 when measured and
+# counts opening and sending against the same limit, so the rest is left for the owner.
+_READS_A_MINUTE = 900
+# After Gmail refuses a check for reading too fast, half of what it had read, for this long. That fits
+# Google projects with a lower limit too: 6,000 units a minute is 150 conversations.
+_SLOWER_SECONDS = 600.0
+_FEWEST_READS_A_MINUTE = 75
+# By owner: when reads were made and how many, and the lower limit with when it ends. Counts only.
+_recent_reads: dict[str, list[tuple[float, int]]] = {}
+_slower: dict[str, tuple[int, float]] = {}
+
+
+def _reads_in_last_minute(owner: str) -> int:
+    since = time.monotonic() - 60
+    for one in [one for one, reads in _recent_reads.items() if reads[-1][0] <= since]:
+        del _recent_reads[one]
+    return sum(count for at, count in _recent_reads.get(owner, []) if at > since)
+
+
+def _has_room(owner: str) -> bool:
+    limit, until = _slower.get(owner, (0, 0.0))
+    if time.monotonic() >= until:
+        _slower.pop(owner, None)
+        limit = _READS_A_MINUTE
+    return _reads_in_last_minute(owner) < limit
+
+
+def _note_reads(owner: str, count: int, *, refused: bool) -> None:
+    since = time.monotonic() - 60
+    if count:
+        kept = [read for read in _recent_reads.get(owner, []) if read[0] > since]
+        _recent_reads[owner] = [*kept, (time.monotonic(), count)]
+    if refused:
+        half = max(_FEWEST_READS_A_MINUTE, _reads_in_last_minute(owner) // 2)
+        _slower[owner] = (half, time.monotonic() + _SLOWER_SECONDS)
+
+
 # A first scan that used its time in the middle of a Gmail page leaves that page here, so the request the
 # app asks for at once carries on from it instead of listing and reading the same page again. It holds
 # only conversation ids, times and the owner's marks (no text), is used once, and is dropped after a
@@ -350,17 +387,26 @@ class _Run:
             raise GmailMetadataError("source_changed")
 
     async def _read(self, call):
-        """One provider read, tried again once after the grant is confirmed if Gmail was busy."""
+        """One provider read, tried again once after the grant is confirmed if Gmail was busy.
+
+        It waits for room in the mailbox's minute, but never past the time this run has.
+        """
         for attempt in (0, 1):
+            while not _has_room(self.owner) and not self._out_of_time():
+                await asyncio.sleep(0.5)
             reader = self.new_reader()
+            refused = False
             try:
                 return await call(reader)
             except GmailMetadataError as exc:
+                refused = bool(getattr(reader, "rate_limited", False))
                 if exc.code != "retryable" or attempt:
                     raise
                 await self.check()
             finally:
-                self.gmail_calls += int(getattr(reader, "api_calls", 0) or 0)
+                calls = int(getattr(reader, "api_calls", 0) or 0)
+                self.gmail_calls += calls
+                _note_reads(self.owner, calls, refused=refused)
 
     async def _save(self, *, force: bool = False) -> None:
         if not self.ledger.dirty or ai_selection_revision() != self.revision:
@@ -1837,3 +1883,5 @@ def forget_assessments() -> None:
     """Drop everything this runtime remembers without a durable store. For tests and sign-out."""
     _volatile._ledgers.clear()
     _page_memo.clear()
+    _recent_reads.clear()
+    _slower.clear()

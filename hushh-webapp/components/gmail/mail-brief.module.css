@@ -401,25 +401,6 @@
   line-height: 21px;
 }
 .state p { margin: 0; }
-.skeleton {
-  height: 132px;
-  border-radius: var(--mail-radius);
-  background: var(--app-neutral-fill);
-  animation: briefPulse 1.4s ease-in-out infinite;
-}
-@keyframes briefPulse { 50% { opacity: 0.55; } }
-@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
-.updated {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 6px;
-  margin: 0;
-  color: var(--app-secondary-label);
-  font-size: var(--one-type-caption-size);
-  line-height: 18px;
-}
-.updated .link { min-height: 44px; font-size: var(--one-type-action-size); line-height: 18px; }
 
 /* ── Why this? ── */
 .whyReason { margin: 0 0 12px; font-size: var(--one-type-body-size); line-height: 21px; }

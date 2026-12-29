@@ -5,7 +5,7 @@ import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
-import { forgetConversations, heldConversation, readConversationAhead } from "@/lib/mail/prepared-conversation";
+import { forgetConversations, heldConversation, newerConversation, readConversationAhead, readConversationInTurn } from "@/lib/mail/prepared-conversation";
 import type { MissingPerson } from "@/lib/mail/mail-send-doubts";
 import { chosenFiles, fileToBase64, recipientsOf, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
@@ -798,10 +798,7 @@ function mailFollowupsClient() {
               if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
               const brief = accept(wire, !wire.scan.complete);
               // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
-              if (!brief || wire.scan.complete || wire.scan.paused === true) {
-                forgetConversations(); // What it found may be a newer email in one of them.
-                return brief;
-              }
+              if (!brief || wire.scan.complete || wire.scan.paused === true) return brief;
             }
           }
         } finally {
@@ -883,12 +880,14 @@ function mailFollowupsClient() {
     /**
      * The whole conversation an email is in. `onFirst` hears that email's own text as soon as it is
      * read, when the conversation is not here yet: one email arrives well before all of them.
+     * `onNewer` hears the conversation again when it was here and its emails have changed since.
      */
     conversation: async (
       box: FollowupMailbox,
       source: string,
       signal: AbortSignal,
       onFirst?: (email: MailEvidence) => void,
+      onNewer?: (page: MailConversationPage) => void,
     ): Promise<MailConversationPage> => {
       signal.throwIfAborted();
       const entry = heldConversation(conversationKey(box, source), () => readConversation(box, source));
@@ -898,11 +897,18 @@ function mailFollowupsClient() {
           () => undefined, // The conversation says whether it could be read.
         );
       }
-      return untilAborted(entry.work, signal);
+      const page = await untilAborted(entry.work, signal);
+      if (onNewer) {
+        void newerConversation(conversationKey(box, source), () => readConversation(box, source)).then(
+          (newer) => { if (newer && !signal.aborted) onNewer(newer); },
+          () => undefined, // What is on screen stays.
+        );
+      }
+      return page;
     },
-    /** The owner is reaching for this email. Reading never marks it read, and a failure is silent. */
-    conversationAhead: (box: FollowupMailbox, source: string) =>
-      readConversationAhead(conversationKey(box, source), () => readConversation(box, source)),
+    /** The owner is reaching for this email, or it is in turn on screen. Reading never marks it read, and a failure is silent. */
+    conversationAhead: (box: FollowupMailbox, source: string, inTurn = false) =>
+      (inTurn ? readConversationInTurn : readConversationAhead)(conversationKey(box, source), () => readConversation(box, source)),
     /**
      * The pictures of an email that is open, fetched by the owner's agent so the sender never sees the
      * owner's device. A few at a time, one request after another, shown as they arrive. One that cannot be fetched keeps its description.

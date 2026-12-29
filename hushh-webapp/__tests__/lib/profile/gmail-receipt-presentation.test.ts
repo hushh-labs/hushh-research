@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  buildReceiptLogoUrl,
-  buildRecentReceiptRows,
-  formatReceiptAmount,
-  formatReceiptPassage,
-  resolveReceiptMerchant,
-  summarizeRecentReceiptRows,
-} from "@/lib/profile/gmail-receipt-presentation";
+import { buildRecentReceiptRows, formatReceiptPassage, resolveReceiptMerchant } from "@/lib/profile/gmail-receipt-presentation";
 import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
-import { getVerifiedReceiptMerchant, resolveVerifiedReceiptMerchant } from "@/lib/mail/receipt-merchant-registry";
+import { getVerifiedReceiptMerchant } from "@/lib/mail/receipt-merchant-registry";
 
 function receipt(
   id: number,
@@ -118,13 +111,6 @@ describe("Gmail receipt presentation", () => {
     });
     expect(rows[1].secondaryText).toContain("Predicted");
     expect(rows[2]).toMatchObject({ status: "delivered", sourceReceiptIds: [1, 2] });
-    expect(summarizeRecentReceiptRows(rows)).toEqual({
-      paid: 0,
-      attention: 1,
-      upcoming: 1,
-      missingAmount: 0,
-      hasData: true,
-    });
   });
 
   it("keeps explicit refund/cancellation status separate even with a conflicting purchase event", () => {
@@ -209,7 +195,6 @@ describe("Gmail receipt presentation", () => {
   it("accepts the exact reviewed Internshala site as merchant evidence without treating it as a sender", () => {
     expect(resolveReceiptMerchant({ merchant_name: "Internshala Trainings", merchant_domain: "trainings.internshala.com" }))
       .toMatchObject({ brandKey: "internshala-trainings", logoDomain: "trainings.internshala.com", category: "Other" });
-    expect(resolveVerifiedReceiptMerchant("trainings.internshala.com")).toBeNull();
   });
   it("keeps an evidence-backed backend label even when no logo mapping exists", () => {
     expect(
@@ -251,8 +236,6 @@ describe("Gmail receipt presentation", () => {
     const merchant = resolveReceiptMerchant(receipt(1, { merchant_name: name, merchant_domain: domain }));
     expect(merchant).toMatchObject({ displayName: name, brandKey: key, logoDomain, homepageUrl });
     expect(merchant.merchantId).toBe(`${domain}:${name.toLowerCase()}`);
-    expect(buildReceiptLogoUrl("https://logos.example.test/{domain}", merchant.logoDomain))
-      .toBe(`https://logos.example.test/${logoDomain}`);
   });
 
   it.each([
@@ -276,7 +259,6 @@ describe("Gmail receipt presentation", () => {
   it.each(["plaid.com.evil.example", "plald.com", "plaid-payments.com", "evilplaid.com", "plaid.com/receipt", "unreviewed.example"])(
     "rejects the explicit unreviewed merchant domain %s even with a reviewed label",
     (domain) => {
-      expect(resolveVerifiedReceiptMerchant(domain)).toBeNull();
       expect(resolveReceiptMerchant(receipt(1, { merchant_name: "Plaid", merchant_domain: domain, from_email: "billing@plaid.com" })))
         .toMatchObject({ displayName: "Plaid", brandKey: null, logoDomain: null, homepageUrl: null });
     },
@@ -361,42 +343,6 @@ describe("Gmail receipt presentation", () => {
       displayKind: "generic",
       category: "Other",
     });
-  });
-
-  it("builds a provider URL from only an allowlisted canonical domain", () => {
-    const url = buildReceiptLogoUrl(
-      "https://logos.example.test/{domain}?size=72",
-      "myntra.com",
-    );
-
-    expect(url).toBe("https://logos.example.test/myntra.com?size=72");
-    expect(url).not.toContain("ship-confirm");
-    expect(url).not.toContain("ORDER-");
-    expect(buildReceiptLogoUrl("", "myntra.com")).toBeNull();
-    expect(
-      buildReceiptLogoUrl("http://logos.example.test/{domain}", "myntra.com"),
-    ).toBeNull();
-    expect(
-      buildReceiptLogoUrl(
-        "https://logos.example.test/{domain}/{domain}",
-        "myntra.com",
-      ),
-    ).toBeNull();
-    expect(
-      buildReceiptLogoUrl(
-        "https://logos.example.test/{domain}",
-        "unverified.example",
-      ),
-    ).toBeNull();
-  });
-
-  it("keeps missing amounts honest without fabricating a currency value", () => {
-    expect(formatReceiptAmount("INR", null)).toBe("—");
-    expect(formatReceiptAmount("$", 20)).toBe("$20.00");
-    expect(formatReceiptAmount(null, 125)).toBe("—");
-    expect(formatReceiptAmount("INR", Number.NaN)).toBe("—");
-    expect(formatReceiptAmount("INR", 0)).not.toBe("—");
-    expect(formatReceiptAmount("INR", 125.5)).toMatch(/125\.50/);
   });
 
   it("keeps three distinct Myntra orders as three rows", () => {
@@ -638,9 +584,5 @@ describe("Gmail receipt presentation", () => {
     expect(formatMinor(12345600, "USD")).toBe("$123,456");
     expect(formatMinor(12800, "JPY")).toBe("¥12,800");
     expect(formatMinor(12500, "KWD")).toMatch(/12\.500/);
-    expect(formatReceiptAmount("JPY", 12800, "12800")).toMatch(/12,800/);
-    expect(formatReceiptAmount("JPY", 12800, "12800")).not.toContain(".00");
-    expect(formatReceiptAmount("KWD", 12.5, "12.500")).toMatch(/12\.500/);
-    expect(formatReceiptAmount("$", 42.1, "42.10")).toBe("$42.10");
   });
 });

@@ -16,10 +16,6 @@ import { ApiService } from "@/lib/services/api-service";
 const BASE = "/api/one/mail/overview";
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** The provider returns one bounded page; there is no continuation or total. */
-export const MAIL_OVERVIEW_ROW_CAP = 25;
-/** What Recent mail shows before "View more". */
-export const MAIL_OVERVIEW_INITIAL_ROWS = 5;
 export const MAIL_SEARCH_QUERY_MAX = 512;
 
 /** What the private agent answers when the owner's AI key has no credit left. */
@@ -331,20 +327,6 @@ export type Auth = {
 export function accountField(input: Auth): { expected_account?: string } {
   const account = String(input.expectedAccount ?? "").trim();
   return account ? { expected_account: account } : {};
-}
-
-/** The newest Inbox mail, newest first. Reads nothing but the Inbox. */
-export async function fetchRecentMail(
-  input: Auth & { limit?: number },
-): Promise<MailOverviewPage> {
-  const limit = Math.min(
-    MAIL_OVERVIEW_ROW_CAP,
-    Math.max(1, Math.trunc(input.limit ?? MAIL_OVERVIEW_INITIAL_ROWS)),
-  );
-  return parseMailOverviewPage(
-    await overviewPost("/recent", { limit, ...accountField(input) }, input),
-    "recent",
-  );
 }
 
 /** One explicit Gmail search over all mail except Spam and Trash. Never "all mail". */

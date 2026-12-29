@@ -205,7 +205,6 @@ export function analyzeReceipts(
   });
   return { ...base, status: "ok", group_by: request.group_by, truncated, currency_totals, results: ranked };
 }
-export type ReceiptAnalysisResult = ReturnType<typeof analyzeReceipts>;
 
 const RANGE_RULE = "from_date is inclusive and to_date exclusive (YYYY-MM-DD). Pass timezone exactly as the instruction gives it.";
 /** Same text as the hub's RECEIPT_FUNCTION_DESCRIPTIONS; the hub serves its own copy to the model. */

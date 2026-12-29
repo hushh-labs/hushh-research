@@ -226,7 +226,8 @@ export const MailInboxService = {
     } catch {
       throw outcomeUnknown();
     } finally {
-      forgetConversations();
+      // The other changes move or mark a conversation. Its emails stay the same.
+      if (action === "trash" || action === "untrash") forgetConversations();
     }
     if (!confirmed.ok) throw knownFailure(await failureCode(confirmed)) ?? outcomeUnknown();
     const receipt = confirmationSchema.safeParse(await confirmed.json().catch(() => null));

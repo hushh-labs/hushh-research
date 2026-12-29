@@ -31,7 +31,6 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from email.utils import getaddresses
 from typing import Any
@@ -74,8 +73,6 @@ _TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 # ambiguity is handled per request, never by abandoning a POST mid-flight.
 _READ_DEADLINE_SECONDS = 25.0
 _DRAFT_SEND_KEY_PREFIX = "draft-send:"
-
-DraftsFetch = Callable[[str], Awaitable[dict[str, Any]]]
 
 
 def _error(code: str, message: str, status_code: int) -> GmailApiError:

@@ -36,7 +36,7 @@
       "control_ids": ["visit_receipt_merchant"],
       "state_exposure": [],
       "docs_references": [
-        "components/gmail/gmail-recent-receipts.tsx",
+        "components/gmail/gmail-receipts-page.tsx",
         "lib/mail/receipt-merchant-registry.ts"
       ],
       "speaker_persona": "one"
@@ -301,7 +301,7 @@
       ],
       "state_exposure": [],
       "docs_references": [
-        "components/gmail/receipt-sync-toolbar.tsx"
+        "components/gmail/gmail-receipts-page.tsx"
       ],
       "speaker_persona": "one"
     },
@@ -340,7 +340,7 @@
       ],
       "state_exposure": [],
       "docs_references": [
-        "components/gmail/receipt-sync-toolbar.tsx"
+        "components/gmail/gmail-receipts-page.tsx"
       ],
       "speaker_persona": "one"
     }

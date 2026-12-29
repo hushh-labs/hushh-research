@@ -49,7 +49,6 @@ __tests__/components/finance-decision-card-compact.test.tsx	Decision card layout
 __tests__/components/finance-market-hub-tab-switch.contract.test.tsx	Market tab switching
 __tests__/components/finance-stream-presentation.test.tsx	Analysis stream display
 __tests__/components/flow-actions.test.tsx	Button ordering
-__tests__/components/gmail-nudges-section-loading.contract.test.ts	Greps loading placeholder
 __tests__/components/keyboard-inset-manager-mobile-web.test.tsx	on-screen keyboard layout insets
 __tests__/components/live-map-disposal.test.tsx	map marker and listener cleanup
 __tests__/components/live-mirror-parity.test.tsx	memory preview matches profile view
@@ -205,9 +204,6 @@ components/agent/__tests__/opportunity-nudge-card.test.tsx	Marketplace nudge acc
 components/app-ui/__tests__/sheet-parts.test.tsx	Row tap targets
 components/connect/__tests__/connect-person-row.test.tsx	Person row layout
 components/connect/__tests__/nearby-directories.test.tsx	Keeps a directory mounted
-components/gmail/__tests__/gmail-chat-panel.test.tsx	Touch target sizing
-components/gmail/__tests__/gmail-nudges-section.test.tsx	Stops background retries
-components/gmail/__tests__/receipt-sync-status.test.ts	Plural wording
 components/icons/ui/__tests__/weave-geometry.test.ts	Icon geometry
 components/one-location/nearby-check-in/__tests__/nearby-place-categories.test.ts	Category chips and layout spec
 components/one-location/nearby-check-in/__tests__/star-rating-input.test.tsx	Star control display

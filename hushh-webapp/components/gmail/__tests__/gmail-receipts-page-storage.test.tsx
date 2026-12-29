@@ -6,7 +6,7 @@ import { webcrypto } from "node:crypto";
 const fixture = vi.hoisted(() => ({
   user: { uid: "synthetic-owner", getIdToken: vi.fn().mockResolvedValue("synthetic-id-token") },
   capture: vi.fn(), started: vi.fn(), settled: vi.fn(),
-  scan: vi.fn(), success: vi.fn(), clearMemory: vi.fn(), completion: 0,
+  scan: vi.fn(), success: vi.fn(), clearMemory: vi.fn(),
   gmail: { status: { connected: true, configured: true, google_sub: "synthetic-account", receipt_sync_available: true, connection_state: "connected", last_sync_status: "completed" },
     loadingStatus: false, statusError: null, syncRun: null, sync: vi.fn(), refreshStatus: vi.fn(),
     presentation: { isConnected: true, state: "connected", badgeLabel: "Connected" } },
@@ -21,7 +21,6 @@ vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActio
 vi.mock("@/lib/capacitor", () => ({ HushhAuth: {} }));
 vi.mock("@/lib/pkm/markdown-memory", () => ({ clearMarkdownMemory: fixture.clearMemory }));
 vi.mock("sonner", () => ({ toast: { success: fixture.success, error: vi.fn() } }));
-vi.mock("@/components/gmail/gmail-receipt-memory-save", () => ({ GmailReceiptMemorySave: (props: { syncCompletion: number }) => { fixture.completion = props.syncCompletion; return null; } }));
 vi.mock("@/components/gmail/gmail-information-requests-section", () => ({ default: () => null }));
 vi.mock("@/components/gmail/gmail-verification-onboarding", () => ({ GmailVerificationOnboarding: () => null }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({ VaultUnlockDialog: () => null }));

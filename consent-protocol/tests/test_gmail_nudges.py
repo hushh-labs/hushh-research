@@ -18,7 +18,6 @@ from hushh_mcp.services.gmail_nudges import (
     extract_meeting_url,
     is_automated_sender,
     looks_like_meeting,
-    parse_from_header,
     parse_ics_datetime,
     parse_ics_event,
 )
@@ -118,12 +117,6 @@ def test_is_automated_sender():
     assert is_automated_sender("notifications@github.com") is True
     assert is_automated_sender("garbled") is True  # unparseable -> treat as automated
     assert is_automated_sender("ravi@acme.com") is False
-
-
-def test_parse_from_header():
-    assert parse_from_header("Ravi Kumar <ravi@acme.com>") == ("Ravi Kumar", "ravi@acme.com")
-    # No display name -> falls back to local part.
-    assert parse_from_header("sam@acme.com") == ("sam", "sam@acme.com")
 
 
 # --- upcoming meeting -------------------------------------------------------

@@ -138,6 +138,8 @@ export default defineConfig({
         /lost-vault-delete\.layout\.spec\.ts/,
         // The email frame is measured from outside, and iOS reads mail in WebKit.
         /mail-thread\.layout\.spec\.ts/,
+        // A row that opened an email once stopped answering in WebKit only.
+        /mail-inbox\.layout\.spec\.ts/,
         // Puppy shares One composer geometry and touch machine controls.
         /puppy-chat-controls\.layout\.spec\.ts/,
         /one-location-duration-dialog\.layout\.spec\.ts/,
@@ -226,11 +228,7 @@ export default defineConfig({
         /mail-overview\.layout\.spec\.ts/,
         /calendar-connected-workspace\.layout\.spec\.ts/,
         /calendar-booking-join\.layout\.spec\.ts/,
-        // receipt-sync-hero: the receipt hero and compact table are shipped
-        // inside the iOS WKWebView and the fixture is self-contained.
-        /receipt-sync-hero\.layout\.spec\.ts/,
         /receipt-pagination\.layout\.spec\.ts/,
-        /receipt-storage\.layout\.spec\.ts/,
         /connections-drawer\.layout\.spec\.ts/,
         /history-motion\.layout\.spec\.ts/,
         /profile-legal-connectors\.layout\.spec\.ts/,

@@ -680,12 +680,6 @@ def _amount_evidence(text: str, *, prefer_refund: bool = False) -> dict[str, Any
     }
 
 
-def _extract_primary_amount(text: str) -> tuple[Decimal | None, str | None, str | None]:
-    """Extract the verified (amount, currency, quote) from email text, or none when it is unclear."""
-    evidence = _amount_evidence(text)
-    return evidence["amount"], evidence["currency"], evidence["quote"]
-
-
 def _infer_merchant(sender: str, subject: str) -> str:
     cleaned_sender = re.sub(r"\s*<[^>]+>", "", str(sender or "")).strip().strip("\"'")
     if cleaned_sender and "@" in cleaned_sender:

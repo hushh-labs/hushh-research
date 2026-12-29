@@ -2100,3 +2100,11 @@ tests/test_token.py
 tests/test_token_testing_bypass_removed.py
 tests/test_trusted_device_service.py
 tests/test_vault.py
+
+# Mail refuses forged senders, other owners, oversized requests and a second send of one email.
+tests/services/test_email_authentication_results.py
+tests/services/test_email_delivery_queue_service.py
+tests/test_gmail_information_request_routes.py
+tests/test_gmail_path_param_bounds.py
+tests/test_gmail_receipt_memory_route_bounds.py
+tests/test_mail_attachments.py

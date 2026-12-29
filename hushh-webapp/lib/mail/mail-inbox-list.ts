@@ -171,8 +171,8 @@ export class MailInboxList {
     if (this.state.page > 0) this.publish({ page: this.state.page - 1, turnFailed: false });
   };
 
-  /** Looks for newer mail without touching what is on screen. */
-  readonly check = async () => {
+  /** Looks for newer mail without touching what is on screen. `returned`: the owner just came back to it, so mail that left since may go. */
+  readonly check = async (returned = false) => {
     if (this.state.status !== "ready" || this.state.page > 0 || this.state.filling || this.checking) return;
     const { signal } = this.controller;
     const current = this.reading;
@@ -190,12 +190,16 @@ export class MailInboxList {
     const waiting = (candidate.pages[0] ?? []).filter((item) => !current.seen.has(item.source)).length;
     if (waiting) {
       this.newer = candidate;
-      this.set({ waiting });
+      // The rows on screen stay in place, as they are now: some may have been read or starred elsewhere.
+      const now = new Map(candidate.pages[0]!.map((item) => [item.source, item]));
+      current.pages[0] = (current.pages[0] ?? []).map((item) => now.get(item.source) ?? item);
+      this.onRead?.(current.pages[0].filter((item) => now.has(item.source)), candidate.startedAt);
+      this.publish({ waiting });
       return;
     }
     // The same conversations in the same places: only what was read or starred elsewhere can differ.
     const places = (rows: readonly InboxItem[] = []) => rows.map((item) => item.source).join();
-    if (places(candidate.pages[0]) !== places(current.pages[0])) return;
+    if (places(candidate.pages[0]) !== places(current.pages[0])) return returned ? this.adopt(candidate, 0) : undefined;
     current.pages[0] = candidate.pages[0] ?? [];
     current.streams.forEach((stream, index) => { stream.unread = candidate.streams[index]!.unread; });
     this.onRead?.(current.pages[0], candidate.startedAt);

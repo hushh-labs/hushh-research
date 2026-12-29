@@ -116,8 +116,6 @@ _PAID_SUBJECT = re.compile(
     r"\b(receipt|invoice|payment|paid|renew(?:al|ed)|charged|billing|order|purchase|subscription)\b",
     re.I,
 )
-# Second-level public suffixes whose registrable domain keeps three labels.
-_TWO_LEVEL = frozenset({"co.in", "co.uk", "com.au", "co.nz", "co.jp", "com.br", "co.za", "com.sg"})
 
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
 

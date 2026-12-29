@@ -14,7 +14,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from email.utils import parseaddr
 
 # Nudge type identifiers (stable — the frontend keys card rendering off these).
 NUDGE_NEEDS_REPLY = "needs_reply"
@@ -117,17 +116,6 @@ def is_automated_sender(from_email: str | None) -> bool:
         return True  # unparseable sender -> not a human to reply to
     localpart = email.split("@", 1)[0]
     return any(marker in localpart for marker in _AUTOMATED_LOCALPARTS)
-
-
-def parse_from_header(raw_from: str | None) -> tuple[str, str]:
-    """Split a raw ``From`` header into (display_name, email). Falls back the
-    display name to the email's local part when no name is present."""
-    name, email = parseaddr(raw_from or "")
-    email = _normalize_email(email)
-    name = (name or "").strip()
-    if not name and email:
-        name = email.split("@", 1)[0]
-    return name, email
 
 
 def _newest_message(thread: NudgeThread) -> NudgeMessage | None:

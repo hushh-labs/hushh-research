@@ -179,33 +179,3 @@ export function formatMinor(minor: number, currency: string): string {
     return `${major.toFixed(exponent)} ${code}`;
   }
 }
-
-export function formatMajorCompact(
-  amount: number | null | undefined,
-  currency: string | null | undefined,
-  amountDecimal?: string | null,
-): string | null {
-  const rawCurrency = String(currency || "").trim();
-  if (!rawCurrency) return null;
-  if (rawCurrency === "$") {
-    const parsed =
-      amountDecimal && DECIMAL_AMOUNT_PATTERN.test(amountDecimal)
-        ? Number(amountDecimal)
-        : amount;
-    if (typeof parsed !== "number" || !Number.isFinite(parsed)) return null;
-    const formatted = new Intl.NumberFormat("en-US", {
-      minimumFractionDigits: Number.isInteger(parsed) ? 0 : 2,
-      maximumFractionDigits: 2,
-    }).format(parsed);
-    return `$${formatted}`;
-  }
-  if (amountDecimal && DECIMAL_AMOUNT_PATTERN.test(amountDecimal)) {
-    const minorBig = parseDecimalToMinorBigInt(amountDecimal, rawCurrency);
-    if (minorBig !== null) {
-      const asNum = Number(minorBig);
-      if (Number.isSafeInteger(asNum)) return formatMinor(asNum, rawCurrency);
-    }
-  }
-  const minor = toMinor(amount, rawCurrency);
-  return minor === null ? null : formatMinor(minor, rawCurrency);
-}

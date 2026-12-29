@@ -11,7 +11,7 @@ const mail = vi.hoisted(() => ({ page: vi.fn(), act: vi.fn(), conversation: vi.f
 vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
   ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: mail.act },
 }));
-vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
+vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: () => undefined, folderCounts: async () => ({ inbox: null, drafts: 0 }) } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn(), noticeText: vi.fn() }) }));
 
 const box = { account: "account-work", connection: "grant-work", address: "me@example.test" };
@@ -37,7 +37,7 @@ beforeEach(async () => {
   await act(async () => undefined);
   fireEvent.focus(field());
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); for (const mock of Object.values(mail)) mock.mockReset(); });
+afterEach(() => { cleanup(); advanceVaultSessionEpoch(); vi.useRealTimers(); for (const mock of Object.values(mail)) mock.mockReset(); });
 
 describe("Mail search", () => {
   it("waits for a pause, then offers people, a few emails and every result", async () => {
@@ -158,7 +158,7 @@ describe("Mail search", () => {
   it("opens a suggested email", async () => {
     type("found"); await pause();
     fireEvent.click(screen.getByRole("option", { name: /found subject/ }));
-    expect(mail.conversation).toHaveBeenCalledWith(box, mailRow("found").source, expect.any(AbortSignal), expect.any(Function));
+    expect(mail.conversation).toHaveBeenCalledWith(box, mailRow("found").source, expect.any(AbortSignal), expect.any(Function), expect.any(Function));
   });
 
   it("says nothing matched, and keeps what was typed out of the address", async () => {

@@ -400,41 +400,6 @@ def test_monitor_source_content_is_transient_and_fingerprinted(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_personal_monitor_inbox_read_is_bounded_and_not_a_receipt_query(monkeypatch):
-    service = GmailReceiptsService()
-    captured: dict[str, object] = {}
-
-    async def ensure_access_token(*, user_id: str):
-        assert user_id == "owner"
-        return _monitor_access()
-
-    async def list_messages(**kwargs):
-        captured.update(kwargs)
-        return {"messages": [{"id": "one"}, {"id": "two"}]}
-
-    async def get_full(*, access_token: str, gmail_message_id: str):
-        return {
-            "id": gmail_message_id,
-            "threadId": f"thread-{gmail_message_id}",
-            "labelIds": ["INBOX", "UNREAD"],
-        }
-
-    monkeypatch.setattr(service, "_ensure_access_token", ensure_access_token)
-    monkeypatch.setattr(service, "_list_messages", list_messages)
-    monkeypatch.setattr(service, "_get_message_full", get_full)
-
-    messages = await service.list_personal_inbox_messages_for_monitoring(
-        user_id="owner", mailbox_grant_revision="grant-A", limit=99
-    )
-
-    assert [message["id"] for message in messages] == ["one", "two"]
-    assert captured["max_results"] == 30
-    assert "category:purchases" not in str(captured["query_text"])
-    assert "in:inbox" in str(captured["query_text"])
-    assert "is:unread" not in str(captured["query_text"])
-
-
-@pytest.mark.asyncio
 async def test_personal_monitor_inbox_page_keeps_gmail_cursor_server_side(monkeypatch):
     service = GmailReceiptsService()
     captured: dict[str, object] = {}

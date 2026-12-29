@@ -5,7 +5,6 @@ import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import type { PrivateReceiptMailbox } from "@/lib/services/gmail-receipts-service";
 import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import {
   isReceiptIconHint,
   resolveReceiptIconHint,
@@ -330,69 +329,6 @@ export function applyReceiptPreferencesToSnapshot(
   return registerProjectedReceiptSnapshot(projected, snapshot, categoryByRowRef);
 }
 
-export function applyReceiptPreferencesToRows(
-  rows: readonly RecentReceiptRow[],
-  prefs: ReceiptPreferencesV1 | null | undefined,
-): RecentReceiptRow[] {
-  if (
-    !prefs ||
-    (!Object.keys(prefs.merchant_overrides).length && !Object.keys(prefs.receipt_overrides).length)
-  ) {
-    return [...rows];
-  }
-  return rows.map((row) => {
-    const matchedReceiptKey =
-      (prefs.receipt_overrides[row.primaryReceiptKey] ? row.primaryReceiptKey : null) ??
-      (prefs.receipt_overrides[row.id] ? row.id : null) ??
-      row.sourceReceiptKeys.find((key) => Boolean(prefs.receipt_overrides[key])) ??
-      row.primaryReceiptKey;
-    const override = resolveCategoryOverride(prefs, {
-      receiptKey: matchedReceiptKey,
-      ref: row.id,
-      merchantName: row.displayKind === "merchant" ? row.merchantName : null,
-    });
-    if (!override) return row;
-    const nextHint = override.icon_hint ?? resolveReceiptIconHint(row.iconHint, override.category);
-    const nextSecondaryDetail =
-      row.displayKind === "merchant" &&
-      override.category !== "Other" &&
-      override.category !== "Uncategorized"
-        ? override.category
-        : null;
-    const prevCategorySecondary =
-      row.displayKind === "merchant"
-        ? row.category === "Other"
-          ? "Uncategorized"
-          : row.category
-        : row.category === "Uncategorized" || row.category === "Other"
-          ? "Uncategorized"
-          : null;
-    const nextCategorySecondary =
-      row.displayKind === "merchant"
-        ? override.category === "Other"
-          ? "Uncategorized"
-          : override.category
-        : override.category === "Uncategorized" || override.category === "Other"
-          ? "Uncategorized"
-          : null;
-    let nextSecondaryText = row.secondaryText;
-    if (prevCategorySecondary && row.secondaryText.startsWith(prevCategorySecondary)) {
-      const rest = row.secondaryText.slice(prevCategorySecondary.length).replace(/^\s*·\s*/, "");
-      nextSecondaryText = [nextCategorySecondary, rest].filter(Boolean).join(" · ");
-    } else if (nextCategorySecondary && !row.secondaryText.includes(nextCategorySecondary)) {
-      nextSecondaryText = [nextCategorySecondary, row.secondaryText].filter(Boolean).join(" · ");
-    }
-    return {
-      ...row,
-      category: override.category,
-      iconHint: nextHint,
-      secondaryDetail: nextSecondaryDetail,
-      secondaryText: nextSecondaryText,
-      searchText: `${row.searchText} ${override.category}`.trim(),
-    };
-  });
-}
-
 export function upsertReceiptCategoryOverride(
   current: ReceiptPreferencesV1 | null | undefined,
   params: {
@@ -549,31 +485,6 @@ async function readLocalPreferences(
 export interface LoadedReceiptPreferences {
   prefs: ReceiptPreferencesV1 | null;
   revision: number;
-}
-
-export async function readCachedReceiptPreferences(
-  session: ReceiptPrefsSession,
-  accountOrBinding: string,
-  options: { alreadyBound?: boolean; privateMailbox?: PrivateReceiptMailbox } = {},
-): Promise<LoadedReceiptPreferences | null> {
-  const mailbox = options.privateMailbox ?? session.privateMailbox;
-  if (!session.vaultKey || !session.userId) return null;
-  if (mailbox) {
-    try {
-      const { PrivateMailStateService } = await import("@/lib/services/private-mail-state-service");
-      const cached = await PrivateMailStateService.readCached(session, mailbox, "receipt_prefs");
-      if (cached) {
-        return { prefs: validateReceiptPreferences(cached.value), revision: cached.revision };
-      }
-    } catch {
-      // Fall through to local read-through cache.
-    }
-  }
-  const binding = options.alreadyBound
-    ? accountOrBinding
-    : await receiptAccountBinding(accountOrBinding);
-  const local = await readLocalPreferences(session, RECEIPT_PREFS_PREFIX + binding);
-  return local ? { prefs: local, revision: 0 } : null;
 }
 
 export async function loadReceiptPreferencesWithRevision(

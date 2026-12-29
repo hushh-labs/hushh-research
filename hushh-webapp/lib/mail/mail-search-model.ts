@@ -10,7 +10,6 @@ export type MailSearch = {
   /** The owner asked for exactly these words, so their spelling is left alone. */
   exact?: boolean;
 };
-export const NO_SEARCH: MailSearch = { text: "", person: null, filters: {} };
 
 /** The longest query the private agent takes. */
 const MAX_QUERY = 512;

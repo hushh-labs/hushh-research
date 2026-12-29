@@ -53,7 +53,6 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 # is told it could not be verified. This was (10 minutes, 1 hour, 6 hours): the mails whose
 # first reading was rejected (the ones with several people or several requests) took 12+ minutes.
 UNVERIFIED_RETRY_STEPS = (45, 3 * 60, 6 * 3600)
-UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
 _RETRY_OVERDUE_SECONDS = 10 * 60
 # A conversation that the model could not settle without messages that could not be shown to it is not
 # going to read differently soon: it waits the longest pause at once.
@@ -1284,6 +1283,14 @@ def resolve_store(
 
 async def forget_mailbox(owner: str, credential: str) -> None:
     """Drop one mailbox's state. Never raises: a disconnect must not fail on a cache."""
+    # Detach readers synchronously before any durable cleanup can yield.
+    try:
+        from hushh_mcp.services.pod_mail_followups import forget_inbox_rows
+
+        forget_inbox_rows(owner, credential)
+    except Exception:
+        _logger.warning("pod.mail_sync_forget_failed")
+
     from hushh_mcp.services import mail_receipt_readings
 
     for forget in (

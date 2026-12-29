@@ -554,6 +554,3 @@ async def propose_gmail_todo(
         "first_matches_only": bool(preview.get("truncated")),
         "message": "Follow-ups are prepared. The owner must confirm before any tasks are saved.",
     }
-
-
-GMAIL_MAILBOX_TOOLS = [propose_gmail_mailbox_change, propose_gmail_todo]

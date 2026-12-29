@@ -26,6 +26,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     GmailMetadataReader,
     _label,
     in_listing_order,
+    is_calendar_file,
 )
 from hushh_mcp.services.gmail_nudges import _ics_unfold
 
@@ -147,8 +148,7 @@ def _calendar_part(payload: Any) -> dict[str, Any] | None:
         part = stack.pop()
         if not isinstance(part, dict):
             continue
-        name = str(part.get("filename") or "").lower()
-        if part.get("mimeType") in {"text/calendar", "application/ics"} or name.endswith(".ics"):
+        if is_calendar_file(part):
             found.append(part)
         stack.extend(part.get("parts") or [])
     found.sort(key=lambda part: not (part.get("body") or {}).get("attachmentId"))
@@ -159,7 +159,7 @@ async def add_calendar_notices(
     reader: GmailMetadataReader, rows: list[dict[str, Any]], *, owner_user_id: str, account: str
 ) -> None:
     """Gives each row that is a calendar email its ``notice``. A slow or failed read adds nothing."""
-    wanted = [row for row in rows if row["has_attachment"] and not row["draft"]]
+    wanted = [row for row in rows if row["has_attachment"] and row["calendar"] and not row["draft"]]
     unread = [row for row in wanted if (owner_user_id, account, row["message_id"]) not in _read]
 
     async def body(client: httpx.AsyncClient, token: str) -> None:

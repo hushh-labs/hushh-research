@@ -1,50 +1,9 @@
-import { RECEIPT_MEMORY_MAX_BYTES, type ReceiptSnapshot } from "./receipt-snapshot";
-import { paidReceiptMoney } from "./receipt-analysis";
+import { RECEIPT_MEMORY_MAX_BYTES } from "./receipt-snapshot";
 
-export type LightweightReceiptMemory = {
-  schema_version: 2;
-  readable_summary: { text: string; highlights: string[]; updated_at: string; source_label: "Mail receipts" };
-  observed_facts: { merchant_affinity: { merchant_label: string; purchase_count: number }[];
-    category_affinity: { category: string; purchase_count: number }[];
-    purchase_patterns: { merchant_label: string; recurring_count: number }[] };
-  inferred_preferences: { preference_signals: string[] };
-  confidence: number | null;
-  coverage: { canonical_count: number; partial: boolean; truncated: boolean };
-  provenance: { source_kind: "mail_receipt_snapshot"; updated_at: string };
-};
 const safe = (s: string) => s.trim().length > 0 && s.length <= 100 && !/[\r\n\x00-\x1f]|https?:|www\.|@/i.test(s);
 export function safeAffinityLabel(value: unknown): value is string {
   if (typeof value !== "string" || !safe(value)) return false;
   try { assertLightweightReceiptFacts([value]); return true; } catch { return false; }
-}
-export function lightweightReceiptMemory(source: ReceiptSnapshot): LightweightReceiptMemory {
-  const snapshot = { ...source, rows: source.rows.filter(row => !source.sync?.archive_refs.includes(row.ref)) };
-  const merchants = new Map<string, number>(), categories = new Map<string, number>(), recurring = new Map<string, number>();
-  for (const row of snapshot.rows) {
-    if (!paidReceiptMoney(row)) continue;
-    if (row.display_kind === "merchant" && safeAffinityLabel(row.merchant)) merchants.set(row.merchant, (merchants.get(row.merchant) ?? 0) + 1);
-    if (row.category && safeAffinityLabel(row.category)) categories.set(row.category, (categories.get(row.category) ?? 0) + 1);
-    if (row.recurrence === "recurring" && safeAffinityLabel(row.merchant)) recurring.set(row.merchant, (recurring.get(row.merchant) ?? 0) + 1);
-  }
-  const ranked = (values: Map<string, number>) => [...values].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20);
-  const confidences = snapshot.rows.flatMap(r => r.confidence === null ? [] : [r.confidence]);
-  const value: LightweightReceiptMemory = {
-    schema_version: 2,
-    readable_summary: { text: `${snapshot.rows.length} canonical receipts inform this observed shopping sample. ${snapshot.coverage.partial ? "Coverage is partial." : "This is a completed scan, not all purchases."}`,
-      highlights: ranked(merchants).slice(0, 3).map(([merchant, count]) => `${merchant}: ${count} purchases in the observed sample`),
-      updated_at: snapshot.freshness, source_label: "Mail receipts" },
-    observed_facts: { merchant_affinity: ranked(merchants).map(([merchant_label, purchase_count]) => ({ merchant_label, purchase_count })),
-      category_affinity: ranked(categories).map(([category, purchase_count]) => ({ category, purchase_count })),
-      purchase_patterns: ranked(recurring).map(([merchant_label, recurring_count]) => ({ merchant_label, recurring_count })) },
-    // Receipts alone establish counts/patterns, not durable preferences. Do
-    // not infer products, price preferences or cadence from short_detail.
-    inferred_preferences: { preference_signals: [] },
-    confidence: confidences.length ? Math.min(...confidences) : null,
-    coverage: { canonical_count: snapshot.rows.length, partial: snapshot.coverage.partial, truncated: snapshot.coverage.truncated },
-    provenance: { source_kind: "mail_receipt_snapshot", updated_at: snapshot.freshness },
-  };
-  assertReceiptMemoryBudget(value);
-  return value;
 }
 export function assertReceiptMemoryBudget(value: unknown): void {
   if (new TextEncoder().encode(JSON.stringify(value)).length > RECEIPT_MEMORY_MAX_BYTES)

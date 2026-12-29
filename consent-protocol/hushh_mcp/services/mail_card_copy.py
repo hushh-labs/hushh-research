@@ -132,16 +132,6 @@ def stated_amounts(text: str, *, limit: int = 2) -> list[str]:
     return found[:limit]
 
 
-def sole_amount(text: str) -> str | None:
-    """The one sum of money a whole message states, or None when it states none or several.
-
-    A message with several sums (line items, a total and a balance) says nothing unambiguous about
-    which one is owed, so none is picked.
-    """
-    every = stated_amounts(text, limit=99)
-    return every[0] if len(every) == 1 else None
-
-
 def has_amount(text: str) -> bool:
     """True when the text states a sum of money."""
     return bool(_AMOUNT.search(text or ""))

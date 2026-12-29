@@ -2195,11 +2195,6 @@ async def test_get_status_returns_snapshot_without_remote_api_calls(monkeypatch,
     )
     monkeypatch.setattr(
         service,
-        "_count_receipts",
-        lambda user_id: (_ for _ in ()).throw(AssertionError("status should use cached count")),
-    )
-    monkeypatch.setattr(
-        service,
         "_ensure_access_token",
         lambda **kwargs: (_ for _ in ()).throw(AssertionError("status should not refresh tokens")),
     )

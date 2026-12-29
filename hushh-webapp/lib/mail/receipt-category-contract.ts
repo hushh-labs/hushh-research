@@ -84,15 +84,6 @@ const LEGACY_CATEGORY_TO_ICON_HINT: Record<string, ReceiptIconHint> = {
   other: "general",
 };
 
-export function fnv1aHash(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
 function titleWord(word: string, index: number): string {
   const lower = word.toLowerCase();
   if (ACRONYMS[lower]) return ACRONYMS[lower]!;
@@ -150,25 +141,4 @@ export function resolveReceiptIconHint(
     if (legacy) return legacy;
   }
   return "general";
-}
-
-export function merchantMonogram(merchantName: string | null | undefined): string | null {
-  const cleaned = String(merchantName || "")
-    .replace(/[^A-Za-z0-9\s]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!cleaned) return null;
-  const lower = cleaned.toLowerCase();
-  if (lower === "receipt" || lower === "uncategorized" || lower === "other") return null;
-  const words = cleaned.split(" ").filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0]![0]!.toUpperCase()}${words[1]![0]!.toUpperCase()}`;
-  }
-  const token = words[0]!;
-  // Preserve camelCase brand initials (e.g., "LetsAimIt" -> "LA", "OpenAI" -> "OA").
-  const capitals = token.match(/[A-Z]/g);
-  if (capitals && capitals.length >= 2 && /[a-z]/.test(token)) {
-    return `${capitals[0]}${capitals[1]}`;
-  }
-  return token.slice(0, 2).toUpperCase();
 }

@@ -54,6 +54,25 @@ it("reads ahead for at most two at once, and says nothing when that fails", asyn
   expect(threads()).toBe(2);
 });
 
+it("reads the emails on screen one after another, and not after a lock", async () => {
+  const finish: (() => void)[] = [];
+  pod.mockImplementation((_path, init) => new Promise((resolve) => { finish.push(() => resolve(Response.json(page(JSON.parse(String(init!.body)).source)))); }));
+  for (const name of ["a", "b", "c"]) MailFollowupsService.conversationAhead(box, sid(name), true);
+  await later();
+  expect(threads()).toBe(1);
+  // The one the owner reaches for does not wait for its turn.
+  MailFollowupsService.conversationAhead(box, sid("c"));
+  await later();
+  expect(threads()).toBe(2);
+  finish[0]!();
+  await later();
+  expect(threads()).toBe(3);
+  advanceVaultSessionEpoch();
+  finish[2]!();
+  await later();
+  expect(threads()).toBe(3);
+});
+
 it.each([
   ["a lock or another account", () => advanceVaultSessionEpoch()],
   ["a changed connection", () => notifyMailGrantsChanged()],
@@ -70,9 +89,31 @@ it("forgets what it read after a while", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   pod.mockImplementation(answer);
   await read();
-  vi.setSystemTime(Date.now() + 46_000);
+  vi.setSystemTime(Date.now() + 601_000);
   await read();
   expect(threads()).toBe(2);
+});
+
+it("shows a held conversation at once, and then the reply that came since", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  pod.mockImplementation(answer);
+  const newer = vi.fn();
+  const open = () => MailFollowupsService.conversation(box, source, new AbortController().signal, undefined, newer);
+  await open();
+  await later();
+  expect(threads()).toBe(1);
+  // A while later: read again, and nothing said when it is the same.
+  vi.setSystemTime(Date.now() + 6_000);
+  await open();
+  await later();
+  expect(threads()).toBe(2);
+  expect(newer).not.toHaveBeenCalled();
+
+  vi.setSystemTime(Date.now() + 6_000);
+  const grown = { ...page(source), items: [...page(source).items, ...page(sid("reply")).items] };
+  pod.mockImplementation(async () => Response.json(grown));
+  await expect(open()).resolves.toMatchObject({ items: [{ source }] });
+  await vi.waitFor(() => expect(newer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ items: [expect.objectContaining({ source }), expect.objectContaining({ source: sid("reply") })] })));
 });
 
 it("never keeps a read that was under way when the vault locked", async () => {

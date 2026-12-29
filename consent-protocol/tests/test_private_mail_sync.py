@@ -510,6 +510,7 @@ async def test_automated_mail_about_something_still_open_is_read_by_the_model(mo
 async def test_a_mailbox_of_over_3000_messages_is_read_to_the_end_with_nothing_left_out(
     monkeypatch,
 ):
+    monkeypatch.setattr(batches, "_READS_A_MINUTE", 10_000)  # In one run, not over minutes.
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     for n in range(3150):
@@ -731,6 +732,50 @@ async def test_a_run_that_uses_its_time_pauses_and_the_next_one_carries_on(monke
     done = (await sync(box, store))[-1]
     assert done["scan"]["complete"] and len(done["attention"]) == 60
     assert model.messages == 60
+
+
+@pytest.mark.asyncio
+async def test_a_run_leaves_gmail_room_for_the_owner_and_never_waits_past_its_time(monkeypatch):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=10), pod()
+    questions(box, 30)
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            batches._recent_reads.clear()  # A minute has passed.
+
+    monkeypatch.setattr(batches.asyncio, "sleep", sleep)
+    batches._note_reads("owner", batches._READS_A_MINUTE - 1, refused=False)
+    assert batches._has_room("owner")
+    batches._note_reads("owner", 1, refused=False)
+    assert not batches._has_room("owner") and batches._has_room("another owner")
+    assert (await sync(box, store))[-1]["scan"]["complete"]
+    assert len(waits) >= 3
+
+    waits.clear()
+    batches._note_reads("owner", batches._READS_A_MINUTE, refused=False)
+    ticks = iter(range(10, 10_000, 10))
+    monkeypatch.setattr(batches.asyncio, "sleep", AsyncMock())
+    box.add("new", "new", text="Can you send the plan?")
+    # No room for the whole run: it still ends, and without an error.
+    assert (await sync(box, store, clock=lambda: next(ticks), budget=35))[-1]["scan"]
+
+
+def test_a_run_gmail_refused_reads_half_as_fast_for_a_while(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(batches.time, "monotonic", lambda: now[0])
+    batches._note_reads("owner", 150, refused=True)
+    assert not batches._has_room("owner")
+    now[0] += 61
+    batches._note_reads("owner", 74, refused=False)
+    assert batches._has_room("owner")
+    batches._note_reads("owner", 1, refused=False)
+    assert not batches._has_room("owner")
+    now[0] += batches._SLOWER_SECONDS
+    batches._note_reads("owner", 800, refused=False)
+    assert batches._has_room("owner")
 
 
 @pytest.mark.asyncio

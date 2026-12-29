@@ -404,11 +404,6 @@
           "level": "code"
         },
         {
-          "path": "hushh-webapp/lib/profile/gmail-receipt-memory-save.ts",
-          "line": 43,
-          "level": "code"
-        },
-        {
           "path": "docs/architecture/live-memory-p0-acceptance-stories.md",
           "line": 1,
           "level": "code"
@@ -1972,14 +1967,9 @@
       "when": "that source commits under explicit owner consent",
       "then": "a minimal reviewed event and fact appear with source, retention and deletion controls",
       "status": "missing",
-      "baseline": "Receipt aggregates have a separate Soul save path; general mail and individual receipts are outside Live Memory.",
+      "baseline": "General mail and individual receipts are outside Live Memory.",
       "confidence": 0.96,
       "evidence": [
-        {
-          "path": "hushh-webapp/lib/profile/gmail-receipt-memory-save.ts",
-          "line": 43,
-          "level": "code"
-        },
         {
           "path": "hushh-webapp/lib/pkm/living-source-records.ts",
           "line": 1,

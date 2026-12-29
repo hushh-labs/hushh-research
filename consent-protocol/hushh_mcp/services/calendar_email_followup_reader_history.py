@@ -140,22 +140,3 @@ async def history_changes_page(
         next_page_token=next_token,
         history_id=current_history_id,
     )
-
-
-async def history_message_page(
-    *,
-    client: httpx.AsyncClient,
-    token: str,
-    start_history_id: str,
-    page_token: str | None,
-    require_current: Callable[[], Awaitable[None]],
-) -> tuple[tuple[tuple[str, str], ...], str | None, str]:
-    """Compatibility view of one history page that returns added mail only."""
-    page = await history_changes_page(
-        client=client,
-        token=token,
-        start_history_id=start_history_id,
-        page_token=page_token,
-        require_current=require_current,
-    )
-    return page.added, page.next_page_token, page.history_id

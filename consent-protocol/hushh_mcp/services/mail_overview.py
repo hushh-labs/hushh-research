@@ -387,13 +387,6 @@ class OverviewMailReader(GmailMetadataReader):
 
         return await self._session(body, reads_bodies=True)
 
-    async def brief_listing(self, days: int, limit: int) -> dict[str, str]:
-        """Freeze the ordered, bounded list before any batch is assessed."""
-        return await self._session(
-            lambda client, token: self._brief_listing(client, token, days, limit),
-            reads_bodies=False,
-        )
-
     api_calls: int = 0
 
     async def _get(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -546,7 +539,7 @@ class OverviewMailReader(GmailMetadataReader):
             return payload
 
         await self.require_current()
-        # Four at a time: a thread read costs ten Gmail quota units, so more would meet the per-user rate limit.
+        # Four at a time, so a burst does not meet Gmail's limit. The run paces the reads of a minute.
         payloads = await in_listing_order(thread_ids, fetch, concurrency=_THREAD_CONCURRENCY)
         await self.require_current()
         states: dict[str, Any] = {}

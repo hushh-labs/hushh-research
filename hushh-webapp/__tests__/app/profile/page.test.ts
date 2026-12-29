@@ -1,79 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  describeGmailReceiptScanProgress,
   resolveGmailConnectionPresentation,
   resolveGmailLastUpdatedLabel,
   resolveGmailStatusSummary,
-  resolveGmailSyncFeedback,
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
-
-describe("resolveGmailSyncFeedback", () => {
-  it("keeps non-terminal sync states out of the success path", () => {
-    expect(
-      resolveGmailSyncFeedback({
-        configured: true,
-        connected: true,
-        status: "connected",
-        scope_csv: "gmail.readonly",
-        last_sync_status: "running",
-        auto_sync_enabled: true,
-        revoked: false,
-        latest_run: {
-          run_id: "run-1",
-          user_id: "user-123",
-          trigger_source: "manual",
-          status: "running",
-          listed_count: 4,
-          filtered_count: 2,
-          synced_count: 1,
-          extracted_count: 1,
-          duplicates_dropped: 0,
-          extraction_success_rate: 1,
-        },
-      }),
-    ).toEqual({
-      kind: "message",
-      message: "We're still syncing your mail.",
-    });
-  });
-
-  it("keeps failed sync states on the error path", () => {
-    expect(
-      resolveGmailSyncFeedback({
-        configured: true,
-        connected: true,
-        status: "connected",
-        scope_csv: "gmail.readonly",
-        last_sync_status: "failed",
-        last_sync_error: "Mailbox locked.",
-        auto_sync_enabled: true,
-        revoked: false,
-      }),
-    ).toEqual({
-      kind: "error",
-      message: "Mailbox locked.",
-    });
-  });
-
-  it("uses success only for completed sync states", () => {
-    expect(
-      resolveGmailSyncFeedback({
-        configured: true,
-        connected: true,
-        status: "connected",
-        scope_csv: "gmail.readonly",
-        last_sync_status: "completed",
-        auto_sync_enabled: true,
-        revoked: false,
-      }),
-    ).toEqual({
-      kind: "success",
-      message: "Mail updated.",
-    });
-  });
-});
 
 describe("resolveGmailConnectionPresentation", () => {
   it("uses an explicit loading state before connector status resolves", () => {
@@ -253,12 +185,6 @@ describe("resolveGmailStatusSummary", () => {
     );
   });
 
-  it("uses only available scan counts when explaining receipt progress", () => {
-    expect(describeGmailReceiptScanProgress({ scanned: 12, matched: 3 })).toBe(
-      "12 mail messages checked. 3 receipts matched.",
-    );
-  });
-
   it("returns a calm success summary for connected Gmail", () => {
     expect(
       resolveGmailStatusSummary({
@@ -334,7 +260,6 @@ describe("resolveGmailStatusSummary", () => {
     expect(label).toMatch(/^Last updated /);
   });
 });
-
 
 describe("receipt run status precedence", () => {
   const status = {

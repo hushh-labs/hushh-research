@@ -247,19 +247,6 @@ export function visibleUpdates(updates: readonly UpdateItem[], tasks: readonly T
   });
 }
 
-/** Cards the owner snoozed that have not come back yet, soonest first. For "Snoozed" and Undo. */
-export function snoozedCards(cards: readonly AttentionItem[], tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): { card: AttentionItem; until: Date; task: TodoItem }[] {
-  const held = decisions(tasks, mailbox, "attention");
-  return cards
-    .flatMap((card) => {
-      const decision = held.get(card.id);
-      if (!decision || decision.meta.stamp !== cardStamp(card) || decision.meta.state !== "snoozed") return [];
-      if (decision.task.status !== "pending" || !endsAfter(decision.task, now)) return [];
-      return [{ card, until: new Date(Date.parse(decision.task.personalReminder!.dueAt)), task: decision.task }];
-    })
-    .sort((a, b) => a.until.getTime() - b.until.getTime());
-}
-
 export type ReminderRow = {
   /** Stable across renders and devices. */
   key: string;

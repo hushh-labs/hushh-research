@@ -1871,3 +1871,52 @@ async def test_a_tracked_follow_up_goes_out_with_its_files_or_not_at_all(monkeyp
         delivery.assert_not_awaited()
     assert take.await_args.kwargs == {"owner": "owner", "key": "kept", "refs": refs}
     drop.assert_awaited_once_with(runtime.log, "kept")
+
+
+@pytest.mark.asyncio
+async def test_disconnect_drops_only_this_mailbox_and_fences_late_rows(monkeypatch):
+    """A disconnected Inbox must lose cached and in-flight rows without flushing its peers."""
+    import asyncio
+    from collections import OrderedDict
+
+    from hushh_mcp.services import pod_mail_sync_state as sync
+
+    monkeypatch.setattr(mail, "_rows", OrderedDict())
+    monkeypatch.setattr(mail, "add_calendar_notices", AsyncMock())
+    monkeypatch.setattr(sync, "resolve_store", lambda owner: sync.VolatileStore())
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def read(owner, mailbox, *, pause=False, write=False):
+        row = (f"digest-{owner}-{mailbox}", False, "INBOX", "thread", "1")
+        seen = []
+
+        async def page(*, known, **kwargs):
+            seen.append(row in known)
+            if pause:
+                started.set()
+                await finish.wait()
+            if write:
+                known[row] = {"subject": "synthetic"}
+            return dict(conversations=[], unread_count=0, next_page_token="", total=0, unread=0)
+
+        await mail._inbox_page(
+            mail.InboxPage(account="a", connection="c", folder="inbox"),
+            SimpleNamespace(conversation_page=page),
+            {"owner_user_id": owner, "account": mailbox, "key": KEY},
+            None,
+        )
+        return seen[0]
+
+    for pair in (("one", "a"), ("two", "a"), ("one", "b")):
+        assert not await read(*pair, write=True)
+    late = asyncio.create_task(read("one", "a", pause=True, write=True))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await sync.forget_mailbox("one", "a")
+        assert not await read("one", "a")
+    finally:
+        finish.set()
+        await late
+    assert not await read("one", "a")
+    assert await read("two", "a")
+    assert await read("one", "b")

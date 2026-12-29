@@ -18,8 +18,8 @@ import hashlib
 import json
 import re
 import ssl
-from collections import Counter
-from collections.abc import Awaitable, Callable, Container, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
 from itertools import zip_longest
@@ -69,13 +69,12 @@ _SCAN_META_FIELDS = (
     "id,threadId,internalDate,labelIds,snippet,sizeEstimate,"
     "payload(headers,mimeType,filename,body/size,parts(mimeType,filename,body/size,parts(mimeType,filename,body/size)))"
 )
-_CONVERSATION_FIELDS = f"id,messages({_SCAN_META_FIELDS})"
+_CONVERSATION_FIELDS = f"id,historyId,messages({_SCAN_META_FIELDS})"
 _HEADERS = ["From", "Subject", "Date"]
 # What tells mail a machine sent from mail a person wrote.
 _MACHINE_HEADERS = ["List-Unsubscribe", "List-Post", "Precedence"]
 _CHRONOLOGY_HEADERS = ["Message-ID", "In-Reply-To", "References"]
 _HYBRID_HEADERS = ["From", "Subject", "Date", "To"]
-_SCAN_HEADERS = ["From", "Subject", "Date", "To", "Reply-To", "List-Unsubscribe"]
 # What a reply in the original thread is routed by. Never a body: the reply's
 # recipient, subject and RFC thread headers come from these and nothing else.
 _REPLY_HEADERS = ["From", "Reply-To", "To", "Subject", "Message-ID", "References"]
@@ -87,9 +86,6 @@ _BUDGET = 256 * 1024
 _BODY_BUDGET = 4 * 1024 * 1024
 _MULTIPAGE_SCAN_BUDGET = 14 * 1024 * 1024
 _MULTIPAGE_SCAN_DEADLINE = 42.0
-# A search read whole: up to this many list pages of 100, inside the route's 45 seconds.
-_WHOLE_PAGES = 3
-_WHOLE_DEADLINE = 38.0
 _MAX_ATTACHMENT_DOWNLOAD_BYTES = 4 * 1024 * 1024
 _DEADLINE = 20.0
 # Gmail documents rate-limit reasons inside a 403 JSON body. Only this small
@@ -341,6 +337,18 @@ def _carries_a_file(payload: dict[str, Any]) -> bool:
         if isinstance(children, list):
             stack.extend((child, kind) for child in children if isinstance(child, dict))
     return False
+
+
+def is_calendar_file(part: dict[str, Any]) -> bool:
+    kind, name = part.get("mimeType"), str(part.get("filename") or "").lower()
+    return kind in {"text/calendar", "application/ics"} or name.endswith(".ics")
+
+
+def _may_carry_a_calendar(payload: dict[str, Any]) -> bool:
+    """False only when every part was named and none is a calendar file."""
+    children = [part for part in payload.get("parts") or [] if isinstance(part, dict)]
+    unnamed = str(payload.get("mimeType") or "").startswith("multipart/") and not children
+    return unnamed or is_calendar_file(payload) or any(map(_may_carry_a_calendar, children))
 
 
 def _in_view(messages: list[dict[str, Any]], opened: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -721,6 +729,8 @@ class GmailMetadataReader:
         self._account: str | None = None
         self._account_email: str | None = None
         self._used = False
+        #: Gmail refused one of this reader's reads for coming too fast.
+        self.rate_limited = False
         self._remaining = _BUDGET
         self._message_ids: list[str] = []
         self._offered_message_ids: tuple[str, ...] = ()
@@ -1101,6 +1111,7 @@ class GmailMetadataReader:
         page_token: str = "",
         limit: int = CONVERSATION_PAGE_SIZE,
         label: str = "",
+        known: OrderedDict[tuple[Any, ...], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """One page of conversations, ordered by the time each one shows.
 
@@ -1115,6 +1126,10 @@ class GmailMetadataReader:
         them before anything leaves the agent. With the attachment filter on, only conversations
         whose row shows a file are returned. A conversation that vanished or could not be read
         is left out. A failure of the connection itself, or of every conversation, is raised.
+
+        ``known`` holds rows the caller keeps between pages. One is used again only under the same
+        grant and while Gmail's listing gives the conversation the history id it was read with,
+        which any new message or label moves.
         """
         if (
             (folder == "label") != bool(re.fullmatch(USER_LABEL_PATTERN, label))
@@ -1125,6 +1140,8 @@ class GmailMetadataReader:
             raise GmailMetadataError("invalid_argument")
         everywhere = bool(_ASKS_FOR_SPAM_OR_TRASH.search(query))
         params = self._listing_params(folder, query, filters, limit, label)
+        if known is not None:
+            params["fields"] = "threads(id,historyId),nextPageToken"
         labels = _CONVERSATION_LABELS.get(folder, ())
         searched = _LABEL_SEARCHES.get(query) if folder == "all" else None
         told_by = labels[0] if labels else searched
@@ -1172,6 +1189,8 @@ class GmailMetadataReader:
                 label_counts(client, token),
             )
             seen: set[str] = set()
+            states: dict[str, str] = {}
+            grant = self.observed_grant_fingerprint()
 
             def new_ids(listing: dict[str, Any], most: int) -> list[str]:
                 entries = listing.get("threads", [])
@@ -1185,12 +1204,18 @@ class GmailMetadataReader:
                     if identity not in seen:
                         seen.add(identity)
                         ids.append(identity)
+                        if isinstance(entry.get("historyId"), str):
+                            states[identity] = entry["historyId"]
                 return ids
 
             unread_codes: list[str] = []
             read_any = False
 
             async def fetch(identity: str) -> dict[str, Any]:
+                row = (grant, everywhere, told_by, identity, states.get(identity))
+                if known is not None and row in known:
+                    known.move_to_end(row)
+                    return dict(known[row])
                 request: dict[str, Any] = {"format": "full", "fields": _CONVERSATION_FIELDS}
                 if lean := self._remaining < _CONVERSATION_LEAN_BELOW:
                     request |= {"format": "metadata", "metadataHeaders": _HEADERS}
@@ -1211,6 +1236,8 @@ class GmailMetadataReader:
                         item["has_attachment"] = True
                     if lean:
                         item.pop("recipients", None)  # Who it is to was not read.
+                    elif known is not None and thread.get("historyId") == states.get(identity, ""):
+                        known[row] = dict(item)
                     return item
                 except GmailMetadataError as exc:
                     if exc.code in _CONNECTION_ERROR_CODES:
@@ -1319,6 +1346,7 @@ class GmailMetadataReader:
             "unread": "UNREAD" in labels,
             "starred": "STARRED" in labels,
             "has_attachment": any(_carries_a_file(message["payload"]) for message in shown),
+            "calendar": _may_carry_a_calendar(newest["payload"]),
             "message_count": len(_in_view(messages, newest)),
             # The message this row shows is the owner's own unsent draft.
             "draft": draft,
@@ -1503,74 +1531,6 @@ class GmailMetadataReader:
 
         page: dict[str, Any] = await self._session(body, reads_bodies=False)
         return page
-
-    async def whole_messages(
-        self, query: str, *, skip: Container[str], limit: int
-    ) -> tuple[list[dict[str, Any]], list[str], int, bool]:
-        """The newest messages a search finds that the caller has not read yet, whole, for rules only.
-
-        Returns the messages, every id the search listed, how many are still to be read, and whether
-        the list is complete. A message that could not be read now is still to be read.
-        """
-
-        async def body(
-            client: httpx.AsyncClient, token: str
-        ) -> tuple[list[dict[str, Any]], list[str], int, bool]:
-            listed: list[str] = []
-            params: dict[str, Any] = {
-                "q": query,
-                "maxResults": 100,
-                "includeSpamTrash": "false",
-                "fields": "messages(id),nextPageToken",
-            }
-            for _ in range(_WHOLE_PAGES):
-                listing = await self._get(client, token, "/messages", params, recheck=False)
-                entries = listing.get("messages", [])
-                ids = [e.get("id") for e in entries if isinstance(e, dict)]
-                known = [i for i in ids if isinstance(i, str) and _ID.fullmatch(i)]
-                if len(known) != len(entries):
-                    raise GmailMetadataError("invalid_response")
-                listed.extend(known)
-                following = listing.get("nextPageToken")
-                if not isinstance(following, str) or not following:
-                    params = {}
-                    break
-                params["pageToken"] = following
-            wanted = [identity for identity in dict.fromkeys(listed) if identity not in skip]
-            failed = 0
-
-            async def fetch(identity: str) -> dict[str, Any]:
-                nonlocal failed
-                try:
-                    message = await self._get(
-                        client,
-                        token,
-                        f"/messages/{identity}",
-                        {"format": "full", "fields": _FULL_FIELDS},
-                        recheck=False,
-                    )
-                    _validate_message(message, max_headers=400)
-                    return message if message.get("id") == identity else {}
-                except GmailMetadataError as exc:
-                    if exc.code in _CONNECTION_ERROR_CODES:
-                        raise
-                    failed += exc.code != "source_changed"  # Gone since it was listed.
-                except httpx.HTTPError:
-                    failed += 1
-                return {}
-
-            found = await in_listing_order(
-                wanted[:limit], fetch, concurrency=_CONVERSATION_FETCH_CONCURRENCY
-            )
-            messages = [message for message in found if message]
-            if failed and not messages:
-                raise GmailMetadataError("retryable")
-            return messages, listed, len(wanted[limit:]) + failed, not params
-
-        whole: tuple[list[dict[str, Any]], list[str], int, bool] = await self._session(
-            body, reads_bodies=False, budget=_MULTIPAGE_SCAN_BUDGET, deadline=_WHOLE_DEADLINE
-        )
-        return whole
 
     async def mailbox_counts(self) -> dict[str, Any]:
         """Exact unread counts (total, inbox, and today in the owner's timezone)."""
@@ -2543,7 +2503,7 @@ class GmailMetadataReader:
                         raise GmailMetadataError("reconnect_required")
                     if response.status_code == 403:
                         code = await _forbidden_code(response)
-                        retry_allowed = code == "retryable"
+                        retry_allowed = self.rate_limited = code == "retryable"
                     elif response.status_code == 404:
                         raise GmailMetadataError("source_changed")
                     elif response.status_code == 400 and params.get("pageToken"):
@@ -2578,6 +2538,7 @@ class GmailMetadataReader:
                         return {}
                     elif response.status_code != 200:
                         code = "retryable"
+                        self.rate_limited = response.status_code == 429
                         retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
                     else:
                         if (

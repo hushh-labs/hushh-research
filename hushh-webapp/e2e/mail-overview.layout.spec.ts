@@ -41,7 +41,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
         await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
         await page.route("http://localhost/mail-workspace", route => route.fulfill({
           contentType: "text/html; charset=utf-8",
-          body: `<!doctype html><html class="${theme}" data-workspace="${workspace}" data-brief-rise="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+          body: `<!doctype html><html class="${theme}" data-workspace="${workspace}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
         }));
         await page.goto("http://localhost/mail-workspace");
         await expect(mailTab(page, "Inbox")).toBeAttached();
@@ -264,7 +264,7 @@ test("workspace tabs and content share the persistent dock edges", async ({ page
 
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
   test(`Mail Overview shows the brief and nothing of the Inbox, at ${size.width}px`, async ({ page }, testInfo) => {
-    await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
+    await openOverview(page, { ...size, shell: true });
     const overview = page.getByRole("region", { name: "Overview", exact: true });
     await expect(overview.getByTestId("attention-card").first()).toBeVisible();
     await expect(overview.getByRole("searchbox")).toHaveCount(0);
@@ -281,7 +281,7 @@ for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, {
 }
 
 test("Mail Overview stays usable at larger text (150% zoom) on a phone", async ({ page }, testInfo) => {
-  await openOverview(page, { width: 393, height: 852, zoom: 1.5, shell: true, attrs: REFERENCE_ATTRS });
+  await openOverview(page, { width: 393, height: 852, zoom: 1.5, shell: true });
   await expect(page.getByRole("region", { name: "Overview", exact: true }).getByTestId("attention-card").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
   await page.screenshot({ path: testInfo.outputPath("mail-overview-zoom-393.png") });
@@ -290,11 +290,9 @@ test("Mail Overview stays usable at larger text (150% zoom) on a phone", async (
 
 // ── The approved Overview: layout against the reference, then the journeys ─────────────────────────────────
 
-const REFERENCE_ATTRS = 'data-brief-rise="1"';
-
 async function openBrief(page: import("@playwright/test").Page, input: { width: number; height?: number; theme?: "light" | "dark"; attrs?: string }) {
   await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
-  await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
+  await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs });
   const overview = page.getByRole("region", { name: "Overview", exact: true });
   await expect(overview.getByTestId("attention-card")).toHaveCount(4);
   // The fixture's updates are older than a week, so they wait behind "Show more".
@@ -305,7 +303,7 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
 // The three tabs sit side by side in a pager. A card that reaches a tab's edge has a soft shadow, and the
 // neighbouring tab used to show it as a faint grey strip along the edge of this one.
 test("A neighbouring tab's card shadow never shows as a grey strip at the edge of Follow-ups", async ({ page }) => {
-  await openOverview(page, { width: 812, height: 1200, shell: true, attrs: `${REFERENCE_ATTRS} data-brief="one" data-workspace="followups"` });
+  await openOverview(page, { width: 812, height: 1200, shell: true, attrs: 'data-brief="one" data-workspace="followups"' });
   const panel = page.getByRole("region", { name: "Follow-ups", exact: true }).first();
   await expect(panel.getByTestId("attention-card").first()).toBeVisible();
   await page.waitForTimeout(400);
@@ -342,7 +340,7 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     const referenceSubjects = [375, 768, 1280].includes(width);
-    const attrs = referenceSubjects ? `${REFERENCE_ATTRS} data-brief="alignment"` : REFERENCE_ATTRS;
+    const attrs = referenceSubjects ? 'data-brief="alignment"' : undefined;
     const overview = await openBrief(page, { width, attrs });
     const frame = (await page.locator(".app-page-shell").boundingBox())!;
     const gutter = await sharedReadingGutter(page);
@@ -907,7 +905,7 @@ test("Mail avatar touch hold exposes identity after release in the details of a 
 });
 
 test("every Mail title is on screen in the same moment its place is chosen", async ({ page }, info) => {
-  await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
+  await openOverview(page, { width: 393, height: 852 });
   await expect(page.getByTestId("attention-card").first()).toBeVisible();
   // A normal motion preference must also place the pane immediately.
   await page.emulateMedia({ reducedMotion: "no-preference" });

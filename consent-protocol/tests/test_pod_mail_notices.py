@@ -219,3 +219,21 @@ def test_an_invitation_in_the_inbox_is_named_on_its_row(gmail, client):  # noqa:
     assert set(notice) == {"change", "title", "start", "end", "invitation"}
     # The same owner id the calendar uses, or the two names would never meet.
     assert notice["invitation"] == event_mail_ref(OWNER_UID, _event())
+
+
+def test_an_ordinary_file_is_not_read_for_an_event(gmail, client):  # noqa: F811
+    deep = _notice(_ics(), attached=False)
+    # Gmail names only the first parts of an email. What it did not name is still looked for.
+    deep["payload"]["parts"] = [{"mimeType": "multipart/mixed", "filename": ""}]
+    deep["payload"]["parts"].append({"mimeType": "application/pdf", "filename": "a.pdf"})
+    plain = _notice(_ics(), attached=False)
+    plain["payload"]["parts"] = [
+        {"mimeType": "text/plain", "filename": ""},
+        {"mimeType": "application/pdf", "filename": "lease.pdf", "body": {"size": 9}},
+    ]
+    gmail.add("t1", plain)
+    gmail.add("t2", deep)
+    items = _page(client).json()["items"]
+    assert all(item["has_attachment"] and "calendar" not in item for item in items)
+    asked = [r.url.path for r in gmail.requests if "/messages/" in r.url.path]
+    assert asked and all("t2m1" in path for path in asked)

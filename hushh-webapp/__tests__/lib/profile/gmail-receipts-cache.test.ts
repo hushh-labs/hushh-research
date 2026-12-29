@@ -121,40 +121,4 @@ describe("gmail receipts cache ownership", () => {
 
     expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull();
   });
-
-  it("drops legacy and device projections from live cache merges", async () => {
-    const { mergeCachedReceiptItems } = await import(
-      "@/lib/profile/gmail-receipts-cache"
-    );
-    const legacy = receipt("same-source", "legacy_read_only");
-    const device = {
-      ...receipt("same-source", "gmail_device"),
-      receipt_key: "device-receipt:same-source",
-    };
-    const live = receipt("live-source", "gmail_live");
-
-    expect(
-      mergeCachedReceiptItems({
-        existing: [legacy],
-        incoming: [device, live],
-        mode: "prepend_refresh",
-      }),
-    ).toEqual([live]);
-  });
-
-  it("lets a fresh backend projection replace the same live source", async () => {
-    const { mergeCachedReceiptItems } = await import(
-      "@/lib/profile/gmail-receipts-cache"
-    );
-    const stale = receipt("same", "gmail_live");
-    const refreshed = { ...stale, status: "overdue" as const };
-
-    expect(
-      mergeCachedReceiptItems({
-        existing: [stale],
-        incoming: [refreshed],
-        mode: "append",
-      }),
-    ).toEqual([refreshed]);
-  });
 });

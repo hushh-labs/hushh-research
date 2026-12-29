@@ -186,5 +186,3 @@ export async function requestHostedBrowserGoogleCode(
     open(!retryFromConnect);
   });
 }
-
-export const requestMailBrowserCode = requestHostedBrowserGoogleCode;

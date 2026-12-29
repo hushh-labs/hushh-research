@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
 import { Archive, ArchiveRestore, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
@@ -25,7 +25,9 @@ import { isPlainSearch, MailPeople, mailSearchQuery, matchesFirst, searchWords, 
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MailFollowupsService } from "@/lib/services/mail-followups-service";
+import { PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { MailInboxNotAvailableError } from "@/lib/services/mail-inbox-service";
 import { whenLabel } from "./mail-brief-menu";
 import { MailBulkBar, MailBulkQuestion, useMailBulk, type BulkAsked } from "./mail-bulk";
@@ -60,6 +62,11 @@ import styles from "./mail-inbox.module.css";
 const FRESH_MS = 2 * 60_000;
 /** Deleting this many at once asks first. Fewer are one Undo away. */
 const ASK_BEFORE_DELETING = 10;
+/** How many emails at the top of a list are read before one is opened, once the list has been still this long. */
+const READ_AHEAD = 10;
+const STILL_MS = 300;
+/** Coming back to Mail within this time shows the Inbox as it was left. */
+const LEFT_MS = 10 * 60_000;
 
 export type MailInboxProps = {
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
@@ -114,10 +121,25 @@ const NONE_CHOSEN: Chosen = { sources: new Set(), beyond: [] };
 
 const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft", spam: "spam", trash: "trash" };
 
+type LeftInbox = { scope: string; at: number; inbox: KnownMail; changes: MailInboxChanges };
+/** The Inbox when Mail was last left. In memory only. */
+let left: LeftInbox | null = null;
+const forgetLeft = () => { left = null; };
+subscribeVaultSessionEpoch(forgetLeft);
+if (typeof window !== "undefined") window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, forgetLeft);
+
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
-  return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
+  const scope = JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)]);
+  const leaveRef = useRef<(() => Pick<LeftInbox, "inbox" | "changes">) | null>(null);
+  const now = useRef({ epoch, scope });
+  useEffect(() => { now.current = { epoch, scope }; }, [epoch, scope]);
+  useEffect(() => () => {
+    const { epoch, scope } = now.current;
+    left = leaveRef.current && isVaultSessionEpochCurrent(epoch) ? { ...leaveRef.current(), scope, at: Date.now() } : null;
+  }, []);
+  return <ScopedInbox key={scope} {...props} scope={scope} leaveRef={leaveRef} />;
 }
 
 const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
@@ -161,13 +183,15 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
   });
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onForward, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind, scope, leaveRef }: MailInboxProps & { scope: string; leaveRef: RefObject<(() => Pick<LeftInbox, "inbox" | "changes">) | null> }) {
   const { fullOf } = useMailboxNames();
-  const [changes] = useState(() => new MailInboxChanges());
+  const [visit] = useState(() => (left?.scope === scope && Date.now() - left.at < LEFT_MS ? left : null));
+  const [remembered] = useState(() => new Set(visit?.inbox.flatMap((stream) => stream.rows)));
+  const [changes] = useState(() => visit?.changes ?? new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
   // Switching a mailbox on or off is another mix of the same mail, so nothing already read is asked for again.
-  const [mix, setMix] = useState(() => ({ boxes: given, listOf: listsOf(given, read), found: null as { search: MailSearch; known: KnownMail } | null }));
+  const [mix, setMix] = useState(() => ({ boxes: given, listOf: listsOf(given, read, visit ? new Map([["inbox", visit.inbox]]) : undefined), found: null as { search: MailSearch; known: KnownMail } | null }));
   const { boxes, listOf } = mix;
   const listed = mailList(section) ?? "inbox";
   /** Overview or Follow-ups is on screen, and none of the lists. */
@@ -240,10 +264,16 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), recurring.state.status === "ready" ? recurring.state.rows : []) };
   }, [receipts.state, notes.bills, recurring.state]);
   const { drafts, sent } = useFolderCounts(boxes, true, draftsChanged);
+  useEffect(() => { leaveRef.current = () => ({ inbox: inbox.read(), changes }); }, [leaveRef, inbox, changes]);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
+  const returned = useRef(visit !== null);
   useEffect(() => {
     for (const each of new Set([inbox, own])) {
-      if (!each.started || each.snapshot().status === "failed") void each.load();
+      if (each.started && each.snapshot().status !== "failed") continue;
+      const loaded = each.load();
+      if (each !== inbox || !returned.current) continue;
+      returned.current = false;
+      void loaded.then(() => inbox.check(true));
     }
   }, [inbox, own]);
   const drafted = useRef(draftsChanged);
@@ -434,13 +464,28 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   useEffect(() => {
     if (!inside || !onSnooze) return;
     for (const item of pages[page] ?? []) {
+      // A row of the last visit can be older than the snooze.
+      if (remembered.has(item)) continue;
       const held = saved.get(snoozeKey(item));
       if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
       woken.current.add(held.item.source);
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
       void onSnooze(held.item, null, sessionGuard()).catch(() => undefined);
     }
-  }, [inside, onSnooze, pages, page, saved, now]);
+  }, [inside, onSnooze, pages, page, saved, now, remembered]);
+
+  // The emails at the top are the likeliest to be opened, so they are read while the owner looks at the list.
+  const top = useRef<readonly InboxItem[]>([]);
+  useEffect(() => { top.current = rows.slice(0, READ_AHEAD); });
+  const still = kind === "mail" && !elsewhere && !opened && !chosen && state.status === "ready" && !state.filling;
+  const topSources = rows.slice(0, READ_AHEAD).map((item) => item.source).join();
+  useEffect(() => {
+    if (!still || !topSources) return;
+    const timer = window.setTimeout(() => {
+      for (const item of top.current) if (!item.draft) MailFollowupsService.conversationAhead(item.box, item.source, true);
+    }, STILL_MS);
+    return () => window.clearTimeout(timer);
+  }, [still, topSources]);
 
   // Where the list was, so closing an email returns to the same place and row.
   const place = useRef({ section, top: 0 });

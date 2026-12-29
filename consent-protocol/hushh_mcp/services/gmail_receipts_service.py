@@ -74,7 +74,6 @@ logger = logging.getLogger(__name__)
 
 _GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
-_GOOGLE_OAUTH_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 _GMAIL_PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 _GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 _GMAIL_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
@@ -163,7 +162,6 @@ _MERCHANT_HINTS = {
 }
 _RUN_CANCELED_MESSAGE = "Gmail sync canceled because the connection was disconnected."
 _RUN_STALE_MESSAGE = "Gmail sync expired before completion. Please start a new sync."
-_RUN_ORPHANED_MESSAGE = "Gmail sync worker stopped before reporting a final status."
 _RUN_INTERRUPTED_MESSAGE = "Gmail sync stopped before completion. You can start another sync."
 _RUN_PREEMPTED_MESSAGE = "Older Gmail backfill was paused so a newer sync could run."
 _RUN_HISTORY_GAP_MESSAGE = (
@@ -211,10 +209,6 @@ class ReceiptCandidate:
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _utcnow_iso() -> str:
-    return _utcnow().isoformat().replace("+00:00", "Z")
 
 
 def _int_history_id(value: Any) -> int | None:
@@ -645,23 +639,6 @@ class GmailReceiptsService:
     async def _execute_raw_async(self, sql: str, params: dict[str, Any] | None = None):
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
 
-    async def _refresh_receipt_total_cache(self, *, user_id: str) -> int:
-        result = await self._execute_raw_async(
-            "SELECT COUNT(*) AS total FROM kai_gmail_receipts WHERE user_id = :user_id",
-            {"user_id": user_id},
-        )
-        total = int(result.data[0].get("total") or 0) if result.data else 0
-        await self._execute_raw_async(
-            """
-            UPDATE kai_gmail_connections
-            SET receipt_total = :receipt_total,
-                updated_at = NOW()
-            WHERE user_id = :user_id
-            """,
-            {"user_id": user_id, "receipt_total": total},
-        )
-        return total
-
     def _sync_run_activity_at(self, row: dict[str, Any] | None) -> datetime | None:
         if not row:
             return None
@@ -732,28 +709,6 @@ class GmailReceiptsService:
             """,
             {
                 "run_id": run_id,
-                "status": status,
-                "error_message": error_message,
-            },
-        )
-
-    def _update_connection_sync_status(
-        self,
-        *,
-        user_id: str,
-        status: str,
-        error_message: str | None,
-    ) -> None:
-        self.db.execute_raw(
-            """
-            UPDATE kai_gmail_connections
-            SET last_sync_status = :status,
-                last_sync_error = :error_message,
-                updated_at = NOW()
-            WHERE user_id = :user_id
-            """,
-            {
-                "user_id": user_id,
                 "status": status,
                 "error_message": error_message,
             },
@@ -1480,15 +1435,6 @@ class GmailReceiptsService:
 
     async def _execute_raw_async(self, sql: str, params: dict[str, Any] | None = None):
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
-
-    def _count_receipts(self, *, user_id: str) -> int:
-        result = self.db.execute_raw(
-            "SELECT COUNT(*) AS total FROM kai_gmail_receipts WHERE user_id = :user_id",
-            {"user_id": user_id},
-        ).data
-        if not result:
-            return 0
-        return int(result[0].get("total") or 0)
 
     @staticmethod
     def _refresh_observation(row: dict[str, Any]) -> dict[str, Any]:
@@ -3081,25 +3027,6 @@ class GmailReceiptsService:
             self, access_token=access_token, query=query, limit=limit
         )
 
-    async def list_personal_inbox_messages_for_monitoring(
-        self, *, user_id: str, mailbox_grant_revision: str, limit: int = 30
-    ) -> list[dict[str, Any]]:
-        """Return full messages only to an explicitly opted-in in-process monitor.
-
-        This is intentionally not a general inbox-read API.  The personal
-        information-request monitor consumes the returned values transiently,
-        persists only its metadata-only workflow record, and is responsible for
-        checking the owner's monitor preference before calling this method.
-        Receipt sync must never call this path.
-        """
-
-        messages, _next_page_token = await self.list_personal_inbox_monitor_page(
-            user_id=user_id,
-            mailbox_grant_revision=mailbox_grant_revision,
-            limit=limit,
-        )
-        return messages
-
     async def list_personal_inbox_monitor_page(
         self,
         *,
@@ -3158,17 +3085,10 @@ class GmailReceiptsService:
                     )
                     missing_count += 1
                     continue
-                # Unlike list_personal_inbox_monitor_history_page, this page
-                # has no checkpoint to protect -- it is a one-shot scan over
-                # Gmail's own nextPageToken pagination, not a resumable
-                # cursor. Skip a message that failed to fetch (rate limit, a
-                # transient 5xx, a timeout) instead of discarding this whole
-                # page's other successfully-fetched messages: aborting here
-                # previously meant a single transient failure among up to 30
-                # concurrent fetches could permanently block the mandatory
-                # initial scan from ever completing, since a failed attempt
-                # never marks the scan done and every retry re-rolls the
-                # same odds against the same 30-way concurrent fetch.
+                # Unlike list_personal_inbox_monitor_history_page, this one-shot
+                # scan has no checkpoint to protect. Skip a message that failed
+                # to fetch: stopping here would let one transient failure among
+                # up to 30 fetches keep the initial scan from ever completing.
                 logger.warning(
                     "gmail.personal_information_request.message_fetch_failed message_id=%s reason=%s",
                     message_id,
@@ -3846,22 +3766,6 @@ class GmailReceiptsService:
         if isinstance(inserted_raw, (int, float)):
             return bool(inserted_raw)
         return False
-
-    def _latest_sync_run(self, *, user_id: str) -> dict[str, Any] | None:
-        result = self.db.execute_raw(
-            """
-            SELECT *
-            FROM kai_gmail_sync_runs
-            WHERE user_id = :user_id
-              AND (status NOT IN ('completed', 'failed', 'canceled')
-                   OR COALESCE(completed_at, updated_at) >
-                      CURRENT_TIMESTAMP - make_interval(days => :retention_days))
-            ORDER BY requested_at DESC
-            LIMIT 1
-            """,
-            {"user_id": user_id, "retention_days": GMAIL_TERMINAL_RUN_RETENTION_DAYS},
-        )
-        return result.data[0] if result.data else None
 
     async def _read_status_snapshot(
         self, *, user_id: str

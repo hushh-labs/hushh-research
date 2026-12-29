@@ -965,6 +965,33 @@ async def run_mail(
     return result
 
 
+# Rows already read, in memory only, so looking for new mail reads only what changed.
+_ROWS_KEPT = 500
+# The reader keys rows by an opaque grant digest. Namespace those keys by the
+# same owner and mailbox lineage supplied to forget_mailbox on disconnect.
+_InboxRows = OrderedDict[tuple[Any, ...], dict[str, Any]]
+_rows: OrderedDict[tuple[str, str], _InboxRows] = OrderedDict()
+
+
+def forget_inbox_rows(owner: str, mailbox: str) -> None:
+    # Detach first. A suspended reader can write only to its old, unshared bucket.
+    rows = _rows.pop((owner, mailbox), None)
+    if rows is not None:
+        rows.clear()
+
+
+def _trim_inbox_rows() -> None:
+    # Keep one global budget, evicting from the least recently used mailbox first.
+    excess = sum(map(len, _rows.values())) - _ROWS_KEPT
+    while excess > 0:
+        mailbox, rows = next(iter(_rows.items()))
+        if rows:
+            rows.popitem(last=False)
+            excess -= 1
+        if not rows:
+            del _rows[mailbox]
+
+
 async def _inbox_page(
     selection: InboxPage, reader, place: dict[str, Any], notices_reader
 ) -> dict[str, Any]:
@@ -1003,7 +1030,20 @@ async def _inbox_page(
         except ValueError:
             # Another list's position, or an altered one. Starting again recovers from both.
             raise GmailMetadataError("page_token_expired") from None
-    page = await reader.conversation_page(**asked, page_token=page_token, limit=selection.limit)
+    mailbox = (place["owner_user_id"], place["account"])
+    known = _rows.setdefault(mailbox, OrderedDict())
+    _rows.move_to_end(mailbox)
+    try:
+        page = await reader.conversation_page(
+            **asked, page_token=page_token, limit=selection.limit, known=known
+        )
+    finally:
+        if _rows.get(mailbox) is not known:
+            known.clear()
+        elif not known:
+            del _rows[mailbox]
+        else:
+            _trim_inbox_rows()
     if page["unread_count"]:
         _logger.info("private_mail_inbox.left_out count=%d", page["unread_count"])
     await add_calendar_notices(
@@ -1023,7 +1063,7 @@ async def _inbox_page(
                 **{
                     k: v
                     for k, v in item.items()
-                    if k not in {"message_id", "inbox_message_id", "thread_id"}
+                    if k not in {"message_id", "inbox_message_id", "thread_id", "calendar"}
                 },
             }
             for item in page["conversations"]
@@ -1317,15 +1357,15 @@ async def _write_draft_reply(
     }
 
 
-async def _source_envelope(selection, source, reader, new_reader, owner_email: str, key):
+async def _source_envelope(selection, source, reader, owner_address, key):
     """The reply Gmail's own copy of the email allows, and that copy."""
     from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message
 
-    message = await new_reader().reply_source(source.message_id, include_cc=True)
+    message = await reader.reply_source(source.message_id, include_cc=True)
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
-        owner_email=owner_email,
+        owner_email=owner_address(),
         followup_to_sent=True,
         mode=reply_mode(selection, message),
         fingerprint_key=key,
@@ -1633,9 +1673,18 @@ async def assess_mail(
             await reader.require_current()
             return {"content": base64.b64encode(result["content"]).decode("ascii")}
         blank = operation == "draft" and isinstance(selection, Draft) and selection.blank
+        if operation == "envelope" or blank:
+            # Who a reply goes to is read from the headers alone.
+            envelope, message = await _source_envelope(
+                selection, source, reader, owner_address, key
+            )
+            await reader.require_current()
+            if blank:
+                return _reply_envelope(selection, message, envelope, reader, owner_address(), key)
+            return envelope, *delivery_context
         page = await reader.read_threads(
             message_ids=[source.message_id],
-            whole_thread=operation in {"check", "thread", "draft", "reconcile"} and not blank,
+            whole_thread=operation in {"check", "thread", "draft", "reconcile"},
             include_headers=True,
             **({"every_message": True} if operation == "thread" else {}),
         )
@@ -1920,12 +1969,6 @@ async def assess_mail(
             if answered.offered_message_ids() == (source.message_id,):
                 rows = [*found["untrusted_external_content"], *rows]
                 ids = (source.message_id, *ids)
-        if blank:
-            envelope, message = await _source_envelope(
-                selection, source, reader, new_reader, owner_address(), key
-            )
-            await reader.require_current()
-            return _reply_envelope(selection, message, envelope, reader, owner_address(), key)
         return await _draft_reply(
             selection,
             source,
@@ -2001,12 +2044,6 @@ async def assess_mail(
             **({"html": html} if html else {}),
             **listed_files(files),
         }
-    if operation == "envelope":
-        envelope, _ = await _source_envelope(
-            selection, source, reader, new_reader, owner_address(), key
-        )
-        await reader.require_current()
-        return envelope, *delivery_context
 
     if not row.get("body") or row.get("body_truncated"):
         raise _refuse(422, "MAIL_SOURCE_INCOMPLETE")
