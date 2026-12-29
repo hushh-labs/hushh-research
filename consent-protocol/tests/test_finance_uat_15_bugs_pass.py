@@ -428,7 +428,7 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
         },
     )
 
-    # 1. HOLD verdict: forbids Buy/Sell phrases, never forbids Hold.
+    # 1. HOLD verdict: forbids Buy/Sell phrases, never forbids Hold, shows saved date.
     tool_resp = {
         "status": "ok",
         "ticker": "AMZN",
@@ -446,7 +446,10 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     _reconcile_cached_verdict_with_owner_analysis(ctx, tool_resp)
     assert tool_resp["preliminary_decision"]["stance"] == "HOLD"
     assert tool_resp["preliminary_decision"]["basis"] == "recent_finance_analysis"
-    assert tool_resp["preliminary_decision"]["action_headline"].startswith("Hold AMZN.")
+    assert tool_resp["preliminary_decision"]["saved_verdict_date"] == "2026-12-29"
+    assert tool_resp["preliminary_decision"]["action_headline"].startswith(
+        "Hold AMZN (saved 2026-12-29)."
+    )
     assert "Buy AMZN" not in tool_resp["preliminary_decision"]["action_headline"]
     hold_rule = tool_resp["preliminary_decision"]["plain_wording_rule"]
     assert "NEVER write 'Buy AMZN', 'Why It Is a Buy', 'Sell AMZN', 'Why It Is a Sell'" in hold_rule
@@ -454,11 +457,16 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     assert "'Hold AMZN'" not in hold_rule.split("NEVER write")[1]
     assert tool_resp["screening"]["recommendation_bias"] == "HOLD"
 
-    # 2. BUY verdict: leads with Buy NVDA and forbids Hold/Sell, NEVER forbids Buy NVDA.
+    # 2. BUY verdict: leads with Buy NVDA and forbids Hold/Sell, NEVER forbids Buy NVDA;
+    #    when live screening raises is_avoid=True, the live avoid flag MUST STAY True with saved date shown.
     nvda_resp = {
         "status": "ok",
         "ticker": "NVDA",
-        "screening": {"recommendation_bias": "HOLD", "is_avoid": True},
+        "screening": {
+            "recommendation_bias": "HOLD",
+            "is_avoid": True,
+            "avoid_reason": "Active SEC accounting inquiry",
+        },
         "preliminary_decision": {
             "stance": "HOLD",
             "action_headline": "Hold NVDA. Wait for pullback.",
@@ -466,14 +474,22 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     }
     _reconcile_cached_verdict_with_owner_analysis(ctx, nvda_resp)
     assert nvda_resp["preliminary_decision"]["stance"] == "BUY"
-    assert nvda_resp["preliminary_decision"]["action_headline"].startswith("Buy NVDA.")
+    assert nvda_resp["preliminary_decision"]["saved_verdict_date"] == "2026-12-29"
+    assert nvda_resp["preliminary_decision"]["action_headline"].startswith(
+        "Buy NVDA (saved 2026-12-29)."
+    )
     assert nvda_resp["screening"]["recommendation_bias"] == "BUY"
-    assert nvda_resp["screening"]["is_avoid"] is False
+    assert nvda_resp["screening"]["is_avoid"] is True
+    assert (
+        "Active SEC accounting inquiry"
+        in nvda_resp["preliminary_decision"]["live_screening_warning"]
+    )
     buy_rule = nvda_resp["preliminary_decision"]["plain_wording_rule"]
     buy_forbidden = buy_rule.split("NEVER write")[1]
     assert "'Hold NVDA'" in buy_forbidden and "'Sell NVDA'" in buy_forbidden
     assert "'Buy NVDA'" not in buy_forbidden
     assert "'Why It Is a Buy'" not in buy_forbidden
+    assert "IMPORTANT LIVE WARNING" in buy_rule and "saved 2026-12-29" in buy_rule
 
     # 3. SELL (from REDUCE) with empty summary: leads with Sell TSLA and forbids Buy/Hold, NEVER forbids Sell TSLA.
     tsla_resp = {
@@ -602,3 +618,140 @@ def test_residual_bug05_live_voice_pod_handle_authorizes_owner_and_bridges_mirro
     assert bridged is not None
     assert bridged["total_value"] == pytest.approx(1752848.73)
     assert get_latest_ephemeral_portfolio_mirror_for_owner("email_other_owner_2") is None
+
+
+@pytest.mark.asyncio
+async def test_kushal_blocker1_real_adk_create_session_and_live_plugin_reads_owner_in_finance_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proves real ADK 2.15 InMemorySessionService.create_session drops temp: keys and
+    LiveOwnerFinanceStatePlugin restores them per invocation so read_portfolio_snapshot
+    resolves the owner cleanly inside a real ToolContext."""
+    from google.adk.agents import LlmAgent
+    from google.adk.agents.invocation_context import InvocationContext
+    from google.adk.sessions import InMemorySessionService
+    from google.adk.tools.tool_context import ToolContext
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, STATE_USER_ID
+    from hushh_mcp.operons.voice import LiveOwnerFinanceStatePlugin
+
+    monkeypatch.setenv("HUSSH_ID", "ha1_live_voice_pod_owner")
+    monkeypatch.setattr(fdt, "pod_mode", lambda: True)
+
+    async def _passthrough_live(mirror: dict) -> dict:
+        return mirror
+
+    monkeypatch.setattr(fdt, "mark_mirror_live", _passthrough_live)
+
+    session_service = InMemorySessionService()
+    # Negative control: ADK 2.15 create_session strips temp: keys from initial state.
+    probe_session = await session_service.create_session(
+        app_name=ONE_APP_NAME,
+        user_id="ha1_live_voice_pod_owner",
+        session_id="voice_drop_probe",
+        state={
+            STATE_USER_ID: "email_voice_owner_real",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_real",
+        },
+    )
+    assert "temp:one_authenticated_pod_owner" not in probe_session.state
+    probe_inv = InvocationContext(
+        invocation_id="inv_voice_drop_probe",
+        agent=LlmAgent(name="voice_probe_agent", model="gemini-2.0-flash"),
+        session=probe_session,
+        session_service=session_service,
+    )
+    probe_snapshot = await fdt.read_portfolio_snapshot(ToolContext(invocation_context=probe_inv))
+    assert probe_snapshot["status"] == "owner_mismatch"
+
+    # Real flow: create_session holds only persistent session state; LiveOwnerFinanceStatePlugin
+    # injects temp: pod owner, thread id, and portfolio mirror per invocation.
+    session = await session_service.create_session(
+        app_name=ONE_APP_NAME,
+        user_id="ha1_live_voice_pod_owner",
+        session_id="voice_live_real_1",
+        state={STATE_USER_ID: "email_voice_owner_real"},
+    )
+    plugin = LiveOwnerFinanceStatePlugin(
+        owner_user_id="email_voice_owner_real",
+        session_id="voice_live_real_1",
+        portfolio_mirror={
+            "status": "ok",
+            "currency": "USD",
+            "total_value": 1752848.73,
+            "cash_value": 900226.92,
+            "holdings": {
+                "positions": [
+                    {
+                        "ticker": "AMZN",
+                        "name": "Amazon.com Inc.",
+                        "quantity": 600,
+                        "market_value": 164460.0,
+                        "cost_basis": 118500.0,
+                        "sector": "Consumer Discretionary",
+                    }
+                ]
+            },
+        },
+    )
+    inv_ctx = InvocationContext(
+        invocation_id="inv_voice_real_1",
+        agent=LlmAgent(name="voice_test_agent", model="gemini-2.0-flash"),
+        session=session,
+        session_service=session_service,
+    )
+    await plugin.before_run_callback(invocation_context=inv_ctx)
+    tool_ctx = ToolContext(invocation_context=inv_ctx)
+    await plugin.before_tool_callback(
+        tool=SimpleNamespace(name="read_portfolio_snapshot"),
+        tool_args={},
+        tool_context=tool_ctx,
+    )
+
+    snapshot = await fdt.read_portfolio_snapshot(tool_ctx)
+    assert snapshot["status"] == "ok", snapshot
+    assert snapshot["total_value"] == pytest.approx(1752848.73)
+    assert any(row.get("symbol") == "AMZN" for row in snapshot.get("top_holdings", []))
+
+
+def test_kushal_blocker2_old_saved_buy_never_suppresses_live_avoid_warning() -> None:
+    """Proves a year-old saved Buy preserves live screening is_avoid=True and shows saved date."""
+    from hushh_mcp.one_adk.live_portfolio_valuation import (
+        apply_owner_verdict_to_cached_stock_response,
+    )
+
+    resp = {
+        "status": "ok",
+        "ticker": "XYZ",
+        "screening": {
+            "is_investable": False,
+            "is_avoid": True,
+            "avoid_reason": "Material restatement warning issued this week",
+            "recommendation_bias": "AVOID",
+        },
+        "preliminary_decision": {
+            "stance": "AVOID",
+            "action_headline": "Sell XYZ.",
+        },
+    }
+    applied = apply_owner_verdict_to_cached_stock_response(
+        resp,
+        {
+            "ticker": "XYZ",
+            "stance": "BUY",
+            "summary": "Prior strong margin expansion.",
+            "updated_at": "2025-12-01T10:00:00Z",
+        },
+    )
+    assert applied is True
+    assert resp["screening"]["is_avoid"] is True
+    assert resp["screening"]["avoid_reason"] == "Material restatement warning issued this week"
+    assert resp["preliminary_decision"]["saved_verdict_date"] == "2025-12-01"
+    assert "saved 2025-12-01" in resp["preliminary_decision"]["action_headline"]
+    assert "saved 2025-12-01" in resp["preliminary_decision"]["disclaimer"]
+    assert (
+        resp["preliminary_decision"]["live_screening_warning"]
+        == "Material restatement warning issued this week"
+    )
+    assert "IMPORTANT LIVE WARNING" in resp["preliminary_decision"]["plain_wording_rule"]

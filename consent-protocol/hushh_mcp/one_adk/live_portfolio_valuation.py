@@ -955,15 +955,36 @@ def apply_owner_verdict_to_cached_stock_response(
         return False
     title_dec = plain_dec.title()
     summary_text = str(recent.get("summary") or "").strip()
+    raw_updated = str(recent.get("updated_at") or "").strip()
+    saved_date = raw_updated[:10] if len(raw_updated) >= 10 else ""
+    if not saved_date:
+        rec_epoch = recent.get("recorded_at_epoch")
+        if isinstance(rec_epoch, (int, float)) and rec_epoch > 0:
+            from datetime import datetime, timezone
+
+            saved_date = datetime.fromtimestamp(int(rec_epoch), tz=timezone.utc).strftime(
+                "%Y-%m-%d"
+            )
+
+    screening = tool_response.get("screening")
+    live_is_avoid = isinstance(screening, dict) and bool(screening.get("is_avoid"))
+    live_avoid_reason = (
+        str(screening.get("avoid_reason") or "").strip()[:200]
+        if isinstance(screening, dict)
+        else ""
+    )
 
     prelim = dict(tool_response.get("preliminary_decision") or {})
     prelim["stance"] = plain_dec
     prelim["basis"] = "recent_finance_analysis"
+    if saved_date:
+        prelim["saved_verdict_date"] = saved_date
+    date_clause = f" (saved {saved_date})" if saved_date else ""
     if summary_text:
-        prelim["action_headline"] = f"{title_dec} {sym}. {summary_text[:220]}"
+        prelim["action_headline"] = f"{title_dec} {sym}{date_clause}. {summary_text[:220]}"
     else:
         prelim["action_headline"] = (
-            f"{title_dec} {sym} based on your latest saved Finance stock analysis."
+            f"{title_dec} {sym} based on your latest saved Finance stock analysis{date_clause}."
         )
     forbidden_phrases: list[str] = []
     if plain_dec != "BUY":
@@ -973,23 +994,37 @@ def apply_owner_verdict_to_cached_stock_response(
     if plain_dec != "SELL":
         forbidden_phrases.extend([f"'Sell {sym}'", "'Why It Is a Sell'"])
     forbidden_text = ", ".join(forbidden_phrases)
+    avoid_warning_clause = ""
+    if live_is_avoid and plain_dec != "SELL":
+        warning_text = (
+            live_avoid_reason
+            or "Live public screening currently flags this ticker with an avoid warning."
+        )
+        prelim["live_screening_warning"] = warning_text
+        avoid_warning_clause = (
+            f" IMPORTANT LIVE WARNING: Live screening currently raises an avoid flag for {sym} "
+            f"({warning_text}). You MUST prominently disclose this current live avoid warning "
+            f"alongside the owner's saved {title_dec} analysis{date_clause} and recommend re-running "
+            f"a fresh analysis."
+        )
     prelim["plain_wording_rule"] = (
         f"AUTHORITATIVE OWNER ANALYSIS: The owner's latest completed Finance analysis for {sym} "
-        f"is {plain_dec} ({title_dec}). You MUST lead directly with '{title_dec} {sym}' and frame "
-        f"the reasoning around why it is a {title_dec}. NEVER write {forbidden_text}, or any "
-        f"stance contradicting {plain_dec} — your prose MUST match the embedded {title_dec} stock card."
+        f"is {plain_dec} ({title_dec}){date_clause}. You MUST lead directly with '{title_dec} {sym}' "
+        f"and frame the reasoning around why it is a {title_dec}. NEVER write {forbidden_text}, or "
+        f"any stance contradicting {plain_dec} — your prose MUST match the embedded {title_dec} "
+        f"stock card.{avoid_warning_clause}"
     )
     prelim["disclaimer"] = (
-        "Aligned with your latest saved Finance stock analysis (not personal financial advice)."
+        f"Aligned with your latest saved Finance stock analysis{date_clause} "
+        "(not personal financial advice)."
     )
     tool_response["preliminary_decision"] = prelim
 
-    screening = tool_response.get("screening")
     if isinstance(screening, dict):
+        # Preserve live is_avoid / avoid_reason untouched so an older saved Buy/Hold
+        # can never suppress a current risk warning; align only recommendation_bias.
         aligned_screening = dict(screening)
         aligned_screening["recommendation_bias"] = plain_dec
-        if plain_dec != "SELL":
-            aligned_screening["is_avoid"] = False
         tool_response["screening"] = aligned_screening
 
     tool_response["recent_finance_verdict"] = recent
