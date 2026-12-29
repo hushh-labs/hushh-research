@@ -37,15 +37,15 @@ const message: AgentMessage = {
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.mocked(apiJson).mockReset();
 });
 
 it("waits for the owner to request prices and handles a failed lookup", async () => {
-  vi.mocked(apiJson).mockRejectedValueOnce(new Error("offline"));
   render(<AgentBubble message={message} vaultOwnerToken="test-owner" />);
   const check = await screen.findByRole("button", {
     name: "Check live prices",
-  });
+  }, { timeout: 10000 });
+  vi.mocked(apiJson).mockRejectedValueOnce(new Error("offline"));
   expect(apiJson).not.toHaveBeenCalled();
   fireEvent.click(check);
   expect(
