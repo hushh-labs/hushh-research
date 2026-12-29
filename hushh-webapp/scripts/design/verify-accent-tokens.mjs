@@ -91,6 +91,8 @@ const ALLOWLIST = new Set([
 
 function isAllowed(repoPath) {
   if (ALLOWLIST.has(repoPath)) return true;
+  // Agent One Ink & Gold standalone screens use their own fixed Ink & Gold palette.
+  if (repoPath.startsWith("components/one-ui/")) return true;
   if (repoPath.includes("__tests__/")) return true;
   if (/\.test\.(ts|tsx)$/.test(repoPath)) return true;
   return false;
