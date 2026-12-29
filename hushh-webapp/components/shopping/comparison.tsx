@@ -8,6 +8,7 @@ import {
   type OfferConnections,
   type IssuerOffer,
 } from "./card-offers";
+import { SubscriptionProposal } from "./subscription-proposal";
 import { SharingPlanEditor, type SharingPlan } from "./sharing-plan";
 import "./comparison.css";
 
@@ -53,6 +54,7 @@ type Props = {
   requests?: RequestRow[];
   accountState: "offline" | "loading" | "ready" | "error";
   refreshRequests?: () => void;
+  subscriptionRecords?: ReactNode;
   renderTerms?: (id: string) => ReactNode;
 };
 const usd = (cents: number) =>
@@ -73,6 +75,7 @@ export function ShoppingComparison({
   accountState,
   refreshRequests,
   renderTerms,
+  subscriptionRecords,
 }: Props) {
   const [data, setData] = useState(initial);
   const [tab, setTab] = useState<"compare" | "activity">("compare");
@@ -402,6 +405,8 @@ export function ShoppingComparison({
             </div>
             <details className="sp-account-disclosure"><summary>Accounts &amp; earnings</summary><aside>
               <ConnectAccounts connections={connections} log={log} />
+              <SubscriptionProposal signedIn={Boolean(connections)} />
+              {subscriptionRecords}
               <SharingPlanEditor
                 key={
                   connections && connections.saved === null

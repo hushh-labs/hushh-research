@@ -56,7 +56,7 @@ export function SharingPlanEditor({
   return (
     <section className="sp-aside sp-plan">
       <p className="sp-label">Information marketplace</p>
-      <h2>Name your price</h2>
+      <h2>One-time sharing terms</h2>
       <p>
         Choose the details you would consider sharing once with a buyer. Bank
         connection alone earns no cash.

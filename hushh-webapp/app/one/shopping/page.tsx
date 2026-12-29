@@ -1,5 +1,6 @@
 "use client";
 
+import { SubscriptionRecords } from "@/components/shopping/subscription-records";
 import { ProductSearch } from "@/components/shopping/product-search";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 
@@ -106,6 +107,7 @@ function OwnerComparison({
           return res.status;
         },
       }}
+      subscriptionRecords={<SubscriptionRecords key={token} token={token} />}
       accountState={state}
       requests={rows}
       renderTerms={(id) => <OwnerTerms key={id} requestId={id} />}

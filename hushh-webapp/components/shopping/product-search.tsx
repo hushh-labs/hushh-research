@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { apiJson } from "@/lib/services/api-client";
+import { SubscriptionProposal } from "./subscription-proposal";
 import { rewardCents, type IssuerOffer } from "./card-offers";
 import "./product-search.css";
 
@@ -195,6 +196,7 @@ export function ProductSearch({ token }: { token: string | null }) {
               </li>
             ))}
           </ul>
+          <SubscriptionProposal signedIn />
         </>
       )}
     </section>

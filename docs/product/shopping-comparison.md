@@ -5,6 +5,36 @@ price, and would an existing or new card improve the decision? An optional
 information sale is a separate transaction between the owner and a named
 buyer. Buyers cannot pay to improve a card or retailer ranking.
 
+## One purchase, one optional subscription
+
+A person comparing headphones may be willing to tell an audio retailer one thing:
+“I prefer repairable headphones.” Agent One already helps them choose a store.
+A buyer who wants ongoing access to that preference would need a separate agreement.
+The owner sets the proposed monthly price, sees the subscriber and term, and can stop
+future access. Retailer rankings and card estimates are independent of that decision.
+
+| Try the workflow | What happens in the product |
+| --- | --- |
+| Ask Agent One where to buy an item, then ask what a card earns. | The agent uses the shopping tool and the existing conversation. Check the source, variant, timestamp and estimated reward. |
+| Open **Full comparison → Accounts & earnings → Explore monthly terms**, or expand the proposal beneath a catalog result. | Enter one preference, a buyer you would consider and your monthly price. The preview shows permitted use and an owner-approved monthly term. It runs in memory. No chat transcript is copied. |
+| Leave the proposal, or open Marketplace to review actual requests. | Leaving clears the unsubmitted proposal. The Marketplace link opens the existing product. A proposal is never sent automatically or converted into a consent grant. |
+| In an unlocked account, choose **View my subscriptions**. | The shopping API reads the existing Information Subscription transparency report for this owner and returns only shopping-preference scopes. Each record shows the subscriber, agreed price, end date and authorized access events. An empty list is a valid outcome. |
+| Choose **Stop subscription**, confirm, then inspect the original consent. | The existing subscription service revokes the subscription token and appends a ledger event. Guardian manages the underlying grant, which can remain active independently. A repeated stop returns the recorded state. |
+
+In development, a real matching Guardian grant is required to issue a term through
+`POST /api/consent/subscriptions`. Its four terms are the piece reference, scope,
+cadence and price. Renewal uses the existing protocol and must restate those terms.
+The shopping screen does not issue subscriptions, deliver private values to a subscriber,
+or process payment. The agreed price is a contract term. Report income only after an
+independent funded settlement. A signed-in browser, a real buyer and a funded transaction
+are separate acceptance steps.
+
+To exercise the real protocol lifecycle without external accounts, run
+`python -m pytest -q tests/test_information_subscriptions.py -k shopping_subscription_workflow`
+from `consent-protocol`. The test uses in-memory storage and the production lifecycle
+service. It records an authorized access, checks owner isolation, stops the
+subscription, retries the stop and verifies that subsequent access is refused.
+
 ## Search from Agent One
 
 Ask “Find a kettle under $150” in an unlocked Agent One chat, then change the budget
@@ -44,7 +74,7 @@ does not release private information, create a referral, authorize a buyer or mo
 4. **Connect a card** opens the secure Wallet flow. **Connect a bank** launches
    the existing authorized Plaid flow. The comparison screen handles no card
    numbers or banking credentials. Neither step authorizes disclosure to a bank.
-5. Under **Name your price**, independently choose whether to offer a name,
+5. Under **One-time sharing terms**, independently choose whether to offer a name,
    email, mailing address, institution and account type, one selected
    transaction, or expressed card interest. The initial $50 ask is editable.
    The draft holds field names and price only. The owner must publish the actual

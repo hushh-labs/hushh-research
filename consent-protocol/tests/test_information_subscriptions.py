@@ -749,3 +749,44 @@ async def test_late_recording_preserves_the_expiry_seen_by_the_owner(service, st
     saved = store.rows[created.subscription_id]
     assert saved.expired_at == before.expired_at
     assert saved.updated_at == clock.now
+
+
+async def test_shopping_subscription_workflow(store, clock, monkeypatch):
+    """A shopping choice, a consent grant, and a paid settlement are independent."""
+    from api.middleware import require_vault_owner_token
+    from api.routes.one import shopping_comparison as shopping
+
+    client, service = _route_client(store, clock)
+    client.app.include_router(shopping.router)
+    client.app.dependency_overrides[shopping.subscription_service] = lambda: service
+    monkeypatch.setattr(shopping, "shopping_comparison_enabled", lambda: True)
+    scope = "attr.shopping.preferences.product"
+    store.grant_events.append(_grant_event(scope=scope, request_id="product-grant"))
+    shopping_sub = await _create(
+        service, scope=scope, consent_request_id="product-grant", piece_ref="preference:product"
+    )
+    unrelated = await _create(service)
+    await service.authorize_flow(shopping_sub.subscription_id, shopping_sub.consent_token)
+
+    url = "/api/one/shopping/subscriptions"
+    response = client.get(url)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    (row,) = response.json()["report"]
+    assert row["subscription"]["subscription_id"] == shopping_sub.subscription_id
+    assert row["flows"][0]["to_whom"] == SUBSCRIBER
+    assert "consent_token" not in response.text and "earnings" not in row
+    assert client.post(f"{url}/{unrelated.subscription_id}/stop").status_code == 404
+    stop = f"{url}/{shopping_sub.subscription_id}/stop"
+    client.app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": "other-owner"}
+    assert client.get(url).json() == {"report": []}
+    assert client.post(stop).status_code == 404
+    client.app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": OWNER}
+    assert client.post(stop).json()["subscription"]["status"] == "revoked"
+    assert client.post(stop).json()["backing_grant"]["active"] is True
+    assert sum(e["action"] == SUBSCRIPTION_REVOKED for e in store.ledger) == 1
+    await _refused(
+        service.authorize_flow(shopping_sub.subscription_id, shopping_sub.consent_token),
+        "SUBSCRIPTION_REVOKED",
+    )
+    del client.app.dependency_overrides[require_vault_owner_token]
+    assert client.get(url).status_code == 401 and client.post(stop).status_code == 401
