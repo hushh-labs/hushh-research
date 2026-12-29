@@ -9,6 +9,7 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import * as history from "@/lib/agent/agent-chat-history-cache";
+import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
 import * as drive from "@/lib/agent/drive-oauth-chat-recovery";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-conversation-session";
@@ -73,6 +74,29 @@ it("preserves a selected pointer on a transient failure", async () => {
   render(workspace());
   await screen.findByRole("button", { name: "Retry conversation" });
   expect(selectedInAppChat("owner")).toBe("side");
+});
+
+// Guards that the saved chat opens after sign-in: a waiting request clears the history cache mid-load.
+it.each(["list", "transcript"])("reads the chat again when a consent change lands during the %s", async (stage) => {
+  let invalidated = false;
+  const invalidateOnce = (at: string) => {
+    if (at !== stage || invalidated) return;
+    invalidated = true;
+    dispatchAgentChatHistoryInvalidated("owner");
+  };
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => {
+    invalidateOnce("list");
+    return Response.json({ conversations: [side, main] });
+  });
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => {
+    invalidateOnce("transcript");
+    return transcript(conversationId);
+  });
+  render(workspace());
+  await screen.findByText("Saved answer from main");
+  expect(invalidated).toBe(true);
+  expect(screen.queryByRole("button", { name: "Retry conversation" })).toBeNull();
+  expect(screen.queryByRole("status", { name: /Opening conversation/i })).toBeNull();
 });
 
 it("skips Drive inspection without a return and shows loading until Main resolves", async () => {

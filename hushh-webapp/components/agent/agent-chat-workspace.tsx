@@ -531,6 +531,7 @@ import {
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
   clearAgentChatHistoryCache,
+  AgentChatHistoryInvalidatedError,
   isAgentChatHistorySnapshotCurrent,
   type AgentChatHistorySnapshot,
 } from "@/lib/agent/agent-chat-history-cache";
@@ -7408,24 +7409,36 @@ export function AgentChatWorkspace({
             isAgentTurnWatched(applicationOwnerId, currentSelectedId || "");
           await applySnapshot(effectiveCached);
           if (!restoreCurrent()) return;
-          if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) throw new Error("Chat history was invalidated.");
-          retainedCache = true;
-          setHistoryReadyForSlot(true);
-          setIsLoadingHistory(false);
-          // A fresh settled thread needs no network request. Watched turns
-          // remain visibly pending while their existing recovery reads settle.
-          if (!needsRefresh) return;
+          if (isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) {
+            retainedCache = true;
+            setHistoryReadyForSlot(true);
+            setIsLoadingHistory(false);
+            // A fresh settled thread needs no network request. Watched turns
+            // remain visibly pending while their existing recovery reads settle.
+            if (!needsRefresh) return;
+          }
         }
-        const next = await warmAgentChatHistoryCache({
-          userId: applicationOwnerId,
-          vaultOwnerToken,
-          vaultKey: vaultKeyRef.current ?? "",
-          force: Boolean(effectiveCached),
-        });
-        // List warming may finish before its transcript fetch. Join that
-        // service-owned flight so background reconciliation publishes new text.
-        await applySnapshot(next, Boolean(effectiveCached));
-        if (restoreCurrent() && isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) setHistoryReadyForSlot(true);
+        // A consent change clears this cache at any moment, often right after
+        // unlock. The chat itself is fine, so read it again before giving up.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            const next = await warmAgentChatHistoryCache({
+              userId: applicationOwnerId,
+              vaultOwnerToken,
+              vaultKey: vaultKeyRef.current ?? "",
+              force: Boolean(effectiveCached),
+            });
+            // List warming may finish before its transcript fetch. Join that
+            // service-owned flight so background reconciliation publishes new text.
+            await applySnapshot(next, Boolean(effectiveCached));
+            if (!restoreCurrent()) return;
+            if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
+            setHistoryReadyForSlot(true);
+            break;
+          } catch (error) {
+            if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
+          }
+        }
       } catch {
         if (restoreCurrent() && !retainedCache) {
           historyLoadKeyRef.current = null;
