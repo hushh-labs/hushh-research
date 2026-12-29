@@ -3546,7 +3546,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     fireEvent.click(await screen.findByText("Invite them to One"));
 
     await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith("Invite link copied.", { className: connectTypography.toast }),
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Link copied.", { className: connectTypography.toast }),
     );
   });
 

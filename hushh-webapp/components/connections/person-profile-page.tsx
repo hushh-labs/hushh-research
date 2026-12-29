@@ -936,17 +936,15 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       if (action === "accept" || action === "decline") {
         setViewerReloadToken((value) => value + 1);
       }
-      toast.success(
-        action === "connect"
-          ? "Connection request sent"
-          : action === "cancel"
-            ? "Connection request cancelled"
+      if (action === "connect" || action === "accept" || action === "remove") {
+        toast.success(
+          action === "connect"
+            ? "Connection request sent"
             : action === "accept"
               ? "Connection accepted"
-              : action === "decline"
-                ? "Connection request declined"
-                : "Connection removed",
-      );
+              : "Connection removed",
+        );
+      }
       return true;
     } catch (reason) {
       toast.error(oneLocationErrorMessage(reason, "Connection could not be updated. Try again."));
@@ -1062,7 +1060,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
         Object.entries(current.details).filter(([id]) => id !== bundleId),
       ) }));
       setViewerReloadToken((value) => value + 1);
-      toast.success("Information request cancelled");
     } catch (reason) {
       toast.error(oneLocationErrorMessage(reason, "The request could not be cancelled. Try again."));
     } finally {
@@ -1334,7 +1331,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               onClick={() => {
                 void copyToClipboard(new URL(buildPersonProfileRoute(resolvedPersonRef), window.location.origin).href)
                   .then((copied) => {
-                    if (copied) toast.success("Profile link copied");
+                    if (copied) toast.success("Link copied.");
                     else toast.error("Could not copy the profile link. Try again.");
                   });
               }}

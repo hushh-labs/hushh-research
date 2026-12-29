@@ -1756,7 +1756,7 @@ export default function ConnectPageClient() {
       // Only the clipboard fallback needs saying out loud. The native sheet and
       // Web Share both show the person their own send, so a toast on top of
       // that reports something they just watched happen.
-      if (delivery === "copied") toast.success("Invite link copied.", { className: connectTypography.toast });
+      if (delivery === "copied") toast.success("Link copied.", { className: connectTypography.toast });
     } catch (error) {
       // Dismissing the sheet is a decision, not a failure.
       if (isShareCancellationError(error)) return;
@@ -2159,7 +2159,8 @@ export default function ConnectPageClient() {
         toast.success(
           outgoing
             ? "Connection request sent"
-            : "This person already asked to connect. Review their request.", { className: connectTypography.toast },
+            : "This person already asked to connect. Review their request.",
+          { className: connectTypography.toast },
         );
         if (!outgoing)
           router.push(
@@ -2687,7 +2688,6 @@ export default function ConnectPageClient() {
         });
         CacheSyncService.onConnectionCapabilityMutated(userId);
         setCircleRefreshToken((token) => token + 1);
-        toast.success("Connection request cancelled", { className: connectTypography.toast });
       } catch (cancelError) {
         toast.error(
           cancelError instanceof Error
@@ -2721,7 +2721,6 @@ export default function ConnectPageClient() {
         } else {
           await ConnectionsService.reject({ idToken, requestId: request.id });
           if (!current()) return;
-          toast.success("Connection request declined", { className: connectTypography.toast });
         }
         // A hidden Feed must not offer this again while it reads.
         markFeedRequestSettled(userId, request.id);
@@ -2753,7 +2752,6 @@ export default function ConnectPageClient() {
           return rest;
         });
         CacheSyncService.onConnectionCapabilityMutated(userId);
-        toast.success("Connection request cancelled", { className: connectTypography.toast });
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : "Failed to cancel connection request",
