@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { createPointerVelocityTracker } from "@hushh/morphy/physics/closed-form-spring";
 import { dismissTopmostOverlay, hasBackLayer, registerBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { beginBackDrag, type BackDrag } from "@/lib/navigation/back-stage";
+import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { navigateTopShellBack } from "@/lib/navigation/top-shell-back";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -74,7 +75,7 @@ function isBackOwnedAbovePage(): boolean {
  * Maps one system gesture at a time onto a drag of the leaving screen. Without a
  * drag, a finished gesture is an ordinary Back: `completeBack` decides.
  */
-function createNativeBackGesture(completeBack: () => ReturnType<typeof resolveAndroidBack>) {
+function createNativeBackGesture(completeBack: (motion?: "done") => ReturnType<typeof resolveAndroidBack>) {
   let active: { drag: BackDrag; page: string } | null = null;
   const velocity = createPointerVelocityTracker();
 
@@ -116,8 +117,8 @@ function createNativeBackGesture(completeBack: () => ReturnType<typeof resolveAn
       current.drag.commit(detail ? Math.max(0, velocity.velocityPxPerSec(detail.at)) : 0, () => {
         if (completed) return false;
         completed = true;
-        // False puts the screen back: nothing took its place.
-        return completeBack() === "parent";
+        // The page has left, so the route must not animate again. False puts it back.
+        return completeBack("done") === "parent";
       });
     },
   };
@@ -134,10 +135,12 @@ export function useAndroidBack(): void {
       if (disposed || Capacitor.getPlatform() !== "android") return;
       const { App } = await import("@capacitor/app");
       if (disposed) return;
-      const gesture = createNativeBackGesture(() => resolveAndroidBack(false, {
+      const gesture = createNativeBackGesture(motion => resolveAndroidBack(false, {
         navigateParent: () => navigateTopShellBack({
-          pathname: window.location.pathname,
+          // Packaged pages can carry a trailing slash. The drag resolved the same page without it.
+          pathname: normalizeStaticExportPathname(window.location.pathname),
           searchParams: new URLSearchParams(window.location.search),
+          motion: motion ?? "slide",
           navigate: action => { requestInternalAppNavigation({ href: action.href, replace: action.mode === "replace", scroll: false, source: "native_back", transitionMode: action.transitionMode }); },
         }),
         minimize: () => void App.minimizeApp(),

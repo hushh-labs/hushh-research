@@ -36,7 +36,9 @@ import {
 import { recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
 import {
   isVaultSessionEpochCurrent,
+  isVaultUnlockGenerationCurrent,
   snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { toDurationBucket, trackEvent } from "@/lib/observability/client";
@@ -567,6 +569,7 @@ export class UnlockWarmOrchestrator {
     routePath?: string;
     firebaseIdToken?: string;
   }, vaultEpoch: number): Promise<UnlockWarmResult> {
+    const unlock = snapshotVaultUnlockGeneration();
     const startedAtMs = nowMs();
     const cache = CacheService.getInstance();
     const warmPriority = resolveWarmPriority(params.routePath);
@@ -864,12 +867,15 @@ export class UnlockWarmOrchestrator {
         const auditData = Array.isArray(data)
           ? data
           : (data?.items ?? data?.history ?? []);
-        cache.set(
-          CACHE_KEYS.CONSENT_AUDIT_LOG(params.userId),
-          auditData,
-          WARM_CACHE_TTL_MS,
-        );
-        result.consentsWarmed = true;
+        // A lock or sign-out during the read must not be followed by its answer.
+        if (isVaultUnlockGenerationCurrent(unlock)) {
+          cache.set(
+            CACHE_KEYS.CONSENT_AUDIT_LOG(params.userId),
+            auditData,
+            WARM_CACHE_TTL_MS,
+          );
+          result.consentsWarmed = true;
+        }
       }
 
       // Warm the exact cache keys the /consents page reads (consent center

@@ -13,6 +13,7 @@
  * `ownerId` and `namespace`.
  */
 
+import { getLocalItem, removeLocalItem, setLocalItem } from "@/lib/utils/session-storage";
 import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import { hexToBytes } from "@/lib/vault/passphrase-key";
 
@@ -546,6 +547,25 @@ export async function deleteEncryptedOwnerUiRecords(
       }),
   );
   return ok || !indexedDbAvailable();
+}
+
+/** Set while a sign-out or reset still has records to delete. It says nothing about whose. */
+const PURGE_PENDING_KEY = "hushh.sealed-ui-purge-pending";
+
+/** Delete everything for an owner who left. The mark stays if this fails or the app closes first. */
+export async function purgeEncryptedOwnerUiRecords(ownerId?: string): Promise<boolean> {
+  setLocalItem(PURGE_PENDING_KEY, "1");
+  const purged = await deleteEncryptedOwnerUiRecords(ownerId).catch(() => false);
+  if (purged) removeLocalItem(PURGE_PENDING_KEY);
+  return purged;
+}
+
+/** Finish an earlier unfinished purge of one kind of record. False while it still cannot be done. */
+export async function settlePendingOwnerUiPurge(namespacePrefix: string): Promise<boolean> {
+  if (!getLocalItem(PURGE_PENDING_KEY)) return true;
+  const purged = await deleteEncryptedOwnerUiRecords(undefined, namespacePrefix).catch(() => false);
+  if (purged) removeLocalItem(PURGE_PENDING_KEY);
+  return purged;
 }
 
 /** Purge all encrypted UI cache records belonging to any owner other than `activeOwnerId`. */

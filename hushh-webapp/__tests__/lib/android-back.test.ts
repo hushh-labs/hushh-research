@@ -161,6 +161,15 @@ describe("android back gesture that follows the finger", () => {
     expect(drag.cancel).not.toHaveBeenCalled();
   });
 
+  it("opens the parent without a second page transition, also from a packaged path", () => {
+    window.history.replaceState(null, "", "/one/finance/?tab=market");
+    const drag = newDrag();
+    send("start");
+    send("commit", 0.5);
+    expect(drag.commit.mock.calls[0]![1]()).toBe(true);
+    expect(requestInternalAppNavigation).toHaveBeenCalledWith(expect.objectContaining({ href: "/one", transitionMode: "contextual" }));
+  });
+
   it("returns the screen and navigates nowhere when the pull is let go", () => {
     const drag = newDrag();
     send("start");

@@ -680,9 +680,11 @@ behind it, also after the app was closed.
   agent or gets a new saved time. A failed refresh stays visible.
 - **Names say nothing:** record names are stored unsealed, so each copy has a random
   name and only the sealed index knows its key.
-- **Gone at once:** removing a cache entry while unlocked deletes its copy.
+- **Gone at once:** removing a cache key while unlocked deletes its copy, also when
+  memory does not hold it or the copies are still being restored.
   Disconnecting an account or losing access must remove its entries. Sign-out and
-  vault reset delete everything. A lock clears memory and keeps the sealed copies.
+  vault reset delete everything, and an unfinished delete is finished before any copy
+  returns. A lock clears memory and keeps the sealed copies.
 - **Fences:** display follows the unlock generation, so a silent token renewal does
   not blank a screen. Writes and responses follow the vault session epoch.
 - **Never saved:** Location (positions, who shares, invite codes), Calendar

@@ -35,6 +35,8 @@ type CacheEvent =
   | { type: "invalidate_user"; userId: string; keys: string[] };
 
 type CacheListener = (event: CacheEvent) => void;
+/** Tells which keys were removed, also when memory held none of them. */
+type RemovalListener = (matches: (key: string) => boolean) => void;
 
 // Default TTL: 5 minutes
 const DEFAULT_TTL = 5 * 60 * 1000;
@@ -45,6 +47,7 @@ class CacheService {
   private cache = new Map<string, CacheEntry<unknown>>();
   private inflight = new Map<string, Promise<unknown>>();
   private listeners = new Set<CacheListener>();
+  private removalListeners = new Set<RemovalListener>();
   private maxEntries = DEFAULT_MAX_ENTRIES;
   private static instance: CacheService | null = null;
 
@@ -255,6 +258,7 @@ class CacheService {
    */
   invalidate(key: string): void {
     this.inflight.delete(key);
+    this.announceRemoval((candidate) => candidate === key);
     const deleted = this.cache.delete(key);
     if (deleted) {
       this.emit({ type: "invalidate", keys: [key] });
@@ -265,6 +269,7 @@ class CacheService {
    * Invalidate all keys matching a pattern (prefix match)
    */
   invalidatePattern(pattern: string): void {
+    this.announceRemoval((candidate) => candidate.startsWith(pattern));
     const keysToDelete: string[] = [];
 
     this.cache.forEach((_, key) => {
@@ -288,6 +293,8 @@ class CacheService {
    */
   invalidateMany(keys: string[]): void {
     if (!keys.length) return;
+    const removed = new Set(keys);
+    this.announceRemoval((candidate) => removed.has(candidate));
     const deletedKeys: string[] = [];
     for (const key of keys) {
       this.inflight.delete(key);
@@ -305,6 +312,7 @@ class CacheService {
    * This includes fixed keys + dynamic domain/stock prefixes.
    */
   invalidateUser(userId: string): void {
+    this.announceRemoval((candidate) => candidate.includes(userId));
     const keysToDelete = new Set<string>([
       CACHE_KEYS.DIRECT_MESSAGE_INBOX(userId),
       CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
@@ -414,6 +422,7 @@ class CacheService {
    * Clear all cached data
    */
   clear(): void {
+    this.announceRemoval(() => true);
     this.inflight.clear();
     this.cache.clear();
     this.emit({ type: "clear" });
@@ -440,6 +449,18 @@ class CacheService {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /** Hear every removal, before memory changes. A sealed copy must go even when memory no longer holds it. */
+  subscribeRemoval(listener: RemovalListener): () => void {
+    this.removalListeners.add(listener);
+    return () => {
+      this.removalListeners.delete(listener);
+    };
+  }
+
+  private announceRemoval(matches: (key: string) => boolean): void {
+    for (const listener of this.removalListeners) listener(matches);
   }
 
   private emit(event: CacheEvent): void {
