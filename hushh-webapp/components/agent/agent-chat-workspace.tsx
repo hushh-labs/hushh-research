@@ -766,7 +766,7 @@ import { wakeLiveAccessWatch, watchLiveAccess } from "@/lib/consent/live-access-
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { useRootChatDeferredReady } from "@/lib/navigation/use-root-chat-deferred-ready";
-import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
+import { useAppRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
 import {
   useOneConversationSession,
   useOneComposerDraft,
@@ -2119,7 +2119,7 @@ export function AgentChatWorkspace({
   // Shared single source of truth for the agent runtime snapshot. The chat
   // workspace consumes this base and overlays only the fields it uniquely owns
   // (background-task tracking and its local voice state) below.
-  const sharedRuntime = useAgentRuntimeStateOptional();
+  const sharedRuntime = useAppRuntimeStateOptional();
   // Which agent is on screen. Local to the workspace and deliberately not
   // persisted: the cloud agent is the default every time this opens, so a
   // forgotten mode can never make One's answers look like they were generated
@@ -4039,7 +4039,7 @@ export function AgentChatWorkspace({
     // Base snapshot from the shared provider (auth/vault/route/persona). When
     // the provider is unavailable (e.g. isolated test mounts) we fall back to
     // computing the same shape locally.
-    const base: AppRuntimeState = sharedRuntime?.appRuntimeState ?? {
+    const base: AppRuntimeState = sharedRuntime ?? {
       auth: {
         signed_in: Boolean(applicationOwnerId),
         user_id: applicationOwnerId ?? null,

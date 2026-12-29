@@ -864,6 +864,9 @@ export function usePublishVoiceSurfaceMetadata(
   const publisherIdRef = useRef(
     `voice_surface_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
   );
+  // Most screens build this object while rendering. Compare what it says, not
+  // its identity: a repeat used to wake every reader of the agent state.
+  const content = JSON.stringify(metadata ?? null);
 
   useEffect(() => {
     const publisherId = publisherIdRef.current;
@@ -878,14 +881,14 @@ export function usePublishVoiceSurfaceMetadata(
       options.routeKey ??
       pathname ??
       (typeof window !== "undefined" ? window.location.pathname : null);
-    publishVoiceSurfaceMetadata(publisherId, metadata, {
+    publishVoiceSurfaceMetadata(publisherId, JSON.parse(content) as VoiceSurfaceMetadata | null, {
       role: options.role,
       routeKey,
     });
     return () => {
       clearVoiceSurfaceMetadata(publisherId);
     };
-  }, [metadata, options.role, options.routeKey, pathname, surfaceActive]);
+  }, [content, options.role, options.routeKey, pathname, surfaceActive]);
 }
 
 export function useVoiceSurfaceControlTracking() {
