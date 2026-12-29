@@ -678,6 +678,9 @@ export function SwipeViews({
     const recordHeight = (height: number) => {
       const measured = Math.ceil(height);
       measuredHeightRef.current = measured;
+      // A stream can resize the same pane many times under a finger.
+      // Publish only its latest size at arrival, or on a tap with no settle.
+      if (isDraggingRef.current || isAnimatingRef.current) return;
       applyHeight(Math.max(measured, heightFloorRef.current ?? 0));
     };
     const measure = () => {
@@ -887,10 +890,10 @@ export function SwipeViews({
    * it left a tall empty area under a short tab for most of half a second.
    */
   const releaseHeightFloor = useCallback(() => {
-    if (heightFloorRef.current === null) return;
+    if (isDraggingRef.current && emblaApi?.internalEngine?.().dragHandler?.pointerDown?.()) return;
     heightFloorRef.current = null;
     if (measuredHeightRef.current !== null) applyHeight(measuredHeightRef.current);
-  }, [applyHeight]);
+  }, [applyHeight, emblaApi]);
 
   const syncTabIndicator = useCallback(
     (pagerOwned?: boolean) => {
@@ -1255,6 +1258,7 @@ export function SwipeViews({
         return;
       }
       isDraggingRef.current = false;
+      releaseHeightFloor();
       syncTabIndicator(false);
     };
 

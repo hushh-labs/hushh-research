@@ -126,7 +126,6 @@ export function RetainedSidePane({
   onEscapeKeyDown,
   children,
 }: RetainedSidePaneProps) {
-  const [hydrated, setHydrated] = useState(false);
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
   const panelNodeRef = useRef<HTMLDivElement | null>(null);
   const scrimPointerActivationRef = useRef(0);
@@ -143,11 +142,7 @@ export function RetainedSidePane({
     previousRenderOpenRef.current = open;
   }, [open]);
 
-  useLayoutEffect(() => {
-    setHydrated(true);
-  }, []);
-
-  if (open && !hasBeenOpened) {
+  if (open && !keepMounted && !hasBeenOpened) {
     setHasBeenOpened(true);
   }
 
@@ -255,7 +250,6 @@ export function RetainedSidePane({
     [onEscapeKeyDown, onOpenChange, open],
   );
 
-  if (!hydrated && typeof document === "undefined") return null;
   if (!open && !keepMounted && !hasBeenOpened) return null;
   if (typeof document === "undefined") return null;
 
