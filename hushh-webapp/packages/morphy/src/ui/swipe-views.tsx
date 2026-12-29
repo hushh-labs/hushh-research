@@ -609,10 +609,6 @@ export function SwipeViews({
     return attach();
   }, [slides, watchDrag]);
 
-  const panelNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
-  const [activePanelHeight, setActivePanelHeight] = useState<number | null>(
-    null,
-  );
   const isDraggingRef = useRef(false);
   const programmaticSelectionRef = useRef(false);
   // True from the moment a tapped pane starts moving until Embla settles on it.
@@ -642,7 +638,10 @@ export function SwipeViews({
   const applyHeight = useCallback((height: number | null) => {
     if (renderedHeightRef.current === height) return;
     renderedHeightRef.current = height;
-    setActivePanelHeight(height);
+    // Height is a single viewport write at arrival. Sending it through state
+    // reconciles every panel and its refs again after selection.
+    const viewport = viewportRef.current;
+    if (viewport) viewport.style.height = height === null ? "" : `${height}px`;
   }, []);
 
   // One pager per tab set, declared for the whole time it is mounted. The strip
@@ -685,7 +684,7 @@ export function SwipeViews({
       return;
     }
 
-    const activeNode = panelNodesRef.current[activeValue];
+    const activeNode = viewportRef.current?.firstElementChild?.children[selectedIndex];
     if (!activeNode) return;
 
     // Raise the floor to whatever is already on screen BEFORE the incoming
@@ -739,7 +738,7 @@ export function SwipeViews({
       cancel?.();
       observer.disconnect();
     };
-  }, [activeValue, applyHeight, heightMode, holdHeightDuringTransition]);
+  }, [activeValue, selectedIndex, applyHeight, heightMode, holdHeightDuringTransition]);
 
   // On return the observer supplies the viewport size after layout. Reuse
   // the old stops until then, including for a drag during the tab slide.
@@ -1539,9 +1538,6 @@ export function SwipeViews({
             ? `${fillMinHeight}px`
             : undefined
           : viewportMinHeight,
-        ...(heightMode === "active" && activePanelHeight !== null
-          ? { height: activePanelHeight }
-          : null),
       }}
     >
       <div
@@ -1549,7 +1545,10 @@ export function SwipeViews({
           "flex w-full min-h-0 touch-pan-y transform-gpu will-change-transform",
           heightMode === "active" && "items-start",
         )}
-        style={{ minHeight: "inherit" }}
+        style={{
+          minHeight: "inherit",
+          height: heightMode === "active" && !holdHeightDuringTransition ? "100%" : undefined,
+        }}
       >
         {options.map((option, index) => {
           const isActive = index === activeIndex;
@@ -1557,16 +1556,12 @@ export function SwipeViews({
           const inactiveHeightClamp =
             heightMode === "active" &&
             !holdHeightDuringTransition &&
-            !isActive &&
-            activePanelHeight !== null
-              ? { maxHeight: activePanelHeight, overflow: "hidden" }
+            !isActive
+              ? { maxHeight: "100%", overflow: "hidden" }
               : null;
           return (
             <div
               key={option.value}
-              ref={(node) => {
-                panelNodesRef.current[option.value] = node;
-              }}
               id={`top-shell-${tabSetId}-panel-${safeValue}`}
               role="tabpanel"
               aria-labelledby={`top-shell-${tabSetId}-tab-${safeValue}`}
