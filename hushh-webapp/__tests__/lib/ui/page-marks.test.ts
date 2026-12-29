@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { PAGE_MARKS, PAGE_MARKS_SCRIPT } from "@/lib/ui/page-marks";
 
-const marks = () => (document.documentElement.getAttribute("data-page-marks") ?? "").split(" ").filter(Boolean);
+const marksOn = (element: Element) => element.getAttributeNames().filter((name) => name.startsWith("data-mark-"))
+  .map((name) => name.slice("data-mark-".length)).sort();
+const marks = () => marksOn(document.documentElement);
 const settle = () => Promise.resolve();
 
 afterEach(() => { document.body.innerHTML = ""; });
@@ -17,7 +19,7 @@ describe("page marks", () => {
     document.body.innerHTML = '<div data-app-top-bar></div>';
     new Function(PAGE_MARKS_SCRIPT)();
     expect(marks()).toEqual(["top-bar"]);
-    expect(document.body.getAttribute("data-page-marks")).toBe("top-bar");
+    expect(marksOn(document.body)).toEqual(["top-bar"]);
 
     document.body.insertAdjacentHTML("beforeend",
       '<div data-retained-tab-pane><main data-feed-page></main></div><aside class="profile-pane-sheet" data-state="closed"><i class="profile-home-screen"></i></aside>');
@@ -52,9 +54,22 @@ describe("page marks", () => {
     expect(styles.trim().split("\n").filter((file) => /^[^/*]*\[class~=/m.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 
+  // Guards tab switches: the browser re-checks whatever matches the last part of a rule.
+  it("ends every rule for a tab in a name only its own element carries", () => {
+    const files = execFileSync("git", ["ls-files", "app/*.css", "components/*.css", "packages/*.css"], { encoding: "utf8" });
+    const broad = files.trim().split("\n").flatMap((file) =>
+      [...readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+        .matchAll(/[^{}]*data-mark-(?:connect|connect-type|feed|chat-active|chat-dock)\][^{}]*(?=\{)/g)]
+        .flatMap((match) => match[0].split(/,(?![^()]*\))/))
+        .map((one) => one.trim().split(/[\s>~+]+/).at(-1)!)
+        .filter((last) => /^(div|span|svg|button|a|p|section|input|\*)(?![\w-]|\[data-(?!slot|testid))/.test(last) ||
+          /^\[data-(slot|testid)/.test(last)));
+    expect(broad).toEqual([]);
+  });
+
   it("has a mark for every name the styles use", () => {
-    const used = execFileSync("grep", ["-rhoE", 'data-page-marks~="[a-z-]+"', "app", "components", "packages", "--include=*.css"], { encoding: "utf8" });
-    const names = new Set([...used.matchAll(/~="([a-z-]+)"/g)].map((match) => match[1]));
+    const used = execFileSync("grep", ["-rhoE", "data-mark-[a-z-]+", "app", "components", "packages", "--include=*.css"], { encoding: "utf8" });
+    const names = new Set([...used.matchAll(/data-mark-([a-z-]+)/g)].map((match) => match[1]));
     expect([...names].sort()).toEqual(Object.keys(PAGE_MARKS).sort());
   });
 });

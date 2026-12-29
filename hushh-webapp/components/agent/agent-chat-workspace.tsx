@@ -19604,7 +19604,7 @@ export function AgentChatWorkspace({
                 }}
                 className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
-              <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
+              <div data-profile-role="label" data-agent-chat-name="" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
                 </div>
                 {isPuppySurface ? (

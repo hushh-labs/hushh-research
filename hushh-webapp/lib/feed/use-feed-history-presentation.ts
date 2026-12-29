@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isMotionActive } from "@hushh/morphy/physics/motion-activity";
+import { snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
@@ -11,10 +13,11 @@ import { isFeedItemHidden } from "@/lib/feed/feed-visibility";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { createFeedPaginationState, feedItemIdentity, reconcileFeedFirstPage, updateKnownFeedItem, updateLoadedFeedItems, type FeedPaginationState } from "@/lib/feed/feed-pagination";
 
-type HistoryPresentation = { generation: number | null; revision: number; page: FeedListResponse; pagination: FeedPaginationState; scrollTop: number };
+type HistoryPresentation = { unlock: number; generation: number | null; revision: number; page: FeedListResponse; pagination: FeedPaginationState; scrollTop: number };
 type ScrollAnchor = { rows: Array<{ row: HTMLElement; top: number }>; scrollTop: number };
 
 function captureScrollAnchor(): ScrollAnchor | null {
+  if (isMotionActive()) return null;
   const root = getAppScrollRoot();
   if (!root) return null;
   const viewport = root.getBoundingClientRect();
@@ -31,13 +34,14 @@ function captureScrollAnchor(): ScrollAnchor | null {
 /** One bounded, memory-only return position. It never authorizes a Feed action. */
 export function useFeedHistoryPresentation(userId: string | undefined, data: FeedListResponse | null) {
   const generation = getAuthSessionGeneration();
+  const unlock = snapshotVaultUnlockGeneration();
   const [scope, setScope] = useState({ userId, generation });
   const scopeCurrent = scope.userId === userId && scope.generation === generation;
   const [revision, setRevision] = useState(() => userId ? currentFeedPresentationRevision(userId) : 0);
   const [saved] = useState(() => {
     if (!userId) return null;
     const cached = CacheService.getInstance().get<HistoryPresentation>(CACHE_KEYS.FEED_PRESENTATION(userId));
-    return cached?.generation === generation && cached.revision === revision ? cached : null;
+    return cached?.unlock === unlock && cached.generation === generation && cached.revision === revision ? cached : null;
   });
   const [pagination, setPagination] = useState(saved?.pagination ?? createFeedPaginationState);
   const [page, setPage] = useState<FeedListResponse | null>(saved?.page ?? data);
@@ -50,7 +54,7 @@ export function useFeedHistoryPresentation(userId: string | undefined, data: Fee
     latest.current = { page, pagination };
     const savedAnchor = anchor.current;
     anchor.current = null;
-    if (!savedAnchor) return;
+    if (!savedAnchor || isMotionActive()) return;
     const root = getAppScrollRoot();
     if (!root || root.scrollTop !== savedAnchor.scrollTop) return;
     const surviving = savedAnchor.rows.find(({ row }) => root.contains(row));
@@ -142,11 +146,11 @@ export function useFeedHistoryPresentation(userId: string | undefined, data: Fee
         && currentFeedPresentationRevision(userId) === revision
         && value.pagination.additionalItems.length <= 500) {
         CacheService.getInstance().set(CACHE_KEYS.FEED_PRESENTATION(userId), {
-          ...value, generation, revision, scrollTop: scrollTop.current,
+          ...value, generation, unlock, revision, scrollTop: scrollTop.current,
         }, CACHE_TTL.MEDIUM);
       }
     };
-  }, [userId, generation, revision]);
+  }, [userId, generation, unlock, revision]);
 
   useEffect(() => {
     if (!saved || !page || !restoring.current) return;

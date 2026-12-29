@@ -492,7 +492,21 @@ export function isDebateSaveActionable(task: DebateRunTask): boolean {
     task.persistenceState === "failed";
 }
 
-export function useFeedActionables({ enabled = true, allPending = false, taskSources, navigationOrigin }: { enabled?: boolean; allPending?: boolean; taskSources?: readonly string[]; navigationOrigin?: "/one/feed" } = {}): UseFeedActionablesResult {
+// A sealed screen copy from a previous run cannot authorize a decision.
+// The live snapshot can arrive one transition before the hook's data.
+function sessionData<T>({ snapshot, data }: ReturnType<typeof useStaleResource<T>>) {
+  return snapshot?.ttl === -1 ? null : snapshot?.data ?? data;
+}
+
+export function useFeedActionables({
+  enabled = true, paused = false, allPending = false, taskSources, navigationOrigin,
+}: {
+  enabled?: boolean;
+  paused?: boolean;
+  allPending?: boolean;
+  taskSources?: readonly string[];
+  navigationOrigin?: "/one/feed";
+} = {}): UseFeedActionablesResult {
   const router = useRouter();
   const navigate = useCallback((href: string) => {
     if (navigationOrigin === "/one/feed") openFeedResult(router, href);
@@ -500,12 +514,16 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   }, [navigationOrigin, router]);
   const finance = useFinanceShareContext();
   const { user, userId: ownerId } = useAuth();
-  const { vaultOwnerToken: ownerToken, getVaultOwnerToken } = useVault();
-  const vaultOwnerToken = enabled ? ownerToken : null;
-  const userId = enabled ? ownerId : null;
+  const { vaultOwnerToken: ownerToken, getVaultOwnerToken, isVaultUnlocked } = useVault();
+  const userId = enabled && !(navigationOrigin && isVaultUnlocked === false) ? ownerId : null;
+  const vaultOwnerToken = userId ? ownerToken : null;
   const consentEnabled = Boolean(userId) && (!taskSources || taskSources.includes("consent"));
   const locationEnabled = Boolean(userId) && (!taskSources || taskSources.includes("location"));
-  const agentFollow = useAgentDeploymentFollow({ enabled: Boolean(userId) && !taskSources, userId: taskSources ? null : userId });
+  const agentFollow = useAgentDeploymentFollow({
+    enabled: Boolean(userId) && !taskSources,
+    userId: taskSources ? null : userId,
+    paused,
+  });
   const agentUpdateCard = useAgentUpdateFeedCard({
     userId,
     update: agentFollow.update,
@@ -592,23 +610,21 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   const priceBusyRef = useRef(false);
   // Only the latest terms read may change the sheet.
   const priceLoadRef = useRef(0);
+  const firstSeen = useRef(new Map<string, number>());
+  const previousOwner = useRef(userId);
   useEffect(() => {
-    setSettledConsentKeys(new Set());
+    if (previousOwner.current !== userId) {
+      previousOwner.current = userId;
+      firstSeen.current.clear();
+      setSettledConsentKeys(new Set());
+      setServerClearedSmsIds(new Set());
+      setDeviceOnlySmsClearIds(userId ? readDeviceOnlySmsClearIds(userId) : new Set());
+    }
     priceLoadRef.current += 1;
     setPriceOpen(false);
     setPriceTarget(null);
     setPriceTerms(null);
     setPriceError(null);
-  }, [userId]);
-
-  // Revoked/expired SOS cards stay in the feed as a historical alert until the
-  // recipient explicitly clears them (see the Clear action below). The clear
-  // is stored on the server for the account, so it holds on every device.
-  useEffect(() => {
-    setServerClearedSmsIds(new Set());
-    setDeviceOnlySmsClearIds(
-      userId ? readDeviceOnlySmsClearIds(userId) : new Set(),
-    );
   }, [userId]);
 
   // ── Debate + background-task live stores (in-memory, synchronous) ──
@@ -618,8 +634,16 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   const [appTaskState, setAppTaskState] = useState(() =>
     AppBackgroundTaskService.getState(),
   );
-  useEffect(() => DebateRunManagerService.subscribe(setDebateState), []);
-  useEffect(() => AppBackgroundTaskService.subscribe(setAppTaskState), []);
+  useEffect(() => {
+    if (paused) return;
+    return DebateRunManagerService.subscribe(next => setDebateState(previous =>
+      !previous.tasks.length && !next.tasks.length ? previous : next));
+  }, [paused]);
+  useEffect(() => {
+    if (paused) return;
+    return AppBackgroundTaskService.subscribe(next => setAppTaskState(previous =>
+      !previous.tasks.length && !next.tasks.length ? previous : next));
+  }, [paused]);
 
   // ── Consent pending (canonical one:consents lane, refetch on mutation) ──
   const [consentTick, setConsentTick] = useState(0);
@@ -629,14 +653,19 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     review: ReturnType<typeof getPendingImportReview>;
   } | null>(null);
   const refreshPendingImport = useCallback(() => {
-    setPendingImport(userId && financeReady ? {session:financeSession, review:getPendingImportReview(userId)} : null);
-  }, [financeReady, financeSession, userId]);
+    if (paused) return;
+    const review = userId && financeReady ? getPendingImportReview(userId) : null;
+    setPendingImport(current => !review ? null :
+      current?.session === financeSession && current.review?.runId === review.runId &&
+      current.review.timestamp === review.timestamp ? current : { session: financeSession, review });
+  }, [financeReady, financeSession, userId, paused]);
   useEffect(refreshPendingImport, [refreshPendingImport]);
   const [bankReconnects, setBankReconnects] = useState<{
     session: string;
     items: ReturnType<typeof confirmedVaultReconnects>;
   } | null>(null);
   useEffect(() => {
+    if (paused) return;
     if (!financeReady || !userId) {
       setBankReconnects(null);
       return;
@@ -649,7 +678,8 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       const request = ++generation;
       void loadFinancialForVault(context).then(financial => {
         if (current && request === generation && context.isCurrent()) {
-          setBankReconnects({ session: financeSession, items: confirmedVaultReconnects(financial) });
+          const items = confirmedVaultReconnects(financial);
+          setBankReconnects(items.length ? { session: financeSession, items } : null);
         }
       }).catch(() => {
         if (current && request === generation) setBankReconnects(null);
@@ -661,12 +691,13 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       current = false;
       document.removeEventListener("visibilitychange", read);
     };
-  }, [captureFinance, consentTick, financeReady, financeSession, userId]);
+  }, [captureFinance, consentTick, financeReady, financeSession, userId, paused]);
   const [pendingAdvisorReviews, setPendingAdvisorReviews] = useState<{
     session: string;
     items: AdvisorReview[];
   } | null>(null);
   useEffect(() => {
+    if (paused) return;
     if (!userId || !financeReady) {
       setPendingAdvisorReviews(null);
       return;
@@ -685,7 +716,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         const pending = items.filter(item => item.advisorUserId === userId &&
           item.direction === "received" && item.status === "pending" &&
           Date.parse(item.expiresAt) > Date.parse(item.serverNow));
-        setPendingAdvisorReviews({ session: financeSession, items: pending });
+        setPendingAdvisorReviews(pending.length ? { session: financeSession, items: pending } : null);
         // Never offer an expired action while Feed remains open.
         if (pending.length) {
           const expiresIn = Math.min(...pending.map(item =>
@@ -707,7 +738,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       if (expiry) clearTimeout(expiry);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [captureFinance, consentTick, financeReady, financeSession, userId]);
+  }, [captureFinance, consentTick, financeReady, financeSession, userId, paused]);
   useEffect(() => {
     const bump = (event: Event) => {
       // Ignore the same local re-announcements as Feed's live reconciler.
@@ -728,7 +759,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       ? CACHE_KEYS.CONSENT_CENTER_SUMMARY(userId, "one:consents")
       : "consent_center_summary_guest",
     refreshKey: `one:consents:${consentTick}`,
-    enabled: consentEnabled,
+    enabled: !paused && consentEnabled,
     retainOnInvalidate: true,
     // `options.force` is honoured alongside the mutation tick: the consent
     // services keep their own caches, so a live refresh that dropped the flag
@@ -745,7 +776,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     },
   });
   const pendingConsentCount =
-    consentSummaryResource.data?.counts.pending ?? null;
+    sessionData(consentSummaryResource)?.counts.pending ?? null;
 
   const listedPendingCountRef = useRef<number | null>(null);
   const consentListResource = useStaleResource({
@@ -761,7 +792,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         )}${allPending ? ":todos-all" : ""}`
       : "consent_center_list_guest",
     refreshKey: `one:consents:${consentTick}:${pendingConsentCount ?? "?"}`,
-    enabled: consentEnabled && (pendingConsentCount ?? 0) > 0,
+    enabled: !paused && consentEnabled && (pendingConsentCount ?? 0) > 0,
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await user?.getIdToken();
@@ -800,7 +831,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         )}${allPending ? ":todos-all" : ""}`
       : "feed_received_progress_guest",
     refreshKey: `one:consents:progress:${consentTick}:${pendingConsentCount ?? "?"}`,
-    enabled: consentEnabled,
+    enabled: !paused && consentEnabled,
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await user?.getIdToken();
@@ -831,7 +862,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         )}${allPending ? ":todos-all" : ""}`
       : "feed_sent_progress_guest",
     refreshKey: `one:consents:sent:progress:${consentTick}`,
-    enabled: consentEnabled,
+    enabled: !paused && consentEnabled,
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await user?.getIdToken();
@@ -864,7 +895,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         )}${allPending ? ":todos-all" : ""}`
       : "feed_active_progress_guest",
     refreshKey: `one:consents:active:progress:${consentTick}`,
-    enabled: consentEnabled,
+    enabled: !paused && consentEnabled,
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await user?.getIdToken();
@@ -888,7 +919,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     cacheKey: userId
       ? CACHE_KEYS.ONE_LOCATION_STATE(userId)
       : "one_location_state_guest",
-    enabled: locationEnabled && Boolean(vaultOwnerToken),
+    enabled: !paused && locationEnabled && Boolean(vaultOwnerToken),
     requestScope: `location:${authGeneration}:${locationVaultEpoch}`,
     retainOnInvalidate: true,
     getRequestVersion: () => userId ? OneLocationStateResource.currentRevision(userId) : 0,
@@ -914,7 +945,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       ? CACHE_KEYS.CONNECTIONS_INCOMING(userId)
       : "connections_incoming_guest",
     refreshKey: `connections:${consentTick}`,
-    enabled: consentEnabled,
+    enabled: !paused && consentEnabled,
     retainOnInvalidate: true,
     cacheTtlMs: CACHE_TTL.SHORT,
     resourceLabel: "feed_connection_requests",
@@ -926,6 +957,9 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       const requests = await ConnectionsService.listRequests({
         idToken,
         direction: "incoming",
+      }).catch((error: unknown) => {
+        if (error instanceof ConnectionsServiceRequestError && [401, 403, 410].includes(error.status)) return [];
+        throw error;
       });
       if (getAuthSessionGeneration() !== authGeneration) {
         throw new DOMException("The Feed session changed.", "AbortError");
@@ -959,12 +993,12 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   const receivedGrants = locationEnabled ? locationResource.data?.receivedGrants : undefined;
   const circleMemberInvites = locationEnabled ? locationResource.data?.circleMemberInvites : undefined;
   const locationRefresh = locationResource.refresh;
-  const connectionRequests = connectionsResource.data;
+  const connectionRequests = sessionData(connectionsResource);
   const connectionsRefresh = connectionsResource.refresh;
-  const consentItems = consentListResource.data?.items;
-  const receivedOverflowItems = receivedOverflowResource.data?.items;
-  const sentProgressItems = sentProgressResource.data?.items;
-  const activeProgressItems = activeProgressResource.data?.items;
+  const consentItems = sessionData(consentListResource)?.items;
+  const receivedOverflowItems = sessionData(receivedOverflowResource)?.items;
+  const sentProgressItems = sessionData(sentProgressResource)?.items;
+  const activeProgressItems = sessionData(activeProgressResource)?.items;
   const consentSummaryRefresh = consentSummaryResource.refresh;
   const consentListRefresh = consentListResource.refresh;
   const receivedOverflowRefresh = receivedOverflowResource.refresh;
@@ -1310,6 +1344,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     consentEnabled ? userId : null,
     consentEnabled ? vaultOwnerToken : null,
     consentEnabled ? sentPayments.map((payment) => payment.requestId) : [],
+    paused,
   );
   const hasLivePaymentDeadline = sentPayments.some(
     (payment) =>
@@ -1317,7 +1352,8 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       payment.expiresAt !== null &&
       payment.expiresAt > Date.now(),
   );
-  const paymentClockNow = useFeedPaymentClock(hasLivePaymentDeadline);
+  const clock = useFeedPaymentClock(!paused && hasLivePaymentDeadline);
+  const paymentClockNow = sentPayments.length ? Math.max(clock, Date.now()) : 0;
   const activeProgress = useMemo(
     () => projectFeedDriveProgress(activeProgressItems ?? []),
     [activeProgressItems],
@@ -1373,15 +1409,11 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   // live refresh above, the order would reshuffle on every tick. A first-seen
   // stamp is stable across refreshes AND is the honest answer to "when did this
   // reach me", so arrival order between two untimed rows is preserved.
-  const firstSeenAtRef = useRef<Map<string, number>>(new Map());
-  useEffect(() => {
-    firstSeenAtRef.current = new Map();
-  }, [userId]);
   const firstSeenAt = useCallback((id: string) => {
-    const remembered = firstSeenAtRef.current.get(id);
+    const remembered = firstSeen.current.get(id);
     if (remembered !== undefined) return remembered;
     const now = Date.now();
-    firstSeenAtRef.current.set(id, now);
+    firstSeen.current.set(id, now);
     return now;
   }, []);
 
@@ -1427,7 +1459,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       refreshPendingImport();
       void refreshActionables(scope);
     }, [refreshActionables, refreshPendingImport]),
-    consentEnabled || locationEnabled || financeReady,
+    !paused && Boolean(userId) && (consentEnabled || locationEnabled || financeReady),
   );
 
   // Requests waiting on this person reach "Needs you" within about 10s while
@@ -1442,7 +1474,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         ]),
       [consentListRefresh, consentSummaryRefresh],
     ),
-    consentEnabled,
+    !paused && consentEnabled,
   );
 
   // Discovery happens on mount/focus and the 45s Feed cadence. Only a request
@@ -1458,7 +1490,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         ]),
       [receivedOverflowRefresh, sentProgressRefresh, activeProgressRefresh],
     ),
-    consentEnabled && (inProgress.length > 0 || sentPayments.length > 0),
+    !paused && consentEnabled && (inProgress.length > 0 || sentPayments.length > 0),
   );
 
   // A visible live SOS earns a faster server status refresh, including expiry
@@ -1466,7 +1498,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   // emergency from this device's wall clock.
   useFeedPendingConsentRefresh(
     useCallback(() => locationRefresh({ force: true }), [locationRefresh]),
-    locationEnabled && (receivedGrants ?? []).some(isActiveSmsEmergencyGrant),
+    !paused && locationEnabled && (receivedGrants ?? []).some(isActiveSmsEmergencyGrant),
   );
 
   // Revoked/expired SOS cards stay in the feed as a historical alert instead
@@ -1517,7 +1549,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   // Copy device-only clears to the server, then forget the copied ids here.
   // If the copy fails, the list stays hidden and is retried on a later visit.
   useEffect(() => {
-    if (!userId || !vaultOwnerToken || !receivedGrants || shouldSkipReviewerBackgroundWritesForAutomation()) return;
+    if (paused || !userId || !vaultOwnerToken || !receivedGrants || shouldSkipReviewerBackgroundWritesForAutomation()) return;
     const scope = checkoutScope.current;
     const epoch = snapshotVaultSessionEpoch();
     const isEffectCurrent = () => scope !== null && scope.userId === userId && checkoutScope.current === scope &&
@@ -1553,7 +1585,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         // The device list stays hidden here until a later visit copies it.
       }
     })();
-  }, [userId, vaultOwnerToken, receivedGrants, getVaultOwnerToken]);
+  }, [paused, userId, vaultOwnerToken, receivedGrants, getVaultOwnerToken]);
 
   const actionables = useMemo<FeedActionable[]>(() => {
     if (!userId) return [];

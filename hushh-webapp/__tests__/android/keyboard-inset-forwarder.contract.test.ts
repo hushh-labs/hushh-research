@@ -112,7 +112,7 @@ describe("Wave 397 v3 small-scope CSS & iOS preservation contract", () => {
 
     // 1. Dialogs keep exact Dev margin-top rule and ZERO new translate/live/open arms
     const dialogStart = css.indexOf(
-      'html.kb-open [data-slot="dialog-content"]:not([data-keyboard-anchor="bottom"]):not(.native-feature-page)',
+      'html.kb-open [data-keyboard-band]:not([data-keyboard-anchor="bottom"]):not(.native-feature-page)',
     );
     expect(dialogStart).toBeGreaterThan(-1);
     const dialogRule = css.slice(dialogStart, css.indexOf("}", dialogStart) + 1);
@@ -155,7 +155,7 @@ describe("Wave 397 v3 small-scope CSS & iOS preservation contract", () => {
       expect(css).toContain("--kb-live-list-offset");
       expect(css).toContain('[data-testid="direct-message-list"][data-kb-live="open"]');
       expect(css).toContain(
-        'html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-page-marks~="voice-typing"]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock])',
+        'html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-mark-voice-typing]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock])',
       );
       expect(css).not.toContain(':not(:has([data-voice-mode="typing"])) :is([data-bottom-shell-agent-slot]');
       // Registered @property --kb-live-height has initial-value: 0px, so never use it as a fallback wrapper for --kb-height

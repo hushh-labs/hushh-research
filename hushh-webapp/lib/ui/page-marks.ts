@@ -3,13 +3,16 @@
 
 /**
  * Which screens and panes are in the page right now, written once as
- * `data-page-marks` on <html> and <body>.
+ * `data-mark-<name>` on <html> and <body>.
  *
  * Shared chrome is styled by what the page contains. Asking that with
  * `html:has(...)` made the browser re-check the whole document on every change:
  * 80 to 110 ms of style work to open a drawer, against about 30 ms without it.
- * Write `html[data-page-marks~="name"]` instead. A selector with several classes
- * or attributes repeats the attribute, which keeps the rule as strong as before.
+ * Write `html[data-mark-name]` instead. A selector with several classes or
+ * attributes repeats the attribute, which keeps the rule as strong as before.
+ *
+ * One attribute per mark, never one list: a change to a shared attribute makes
+ * the browser re-check the rules of every mark, 1,550 elements to open Dashboard.
  */
 export const PAGE_MARKS = {
   "account-preview": "[data-profile-account-preview-root]",
@@ -49,14 +52,18 @@ export function startPageMarks(marks: Record<string, string>): void {
   const names = Object.keys(marks);
   const any = names.map((name) => marks[name]).join(",");
   const attributes = Array.from(new Set((any.match(/\[[\w-]+/g) || []).map((part) => part.slice(1))));
-  let written = "";
+  let written: string[] = [];
   const holds = (node: Node) =>
     node instanceof Element && (node.matches(any) || node.querySelector(any) !== null);
   const write = () => {
     const found = Array.from(document.querySelectorAll(any));
-    const value = names.filter((name) => found.some((element) => element.matches(marks[name] as string))).join(" ");
+    const value = names.filter((name) => found.some((element) => element.matches(marks[name] as string)));
     for (const element of [document.documentElement, document.body]) {
-      if (element && element.getAttribute("data-page-marks") !== value) element.setAttribute("data-page-marks", value);
+      if (!element) continue;
+      for (const name of names) {
+        const on = value.includes(name);
+        if (element.hasAttribute("data-mark-" + name) !== on) element.toggleAttribute("data-mark-" + name, on);
+      }
     }
     written = value;
   };
@@ -66,7 +73,7 @@ export function startPageMarks(marks: Record<string, string>): void {
   new MutationObserver((records) => {
     const changed = records.some((record) => record.type === "attributes" ||
       Array.from(record.addedNodes).some((node) => node === document.body || holds(node)) ||
-      (written !== "" && Array.from(record.removedNodes).some(holds)));
+      (written.length > 0 && Array.from(record.removedNodes).some(holds)));
     if (changed) write();
   }).observe(document, { attributeFilter: attributes, childList: true, subtree: true });
   write();

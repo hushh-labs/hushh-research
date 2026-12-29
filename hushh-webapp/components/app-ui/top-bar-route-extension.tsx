@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -76,6 +77,7 @@ type ExtensionOwnerEntry = {
 
 let hostElement: HTMLDivElement | null = null;
 let publishedHeightPx = 0;
+let tabsOpen = false;
 const ownerStack: ExtensionOwnerEntry[] = [];
 const listeners = new Set<() => void>();
 
@@ -157,15 +159,17 @@ function publishExtensionHeight(heightPx: number) {
   if (typeof document === "undefined") return;
   const rounded = Math.max(0, Math.ceil(heightPx));
   const root = document.documentElement;
-  const value = String(rounded) + "px";
+  const changed = publishedHeightPx !== rounded;
   publishedHeightPx = rounded;
   const owner = getActiveOwnerEntry();
   if (owner && rounded > 0) owner.measured.current = rounded;
+  const shell = hostElement?.closest<HTMLElement>('[data-testid="app-top-shell-layout"]');
   const pane = document.querySelector<HTMLElement>("[data-retained-tab-pane]:not([hidden])");
+  if (shell) holdExtensionHeight(shell);
   if (pane) holdExtensionHeight(pane);
-  if (root.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
-    root.style.setProperty(EXTENSION_HEIGHT_VAR, value);
-  }
+  if (!pane || !tabsOpen) holdExtensionHeight(root);
+  // Notices sit outside both, so they read the height themselves.
+  if (changed) notify();
   if (rounded > 0) {
     if (root.dataset.topShellHasExtension !== "true") root.dataset.topShellHasExtension = "true";
   } else if (root.dataset.topShellHasExtension !== undefined) {
@@ -174,15 +178,32 @@ function publishExtensionHeight(heightPx: number) {
 }
 
 /**
- * Give a kept tab its own copy of the header height. The value on `<html>` is
- * inherited, so without a copy every tab change restyles the page that is
- * leaving as well, and moves its content under the finger.
+ * Give an element its own copy of the header height. A write on `<html>`
+ * restyles every screen, kept tab and closed pane, so while a tab is open only
+ * the header and that tab hold it. Everything else is a page outside the tabs,
+ * which reads `<html>`.
  */
-export function holdExtensionHeight(pane: HTMLElement) {
+export function holdExtensionHeight(element: HTMLElement) {
   const value = String(publishedHeightPx) + "px";
-  if (pane.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
-    pane.style.setProperty(EXTENSION_HEIGHT_VAR, value);
+  if (element.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
+    element.style.setProperty(EXTENSION_HEIGHT_VAR, value);
   }
+}
+
+/** The tab deck reports whether a tab is open. Leaving the tabs hands `<html>` the current height. */
+export function setTabsOpen(open: boolean) {
+  tabsOpen = open;
+  if (!open) holdExtensionHeight(document.documentElement);
+}
+
+/** Passes the header height to what floats above every screen, such as notices. */
+export function TopBarExtensionScope({ children }: { children: ReactNode }) {
+  const height = useSyncExternalStore(subscribe, () => publishedHeightPx, () => 0);
+  return (
+    <div className="contents" style={{ [EXTENSION_HEIGHT_VAR]: `${height}px` } as CSSProperties}>
+      {children}
+    </div>
+  );
 }
 
 function remeasureHost(observedHeightPx?: number) {

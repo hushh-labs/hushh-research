@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,7 +27,7 @@ import {
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
 import { OwnTabAddress } from "@/components/app-ui/own-tab-address";
-import { holdExtensionHeight } from "@/components/app-ui/top-bar-route-extension";
+import { holdExtensionHeight, setTabsOpen } from "@/components/app-ui/top-bar-route-extension";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -588,6 +589,14 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     });
   }
   const leavingSlot = swap.active === activeSlot ? swap.leaving : null;
+
+  // Before any layout effect, so the first header to measure already knows.
+  const tabsOpen = enabled && activeSlot !== null;
+  useInsertionEffect(() => {
+    if (!tabsOpen) return;
+    setTabsOpen(true);
+    return () => setTabsOpen(false);
+  }, [tabsOpen]);
 
   useLayoutEffect(() => {
     const interrupted = interruptedAtRef.current;

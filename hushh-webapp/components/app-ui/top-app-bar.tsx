@@ -383,6 +383,7 @@ function TopShellBreadcrumbTrail({
     <nav
       aria-label="Breadcrumb"
       data-testid="top-app-bar-breadcrumb-trail"
+      data-top-bar-heading=""
       className="ui-text-navigation-title top-shell-ambient-ink pointer-events-auto flex min-w-0 items-center gap-1 text-current"
     >
       {refreshPath && <HeaderRefreshRim key={refreshPath} />}
@@ -1218,6 +1219,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                               variant="pill"
                               data-tour-id="nav-role-switch"
                               data-testid="top-app-bar-title"
+                        data-top-bar-heading=""
                               aria-label="Switch role"
                             >
                               <Icon
@@ -1298,6 +1300,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                     ) : (
                       <div
                         data-testid="top-app-bar-title"
+                        data-top-bar-heading=""
                         className={cn(
                           TOP_SHELL_TITLE_PILL_CLASSNAME,
                           "top-shell-ambient-ink",

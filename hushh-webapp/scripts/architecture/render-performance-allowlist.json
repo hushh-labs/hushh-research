@@ -6,7 +6,6 @@
     },
     "root-custom-property-write": {
       "components/app-ui/app-bottom-shell.tsx": 6,
-      "components/keyboard-inset-manager.tsx": 1,
       "components/navbar.tsx": 1
     },
     "transition-geometric": {

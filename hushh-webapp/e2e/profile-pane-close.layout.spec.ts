@@ -508,7 +508,7 @@ test.describe("Profile pane custom close layout", () => {
     try {
     const css = fs.readFileSync(GLOBAL_CSS_SOURCE, "utf8");
     const start = css.indexOf('/*\n * Profile pane: a bounded liquid-glass card');
-    const end = css.indexOf('html[data-page-marks~="profile-home"]', start);
+    const end = css.indexOf('html[data-mark-profile-home]', start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const mobileStart = css.indexOf("/* Profile is a full mobile surface");
@@ -589,7 +589,7 @@ test.describe("Profile pane custom close layout", () => {
   test("keeps inner tabs centered and readable in the inset card", async ({ page }) => {
     const css = fs.readFileSync(GLOBAL_CSS_SOURCE, "utf8");
     const paneStart = css.indexOf('/*\n * Profile pane: a bounded liquid-glass card');
-    const paneEnd = css.indexOf('html[data-page-marks~="profile-home"]', paneStart);
+    const paneEnd = css.indexOf('html[data-mark-profile-home]', paneStart);
     const typeStart = css.indexOf('/* Base-layer important type rules');
     expect(paneStart).toBeGreaterThan(-1);
     expect(paneEnd).toBeGreaterThan(paneStart);

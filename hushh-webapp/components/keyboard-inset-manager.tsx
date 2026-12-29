@@ -106,7 +106,7 @@ const kbHosts = new Set<HTMLElement>();
 function keyboardHost(): HTMLElement {
   const root = document.documentElement;
   const surface = document.activeElement?.closest<HTMLElement>(KB_SURFACE);
-  if (!surface || root.dataset.pageMarks?.includes("native-seat")) return root;
+  if (!surface || root.hasAttribute("data-mark-native-seat")) return root;
   let host = surface;
   while (host.parentElement && host.parentElement !== document.body) host = host.parentElement;
   return host.parentElement && !host.matches("[data-app-shell-root], :has([data-app-shell-root])") ? host : root;

@@ -96,6 +96,7 @@ import {
 import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
+import { TopBarExtensionScope } from "@/components/app-ui/top-bar-route-extension";
 import { Toaster } from "@/components/ui/sonner";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
@@ -1392,7 +1393,9 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </PersonaProvider>
           </CacheProvider>
         </AuthProvider>
-        <Toaster visibleToasts={2} closeButton />
+        <TopBarExtensionScope>
+          <Toaster visibleToasts={2} closeButton />
+        </TopBarExtensionScope>
       </StepProgressProvider>
     </>
   );

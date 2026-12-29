@@ -1502,7 +1502,9 @@ html.native-keyboard-inset.kb-open
    --top-chrome-collapse-px per frame on the elements that read them (the top
    shell, the top mask, registered sticky headers), not on <html>; the derived
    heights re-resolve here so those elements follow the live value while the
-   root only receives the settled one. */
+   root only receives the settled one. Notices re-resolve for the same reason:
+   while a tab is open the root does not carry the height of its header. */
+.toaster,
 [data-testid="app-top-shell-layout"],
 .ambient-chrome-mask--top,
 [data-top-chrome-collapse-consumer] {
@@ -1688,7 +1690,7 @@ html.native-keyboard-inset.kb-open
   padding-top: 18px !important;
 }
 
-body[data-page-marks~="account-preview"] nextjs-portal {
+body[data-mark-account-preview] nextjs-portal {
   display: none !important;
 }
 
@@ -4027,23 +4029,23 @@ svg[data-trash-icon],
   }
 }
 
-html[data-page-marks~="profile-home"][data-page-marks~="profile-home"],
-html[data-page-marks~="profile-account"][data-page-marks~="profile-account"],
-html[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"],
-body[data-page-marks~="profile-home"][data-page-marks~="profile-home"],
-body[data-page-marks~="profile-account"][data-page-marks~="profile-account"],
-body[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"] {
+html[data-mark-profile-home][data-mark-profile-home],
+html[data-mark-profile-account][data-mark-profile-account],
+html[data-mark-profile-stack][data-mark-profile-stack],
+body[data-mark-profile-home][data-mark-profile-home],
+body[data-mark-profile-account][data-mark-profile-account],
+body[data-mark-profile-stack][data-mark-profile-stack] {
   background: var(--ios-account-screen-background) !important;
   min-height: 100dvh;
 }
 
-body[data-page-marks~="profile-home"][data-page-marks~="profile-home"] .foundation-public-ambient,
-body[data-page-marks~="profile-account"][data-page-marks~="profile-account"] .foundation-public-ambient,
-body[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"] .foundation-public-ambient {
+body[data-mark-profile-home][data-mark-profile-home] .foundation-public-ambient,
+body[data-mark-profile-account][data-mark-profile-account] .foundation-public-ambient,
+body[data-mark-profile-stack][data-mark-profile-stack] .foundation-public-ambient {
   display: none;
 }
 
-body[data-page-marks~="profile-account"][data-page-marks~="profile-account"] [data-app-top-bar] {
+body[data-mark-profile-account][data-mark-profile-account] [data-app-top-bar] {
   background: var(--ios-account-nav-material-background) !important;
   border-color: var(--ios-account-nav-material-border) !important;
   box-shadow: var(--ios-account-nav-material-shadow) !important;
@@ -4497,7 +4499,7 @@ html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:not(:has([dat
  * flips once the fade has run and returns at once. */
 /* Profile's modal blocks pointer input outside its own content. Plaid Link
  * mounts directly under body and owns the dialog while it is above Profile. */
-body[data-page-marks~="profile-pane-open"][data-page-marks~="profile-pane-open"] > iframe[id^="plaid-link-iframe"] {
+body[data-mark-profile-pane-open][data-mark-profile-pane-open] > iframe[id^="plaid-link-iframe"] {
   pointer-events: auto;
 }
 
@@ -4639,11 +4641,11 @@ html.kb-open.kb-resizes
   padding-bottom: var(--app-page-content-bottom-gap);
 }
 
-body[data-page-marks~="launcher"] {
+body[data-mark-launcher] {
   background: var(--one-launcher-background) !important;
 }
 
-body[data-page-marks~="launcher"] .foundation-public-ambient {
+body[data-mark-launcher] .foundation-public-ambient {
   background-color: var(--one-launcher-background);
 }
 
@@ -4850,7 +4852,7 @@ html[data-top-shell-has-extension="true"]
  * blank band above Chats and makes the shared top and bottom navigation look
  * vertically displaced. Reuse the measured shell reservation, while leaving
  * both persistent navigation bars owned by the app shell. */
-body[data-page-marks~="messages"]
+body[data-mark-messages]
   [data-app-scroll-root="true"] {
   --app-top-content-offset: var(--top-shell-reserved-height);
 }
@@ -4859,7 +4861,7 @@ body[data-page-marks~="messages"]
  * the resolved top-shell solid stack plus the trailing dissolve skirt so compact
  * resting eyebrows stay 100% crisp below the feather while staying 10px tighter
  * than the standard 32px body gap. */
-body[data-page-marks~="places-or-wallet"] [data-app-shell-top-spacer="true"] {
+body[data-mark-places-or-wallet] [data-app-shell-top-spacer="true"] {
   height: calc(
     var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) +
       var(--top-fade-active, 22px)
@@ -4870,7 +4872,7 @@ body[data-page-marks~="places-or-wallet"] [data-app-shell-top-spacer="true"] {
  * keep the fixed top-shell reservation intact while removing the redundant
  * second body gap that made the first useful module feel pushed down. */
 @media (max-width: 639px) {
-  body[data-page-marks~="connect"][data-page-marks~="connect"][data-page-marks~="connect"] [data-app-shell-top-spacer="true"] {
+  body[data-mark-connect][data-mark-connect][data-mark-connect] [data-app-shell-top-spacer="true"] {
     height: var(--top-shell-mask-visible-height);
   }
 }
@@ -5172,15 +5174,15 @@ html.native-ios [data-testid="one-location-onboarding"] {
 
 /* Location onboarding is a focused full-screen flow. Suppress persistent app
    chrome while it is mounted so the primary CTA is never visually covered. */
-html[data-page-marks~="location-onboarding"] [data-app-bottom-nav],
-html[data-page-marks~="location-onboarding"] [data-app-bottom-shell],
-html[data-page-marks~="location-onboarding"] [data-agent-bar-shell],
-html[data-page-marks~="location-onboarding"]
+html[data-mark-location-onboarding] [data-app-bottom-nav],
+html[data-mark-location-onboarding] [data-app-bottom-shell],
+html[data-mark-location-onboarding] [data-agent-bar-shell],
+html[data-mark-location-onboarding]
   [data-app-bottom-chrome-glass],
-body[data-page-marks~="location-onboarding"] [data-app-bottom-nav],
-body[data-page-marks~="location-onboarding"] [data-app-bottom-shell],
-body[data-page-marks~="location-onboarding"] [data-agent-bar-shell],
-body[data-page-marks~="location-onboarding"]
+body[data-mark-location-onboarding] [data-app-bottom-nav],
+body[data-mark-location-onboarding] [data-app-bottom-shell],
+body[data-mark-location-onboarding] [data-agent-bar-shell],
+body[data-mark-location-onboarding]
   [data-app-bottom-chrome-glass] {
   visibility: hidden !important;
   pointer-events: none !important;
@@ -5438,7 +5440,7 @@ body[data-page-marks~="location-onboarding"]
 }
 
 .one-siri-edge-glow[data-voice-status="muted"] .one-siri-edge-pools,
-body[data-page-marks~="voice-typing"] .one-siri-edge-glow .one-siri-edge-pools {
+body[data-mark-voice-typing] .one-siri-edge-glow .one-siri-edge-pools {
   opacity: 0 !important;
 }
 
@@ -7370,10 +7372,10 @@ body[data-page-marks~="voice-typing"] .one-siri-edge-glow .one-siri-edge-pools {
    * scroll root: onboarding deliberately portals to <body> at z-560 to clear the
    * shell's stacking context, and the saved-places list renders in the shell. */
   html.one-location-map-native
-    body[data-page-marks~="save-location"]
+    body[data-mark-save-location]
     [data-testid="one-location-onboarding"],
   html.one-location-map-native
-    body[data-page-marks~="save-location"]
+    body[data-mark-save-location]
     [data-app-scroll-root="true"] {
     visibility: hidden !important;
   }
@@ -7668,7 +7670,7 @@ html.native-android .ambient-chrome-mask--top {
   opacity: var(--infinity-shell-bottom-edge, 1);
 }
 
-:root[data-page-marks~="chat-active"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+:root[data-mark-chat-active] .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
   --edge-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
@@ -7836,7 +7838,7 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 /* Keep Calendar content from showing through the account and tab controls: the header and tab bar are one
  * solid strip in exactly the page canvas colour, in Light and Dark, with no hairline or second tone under it,
  * so nothing scrolls through a translucent mask and no seam shows where the header meets the page. */
-[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-top-bar] {
+[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-top-bar] {
   background-color: var(--app-layout-surface, var(--background));
   box-shadow: none;
 }
@@ -7844,41 +7846,38 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * the top spacer, the ambient backdrop and the persistent chrome masks all read #f0f4f9 in Light and
  * the unified grouped background in Dark, so the screen never splits into shade bands.
  * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme. */
-html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] {
+html:not(.dark)[data-mark-calendar-board] [data-app-shell-root="true"] {
   --app-grouped-background: #f0f4f9;
   --app-layout-surface: var(--app-grouped-background);
   background-color: var(--app-grouped-background);
 }
-html:not(.dark)[data-page-marks~="calendar-board"],
-html:not(.dark) body[data-page-marks~="calendar-board"],
-html:not(.dark) body[data-page-marks~="calendar-board"] .foundation-public-ambient,
-html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-scroll-root="true"],
-html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
+html:not(.dark)[data-mark-calendar-board],
+html:not(.dark) body[data-mark-calendar-board],
+html:not(.dark) body[data-mark-calendar-board] .foundation-public-ambient,
+html:not(.dark)[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-scroll-root="true"],
+html:not(.dark)[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   --app-grouped-background: #f0f4f9;
   background-color: var(--app-grouped-background);
 }
-html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"],
-html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-scroll-root="true"],
-html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
+html.dark[data-mark-calendar-board] [data-app-shell-root="true"],
+html.dark[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-scroll-root="true"],
+html.dark[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   background-color: var(--app-grouped-background);
 }
 /* Collapse the extra fade spacer above Calendar so the hero banner sits cleanly under the tab bar with zero shade band. */
-[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
+[data-mark-calendar-board] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   --top-fade-active: 0px;
 }
 /* Calendar's canvas strip is the whole header. The edge dissolve would soften
  * that crisp edge, so Calendar does not draw it. */
-[data-page-marks~="calendar-board"] [data-app-shell-root="true"] .ambient-chrome-mask--top::after {
+[data-mark-calendar-board] [data-app-shell-root="true"] .ambient-chrome-mask--top::after {
   display: none;
 }
 
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
- *   1. Route stages (`[data-infinity-scroll-stage="route"]`) span `top: 0` to
- *      `bottom: 0` across plain and tabbed screens, expanding `--infinity-top-span`
- *      automatically when `TopShellTabs` or `TopBarRouteExtension` attaches.
- *   2. Agent Chat transcript viewport (`[data-one-transcript-viewport="true"]`)
+ *   1. Agent Chat transcript viewport (`[data-one-transcript-viewport="true"]`)
  *      spans `top: 0` to `bottom: 0` across portrait and native compact headers.
- *   3. Contained inner scroll surfaces (`[data-infinity-scroll-self="true"]` on
+ *   2. Contained inner scroll surfaces (`[data-infinity-scroll-self="true"]` on
  *      drawers, sheets, dialogs, Puppy transcripts, tables, and sub-panes) dissolve
  *      at their own container top (`0px`) and bottom (`100%`) bounds. */
 /* Only the scrolling surface itself reads these. Inheriting them restyled its
@@ -7902,22 +7901,6 @@ html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
-}
-
-[data-infinity-scroll-stage="route"] {
-  --infinity-top-chrome: var(
-    --top-shell-mask-solid-height,
-    var(--top-shell-reserved-height, 60px)
-  );
-  --infinity-top-feather: var(--top-veil-skirt, 12px);
-  --infinity-top-span: calc(
-    var(--infinity-top-chrome) + var(--infinity-top-feather)
-  );
-  --infinity-bottom-chrome: var(--app-bottom-shell-height, 96px);
-  --infinity-bottom-feather: 42px;
-  --infinity-bottom-span: calc(
-    var(--infinity-bottom-chrome) + var(--infinity-bottom-feather)
-  );
 }
 
 /* Agent Chat top chrome consists of three compact floating islands (menu,
@@ -8000,7 +7983,6 @@ html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-
   --infinity-cut-4: 0.48;
 }
 
-[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
 [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: var(--infinity-top-edge, 0);
@@ -8816,8 +8798,8 @@ html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([da
   pointer-events: none;
 }
 /* Keep the grouped canvas behind the floating dock and across the safe area. */
-html[data-page-marks~="messages"],
-body[data-page-marks~="messages"] {
+html[data-mark-messages],
+body[data-mark-messages] {
   background-color: var(--app-grouped-background);
 }
 [data-messages-dock] [data-agent-dock-surface="text"] {
@@ -8837,10 +8819,10 @@ html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-me
   translate: 0 0;
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
-html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-page-marks~="voice-typing"]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
+html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-mark-voice-typing]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   translate: 0 calc(max(0px, var(--kb-height, 0px) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
 }
-html.native-keyboard-inset:not(.kb-resizes):not([data-page-marks~="voice-typing"]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])[data-kb-live="open"] {
+html.native-keyboard-inset:not(.kb-resizes):not([data-mark-voice-typing]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])[data-kb-live="open"] {
   translate: 0 calc(max(0px, var(--kb-live-height) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
 }
 /* Mobile web collapses bottom navigation out of flow while typing (matching
@@ -10350,7 +10332,7 @@ html.dark.direct-messages-palette:not([data-accent="gold"]) [data-app-bottom-she
 
 /* Messages reserves the centered shared dock inside both split panes. */
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
-  html[data-page-marks~="messages"] [data-app-scroll-root] {
+  html[data-mark-messages] [data-app-scroll-root] {
     /* The workspace panes reserve the measured dock, avoiding double padding. */
     padding-bottom: 0;
   }
@@ -10633,7 +10615,7 @@ html.dark.direct-messages-palette:not([data-accent="gold"]) [data-app-bottom-she
 /* The coherent shell retains chrome without the legacy regions capability.
    Portals consume the same mirrored geometry while a rich handoff retires
    the workspace seat but preserves the native navigation reservation. */
-html[data-page-marks~="native-seat"]:not(.native-reserved-chrome) {
+html[data-mark-native-seat]:not(.native-reserved-chrome) {
   --native-overlay-top: var(--native-workspace-top, var(--app-top-content-offset, 0px));
   --native-overlay-bottom: max(var(--native-workspace-bottom, var(--bottom-chrome-stack-height, 0px)), var(--kb-height, 0px));
 }
@@ -10641,14 +10623,14 @@ html[data-page-marks~="native-seat"]:not(.native-reserved-chrome) {
 /* Full-screen Profile covers the workspace chrome. Its nested portals clear
    the keyboard, rather than reserving the hidden dock a second time. */
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
-  html[data-page-marks~="native-seat"]:not(.native-reserved-chrome)[data-page-marks~="profile-full"][data-page-marks~="profile-full"][data-page-marks~="profile-full"] {
+  html[data-mark-native-seat]:not(.native-reserved-chrome)[data-mark-profile-full][data-mark-profile-full][data-mark-profile-full] {
     --native-overlay-top: 0px;
     --native-overlay-bottom: var(--kb-height, 0px);
   }
 }
 
 /* Acknowledged native seats bound web overlays; panel motion stays React. */
-html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-mark-native-seat]):not([data-session-check-active]) :is(
   [data-slot="sheet-overlay"], [data-slot="dialog-overlay"],
   [data-slot="alert-dialog-overlay"], [data-slot="popover-scrim"],
   [data-agent-history-scrim], [data-profile-preview-scrim]
@@ -10656,7 +10638,7 @@ html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-ses
   top: var(--native-overlay-top, 0px);
   bottom: var(--native-overlay-bottom, 0px);
 }
-html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-mark-native-seat]):not([data-session-check-active]) :is(
   [data-agent-history-drawer], [data-profile-preview],
   [data-slot="sheet-content"][data-sheet-side="left"],
   [data-slot="sheet-content"][data-sheet-side="right"]
@@ -10665,7 +10647,7 @@ html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-ses
   bottom: var(--native-overlay-bottom, 0px) !important;
   height: auto !important;
 }
-html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-mark-native-seat]):not([data-session-check-active]) :is(
   [data-slot="dialog-content"]:not(.native-feature-page), [data-slot="alert-dialog-content"]
 ) {
   top: calc(var(--native-overlay-top, 0px) + (100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) / 2);
@@ -10675,12 +10657,12 @@ html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-ses
   margin-top: 0;
   overflow-y: auto;
 }
-html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="bottom"] {
+html:is(.native-reserved-chrome, [data-mark-native-seat]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="bottom"] {
   bottom: var(--native-overlay-bottom, 0px);
   /* Authored task sizes cannot exceed the retained shell’s content region. */
   max-height: calc(100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) !important;
 }
-html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="top"] {
+html:is(.native-reserved-chrome, [data-mark-native-seat]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="top"] {
   top: var(--native-overlay-top, 0px);
   /* Authored task sizes cannot exceed the retained shell’s content region. */
   max-height: calc(100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) !important;
@@ -12805,7 +12787,7 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
    The scope may sit on the page shell or on any element inside it. Only
    `data-profile-type-scale="page"` also restyles the shared top-bar title, and
    only while that page is mounted. */
-html[data-page-marks~="profile-type"],
+html[data-mark-profile-type],
 [data-profile-type-scale] {
   --profile-type-header-size: 20px;
   --profile-type-header-line: 1.15;
@@ -12857,11 +12839,8 @@ html[data-page-marks~="profile-type"],
    loses to the base-layer `!important` role rules. Explicit `data-profile-role`
    hooks name a role by purpose; the `data-slot` hooks cover the shared rows. */
 @layer base {
-  html[data-page-marks~="profile-type-page"][data-page-marks~="profile-type-page"][data-page-marks~="profile-type-page"]
-    :is(
-      [data-testid="top-app-bar-breadcrumb-trail"],
-      [data-testid="top-app-bar-title"]
-    ) {
+  html[data-mark-profile-type-page][data-mark-profile-type-page][data-mark-profile-type-page]
+    [data-top-bar-heading] {
     font-size: var(--profile-type-header-size) !important;
     line-height: var(--profile-type-header-line) !important;
     font-weight: var(--profile-type-header-weight) !important;
@@ -13210,7 +13189,7 @@ html[data-page-marks~="profile-type"],
   .agent-chat-header [data-agent-chat-header-region="identity"] {
     gap: 4px;
   }
-  .agent-chat-header [data-agent-chat-header-region="identity"] > div:last-child > div { font-size: 14px; }
+  .agent-chat-header [data-agent-chat-header-region="identity"] > div > div[data-agent-chat-name] { font-size: 14px; }
   .agent-chat-header [data-agent-chat-header-region="actions"] { gap: 4px; }
 }
 
@@ -13219,7 +13198,7 @@ html[data-page-marks~="profile-type"],
   .agent-chat-header { column-gap: 2px; }
   .agent-chat-header [data-agent-chat-header-region="identity"],
   .agent-chat-header [data-agent-chat-header-region="actions"] { gap: 2px; }
-  .agent-chat-header [data-agent-chat-header-region="identity"] > div:last-child > div { font-size: 13px; }
+  .agent-chat-header [data-agent-chat-header-region="identity"] > div > div[data-agent-chat-name] { font-size: 13px; }
 }
 
 @media (min-width: 1280px) {
@@ -13398,10 +13377,10 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 }
 
-/* Full screens (Agent Chat and route stages) never mask their scroller: the edge
-   dissolve already covers both ends, so a mask here would fade content twice and
-   make the whole screen an offscreen layer on every frame. */
-[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
+/* Full screens never mask their scroller: the edge dissolve already covers both
+   ends, so a mask here would fade content twice and make the whole screen an
+   offscreen layer on every frame. Route stages declare nothing at all, because a
+   value they pass down restyles the whole screen when it opens or closes. */
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
   --infinity-mask-bottom-edge: 0;
@@ -13477,7 +13456,7 @@ html.native-ios [data-agent-settled-row="true"] {
     );
   }
 
-  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
+  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
     :is(
       [data-agent-history-drawer],
       [data-chat-detail-pane][data-app-side-pane],
@@ -13499,7 +13478,7 @@ html.native-ios [data-agent-settled-row="true"] {
   }
 
   /* The right-edge gesture preview lands at the account pane's open edge. */
-  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
+  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
     [data-profile-preview] {
     right: var(--app-side-pane-right-inset);
   }
@@ -13507,7 +13486,7 @@ html.native-ios [data-agent-settled-row="true"] {
 
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
-  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
+  :root:where(:not([data-workspace-split-open="true"])[data-mark-chat-dock])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }
@@ -13650,7 +13629,6 @@ html.native-ios [data-agent-settled-row="true"] {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"],
   [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
   [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
     -webkit-mask-image: none;
@@ -13813,7 +13791,7 @@ html.native-ios [data-agent-settled-row="true"] {
 @media (max-width: 767px) {
   /* Mirror portrait Chat header's 8px inline gutter onto :root so body-portalled
      side drawers overlap the left hamburger and right Profile avatar at 0.0px. */
-  :root[data-page-marks~="chat-portrait"][data-page-marks~="chat-portrait"],
+  :root[data-mark-chat-portrait][data-mark-chat-portrait],
   .agent-chat-header[data-agent-header-layout="portrait"] {
     --agent-chat-header-inline-gutter: 8px;
   }
@@ -13838,7 +13816,7 @@ html.native-ios [data-agent-settled-row="true"] {
   height: calc(var(--one-header-body-height) + 20px + var(--agent-chat-header-safe-top));
 }
 @media (max-width: 359px) {
-  .agent-chat-header[data-agent-header-layout="portrait"]:not([data-one-centered-header]) [data-agent-chat-header-region="identity"] > div:last-child > div {
+  .agent-chat-header[data-agent-header-layout="portrait"]:not([data-one-centered-header]) [data-agent-chat-header-region="identity"] > div > div[data-agent-chat-name] {
     white-space: normal;
   }
 }
@@ -13872,11 +13850,8 @@ html.native-ios [data-agent-settled-row="true"] {
    and portal overlays without altering Connect or other workspaces.
    Task surfaces and explicit Circle scopes retain their own local tokens. */
 @layer base {
-  html[data-page-marks~="location-type"]
-    :is(
-      [data-testid="top-app-bar-breadcrumb-trail"],
-      [data-testid="top-app-bar-title"]
-    ) {
+  html[data-mark-location-type]
+    [data-top-bar-heading] {
     font-size: var(--one-type-title-size) !important;
     line-height: var(--one-type-title-line) !important;
     font-weight: var(--one-type-title-weight) !important;
@@ -14201,17 +14176,17 @@ html.native-ios [data-agent-settled-row="true"] {
    otherwise replace the product font and the shared authored 20px line box.
    Keep this presentation-only correction active for the mounted Location
    journey; shared feedback elsewhere keeps its existing ownership. */
-html[data-page-marks~="location-type"] [data-sonner-toaster] {
+html[data-mark-location-type] [data-sonner-toaster] {
   font-family: var(--font-app-body);
   font-optical-sizing: auto;
 }
-html[data-page-marks~="location-type"] [data-sonner-toast] [data-title] {
+html[data-mark-location-type] [data-sonner-toast] [data-title] {
   font-size: var(--one-type-label-size);
   line-height: var(--one-type-label-line);
   font-weight: var(--one-type-label-weight);
   letter-spacing: var(--one-type-heading-tracking);
 }
-html[data-page-marks~="location-type"] [data-sonner-toast] [data-description] {
+html[data-mark-location-type] [data-sonner-toast] [data-description] {
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
   font-weight: var(--one-type-caption-weight);
@@ -14808,31 +14783,31 @@ html[data-page-marks~="location-type"] [data-sonner-toast] [data-description] {
   }
 }
 
-html[data-page-marks~="consent"] [data-sonner-toaster] {
+html[data-mark-consent] [data-sonner-toaster] {
   font-family: var(--font-app-body);
 }
-html[data-page-marks~="consent"] [data-sonner-toast] [data-title] {
+html[data-mark-consent] [data-sonner-toast] [data-title] {
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
 }
-html[data-page-marks~="consent"] [data-sonner-toast] [data-description] {
+html[data-mark-consent] [data-sonner-toast] [data-description] {
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
 }
 
 /* Calendar feedback is portalled beside its route and conversation cards. */
-html[data-page-marks~="calendar"] [data-sonner-toaster] {
+html[data-mark-calendar] [data-sonner-toaster] {
   font-family: var(--font-app-body);
 }
-html[data-page-marks~="calendar"] [data-sonner-toast] [data-title] {
+html[data-mark-calendar] [data-sonner-toast] [data-title] {
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-html[data-page-marks~="calendar"] [data-sonner-toast] [data-description] {
+html[data-mark-calendar] [data-sonner-toast] [data-description] {
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
@@ -14878,11 +14853,8 @@ html[data-theme-transitioning="true"]
    the default global hierarchy, and inputs stay >=16px at <=767px or on
    coarse-pointer devices to prevent iOS Safari auto-zoom. */
 @layer base {
-  html[data-page-marks~="one-type"]
-    :is(
-      [data-testid="top-app-bar-breadcrumb-trail"],
-      [data-testid="top-app-bar-title"]
-    ) {
+  html[data-mark-one-type]
+    [data-top-bar-heading] {
     font-size: var(--one-type-title-size) !important;
     line-height: var(--one-type-title-line) !important;
     font-weight: var(--one-type-title-weight) !important;
@@ -15147,17 +15119,17 @@ html[data-theme-transitioning="true"]
   }
 }
 
-html[data-page-marks~="one-type"] [data-sonner-toaster] {
+html[data-mark-one-type] [data-sonner-toaster] {
   font-family: var(--font-app-body);
   font-optical-sizing: auto;
 }
-html[data-page-marks~="one-type"] [data-sonner-toast] [data-title] {
+html[data-mark-one-type] [data-sonner-toast] [data-title] {
   font-size: var(--one-type-label-size);
   line-height: var(--one-type-label-line);
   font-weight: var(--one-type-label-weight);
   letter-spacing: var(--one-type-heading-tracking);
 }
-html[data-page-marks~="one-type"] [data-sonner-toast] [data-description] {
+html[data-mark-one-type] [data-sonner-toast] [data-description] {
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
   font-weight: var(--one-type-caption-weight);
@@ -15179,7 +15151,7 @@ html[data-page-marks~="one-type"] [data-sonner-toast] [data-description] {
         [contenteditable="true"],
         [contenteditable="plaintext-only"]
       ),
-    html[data-page-marks~="one-type"]
+    html[data-mark-one-type]
       :is(
         [role="dialog"],
         [data-slot="dialog-content"],
@@ -15222,7 +15194,7 @@ input[type="password"]::-ms-clear,
 
 /* Headerless routes keep the device inset. On a shell route, the top bar
  * and its extension own the space above the first notice. */
-html[data-page-marks~="top-bar"] .toaster {
+html[data-mark-top-bar] .toaster {
   --notice-top: max(
     var(--top-inset, 0px),
     var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
@@ -15435,11 +15407,8 @@ html[data-page-marks~="top-bar"] .toaster {
 }
 
 @layer base {
-  html[data-page-marks~="feed"][data-page-marks~="feed"][data-page-marks~="feed"]
-    :is(
-      [data-testid="top-app-bar-breadcrumb-trail"],
-      [data-testid="top-app-bar-title"]
-    ) {
+  html[data-mark-feed][data-mark-feed][data-mark-feed]
+    [data-top-bar-heading] {
     font-size: var(--one-type-title-size) !important;
     line-height: var(--one-type-title-line) !important;
     font-weight: var(--one-type-title-weight) !important;
