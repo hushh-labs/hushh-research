@@ -10,6 +10,7 @@ import {
 } from "@/lib/agent/agent-runtime-context";
 import {
   clearVoiceSurfaceMetadata,
+  getVoiceSurfaceMetadata,
   publishVoiceSurfaceMetadata,
   usePublishVoiceSurfaceMetadata,
 } from "@/lib/finance/actions/voice-surface-metadata";
@@ -241,6 +242,19 @@ describe("AgentRuntimeStateProvider", () => {
     act(() => show({ count: 2 }));
     expect(seen.length).toBeGreaterThan(full);
     expect(app).toHaveBeenCalledTimes(narrow);
+  });
+
+  it("lets the part of a screen that drew last describe it, even with the same words", async () => {
+    type Draw = { screenId: string };
+    const shown = () => getVoiceSurfaceMetadata()?.screenId;
+    const Part = ({ says }: { says: Draw }) => { usePublishVoiceSurfaceMetadata(says); return null; };
+    const [detail, flow] = [{ screenId: "portfolio_detail" }, { screenId: "portfolio_flow" }];
+    const view = render(<><Part says={detail} /><Part says={flow} /></>);
+    expect(shown()).toBe("portfolio_flow");
+    view.rerender(<><Part says={{ ...detail }} /><Part says={flow} /></>);
+    expect(shown()).toBe("portfolio_detail");
+    view.unmount();
+    expect(getVoiceSurfaceMetadata()).toBeNull();
   });
 
   it("reflects the person's own voice preferences in the live snapshot, reactively", async () => {

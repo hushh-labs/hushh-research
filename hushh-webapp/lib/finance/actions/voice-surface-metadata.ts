@@ -789,8 +789,23 @@ function composePublishedMetadata(): VoiceSurfaceMetadata | null {
 }
 
 function refreshComposedMetadata() {
-  currentSurfaceMetadata = composePublishedMetadata();
+  const next = composePublishedMetadata();
+  if (JSON.stringify(next) === JSON.stringify(currentSurfaceMetadata)) return;
+  currentSurfaceMetadata = next;
   emitChange();
+}
+
+/** The part of a screen that drew last speaks for it, even with the same words. */
+function reassertVoiceSurface(publisherId: string) {
+  const entry = publisherEntries.get(publisherId);
+  if (!entry) return;
+  const overtaken = [...publisherEntries.values()].some(
+    (other) => other.role === entry.role && other.sequence > entry.sequence,
+  );
+  if (!overtaken) return;
+  publisherSequence += 1;
+  entry.sequence = publisherSequence;
+  refreshComposedMetadata();
 }
 
 function subscribe(listener: () => void) {
@@ -889,6 +904,10 @@ export function usePublishVoiceSurfaceMetadata(
       clearVoiceSurfaceMetadata(publisherId);
     };
   }, [content, options.role, options.routeKey, pathname, surfaceActive]);
+
+  useEffect(() => {
+    if (surfaceActive) reassertVoiceSurface(publisherIdRef.current);
+  }, [metadata, surfaceActive]);
 }
 
 export function useVoiceSurfaceControlTracking() {
