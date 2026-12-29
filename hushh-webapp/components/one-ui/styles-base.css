@@ -20,13 +20,14 @@
   --a-9: 0.9; --a-92: 0.92; --a-93: 0.93; --a-95: 0.95;
 }
 
-/* back to what the browser gives by itself; the styles of the screen come after this */
-.one-ui.one-ui :where(:not(svg, svg *, img, canvas)),
-.one-ui.one-ui :where(*)::before,
-.one-ui.one-ui :where(*)::after { all: revert; }
+/* back to what the browser gives by itself; the styles of the screen come after this.
+ * Existing host components mounted inside [data-one-ui-host-slot] keep app/Tailwind/CSS-module styling. */
+.one-ui.one-ui :where(:not(svg, svg *, img, canvas, [data-one-ui-host-slot], [data-one-ui-host-slot] *)),
+.one-ui.one-ui :where(:not([data-one-ui-host-slot], [data-one-ui-host-slot] *))::before,
+.one-ui.one-ui :where(:not([data-one-ui-host-slot], [data-one-ui-host-slot] *))::after { all: revert; }
 
 /* drawings and pictures: the same, but their own fill, stroke, width and height stay */
-.one-ui.one-ui :where(svg:not(svg svg), img, canvas) {
+.one-ui.one-ui :where(svg:not(svg svg, [data-one-ui-host-slot] *), img:not([data-one-ui-host-slot] *), canvas:not([data-one-ui-host-slot] *)) {
   display: revert; position: revert; inset: revert; float: revert; visibility: revert; overflow: revert; opacity: revert; z-index: revert;
   margin: revert; padding: revert; border: revert; border-radius: revert; outline: revert; box-shadow: revert; box-sizing: revert; background: revert;
   min-width: revert; min-height: revert; max-width: revert; max-height: revert; aspect-ratio: revert; vertical-align: revert; object-fit: revert;
@@ -34,5 +35,6 @@
   animation: revert; transition: revert; cursor: revert; pointer-events: revert; user-select: revert; contain: revert; will-change: revert;
   flex: revert; align-self: revert; justify-self: revert; order: revert; grid-area: revert;
 }
-.one-ui.one-ui :where(svg *) { box-sizing: revert; margin: revert; padding: revert; border: revert; outline: revert; box-shadow: revert; background: revert; animation: revert; transition: revert; }
+.one-ui.one-ui :where(svg *:not([data-one-ui-host-slot] *)) { box-sizing: revert; margin: revert; padding: revert; border: revert; outline: revert; box-shadow: revert; background: revert; animation: revert; transition: revert; }
 .one-ui.one-ui ::selection { background: revert; color: revert; }
+.one-ui [data-one-ui-host-slot] { --auth-control-radius: 16px; color-scheme: light; font-family: var(--font-app-body); }

@@ -33,7 +33,8 @@ export default class Flow1LoginPhone extends Logic {
           data-testid="auth-step-primary"
           style={{
             width: '390px',
-            height: '844px',
+            minHeight: '844px',
+            height: showInlineExtras ? 'auto' : '844px',
             padding: '0',
             display: 'flex',
             flexDirection: 'column',
@@ -41,7 +42,7 @@ export default class Flow1LoginPhone extends Logic {
             justifyContent: 'flex-start',
             position: 'relative',
             isolation: 'isolate',
-            overflow: 'hidden',
+            overflow: showInlineExtras ? 'visible' : 'hidden',
             background: '#faf6f0',
             color: '#1d1d1f',
             fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
@@ -55,6 +56,7 @@ export default class Flow1LoginPhone extends Logic {
               position: 'absolute',
               inset: '0',
               zIndex: '-1',
+              overflow: 'hidden',
               background: 'linear-gradient(180deg, #fbf7f1 0%, #faf6f0 45%, #fcf8f2 100%)',
             }}
           >
@@ -130,7 +132,9 @@ export default class Flow1LoginPhone extends Logic {
               position: 'relative',
               zIndex: '3',
               width: '100%',
-              height: '844px',
+              minHeight: '844px',
+              height: showInlineExtras ? 'auto' : '844px',
+              paddingBottom: showInlineExtras ? '28px' : undefined,
               flex: 'none',
               display: 'flex',
               flexDirection: 'column',
@@ -309,7 +313,9 @@ export default class Flow1LoginPhone extends Logic {
                 position: 'relative',
                 zIndex: '5',
                 width: '100%',
-                height: '402px',
+                minHeight: '402px',
+                height: showInlineExtras ? 'auto' : '402px',
+                paddingBottom: showInlineExtras ? '14px' : undefined,
                 flex: 'none',
                 display: 'flex',
                 flexDirection: 'column',
@@ -319,7 +325,7 @@ export default class Flow1LoginPhone extends Logic {
               <div className="form full">
                 {showInlineExtras ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
-                    {initialContacts}
+                    {initialContacts ? <div data-one-ui-host-slot="">{initialContacts}</div> : null}
                     {!emailExpanded && recoveryMessage ? (
                       <p
                         role="status"
@@ -346,10 +352,10 @@ export default class Flow1LoginPhone extends Logic {
                         The provider window needs attention. You can retry the same sign-in option securely.
                       </p>
                     ) : null}
-                    {!emailExpanded && browserHandoff ? browserHandoff : null}
-                    {!emailExpanded && ssoSlot ? ssoSlot : null}
-                    {emailSlot}
-                    {!emailExpanded && reviewerSlot ? reviewerSlot : null}
+                    {!emailExpanded && browserHandoff ? <div data-one-ui-host-slot="">{browserHandoff}</div> : null}
+                    {!emailExpanded && ssoSlot ? <div data-one-ui-host-slot="">{ssoSlot}</div> : null}
+                    {emailSlot ? <div data-one-ui-host-slot="">{emailSlot}</div> : null}
+                    {!emailExpanded && reviewerSlot ? <div data-one-ui-host-slot="">{reviewerSlot}</div> : null}
                   </div>
                 ) : null}
                 {showGoogle || showMicrosoft || (!emailExpanded && recoveryProvider) ? (

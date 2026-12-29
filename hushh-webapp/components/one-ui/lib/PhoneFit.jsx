@@ -22,8 +22,8 @@ export default function PhoneFit({ fluid, children }) {
   const asDrawn = (w === W && h === H) || (fluid && w <= 520);
   const k = Math.min(w / W, h / H, 1.35);
   // always the same two boxes, so a screen keeps its state when the window changes
-  const outer = { position: 'relative', height: Math.max(h, H * k), overflow: 'hidden', background: '#faf6f0' };
-  const inner = { position: 'absolute', left: (w - W * k) / 2, top: 0, width: W, height: H, transform: `scale(${k})`, transformOrigin: '0 0' };
+  const outer = { position: 'relative', minHeight: Math.max(h, H * k), overflowX: 'hidden', background: '#faf6f0' };
+  const inner = { position: 'absolute', left: (w - W * k) / 2, top: 0, width: W, minHeight: H, transform: `scale(${k})`, transformOrigin: '0 0' };
   return (
     <div style={asDrawn ? { display: 'contents' } : outer}>
       <div style={asDrawn ? { display: 'contents' } : inner}>{children}</div>

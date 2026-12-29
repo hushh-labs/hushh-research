@@ -412,4 +412,21 @@ describe("AuthStep layout contract", () => {
     expect(source).not.toContain("auth.close_legal");
     expect(source).not.toContain("legal_document");
   });
+
+  it("keeps host-rendered auth slots outside the one-ui style reset", () => {
+    const baseCss = readFileSync(
+      join(process.cwd(), "components/one-ui/styles-base.css"),
+      "utf8",
+    );
+    expect(baseCss).toContain("[data-one-ui-host-slot]");
+    for (const file of [
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx",
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx",
+    ]) {
+      const screenSource = readFileSync(join(process.cwd(), file), "utf8");
+      for (const slot of ["initialContacts", "browserHandoff", "ssoSlot", "emailSlot", "reviewerSlot"]) {
+        expect(screenSource).toContain(`<div data-one-ui-host-slot="">{${slot}}</div>`);
+      }
+    }
+  });
 });

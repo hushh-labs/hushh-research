@@ -176,3 +176,63 @@ for (const viewport of [
     expect(failures).toEqual([]);
   });
 }
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+]) {
+  test(`sign-in email field keeps full width and app styling ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.route("**/api/auth/email/capabilities", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ enabled: true, microsoft: true }),
+      }),
+    );
+    await page.route("**/api/auth/email/request", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "accepted",
+          challenge_id: "ch_layout_check_1234567890",
+          destination: "u***@example.com",
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+          resend_at: Math.floor(Date.now() / 1000) + 60,
+        }),
+      }),
+    );
+
+    await page.goto("/login");
+    const screen = page.getByTestId("auth-step-primary");
+    const emailToggle = screen.getByRole("button", { name: "Continue with email", exact: true });
+    await expect(emailToggle).toBeVisible();
+    const formBox = await screen.locator(".form").boundingBox();
+    const toggleBox = await emailToggle.boundingBox();
+    expect(formBox).not.toBeNull();
+    expect(toggleBox).not.toBeNull();
+    expect(toggleBox!.width).toBeGreaterThanOrEqual(formBox!.width * 0.95);
+    expect(toggleBox!.height).toBeGreaterThanOrEqual(48);
+
+    await emailToggle.click();
+    const emailInput = screen.locator("#email-sign-in-address");
+    const sendBtn = screen.getByRole("button", { name: "Send sign-in code", exact: true });
+    await expect(emailInput).toBeVisible();
+    const inputBox = await emailInput.boundingBox();
+    const sendBox = await sendBtn.boundingBox();
+    expect(inputBox!.width).toBeGreaterThanOrEqual(formBox!.width * 0.95);
+    expect(inputBox!.height).toBeGreaterThanOrEqual(48);
+    expect(sendBox!.width).toBeGreaterThanOrEqual(formBox!.width * 0.95);
+    expect(sendBox!.height).toBeGreaterThanOrEqual(48);
+    expect(await sendBtn.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgb(239, 239, 239)");
+
+    await emailInput.fill("user@example.com");
+    await sendBtn.click();
+    const codeInput = screen.locator("#email-sign-in-code");
+    await expect(codeInput).toBeVisible();
+    const codeBox = await codeInput.boundingBox();
+    expect(codeBox!.width).toBeGreaterThanOrEqual(formBox!.width * 0.95);
+    expect(codeBox!.height).toBeGreaterThanOrEqual(48);
+  });
+}

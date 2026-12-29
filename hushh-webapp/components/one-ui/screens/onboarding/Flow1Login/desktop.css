@@ -36,13 +36,13 @@
   margin: 0;
   background: #faf6f0;
 }
-.one-ui.flow1-login-desktop * {
+.one-ui.flow1-login-desktop *:not([data-one-ui-host-slot] *) {
   box-sizing: border-box;
 }
-.one-ui.flow1-login-desktop a {
+.one-ui.flow1-login-desktop a:not([data-one-ui-host-slot] *) {
   color: #353432;
 }
-.one-ui.flow1-login-desktop a:hover {
+.one-ui.flow1-login-desktop a:not([data-one-ui-host-slot] *):hover {
   color: #1d1d1f;
 }
 .one-ui.flow1-login-desktop .grid {
