@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import type { User } from "firebase/auth";
 import { apiErrorCode } from "@/lib/services/api-client";
 import type { LinkedDeletionPreparation } from "@/lib/services/phone-recovery-service";
-import { linkedDeletionMessage, linkedDeletionNeedsFreshProof, type LinkedDeletionInput } from "@/lib/auth/phone-linked-deletion";
+import { linkedDeletionMessage, linkedDeletionNeedsAnotherChoice, linkedDeletionNeedsClaim, linkedDeletionNeedsFreshProof, type LinkedDeletionInput } from "@/lib/auth/phone-linked-deletion";
 
 type Conflict = "choices" | "review" | "delete" | null;
 type Params = {
@@ -17,6 +17,10 @@ type Params = {
   /** The existing previous-account sign-in handoff, used when in-place deletion is off. */
   fallback: () => Promise<void>;
   onDeleted: (user: User) => Promise<void>;
+  /** The account is deleted but the number is not linked yet: show its form. */
+  onClaimRequired: () => void;
+  /** Deletion can never work for this number: show the other choices. */
+  onRefused: () => void;
 };
 
 /** In-place deletion of the account holding the number; the server decides every effect. */
@@ -24,7 +28,7 @@ export function usePhoneLinkedDeletion(p: Params) {
   const [prepared, setPrepared] = useState<LinkedDeletionPreparation | null>(null);
   const [freshProof, setFreshProof] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const { phone, conflict, busy, guard, current, inFlight, setBusy, setConflict, setError, prepare, cancel, confirm, fallback, onDeleted } = p;
+  const { phone, conflict, busy, guard, current, inFlight, setBusy, setConflict, setError, prepare, cancel, confirm, fallback, onDeleted, onClaimRequired, onRefused } = p;
 
   const review = useCallback(async () => {
     if (!current() || conflict !== "choices" || busy || inFlight.current) return;
@@ -59,10 +63,13 @@ export function usePhoneLinkedDeletion(p: Params) {
       // dispatches an operation twice, so leaving after a read-back is safe.
       guard.pending = false;
       setUnconfirmed(code === "PHONE_LINKED_DELETION_SUPPORT_REQUIRED");
-      setFreshProof(linkedDeletionNeedsFreshProof(code));
+      if (linkedDeletionNeedsClaim(code) || linkedDeletionNeedsAnotherChoice(code)) {
+        setPrepared(null); setFreshProof(false);
+        (linkedDeletionNeedsClaim(code) ? onClaimRequired : onRefused)();
+      } else setFreshProof(linkedDeletionNeedsFreshProof(code));
       setError(linkedDeletionMessage(code));
     } finally { inFlight.current = false; if (current()) setBusy(false); }
-  }, [busy, confirm, conflict, current, guard, inFlight, onDeleted, phone, prepared, setBusy, setError, unconfirmed]);
+  }, [busy, confirm, conflict, current, guard, inFlight, onClaimRequired, onDeleted, onRefused, phone, prepared, setBusy, setError, unconfirmed]);
 
   /** Leave the review; false only while a confirmation request is in flight. */
   const leave = useCallback(() => {

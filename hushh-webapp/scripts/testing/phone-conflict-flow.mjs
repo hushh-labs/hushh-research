@@ -258,15 +258,10 @@ try {
         const receipt = await confirmed;
         assert.equal(receipt.status, 200); assert.equal(receipt.body.state, "admitted");
         assert.equal(linkedConfirms, 1); assert.equal(erasures, 0); assert.equal(transfers, 0);
-        await page.getByText("Deletion requested. Verify this number again to continue.", { exact: true }).waitFor();
+        // The deletion's own proof links the number: no second code.
+        await page.getByTestId("phone-fixture-destination").filter({ hasText: "/one/setup" }).waitFor();
         stage = "delete_linked_worker";
         await fixtureRequest("drain", scenario);
-        await page.getByRole("button", { name: "Verify this number again", exact: true }).click();
-        await page.getByRole("textbox", { name: "Phone number", exact: true }).fill("6505550101");
-        await page.getByRole("button", { name: "Continue", exact: true }).click();
-        await page.getByRole("textbox", { name: "One-time code", exact: true }).fill("123456");
-        await page.getByRole("button", { name: "Confirm", exact: true }).click();
-        await page.getByTestId("phone-fixture-destination").filter({ hasText: "/one/setup" }).waitFor();
         record("delete_linked_phone_proof_claim_and_worker_erasure");
       } else if (scenario === "transfer") {
         await page.getByRole("button", { name: "Use this number on this account", exact: true }).click();
