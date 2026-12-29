@@ -307,6 +307,7 @@ class MainActivity : BridgeActivity() {
         applyPerfProbeLaunchExtras(intent?.extras)
 
         super.onCreate(savedInstanceState)
+        bridge?.webView?.let { BackGestureForwarder.install(this, it) }
         configureEdgeToEdgeSystemBars()
         bridge?.webView?.settings?.mediaPlaybackRequiresUserGesture = false
         preferHighRefreshDisplayMode()

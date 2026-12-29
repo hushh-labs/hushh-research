@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 import {
@@ -7,7 +7,9 @@ import {
   resolveAndroidBack,
   useAndroidBack,
 } from "@/lib/navigation/android-back";
+import { registerBackLayer } from "@/lib/navigation/back-layers";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const native = vi.hoisted(() => ({ back: null as null | ((event: { canGoBack: boolean }) => void), minimize: vi.fn(), remove: vi.fn() }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => "android" } }));
@@ -15,6 +17,8 @@ vi.mock("@capacitor/app", () => ({ App: {
   addListener: async (_name: string, back: typeof native.back) => { native.back = back; return { remove: native.remove }; },
   minimizeApp: native.minimize,
 } }));
+const stage = vi.hoisted(() => ({ begin: vi.fn() }));
+vi.mock("@/lib/navigation/back-stage", () => ({ beginBackDrag: stage.begin }));
 vi.mock("@/lib/utils/browser-navigation", () => ({ requestInternalAppNavigation: vi.fn() }));
 
 function mountDialog(id: string, state = "open", role = "dialog") {
@@ -94,5 +98,171 @@ describe("android back", () => {
     expect(resolveAndroidBack(true, { navigateParent, minimize })).toBe("minimize");
     expect(navigateParent).toHaveBeenCalledTimes(2);
     expect(minimize).toHaveBeenCalledOnce();
+  });
+});
+
+describe("android back gesture that follows the finger", () => {
+  const CHILD = "/one/location?action=circle-detail&source=settings&circleId=sample";
+  const WIDTH = 400;
+  let unmount: () => void;
+  let clock: number;
+
+  /** Exactly what BackGestureForwarder.kt runs: true when the page took the gesture. */
+  function send(phase: string, progress = 0) {
+    clock += 16;
+    return !window.dispatchEvent(new CustomEvent("hushh-native-back", {
+      cancelable: true, detail: { phase, progress, progressAt: clock, at: clock },
+    }));
+  }
+
+  function newDrag() {
+    const drag = { move: vi.fn(), cancel: vi.fn(), commit: vi.fn() };
+    stage.begin.mockReturnValueOnce(drag);
+    return drag;
+  }
+
+  beforeEach(async () => {
+    clock = 1000;
+    window.innerWidth = WIDTH;
+    window.history.replaceState(null, "", CHILD);
+    stage.begin.mockReset().mockReturnValue(null);
+    native.back = null;
+    ({ unmount } = renderHook(() => useAndroidBack()));
+    await waitFor(() => expect(native.back).not.toBeNull());
+  });
+
+  afterEach(() => {
+    unmount();
+    document.body.innerHTML = "";
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it("moves with the pull and navigates once, only when the stage finishes", () => {
+    const drag = newDrag();
+    expect(send("start")).toBe(true);
+    send("progress", 0.25);
+    send("progress", 0.5);
+    expect(drag.move.mock.calls).toEqual([[100], [200]]);
+    expect(send("commit", 0.5)).toBe(true);
+
+    expect(drag.commit).toHaveBeenCalledOnce();
+    const [velocity, navigate] = drag.commit.mock.calls[0]!;
+    expect(velocity).toBeGreaterThan(0);
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+
+    expect(navigate()).toBe(true);
+    navigate();
+    send("progress", 0.9);
+    send("cancel");
+    expect(requestInternalAppNavigation).toHaveBeenCalledOnce();
+    expect(drag.move).not.toHaveBeenCalledWith(360);
+    expect(drag.cancel).not.toHaveBeenCalled();
+  });
+
+  it("returns the screen and navigates nowhere when the pull is let go", () => {
+    const drag = newDrag();
+    send("start");
+    send("progress", 0.4);
+    send("progress", 0.2);
+    send("cancel", 0.2);
+    expect(drag.cancel).toHaveBeenCalledOnce();
+    expect(drag.cancel.mock.calls[0]![0]).toBeTypeOf("number");
+    expect(drag.commit).not.toHaveBeenCalled();
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+  });
+
+  it("closes an open sheet without ever starting a drag", () => {
+    mountDialog("sheet");
+    const escape = vi.fn();
+    document.addEventListener("keydown", escape, { once: true });
+    send("start");
+    send("progress", 0.5);
+    send("commit", 0.5);
+    expect(stage.begin).not.toHaveBeenCalled();
+    expect(escape).toHaveBeenCalledOnce();
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+  });
+
+  it("lets a screen that owns Back answer without starting a drag", () => {
+    const back = vi.fn(() => true);
+    const release = registerBackLayer({ pathname: "/one/location", depth: 1, back });
+    send("start");
+    send("commit", 0.5);
+    release();
+    expect(stage.begin).not.toHaveBeenCalled();
+    expect(back).toHaveBeenCalledOnce();
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+  });
+
+  it("gives Back to a sheet that opened during the pull, and puts the page back", () => {
+    const drag = newDrag();
+    send("start");
+    send("progress", 0.5);
+    mountDialog("late");
+    send("commit", 0.5);
+    expect(drag.cancel).toHaveBeenCalledOnce();
+    expect(drag.commit).not.toHaveBeenCalled();
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+  });
+
+  it("is an ordinary Back when nothing can be shown underneath", () => {
+    send("start");
+    send("progress", 0.5);
+    send("cancel");
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
+    send("start");
+    send("commit", 0.5);
+    expect(requestInternalAppNavigation).toHaveBeenCalledOnce();
+  });
+
+  it("handles a Back button, which reports only the finished press", () => {
+    expect(send("commit")).toBe(true);
+    expect(stage.begin).not.toHaveBeenCalled();
+    expect(requestInternalAppNavigation).toHaveBeenCalledOnce();
+    window.history.replaceState(null, "", "/one");
+    send("commit");
+    expect(native.minimize).toHaveBeenCalledOnce();
+    expect(requestInternalAppNavigation).toHaveBeenCalledOnce();
+  });
+
+  it("puts the first screen back when a second gesture starts midway", () => {
+    const first = newDrag();
+    send("start");
+    send("progress", 0.5);
+    const second = newDrag();
+    send("start");
+    send("progress", 0.25);
+    send("commit", 0.25);
+    expect(first.cancel).toHaveBeenCalledOnce();
+    expect(first.commit).not.toHaveBeenCalled();
+    expect(second.commit).toHaveBeenCalledOnce();
+  });
+
+  it("does not hold the screen when the app is hidden, the vault locks or the hook unmounts", () => {
+    const hidden = newDrag();
+    send("start");
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(hidden.cancel).toHaveBeenCalledOnce();
+    send("progress", 0.5);
+    send("cancel");
+    expect(hidden.move).not.toHaveBeenCalled();
+    expect(hidden.cancel).toHaveBeenCalledOnce();
+
+    const locked = newDrag();
+    send("start");
+    advanceVaultSessionEpoch({ renewal: true });
+    expect(locked.cancel).not.toHaveBeenCalled();
+    advanceVaultSessionEpoch();
+    expect(locked.cancel).toHaveBeenCalledOnce();
+
+    const unmounted = newDrag();
+    send("start");
+    unmount();
+    expect(unmounted.cancel).toHaveBeenCalledOnce();
+    expect(send("commit")).toBe(false);
+    expect(requestInternalAppNavigation).not.toHaveBeenCalled();
   });
 });
