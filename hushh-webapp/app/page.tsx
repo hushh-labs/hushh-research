@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { IntroStep } from "@/components/onboarding/IntroStep";
-import { INVITE_TO_ONE_PATH, ROUTES } from "@/lib/navigation/routes";
+import { INVITE_TO_ONE_PATH, normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { buildLoginHrefWithAttribution } from "@/lib/referral/attribution-handoff";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { AuthService } from "@/lib/services/auth-service";
@@ -29,6 +29,9 @@ const useIsomorphicLayoutEffect =
 function HomeContent() {
   const router = useRouter();
   const { replace } = router;
+  // The packaged app answers a document load at any address with this page, so
+  // it can be running at /login/ (for example after a reload on that screen).
+  const isServedAtLogin = normalizeStaticExportPathname(usePathname() || "/") === ROUTES.LOGIN;
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get("redirect") || "";
   const inviteMarkers = searchParams.getAll("invite");
@@ -89,9 +92,10 @@ function HomeContent() {
   // while that read settles. VaultLockGuard still blocks all protected
   // children until the owner unlocks the vault, and background redirects or
   // admission errors still take over fail-closed. Explicit deep links keep
-  // the blocking route-resolution behavior.
+  // the blocking route-resolution behavior, and so does Chat while this page is
+  // still at /login/, where the shell has no bottom bar to give it.
   const canRenderAuthenticatedChatImmediately = Boolean(
-    user && isVaultUnlocked && !hasExplicitRedirect,
+    user && isVaultUnlocked && !hasExplicitRedirect && !isServedAtLogin,
   );
   const canRenderVaultUnlockImmediately = Boolean(
     user &&
@@ -157,6 +161,9 @@ function HomeContent() {
       if (cancelled || activeResolutionRef.current !== resolutionKey) return;
       settled = true;
       if (nextPath === ROUTES.HOME) {
+        // Admission only means "already home" at the root address. Left at
+        // /login/, the shell keeps sign-in chrome and never shows the bottom bar.
+        if (isServedAtLogin) replace(ROUTES.HOME);
         setAuthenticatedRootReady(true);
         return;
       }
@@ -177,6 +184,7 @@ function HomeContent() {
       }
     };
   }, [
+    isServedAtLogin,
     loading,
     phoneNumber,
     redirectPath,

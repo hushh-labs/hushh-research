@@ -39,6 +39,8 @@ import { AuthService } from "@/lib/services/auth-service";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { createPhoneVerificationRecovery } from "@/lib/auth/phone-verification-recovery";
 import { confirmLinkedDeletion, linkedDeletionNeedsFreshProof, type LinkedDeletionInput } from "@/lib/auth/phone-linked-deletion";
+import { isPhoneOwnershipConflict } from "@/lib/auth/phone-conflict-copy";
+import { claimReleasedPhone } from "@/lib/auth/released-phone-claim";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -2092,6 +2094,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         if (!currentUser) throw new Error("Sign in before verifying a phone number.");
 
         let verifiedUser = currentUser;
+        let claimed = false;
         if (attempt.proofContext) {
           const retained = phoneTransferProofRef.current;
           const token = retained?.userId === uid && retained.epoch === epoch && retained.phone === phone
@@ -2120,7 +2123,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             const confirm = intent === "link"
               ? AuthService.confirmPhoneLinkVerification
               : AuthService.confirmPhoneReplacementVerification;
-            verifiedUser = await confirm.call(AuthService, {
+            try { verifiedUser = await confirm.call(AuthService, {
               verificationCode, verificationId, expectedUserId: uid, phoneNumber: phone,
               requireCurrent: () => requirePhoneVerificationOwner(uid, epoch),
               onConflictProof: token => {
@@ -2128,9 +2131,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
                 phoneTransferProofRef.current = { token, userId: uid, epoch, phone };
               },
             });
+            } catch (error) {
+              // The provider refuses any number another sign-in holds, even one a deleted
+              // account left behind. The server knows the difference, so it decides once.
+              const proof = phoneTransferProofRef.current;
+              if (!isPhoneOwnershipConflict(error) || proof?.epoch !== epoch || proof.userId !== uid) throw error;
+              await claimReleasedPhone(currentUser, proof.token, phone, error);
+              requirePhoneVerificationOwner(uid, epoch);
+              claimed = true;
+            }
             requirePhoneVerificationOwner(uid, epoch);
             if (verifiedUser.uid !== uid) throw new Error("The verified account changed. Start phone verification again.");
-            await AccountIdentityService.finalizeNativePhoneVerification(verifiedUser, phone);
+            if (!claimed) await AccountIdentityService.finalizeNativePhoneVerification(verifiedUser, phone);
           }
         }
 

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -467,16 +467,14 @@ function expectSmoothTail(hues: number[], label: string, minimumRisePx = 36) {
   expect(hues[clear]! - hues[clear - 4]!, `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12);
 }
 
-/** 255 is the full #ff00aa probe, 0 is the page color. Below a tenth, text cannot be read. Row 0 of `hues` is y = 6. */
-function expectCovered(hues: number[], chromeBottom: number, label: string) {
-  const behind = hues.slice(0, Math.round(chromeBottom) - 6);
-  expect(Math.max(...behind), `${label}: text shows behind the bars`).toBeLessThanOrEqual(18);
+/** 255 is the full #ff00aa probe, 0 is the page color. Row 0 of `hues` is y = 6. The outer quarter is at least 85% page color. */
+function expectDissolved(hues: number[], span: number, label: string) {
+  const outer = hues.slice(0, Math.max(1, Math.round(span * 0.24) - 6));
+  expect(Math.max(...outer), `${label}: content shows at the screen edge`).toBeLessThanOrEqual(38);
 }
 
-/** Feather of the shared top dissolve: 85% of the chrome height, 52 to 72px. */
-function topVeilFeather(chromeBottom: number): number {
-  return Math.min(72, Math.max(52, chromeBottom * 0.85));
-}
+/** The dissolve ends this far past the bars. */
+const EDGE_FEATHER = 40;
 
 test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   const PROFILES = [
@@ -533,18 +531,18 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         expect(geometry.maskHeight).toBeCloseTo(geometry.solidHeight + 22, 1);
 
         // The dim ends just past the measured chrome bottom (bar plus any
-        // attached tabs/search), eased over a feather sized from the chrome.
+        // attached tabs/search), eased over one fixed feather.
         const dimEnd = await page.evaluate(() => {
           const mask = document.querySelector<HTMLElement>("[data-top-mask]")!;
           return mask.getBoundingClientRect().top + parseFloat(getComputedStyle(mask, "::after").height);
         });
         expect(dimEnd, `${shellLabel} ${profile.name} dim end vs chrome bottom ${geometry.solidHeight}`).toBeCloseTo(
-          geometry.solidHeight + topVeilFeather(geometry.solidHeight),
+          geometry.solidHeight + EDGE_FEATHER,
           0,
         );
 
         // At rest (scrollY = 0), the first row starts cleanly below the 22px skirt
-        // and renders at full magenta contrast with zero veil washout.
+        // and renders at full magenta contrast with zero washout.
         const restingEyebrowRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
@@ -567,7 +565,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           },
           { headingTop: geometry.headingTop },
         );
-        // The veil fades in over 180ms; sample only once it has settled.
+        // The dissolve fades in over 180ms; sample only once it has settled.
         await expect
           .poll(() =>
             page.evaluate(
@@ -576,10 +574,10 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           )
           .toBe("1");
 
-        // 1. Nothing behind the bars can be read. A trace of color is fine.
+        // 1. Content is gone at the screen edge.
         const label = `${shellLabel} ${profile.name}`;
         const hues = await sampleScreenshotColumn(page, profile.width / 2, 6, dimEnd + 2);
-        expectCovered(hues, geometry.solidHeight, label);
+        expectDissolved(hues, dimEnd, label);
 
         // 2. From the screen edge to the dissolve's end the content clears
         //    smoothly: no visible line at any row.
@@ -603,7 +601,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
     { name: "web narrow dark", htmlClass: "dark", topInsetPx: 0, width: 390 },
     { name: "web wide light", htmlClass: "", topInsetPx: 0, width: 1280 },
   ]) {
-    test(`Agent One Chat veil follows the identity pill through expansion (${profile.name})`, async ({
+    test(`Agent One Chat dissolve follows the identity pill through expansion (${profile.name})`, async ({
       page,
     }) => {
       const css = await buildStylesheet(CANDIDATES);
@@ -625,7 +623,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   }
 </style></head>
 <body>
-  <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:fixed;inset:0;overflow:hidden;">
+  <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:fixed;inset:0;overflow:hidden;">
     <header class="agent-chat-header" data-one-centered-header="true">
       <div data-agent-chat-header-region="identity">
         <div data-agent-chat-brand-tile></div>
@@ -657,7 +655,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         viewport.scrollTop = Math.max(0, probe.getBoundingClientRect().top);
         section.style.setProperty("--infinity-shell-top-edge", "1");
       });
-      // The veil fades in over 180ms; sample only once it has settled.
+      // The dissolve fades in over 180ms; sample only once it has settled.
       await expect
         .poll(() =>
           page.evaluate(
@@ -686,14 +684,14 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         }, progress);
         expect(geometry.pillTop).toMatch(/^\d+px$/);
         const chromeBottom = Math.max(expectedBarHeight + expectedSafeTop, geometry.pillBottom);
-        expect(geometry.dimEnd).toBeCloseTo(chromeBottom + topVeilFeather(chromeBottom), 0);
+        expect(geometry.dimEnd).toBeCloseTo(chromeBottom + EDGE_FEATHER, 0);
         expect(geometry.dimEnd).toBeGreaterThan(previous);
         previous = geometry.dimEnd;
 
-        // The same cover as the app bar, measured to the pill.
+        // The same dissolve as the app bar, measured to the pill.
         const label = `chat ${profile.name} at ${progress}`;
         const hues = await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2);
-        expectCovered(hues, chromeBottom, label);
+        expectDissolved(hues, geometry.dimEnd, label);
         expectSmoothTail(hues, label);
       }
       const belowDimRgb = await sampleScreenshotPixel(page, sampleX, previous + 4);

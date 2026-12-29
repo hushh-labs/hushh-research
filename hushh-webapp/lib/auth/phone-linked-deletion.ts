@@ -42,9 +42,22 @@ const MESSAGES: Record<string, string> = {
   PHONE_TRANSFER_IN_PROGRESS: "A phone transfer is still finishing. Verify this number again in a moment.",
   PHONE_LINKED_DELETION_SUPPORT_REQUIRED: "We couldn’t confirm the deletion. Check again, or contact one@hushh.ai.",
   PHONE_LINKED_DELETION_PREPARED: "Couldn’t reach One. Try again.",
-  PHONE_LINKED_CLAIM_REQUIRED: "Deletion requested. Verify this number again to continue.",
-  PHONE_LINKED_CLAIM_UNCONFIRMED: "We couldn’t confirm that this number was linked. Verify it again, or contact one@hushh.ai.",
+  PHONE_LINKED_CLAIM_REQUIRED: "That account is deleted. Send one more code to finish linking this number.",
+  PHONE_LINKED_CLAIM_UNCONFIRMED: "We couldn’t confirm that this number was linked. Send a new code, or contact one@hushh.ai.",
+  PHONE_LINKED_ACCOUNT_NOT_FOUND: "We couldn’t find an account to delete for this number. Recover your previous account or use a different number.",
 };
+
+/** The other account is gone; only linking is left, so the number form comes next. */
+export function linkedDeletionNeedsClaim(code: string | null | undefined): boolean {
+  return code === "PHONE_LINKED_CLAIM_REQUIRED" || code === "PHONE_LINKED_CLAIM_UNCONFIRMED";
+}
+
+// A new code can never change these, so the person goes back to the other choices.
+const CHOOSE_ANOTHER_WAY = new Set(["PHONE_LINKED_ACCOUNT_NOT_FOUND", "PHONE_LINKED_ACCOUNT_PROTECTED",
+  "PHONE_LINKED_DELETION_RECOVERY_REQUIRED", "ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING"]);
+export function linkedDeletionNeedsAnotherChoice(code: string | null | undefined): boolean {
+  return CHOOSE_ANOTHER_WAY.has(code ?? "");
+}
 
 export function linkedDeletionNeedsFreshProof(code: string | null | undefined): boolean {
   return Boolean(code) && !RETRYABLE.has(code!);
@@ -65,7 +78,7 @@ function linkedError(code: string): ApiError {
 
 const unsettled = (receipt: LinkedDeletionReceipt | null) => !receipt || ["prepared", "pending", "action_required"].includes(receipt.state);
 
-/** Settle the existing deletion request; a consumed SMS proof cannot link the new owner. */
+/** Settle the deletion, then finish with the number the server moved under the same proof. */
 export async function confirmLinkedDeletion(input: LinkedDeletionInput, ports: LinkedDeletionPorts): Promise<User> {
   const user = ports.user();
   if (!user) throw new Error("Sign in before verifying a phone number.");
@@ -94,6 +107,7 @@ export async function confirmLinkedDeletion(input: LinkedDeletionInput, ports: L
     : input.testCode
       ? { test_code: input.testCode }
       : { phone_id_token: retained!.token };
+  let readBack = readbackOnly;
   let receipt: LinkedDeletionReceipt | null = await (readbackOnly
     ? PhoneRecoveryService.linkedDeletionStatus(user, input.operationId, current)
     : PhoneRecoveryService.confirmLinkedDeletion(user, input.operationId, input.phoneNumber, proof!, current))
@@ -107,6 +121,7 @@ export async function confirmLinkedDeletion(input: LinkedDeletionInput, ports: L
   for (let attempt = 0; attempt < 3 && unsettled(receipt); attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 1_000));
     if (!current()) throw new Error("Your account changed. Sign in again.");
+    readBack = true;
     receipt = await PhoneRecoveryService.linkedDeletionStatus(user, input.operationId, current).catch(() => receipt);
   }
   if (!current()) throw new Error("Your account changed. Sign in again.");
@@ -118,7 +133,10 @@ export async function confirmLinkedDeletion(input: LinkedDeletionInput, ports: L
     throw linkedError(receipt!.code ?? `PHONE_LINKED_DELETION_${receipt!.state.toUpperCase()}`);
   }
   if (!input.testCode) {
-    throw linkedError(deleted ? "PHONE_LINKED_CLAIM_REQUIRED" : "PHONE_LINKED_ACCOUNT_CHANGED");
+    if (!deleted) throw linkedError("PHONE_LINKED_ACCOUNT_NOT_FOUND");
+    if (!await numberMovedHere(user, input.phoneNumber, readBack ? 3 : 1, current)) throw linkedError("PHONE_LINKED_CLAIM_REQUIRED");
+    ports.finalize(user);
+    return user;
   }
   try {
     await claimTestNumber(user, input.phoneNumber, input.testCode, current);
@@ -132,6 +150,19 @@ export async function confirmLinkedDeletion(input: LinkedDeletionInput, ports: L
   if (!current()) throw new Error("Your account changed. Sign in again.");
   ports.finalize(user);
   return user;
+}
+
+/** Read-only: the server links the number while confirming. A lost response may read just ahead of it. */
+async function numberMovedHere(user: User, phone: string, attempts: number, current: () => boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 1_000));
+    if (!current()) break;
+    const identity = await AccountIdentityService.refreshCurrentUserIdentity(user, { readOnly: true, requireSuccess: true }).catch(() => null);
+    if (!current()) break;
+    if (AccountIdentityService.hasVerifiedPhone(identity) && identity?.phone_number === phone) return true;
+  }
+  if (!current()) throw new Error("Your account changed. Sign in again.");
+  return false;
 }
 
 async function claimTestNumber(user: User, phone: string, testCode: string, current: () => boolean): Promise<void> {

@@ -122,6 +122,14 @@ describe("Navbar bottom utilities", () => {
     unmount();
   });
 
+  it("retains the SVG component when the selected glyph has the same weight", () => {
+    for (const key of Object.keys(definitions) as Array<keyof typeof definitions>) {
+      if (definitions[key].weight !== definitions[key].selectedWeight) continue;
+      const { icon, activeIcon } = BOTTOM_NAVIGATION_ICONS[key];
+      expect(activeIcon).toBe(icon);
+    }
+  });
+
   it("marks no tab in Mail, which has none", () => {
     navigationMock.pathname = ROUTES.GMAIL;
     const { container } = render(<Navbar />);

@@ -635,12 +635,20 @@ vi.mock("@/lib/contacts/google-contacts-token", async (importOriginal) => ({
 // The device Location switch is a preference over LOCAL state. Its handlers
 // must never reach the account's sharing posture (`PATCH account-settings`),
 // so the write is a spy the pause/resume tests below assert stays untouched.
-const { mockUpdateLocationAccountSettings } = vi.hoisted(() => ({
+const {
+  mockUpdateLocationAccountSettings,
+  mockPauseLocationUpdates,
+  mockResumeLocationUpdates,
+} = vi.hoisted(() => ({
   mockUpdateLocationAccountSettings: vi.fn(),
+  mockPauseLocationUpdates: vi.fn(),
+  mockResumeLocationUpdates: vi.fn(),
 }));
 vi.mock("@/lib/location/account-settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/location/account-settings")>()),
   updateLocationAccountSettings: mockUpdateLocationAccountSettings,
+  pauseLocationUpdates: mockPauseLocationUpdates,
+  resumeLocationUpdates: mockResumeLocationUpdates,
 }));
 
 vi.mock("sonner", () => {
@@ -1056,12 +1064,15 @@ async function openShareConfirmStep() {
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
   expect(
-    screen.getByText((_, node) =>
+    screen.queryByText((_, node) =>
       node?.tagName === "P" &&
       /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
         node.textContent ?? "",
       ),
     ),
+  ).toBeNull();
+  expect(
+    screen.getByText(/^Ends .+\. You can stop anytime\.$/),
   ).toBeVisible();
 }
 
@@ -1189,6 +1200,8 @@ describe("OneLocationAgentPage", () => {
     window.localStorage.clear();
     window.sessionStorage.clear();
     LocationAccountSettingsResource.__resetForTests();
+    mockPauseLocationUpdates.mockReset();
+    mockResumeLocationUpdates.mockReset();
     // Existing workspace fixtures model a user with active grants and shares.
     LocationAccountSettingsResource.write("user_a", normalizeLocationAccountSettings({ sharing_state: "on" }));
     const { clearSosIncident } = await import("@/lib/one-location/sos-incident");
@@ -5971,7 +5984,7 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss saved places reminder" }));
     expect(screen.queryByTestId("saved-places-banner")).toBeNull();
-    expect(toast.info).toHaveBeenCalledWith("You can save places anytime in Location settings.");
+    expect(toast.info).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("one_location_places_banner_dismissed_v1:user_a")).toBe("1");
     view.unmount();
     render(<OneLocationAgentPage />);
@@ -7962,10 +7975,8 @@ describe("OneLocationAgentPage", () => {
       ).getByText("Trusted B"),
     ).toBeTruthy();
     expect(
-      screen.getByText(
-        "Trusted B will see your request and choose whether to share.",
-      ),
-    ).toBeTruthy();
+      screen.queryByText(/will see your request and choose whether to share/i),
+    ).toBeNull();
     expect(screen.queryByText("Request Location")).toBeNull();
     expect(screen.queryByText("Asking", { exact: true })).toBeNull();
     expect(screen.queryByText("Requesting", { exact: true })).toBeNull();
@@ -11457,5 +11468,100 @@ describe("OneLocationAgentPage", () => {
         window.sessionStorage.getItem("hushh:one-location:ask-draft"),
       ).toBeNull(),
     );
+  });
+
+  it("keeps Location off and reads no position on Timed Pause Resume when prior state was off or unknown, while restoring Location on when it was on before pausing", async () => {
+    const {
+      writeTimedPauseRestorePreviewPreference,
+      readOneLocationControlState,
+    } = await import("@/lib/one-location/location-control-state");
+
+    const pausedSettings = normalizeLocationAccountSettings({
+      sharing_state: "on",
+      is_paused: true,
+      paused_until: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const resumedSettings = normalizeLocationAccountSettings({
+      sharing_state: "on",
+      is_paused: false,
+      paused_until: null,
+    });
+    mockPauseLocationUpdates.mockResolvedValue(pausedSettings);
+    mockResumeLocationUpdates.mockResolvedValue(resumedSettings);
+    mockGetPermissionState.mockResolvedValue({
+      state: "granted",
+      precise: true,
+      background: "available",
+      locationServicesEnabled: true,
+    });
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    // Case 1: Location off, permission granted, pause, clear saved flag, Resume.
+    // Switch must stay off and no location may be read.
+    mockLocationSearchParams("action=settings");
+    const { rerender, unmount } = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+
+    const pause1hBtn = await screen.findByTestId("one-location-pause-1h-btn");
+    fireEvent.click(pause1hBtn);
+    await waitFor(() => expect(mockPauseLocationUpdates).toHaveBeenCalledTimes(1));
+
+    // Simulate unknown prior state (cleared flag or pause created on another device).
+    writeTimedPauseRestorePreviewPreference("user_a", null);
+    mockCaptureCurrentPosition.mockClear();
+    mockBusEnsure.mockClear();
+
+    mockLocationSearchParams("");
+    rerender(<OneLocationAgentPage />);
+    const nowBanner = await screen.findByTestId("one-location-now-paused-banner");
+    expect(nowBanner.textContent).toContain("Updates paused until");
+    expect(nowBanner.textContent).toContain("SMS alerts (Save My Soul) stay ready.");
+    const nowResumeBtn = screen.getByTestId("one-location-now-paused-banner-resume");
+    expect(nowResumeBtn.className).toContain("min-h-11");
+
+    fireEvent.click(nowResumeBtn);
+    await waitFor(() => expect(mockResumeLocationUpdates).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByTestId("one-location-now-paused-banner")).toBeNull(),
+    );
+
+    expect(
+      screen.getByRole("switch", { name: "Turn location on" }),
+    ).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Location off")).toBeTruthy();
+    expect(readOneLocationControlState("user_a").paused).toBe(false);
+    expect(readOneLocationControlState("user_a").selfPreviewEnabled).toBe(false);
+    expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
+    expect(mockBusEnsure).not.toHaveBeenCalled();
+
+    // Case 2: Location on before pausing, then pause, then Resume -> switch comes back on.
+    fireEvent.click(screen.getByRole("switch", { name: "Turn location on" }));
+    await waitFor(() => expect(screen.getByText("Location on")).toBeTruthy());
+
+    mockLocationSearchParams("action=settings");
+    rerender(<OneLocationAgentPage />);
+    const pauseAgainBtn = await screen.findByTestId("one-location-pause-1h-btn");
+    fireEvent.click(pauseAgainBtn);
+    await waitFor(() => expect(mockPauseLocationUpdates).toHaveBeenCalledTimes(2));
+
+    mockLocationSearchParams("");
+    rerender(<OneLocationAgentPage />);
+    expect(await screen.findByText("Location off")).toBeTruthy();
+    const resumeAgainBtn = await screen.findByTestId(
+      "one-location-now-paused-banner-resume",
+    );
+    fireEvent.click(resumeAgainBtn);
+    await waitFor(() => expect(mockResumeLocationUpdates).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Turn location off" }),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(screen.getByText("Location on")).toBeTruthy();
+    expect(readOneLocationControlState("user_a").selfPreviewEnabled).toBe(true);
+    unmount();
   });
 });

@@ -803,7 +803,9 @@ export function KaiMarketPreviewView() {
     loadInsights,
   } = useKaiMarketHome();
   const { userId } = useAuth();
-  const [selectedMover, setSelectedMover] = useState<MarketMoverSelection | null>(null);
+  // Mount on first selection. After dismissal keep the sheet for its exit
+  // animation, but stop its owner-scoped reads while there is no selection.
+  const [selectedMover, setSelectedMover] = useState<MarketMoverSelection | null>();
   const [moverMode, setMoverMode] = useState<MoverViewMode>("directional");
   const [moversExpanded, setMoversExpanded] = useState(false);
   const toggleMoversExpanded = () => setMoversExpanded(value => !value);
@@ -1352,26 +1354,28 @@ export function KaiMarketPreviewView() {
           if (!open) setSelectedOverviewMetricId(null);
         }}
       />
-      <MarketMoverDetailSurface
-        selection={selectedMover}
-        historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
-        userId={userId}
-        onClose={() => setSelectedMover(null)}
-        footer={
-          selectedMover?.market === "US" ? (
-            <Button
-              size="standard"
-              onClick={() => {
-                const symbol = selectedMover.row.symbol;
-                setSelectedMover(null);
-                openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: symbol }));
-              }}
-            >
-              Analyze {selectedMover.row.symbol}
-            </Button>
-          ) : undefined
-        }
-      />
+      {selectedMover !== undefined ? (
+        <MarketMoverDetailSurface
+          selection={selectedMover}
+          historyLoader={selectedMover?.market === marketRegion ? historyLoader : undefined}
+          userId={selectedMover ? userId : null}
+          onClose={() => setSelectedMover(null)}
+          footer={
+            selectedMover?.market === "US" ? (
+              <Button
+                size="standard"
+                onClick={() => {
+                  const symbol = selectedMover.row.symbol;
+                  setSelectedMover(null);
+                  openOneMarketHref(buildKaiMarketRoute("analysis", { ticker: symbol }));
+                }}
+              >
+                Analyze {selectedMover.row.symbol}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
     </div>
   );
   if (!nativeActive) return content;

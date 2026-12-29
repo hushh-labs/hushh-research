@@ -1164,18 +1164,6 @@ function recipientDisambiguator(
   return null;
 }
 
-function formatAskRecipientNames(
-  recipients: readonly OneLocationRecipient[],
-  label: (recipient: OneLocationRecipient) => string,
-): string {
-  const names = recipients.map((recipient) => label(recipient).trim()).filter(Boolean);
-  if (names.length === 0) return "They";
-  if (names.length === 1) return names[0]!;
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  const remaining = names.length - 2;
-  return `${names[0]}, ${names[1]}, and ${remaining} ${remaining === 1 ? "other" : "others"}`;
-}
-
 function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
   if (!circleCount && !contactCount) {
     return "Choose one or more Circles or contacts.";
@@ -2307,6 +2295,62 @@ function describeStopAllSharesScope(params: {
 /* NOW HUB                                                              */
 /* =================================================================== */
 
+function LocationUpdatesPausedBanner({
+  pausedUntil,
+  busy,
+  onResume,
+  testId,
+}: {
+  pausedUntil: string;
+  busy?: boolean;
+  onResume?: () => void;
+  testId: string;
+}) {
+  const pausedUntilMs = parseTimestamp(pausedUntil);
+  const heading =
+    pausedUntilMs !== null
+      ? `Updates paused until ${formatShareEndsAt(pausedUntilMs)}`
+      : "Location updates are paused";
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-amber-900 dark:text-amber-100"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+          />
+          <p
+            data-location-type-role="status"
+            className="text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em] text-amber-800 dark:text-amber-200"
+          >
+            {heading}
+          </p>
+        </div>
+        <p className="text-[13px] leading-[18px] text-amber-900/85 dark:text-amber-100/85">
+          SMS alerts (Save My Soul) stay ready.
+        </p>
+      </div>
+      {onResume ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="min-h-11 shrink-0 rounded-full"
+          disabled={busy}
+          onClick={onResume}
+          data-testid={`${testId}-resume`}
+        >
+          Resume
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function NowHub({
   vm,
   onEditLiveShareDurationStart,
@@ -2530,6 +2574,14 @@ function NowHub({
   return (
     <NativeLocationLayer tab="now" title="Location" sections={nativeSections} confirmation={nowNativeConfirmation}>
     <div className="min-w-0 w-full space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] pt-4" data-testid="one-location-now-hub">
+      {vm.locationPausedUntil && !vm.liveShare ? (
+        <LocationUpdatesPausedBanner
+          pausedUntil={vm.locationPausedUntil}
+          busy={vm.accountSettingsBusy}
+          onResume={resumeLocationUpdatesAction}
+          testId="one-location-now-paused-banner"
+        />
+      ) : null}
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
       {vm.liveShare ? (
@@ -5880,6 +5932,14 @@ export function PeopleHub({
       {/* Full-bleed body: same measure as the hub root (Now | People | Links
           tabs), so it is never a narrower shrinked column on desktop. */}
       <div className="w-full space-y-4 sm:space-y-5">
+        {vm.locationPausedUntil ? (
+          <LocationUpdatesPausedBanner
+            pausedUntil={vm.locationPausedUntil}
+            busy={vm.accountSettingsBusy}
+            onResume={vm.onResumeLocationUpdates}
+            testId="one-location-people-paused-banner"
+          />
+        ) : null}
         {!hasSearch ? (
           <CircleSummaryGroup
             circles={vm.circles}
@@ -7399,21 +7459,19 @@ function ShareFlow({
     // Only claim the Circle while it is still whole. A partially deselected
     // roster is a hand-picked list of people, and this is the last surface that
     // may overstate who is included.
-    const sharePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
+    const shareEndsHint = shareEndsAtLabel(vm.shareDurationHours, nowMs);
+    const shareDurationHint =
+      vm.shareDurationHours === SHARE_DURATION_UNTIL_STOP_VALUE
+        ? shareEndsHint
+        : shareEndsHint
+          ? `${shareEndsHint}. You can stop anytime.`
+          : "You can stop anytime.";
     return (
       // The shared Location shell bounds both steps to the header's reading
       // measure. Individual duration controls keep their own compact geometry.
-      renderNative(<div className="min-w-0 w-full space-y-4 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]">
-        <header className={PLAIN_STEP_EYEBROW_WRAPPER}>
-          <h1 className="sr-only">Ready to share?</h1>
-          <p className={MUTED_TEXT}>
-            They&apos;ll be notified and see your{" "}
-            <strong className="font-medium text-foreground">
-              {sharePrecisionLabel.toLowerCase()}
-            </strong>{" "}
-            until sharing ends. You can stop anytime.
-          </p>
-        </header>
+      renderNative(<>
+        <h1 className="sr-only">Ready to share?</h1>
+        <div className="min-w-0 w-full space-y-4 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]">
 
         <LocationPermissionRecoveryCard
           blocked={vm.locationBlocked}
@@ -7471,7 +7529,7 @@ function ShareFlow({
               // Keep the stacked ladder full-width inside the vertical card.
               maxWidthClassName={null}
               label="How long"
-              hint={shareEndsAtLabel(vm.shareDurationHours, nowMs)}
+              hint={shareDurationHint}
               presentation="ladder"
               untilStopValue="until_stopped"
               compact
@@ -7634,7 +7692,7 @@ function ShareFlow({
             vm.onConfirmShare();
           }}
         />
-      </div>)
+      </div></>)
     );
   }
 
@@ -8543,16 +8601,10 @@ function AskFlow({
   ];
   const renderNative = (children: ReactNode) => (<NativeLocationLayer flow="ask" navigationDepth={step === "details" ? 4 : 3} title="Ask for location" viewKey={`ask:${step}`} sections={nativeSections} search={step === "person" ? { query: searchDraft, label: "Search people", change: setSearchDraft } : undefined} textEditor={step === "details" && reason === "Other" ? { key: "request-reason", label: "Add reason", placeholder: "What should they know?", maximum: ONE_LOCATION_REQUEST_REASON_MAX_LENGTH, value: vm.requestMessage, normalize: value => value.slice(0, ONE_LOCATION_REQUEST_REASON_MAX_LENGTH), change: vm.setRequestMessage, busy: sendingRequest, enabled: isRequestFormValid, submitLabel: "Send request", submit: sendRequest, cancel: () => onClose() } : undefined}>{children}</NativeLocationLayer>);
   if (step === "details") {
-    const askRecipientNames = formatAskRecipientNames(
-      selectedRequestRecipients,
-      vm.recipientLabel,
-    );
     return (
-      renderNative(<div className={FLOW_STEP_CONFIRM_CLASSNAME}>
-        <LocationRequestDurationHeader
-          description={`${askRecipientNames} will see your request and choose whether to share.`}
-        />
-
+      renderNative(<>
+        <LocationRequestDurationHeader />
+        <div className={FLOW_STEP_CONFIRM_CLASSNAME}>
         <SelectedRecipientsRail
           ariaLabel="People you are asking for location"
           recipients={selectedRequestRecipients}
@@ -8657,7 +8709,7 @@ function AskFlow({
             />
           </div>
         </div>
-      </div>)
+      </div></>)
     );
   }
 

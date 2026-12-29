@@ -10,6 +10,7 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { LocationSafetyAction } from "@/lib/agent/main-chat-location-contract";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import {
   loadChatSosActiveReview, loadChatSosReview, sendChatSos, stopChatSos,
   type ChatSosDelivery, type ChatSosReview,
@@ -510,7 +511,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     : busyKey ? "Working on your Save My Soul (SMS) request…"
       : action === "sos_stop" ? active ? "Stop your active Save My Soul (SMS) alert and its location shares? Tap Stop Save My Soul alert to confirm, or Cancel." : "You have no active Save My Soul (SMS) alert."
         : active ? "Your Save My Soul (SMS) alert is already active."
-          : !ready.length ? "Safe preview. No alert will be sent. Add an eligible emergency contact to your SMS Circle first."
+          : !ready.length ? "No emergency contacts are set up in your Save My Soul (SMS) Circle yet, so no alert will be sent. Add an emergency contact first, or dial 112 for immediate help."
             : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Tap Resume updates to confirm, or Cancel."
               : permissionIssue === "denied" || permissionIssue === "services-off"
                 ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
@@ -558,9 +559,25 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   }, action === "sms_contacts" && !closed && !status && !delivery ? contactWaiting : null);
   if (onConversationText && !hidden && allowReview && !closed && action !== "sms_contacts" &&
       (!review || busyKey || (!active && !ready.length && action === "sos_review" && !delivery))) {
+    const needsEmergencyContacts = Boolean(
+      review && !busyKey && !active && !ready.length && action === "sos_review" && !delivery,
+    );
     const controls = (
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {review && !busyKey ? <EmergencyCallLink /> : null}
+        {needsEmergencyContacts ? (
+          <Button
+            type="button"
+            onClick={() =>
+              requestInternalAppNavigation({
+                href: `${ROUTES.ONE_LOCATION}?action=sms-contacts`,
+                source: "tap",
+              })
+            }
+          >
+            Add emergency contacts
+          </Button>
+        ) : null}
         {!review && error ? <Button type="button" onClick={retry}>Try again</Button> : null}
         <Button type="button" variant="outline" onClick={close}>Cancel</Button>
       </div>

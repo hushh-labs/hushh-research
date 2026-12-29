@@ -166,20 +166,31 @@ if native_prepared:
             raise SystemExit("Isolated classic protection differs from the exact authored policy")
     # Source equality gates Stage B activation in the mutation owner. Requiring
     # it here would prevent the verified source-sync PR from landing.
-    expected_owner_actors = ([module.pipeline_team_actor(read_prepared)] if native_team_authority else [
+    expected_owner_actors = ([module.pipeline_team_actor(read_prepared), *module.org_admin_actors(policy, branch)] if native_team_authority else [
         {"actor_id": read_prepared(["api", f"users/{login}"])["id"], "actor_type": "User", "bypass_mode": "pull_request"}
         for login in sorted(branch_policy["merge_queue_bypass_users"])
     ])
 
 checks = []
-checks.extend(data.get("required_status_checks", {}).get("contexts", []))
+checks.extend((data.get("required_status_checks") or {}).get("contexts", []))
 checks.extend(
     check.get("context")
-    for check in data.get("required_status_checks", {}).get("checks", [])
+    for check in (data.get("required_status_checks") or {}).get("checks", [])
     if check.get("context")
 )
+if (branch == "main" or native_prepared) and policy.get("authorization", {}).get("org_admin_emergency_bypass"):
+    # The exact owner rule verified above now holds this check, and only
+    # organization admins may pass it through a PR. A leftover classic copy
+    # would silently disable that emergency route.
+    if checks:
+        raise SystemExit("Classic protection still repeats the CI check; the emergency override is not active")
+    checks = [
+        check.get("context")
+        for item in rulesets if item.get("type") == "required_status_checks"
+        for check in item.get("parameters", {}).get("required_status_checks", [])
+    ]
 checks = sorted(set(checks))
-strict_checks = data.get("required_status_checks", {}).get("strict", False)
+strict_checks = (data.get("required_status_checks") or {}).get("strict", False)
 
 approvals = (
     data.get("required_pull_request_reviews", {}).get("required_approving_review_count", 0)
@@ -239,11 +250,9 @@ for ruleset in ruleset_list:
     if branch == "main" and branch_policy.get("owner_admin_ruleset_name"):
         # Do not normalize away unknown actor types or unresolved account IDs.
         if (detail.get("conditions") != {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
-                or sorted(detail.get("bypass_actors", []), key=lambda a: json.dumps(a, sort_keys=True)) != sorted(
-                    reviewed["bypass_actors"], key=lambda a: json.dumps(a, sort_keys=True))):
+                or module.actor_keys(detail.get("bypass_actors", [])) != module.actor_keys(reviewed["bypass_actors"])):
             raise SystemExit("Main owner queue exception contains unknown actors, modes or scope")
-    if native_prepared and sorted(detail.get("bypass_actors", []), key=lambda a: json.dumps(a, sort_keys=True)) != sorted(
-            expected_owner_actors, key=lambda a: json.dumps(a, sort_keys=True)):
+    if native_prepared and module.actor_keys(detail.get("bypass_actors", [])) != module.actor_keys(expected_owner_actors):
         raise SystemExit("Prepared queue exception contains unknown actors, modes or scope")
     if prepared:
         # Prepared queues are deliberately exact-ref rules, not wildcard inference.

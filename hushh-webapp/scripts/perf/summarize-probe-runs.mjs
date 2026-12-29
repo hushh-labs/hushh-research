@@ -107,6 +107,7 @@ function median(values) {
 }
 
 function aggregate(groupWindows) {
+  const starts = groupWindows.map((w) => w.input_to_paint_ms).filter(Number.isFinite);
   const frames = groupWindows.reduce((s, w) => s + w.frames, 0);
   const over50 = groupWindows.reduce((s, w) => s + w.over_50_count, 0);
   return {
@@ -117,6 +118,8 @@ function aggregate(groupWindows) {
     max_ms: Math.max(0, ...groupWindows.map((w) => w.max_ms)),
     over_50_count: over50,
     hitch_ms_per_s_median: median(groupWindows.map((w) => w.raf_hitch_ms_per_s)),
+    input_to_paint_ms_median: median(starts),
+    input_to_paint_ms_max: starts.length ? Math.max(...starts) : null,
     longtask_count: groupWindows.reduce((s, w) => s + (w.longtask?.count ?? 0), 0) || null,
   };
 }
@@ -250,9 +253,11 @@ for (const w of windows) {
   const commits = w.commits?.count ? `${w.commits.count} / ${w.commits.total_ms} ms (max ${w.commits.max_ms})` : "0";
   stallRows.push({ gesture: gesture?.name ?? "(none)", kind: w.kind, worst, event, dom_nodes: w.dom_nodes ?? null, commits });
 }
-// Zero windows is not "good": another app's gesture (Threads, X) has only
+// A start is late when the touch missed a frame: over two frame budgets, with
+// 1 ms for the clock. Zero windows is not "good": another app's gesture (Threads, X) has only
 // the platform's own frame numbers, and a gesture the probe never saw has none.
-const verdict = (r) => r.windows === 0 ? "no probe windows" : !r.measured ? "not measured (nothing moved)" : (r.over_50_count > 0 || (r.hitch_ms_per_s_median ?? 0) >= 10 ? "critical" : (r.hitch_ms_per_s_median ?? 0) >= 5 || (hz && r.p95_ms_median > hz.budget_ms) ? "warning" : "good");
+const lateStart = (r) => Boolean(hz && r.input_to_paint_ms_median > hz.budget_ms * 2 + 1);
+const verdict = (r) => r.windows === 0 ? "no probe windows" : !r.measured ? "not measured (nothing moved)" : (r.over_50_count > 0 || (r.hitch_ms_per_s_median ?? 0) >= 10 ? "critical" : (r.hitch_ms_per_s_median ?? 0) >= 5 || (hz && r.p95_ms_median > hz.budget_ms) || lateStart(r) ? "warning" : "good");
 
 const summary = {
   schema_version: "hushh-render-perf-baseline-v1",
@@ -277,9 +282,9 @@ const md = [
   "",
   `Captured ${summary.captured_at}${sha ? ` at ${sha}` : ""}. ${laneSentence} rAF ${hz ? `${hz.raw} Hz (nominal ${hz.nominal}, budget ${hz.budget_ms} ms)` : "n/a"}; engine ${summary.device.ua_family ?? "n/a"}.`,
   "",
-  "| Gesture | Windows | Frames | p95 ms (median) | p99 ms (median) | Worst ms | Frames > 50 ms | Hitch ms/s (median) | Verdict |",
-  "|---|---|---|---|---|---|---|---|---|",
-  ...summary.gestures.map((r) => `| ${r.name} | ${r.windows} | ${r.frames} | ${r.p95_ms_median ?? "-"} | ${r.p99_ms_median ?? "-"} | ${r.max_ms} | ${r.over_50_count} | ${r.hitch_ms_per_s_median ?? "-"} | ${r.verdict} |`),
+  "| Gesture | Windows | Frames | p95 ms (median) | p99 ms (median) | Worst ms | Frames > 50 ms | Hitch ms/s (median) | Touch to paint ms (median / worst) | Verdict |",
+  "|---|---|---|---|---|---|---|---|---|---|",
+  ...summary.gestures.map((r) => `| ${r.name} | ${r.windows} | ${r.frames} | ${r.p95_ms_median ?? "-"} | ${r.p99_ms_median ?? "-"} | ${r.max_ms} | ${r.over_50_count} | ${r.hitch_ms_per_s_median ?? "-"} | ${r.input_to_paint_ms_median ?? "-"} / ${r.input_to_paint_ms_max ?? "-"} | ${r.verdict} |`),
   "",
   "Idle (no gesture in flight), by route:",
   "",

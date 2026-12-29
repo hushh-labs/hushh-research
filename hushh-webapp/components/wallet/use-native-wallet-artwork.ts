@@ -5,7 +5,30 @@ import { buildWalletCardSvg, walletCardImageKey } from "@/lib/wallet/wallet-card
 import type { WalletCardArtwork } from "@/lib/wallet/card-artwork";
 import { WALLET_DEMO_CARDS, type WalletDemoProfile } from "./wallet-demo-cards";
 
-function raster(source: Blob | string, signal: AbortSignal): Promise<string | null> {
+// Leave a paint opportunity for the collection, then give the two workers
+// one shared slot per frame for either SVG/QR construction or PNG encoding.
+function artworkFrames(signal: AbortSignal) {
+  const waiting: Array<() => void> = [];
+  const advance = () => {
+    frame = null;
+    waiting.shift()?.();
+    if (waiting.length) frame = requestAnimationFrame(advance);
+  };
+  let frame: number | null = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(advance);
+  });
+  signal.addEventListener("abort", () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    for (const release of waiting.splice(0)) release();
+  }, { once: true });
+  return () => new Promise<void>(resolve => {
+    if (signal.aborted) return resolve();
+    waiting.push(resolve);
+    if (frame === null) frame = requestAnimationFrame(advance);
+  });
+}
+
+function raster(source: Blob | string, signal: AbortSignal, nextFrame: () => Promise<void>): Promise<string | null> {
   return new Promise(resolve => {
     const picture = new Image(), url = typeof source === "string" ? source : URL.createObjectURL(source);
     let finished = false;
@@ -18,9 +41,10 @@ function raster(source: Blob | string, signal: AbortSignal): Promise<string | nu
     };
     const abort = () => { picture.src = ""; finish(null); };
     signal.addEventListener("abort", abort, { once: true });
-    picture.onload = () => {
+    picture.onload = async () => {
       try {
-        if (signal.aborted) { finish(null); return; }
+        await nextFrame();
+        if (finished || signal.aborted) return;
         const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = Math.round(512 / (85.6 / 53.98));
         const context = canvas.getContext("2d"); if (!context) { finish(null); return; }
         const scale = Math.min(canvas.width / picture.naturalWidth, canvas.height / picture.naturalHeight);
@@ -43,13 +67,17 @@ export function useNativeWalletArtwork(profile: WalletDemoProfile | null | undef
   const [result, setResult] = useState<{ signature: string; values: Readonly<Record<string, string>> } | null>(null);
   useEffect(() => {
     const controller = new AbortController(), values: Record<string, string> = {};
+    const nextFrame = artworkFrames(controller.signal);
     const jobs: Array<() => Promise<void>> = kinds.map((kind, index) => async () => {
+      await nextFrame();
+      if (controller.signal.aborted) return;
       const svg = await buildWalletCardSvg({ kind, profile, signal: controller.signal });
-      const image = await raster(new Blob([svg], { type: "image/svg+xml" }), controller.signal);
+      if (controller.signal.aborted) return;
+      const image = await raster(new Blob([svg], { type: "image/svg+xml" }), controller.signal, nextFrame);
       if (image) values[WALLET_DEMO_CARDS[index]!.cardId] = image;
     });
     for (const [id, art] of Object.entries(artworks)) if (art && art.source !== "neutral") jobs.push(async () => {
-      const image = await raster(art.image, controller.signal); if (image) values[id] = image;
+      const image = await raster(art.image, controller.signal, nextFrame); if (image) values[id] = image;
     });
     let cursor = 0;
     const worker = async () => { while (!controller.signal.aborted && cursor < jobs.length) { const job = jobs[cursor++]!; try { await job(); } catch { /* Existing neutral fallback. */ } } };

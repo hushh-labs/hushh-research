@@ -33,7 +33,6 @@ const mock = vi.hoisted(() => ({
 
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: mock }));
 vi.mock("@/lib/cache/cache-sync-service", () => ({ CacheSyncService: mock }));
-vi.mock("@/components/feed/feed-push-prompt", () => ({ useFeedPushPrompt: () => null, FeedPushPromptView: () => null }));
 vi.mock("@/lib/one-location/nearby-check-in-availability", () => ({ isOneLocationNearbyCheckInAvailable: () => true }));
 vi.mock("@/lib/location/account-settings", () => ({
   getLocationAccountSettings: mock.getLocationAccountSettings,

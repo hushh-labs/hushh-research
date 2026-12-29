@@ -8,7 +8,7 @@ import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiFinancialResourceService, useKaiFinancialResource } from "@/lib/finance/finance-financial-resource";
-import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
+import { KaiMarketHomeResourceService, toMarketHomeSymbolsKey } from "@/lib/finance/finance-market-home-resource";
 import { usMarketRefreshSession, useMarketLiveRefresh } from "@/lib/finance/use-market-live-refresh";
 import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { sanitizeErrorMessage } from "@/lib/services/error-sanitizer";
@@ -16,11 +16,6 @@ import { ensureKaiVaultOwnerToken } from "@/lib/services/finance-token-guard";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { useKaiCompanyNews } from "@/lib/finance/use-finance-company-news";
 import { getKaiActivePickSource, setKaiActivePickSource } from "@/lib/finance/pick-source-selection";
-
-function toSymbolsKey(symbols: string[]): string {
-  if (!Array.isArray(symbols) || symbols.length === 0) return "default";
-  return [...symbols].sort((a, b) => a.localeCompare(b)).join("-");
-}
 
 export { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 
@@ -173,7 +168,7 @@ function useKaiMarketHomeController() {
       userId && pickSourceReady
         ? CACHE_KEYS.KAI_MARKET_HOME(
             userId,
-            toSymbolsKey(trackedSymbols),
+            toMarketHomeSymbolsKey(trackedSymbols),
             7,
             activePickSource,
           )

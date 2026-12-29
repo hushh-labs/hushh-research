@@ -327,7 +327,6 @@ function WebsiteLoginsWorkspaceView(
                   patch,
                 );
                 if (ok) {
-                  morphyToast.info("Login access policy updated.");
                   void model.refresh();
                 } else {
                   morphyToast.error("Could not update login access policy.");

@@ -1,3 +1,4 @@
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -239,9 +240,11 @@ describe("ambient chrome", () => {
     // Only the theme class on <html> is observed; a body-wide subtree
     // observer woke the sampler on every DOM mutation in the app.
     expect(observed).toHaveLength(1);
-    expect(observed[0].target).toBe(document.documentElement);
-    expect(observed[0].options?.subtree).not.toBe(true);
-    expect(observed[0].options?.attributeFilter).toEqual(["class"]);
+    const [registration] = observed;
+    if (!registration) throw new Error("Missing root theme observer");
+    expect(registration.target).toBe(document.documentElement);
+    expect(registration.options?.subtree).not.toBe(true);
+    expect(registration.options?.attributeFilter).toEqual(["class"]);
     stop();
   });
 
@@ -299,6 +302,98 @@ describe("ambient chrome", () => {
     }
 
     expect(spring.settled).toBe(true);
+  });
+
+  it("samples late retained content once after movement and cancels on exit", () => {
+    vi.useFakeTimers();
+    const root = document.documentElement;
+    const previous = root.dataset.ambientChromePrimed;
+    root.dataset.ambientChromePrimed = "true";
+    document.body.innerHTML = '<div data-retained-tab-pane="feed"></div><div data-ambient-chrome-mask="top"></div>';
+    const mask = document.querySelector("[data-ambient-chrome-mask]")!;
+    const measure = vi.spyOn(mask, "getBoundingClientRect").mockReturnValue(
+      { top: 0, bottom: 80, height: 80, width: 400 } as DOMRect,
+    );
+    const surface = document.createElement("main");
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true, value: () => [surface],
+    });
+    let stop = createAmbientChromeEngine();
+    try {
+      vi.advanceTimersByTime(150);
+      expect(measure).not.toHaveBeenCalled();
+      surface.style.backgroundColor = "rgb(18, 24, 36)";
+      document.body.append(surface);
+      vi.advanceTimersByTime(300);
+      expect(measure).toHaveBeenCalledOnce();
+      expect(root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("dark");
+      stop();
+      stop = createAmbientChromeEngine();
+      stop();
+      vi.advanceTimersByTime(400);
+      expect(measure).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      if (previous === undefined) delete root.dataset.ambientChromePrimed;
+      else root.dataset.ambientChromePrimed = previous;
+    }
+  });
+
+  it("defers ambient reads through long and restarted motion then samples both masks once", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div data-ambient-chrome-mask="top"></div>
+      <div data-ambient-chrome-mask="bottom"></div>
+      <main style="background-color: rgb(18, 24, 36)"></main>`;
+    const surface = document.querySelector("main")!;
+    const hits = vi.fn(() => [surface]);
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: hits });
+    const rect = vi.fn(() =>
+      ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect,
+    );
+    for (const node of document.body.children) node.getBoundingClientRect = rect;
+    const styles = vi.spyOn(window, "getComputedStyle");
+    const scans = vi.spyOn(document, "querySelectorAll");
+    const counts = () => ({
+      scans: scans.mock.calls.length,
+      rects: rect.mock.calls.length,
+      styles: styles.mock.calls.length,
+      hits: hits.mock.calls.length,
+    });
+    let end = beginMotion();
+    const stop = createAmbientChromeEngine();
+    try {
+      requestAmbientChromeSample();
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("scroll"));
+      flushAmbientChromeSampleSync();
+      vi.advanceTimersByTime(480);
+      end();
+      // The frame released by the first gesture can land inside the next.
+      end = beginMotion();
+      vi.advanceTimersByTime(300);
+      expect(counts()).toEqual({ scans: 0, rects: 0, styles: 0, hits: 0 });
+
+      surface.style.backgroundColor = "rgb(240, 242, 246)";
+      end();
+      vi.advanceTimersByTime(500);
+      const settled = counts();
+      expect(settled).toEqual({ scans: 1, rects: 4, styles: 4, hits: 2 });
+      expect(document.documentElement.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("light");
+      const bottom = document.querySelector<HTMLElement>('[data-ambient-chrome-mask="bottom"]')!;
+      expect(bottom.style.getPropertyValue("--ambient-chrome-bottom-bg")).toBe("rgb(240, 242, 246)");
+
+      end = beginMotion();
+      flushAmbientChromeSampleSync();
+      vi.advanceTimersByTime(150);
+      stop();
+      end();
+      vi.advanceTimersByTime(500);
+      expect(counts()).toEqual(settled);
+    } finally {
+      stop();
+      end();
+    }
   });
 
   it("samples each point once and cancels pending work when the shell unmounts", () => {
@@ -434,5 +529,22 @@ describe("ambient chrome", () => {
     ).toBe("rgb(18, 24, 36)");
     expect(elementsFromPoint).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it("samples again for a theme change, never for a keyboard class", async () => {
+    document.body.innerHTML = `<div data-ambient-chrome-mask="top"></div>`;
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [] });
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    const stop = createAmbientChromeEngine();
+    const root = document.documentElement;
+    try {
+      frames.mockClear();
+      root.classList.toggle("kb-open");
+      await Promise.resolve();
+      expect(frames).not.toHaveBeenCalled();
+      root.classList.toggle("dark");
+      await Promise.resolve();
+      expect(frames).toHaveBeenCalledTimes(1);
+    } finally { stop(); root.classList.remove("kb-open", "dark"); }
   });
 });

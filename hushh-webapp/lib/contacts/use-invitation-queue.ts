@@ -73,9 +73,12 @@ export function useInvitationQueue(
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const queue = candidates.filter((candidate) => selected[candidate.id]);
+  const queue = useMemo(
+    () => candidates.filter((candidate) => selected[candidate.id]),
+    [candidates, selected],
+  );
 
-  const setSelected = (
+  const setSelected = useCallback((
     action: SetStateAction<Record<string, InviteDestination>>,
   ) => {
     if (busyRef.current) return;
@@ -103,7 +106,7 @@ export function useInvitationQueue(
       }
       return next;
     });
-  };
+  }, [candidates]);
 
   const reset = useCallback(() => {
     setStep("select");
@@ -118,7 +121,7 @@ export function useInvitationQueue(
     setBusy(false);
   }, []);
 
-  const act = async (kind: "compose" | "share" | "copy") => {
+  const act = useCallback(async (kind: "compose" | "share" | "copy") => {
     if ((kind === "compose" && !queue.length) || !share || busyRef.current)
       return;
     const isCurrentSession = captureSession();
@@ -158,7 +161,7 @@ export function useInvitationQueue(
         targetType: "contacts",
         countBucket: oneLocationCountBucket(recipients.length),
       });
-      if (result === "copied") toast.success("Invitation copied");
+      if (result === "copied") toast.success("Copied.");
       setOutcome(result);
       if (kind === "compose") setHandoffOutcome(result);
     } catch (failure) {
@@ -180,28 +183,34 @@ export function useInvitationQueue(
         setBusy(false);
       }
     }
-  };
+  }, [captureSession, queue, selected, share]);
 
-  return {
-    native,
-    candidates,
-    step,
-    setStep,
-    query,
-    setQuery,
-    visible,
-    setVisible,
-    choices,
-    setChoices,
-    selected,
-    setSelected,
-    outcome,
-    handoffOutcome,
-    error,
-    busy,
-    busyRef,
-    queue,
-    act,
-    reset,
-  };
+  return useMemo(
+    () => ({
+      native,
+      candidates,
+      step,
+      setStep,
+      query,
+      setQuery,
+      visible,
+      setVisible,
+      choices,
+      setChoices,
+      selected,
+      setSelected,
+      outcome,
+      handoffOutcome,
+      error,
+      busy,
+      busyRef,
+      queue,
+      act,
+      reset,
+    }),
+    [
+      native, candidates, step, query, visible, choices, selected, setSelected,
+      outcome, handoffOutcome, error, busy, queue, act, reset,
+    ],
+  );
 }

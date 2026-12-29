@@ -19,6 +19,7 @@ export function MessagesBackButton({ owner, active }: { owner: string | null; ac
       onBack={() => navigateTopShellBack({
         pathname: ROUTES.ONE_MESSAGES,
         searchParams,
+        motion: "slide",
         navigate: (action) => router[action.mode](action.href, { scroll: false }),
       })}
     />

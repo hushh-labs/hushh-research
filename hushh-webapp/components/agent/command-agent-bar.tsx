@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
-import { AudioLines, Send, X, ChevronUp } from "@/components/icons";
+import { Send, X, ChevronUp } from "@/components/icons";
+import { AgentVoiceIcon } from "@/components/icons/agent-bar-icons";
 import {
   AGENT_DOCK_ROW_CLASSNAME,
   AgentBarSurface,
@@ -259,7 +260,7 @@ export function CommandAgentBar({
                     : "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
                 )}
               >
-                <AudioLines className="size-4 shrink-0" />
+                <AgentVoiceIcon className="size-4 shrink-0" />
               </span>
             </span>
           )}

@@ -1,10 +1,16 @@
 "use client";
 
-import Image from "next/image";
+import Image, { getImageProps } from "next/image";
 import type { ReactNode, RefObject } from "react";
+import { loadPicture } from "./agent-one-intro/lib/loadPicture";
 import styles from "./IntroStep.module.css";
 
-const MASCOT_SRC = "/onboarding/welcome-stitch/one-mascot.png";
+const MASCOT = {
+  src: "/onboarding/welcome-stitch/one-mascot.png",
+  alt: "",
+  width: 1254,
+  height: 1254,
+};
 
 type CueKind = "calendar" | "mail" | "consent";
 
@@ -48,6 +54,9 @@ function WelcomeCue({ kind, label }: { kind: CueKind; label: string }) {
   );
 }
 
+/** Fetches the large picture ahead, for the screens that come before the artwork. */
+export const loadWelcomeArtwork = () => loadPicture(getImageProps(MASCOT).props);
+
 /** Canonical mascot collage shared by the welcome and sign-in screens. */
 export function OneWelcomeArtwork({ motionEnabled = false }: { motionEnabled?: boolean }) {
   return (
@@ -64,7 +73,7 @@ export function OneWelcomeArtwork({ motionEnabled = false }: { motionEnabled?: b
           </g>
         </svg>
         <Image className={styles.wordmark} src="/onboarding/figma/one-light.svg" alt="" width={221} height={91} priority data-welcome-wordmark />
-        <Image className={styles.mascot} src={MASCOT_SRC} alt="" width={1254} height={1254} priority data-welcome-mascot />
+        <Image className={styles.mascot} {...MASCOT} alt="" priority data-welcome-mascot />
         <WelcomeCue kind="calendar" label="Find a time" />
         <WelcomeCue kind="mail" label="Catch me up" />
         <WelcomeCue kind="consent" label="My access" />

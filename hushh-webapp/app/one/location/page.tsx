@@ -322,7 +322,9 @@ import {
 import {
   deriveLocationEnabled,
   readOneLocationControlState,
+  readTimedPauseRestorePreviewPreference,
   updateOneLocationControlState,
+  writeTimedPauseRestorePreviewPreference,
   type AutoApproveScope,
 } from "@/lib/one-location/location-control-state";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -425,6 +427,7 @@ import type {
 import { filterPeopleByQuery } from "@/lib/one-location/people-search";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
+import { useVaultUnlockGeneration } from "@/lib/one-location/use-vault-unlock-generation";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import {
@@ -2298,29 +2301,38 @@ export function OneLocationAgentPageContent({
     actionLabel: "Find contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
+  const vaultUnlockGeneration = useVaultUnlockGeneration();
   const savedPlacesRevision = usePkmDomainChangeRevision(auth.userId, LOCATION_PKM_DOMAIN);
-  const savedPlacesVaultSession = useMemo(() => (
-    auth.userId && isVaultUnlocked && vaultKey && vaultOwnerToken
-      ? { userId: auth.userId, vaultKey, vaultOwnerToken }
+  const savedPlacesDisplaySession = useMemo(() => (
+    auth.userId && isVaultUnlocked && vaultKey
+      ? { userId: auth.userId, vaultKey, unlockGeneration: vaultUnlockGeneration }
       : null
-  ), [auth.userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  ), [auth.userId, isVaultUnlocked, vaultKey, vaultUnlockGeneration]);
+  const savedPlacesVaultSession = useMemo(() => (
+    savedPlacesDisplaySession && vaultOwnerToken
+      ? { userId: savedPlacesDisplaySession.userId, vaultKey: savedPlacesDisplaySession.vaultKey, vaultOwnerToken }
+      : null
+  ), [savedPlacesDisplaySession, vaultOwnerToken]);
   const [savedPlacesAvailability, setSavedPlacesAvailability] = useState<{
-    session: NonNullable<typeof savedPlacesVaultSession>;
+    session: NonNullable<typeof savedPlacesDisplaySession>;
     revision: number;
     empty: boolean;
     places: SavedLocation[];
   } | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     setSavedPlacesAvailability(null);
-    if (!savedPlacesVaultSession) return;
+  }, [savedPlacesDisplaySession, savedPlacesRevision]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!savedPlacesDisplaySession || !savedPlacesVaultSession) return;
     // The optional reminder appears only after this owner's encrypted places
     // have been read. Unknown, locked, failed and superseded reads stay hidden.
     void loadSavedLocations(savedPlacesVaultSession)
       .then((places) => {
         if (!cancelled) setSavedPlacesAvailability({
-          session: savedPlacesVaultSession,
+          session: savedPlacesDisplaySession,
           revision: savedPlacesRevision,
           empty: places.length === 0,
           places,
@@ -2328,7 +2340,7 @@ export function OneLocationAgentPageContent({
       })
       .catch(() => { /* A failed read never establishes that there are no places. */ });
     return () => { cancelled = true; };
-  }, [savedPlacesVaultSession, savedPlacesRevision]);
+  }, [savedPlacesDisplaySession, savedPlacesVaultSession, savedPlacesRevision]);
   const pendingCircleInviteToken = useMemo(
     () => String(searchParams.get("circleInviteToken") || "").trim(),
     [searchParams],
@@ -2528,12 +2540,11 @@ export function OneLocationAgentPageContent({
   if (placesBannerEntry.key !== placesBannerKey) {
     setPlacesBannerEntry({ key: placesBannerKey, dismissed: readPlacesBannerDismissed(placesBannerKey) });
   }
-  const dismissPlacesBanner = useCallback((announce = true) => {
+  const dismissPlacesBanner = useCallback((_announce = true) => {
     setPlacesBannerEntry({ key: placesBannerKey, dismissed: true });
     if (placesBannerKey) {
       try { window.localStorage.setItem(placesBannerKey, "1"); } catch { /* Mounted dismissal still works. */ }
     }
-    if (announce) toast.info("You can save places anytime in Location settings.");
   }, [placesBannerKey]);
   // Saved-place prompt shown once per mounted journey after Location is ready.
   // Active root-setup replay deliberately gets a fresh opportunity.
@@ -2996,11 +3007,11 @@ export function OneLocationAgentPageContent({
     setSavedLocationSessionUserId(auth.userId);
   }, [auth.userId, savedLocationSessionUserId]);
   useEffect(() => {
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       clearLocationWorkspaceMemory(auth.userId);
       setLocationWorkspace(readLocationWorkspaceMemory(auth.userId));
     }
-  }, [auth.userId, mode, vaultOwnerToken]);
+  }, [auth.userId, isVaultUnlocked, mode]);
   const updateLocationWorkspace = useCallback(
     (
       updater: (current: LocationWorkspaceMemory) => LocationWorkspaceMemory,
@@ -3392,11 +3403,12 @@ export function OneLocationAgentPageContent({
   }, [auth.userId, setSelectedRecipientIds, setSelectedShareCircleSelections, vaultOwnerToken]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setRecipientPageRows(null);
       setPagedRecipientsByUserId(new Map());
       return;
     }
+    if (!vaultOwnerToken) return;
     const timer = window.setTimeout(
       () => void loadRecipientPage({ page: 1, query: recipientSearch }),
       250,
@@ -3407,6 +3419,7 @@ export function OneLocationAgentPageContent({
     };
   }, [
     connectionGraphRevision,
+    isVaultUnlocked,
     recipientDirectoryRevision,
     loadRecipientPage,
     recipientSearch,
@@ -3414,10 +3427,11 @@ export function OneLocationAgentPageContent({
   ]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setShareRecipientPageRows(null);
       return;
     }
+    if (!vaultOwnerToken) return;
     const requestId = ++shareRecipientPageRequestRef.current;
     const timer = window.setTimeout(() => {
       void OneLocationService.listRecipientsPage({
@@ -3438,7 +3452,7 @@ export function OneLocationAgentPageContent({
       window.clearTimeout(timer);
       shareRecipientPageRequestRef.current += 1;
     };
-  }, [commitRecipientSnapshots, connectionGraphRevision, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
+  }, [commitRecipientSnapshots, connectionGraphRevision, isVaultUnlocked, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
   const autoApprovePreference = useMemo(
     () =>
       state?.autoApprovePreference ?? {
@@ -3620,6 +3634,7 @@ export function OneLocationAgentPageContent({
   } = useOneLocationMapPreferences({
     userId: auth.userId,
     vaultOwnerToken,
+    isVaultUnlocked,
   });
   const [mapPresenceEnabled, setMapPresenceEnabled] = useState<boolean | null>(null);
   useEffect(() => {
@@ -5124,7 +5139,7 @@ export function OneLocationAgentPageContent({
     // Setup is the deliberate pre-vault journey. It may collect device
     // readiness but must not enter the encrypted Location workspace or ask
     // the person to create/unlock a vault before master Finish setup.
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       setLocationOnboardingGate("checking");
       return;
     }
@@ -5184,11 +5199,11 @@ export function OneLocationAgentPageContent({
   }, [
     auth.loading,
     auth.userId,
+    isVaultUnlocked,
     loadError,
     locationOnboardingGate,
     mode,
     searchParams,
-    vaultOwnerToken,
   ]);
 
   useEffect(() => {
@@ -6980,7 +6995,6 @@ export function OneLocationAgentPageContent({
           "manual",
           readiness.point,
         );
-        toast.success("Encrypted location update published.");
         void refresh().catch(() => null);
       } catch (error) {
         toast.error(
@@ -8253,7 +8267,6 @@ export function OneLocationAgentPageContent({
         durationMode: untilStopped ? "until_stopped" : "timed",
       });
       reconcileGrantDurationMutation(updatedGrant);
-      toast.success("Time updated.");
       setLiveShareDurationEditing(false);
       setLiveShareDurationGrantId(null);
     } catch (error) {
@@ -8446,7 +8459,6 @@ export function OneLocationAgentPageContent({
     markAwaitingContactSettings(false);
     // Resume the work, not just the permission. The trip was never about the
     // switch -- it was about syncing contacts.
-    toast.success("Contact access is on. Syncing…");
     const resume = contactSettingsResumeRef.current;
     contactSettingsResumeRef.current = null;
     if (resume) resume();
@@ -8825,7 +8837,7 @@ export function OneLocationAgentPageContent({
     try {
       const delivery = await shareLink(share);
       if (delivery === "copied") {
-        toast.success("Invite link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (isShareCancellationError(error)) return;
@@ -9370,7 +9382,7 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "public",
         });
-        toast.success("Public location link copied.");
+        toast.success("Link copied.");
         return true;
       } else {
         toast.error("Could not copy the public location link.");
@@ -9449,11 +9461,9 @@ export function OneLocationAgentPageContent({
         active_invite_count: activeCircleInvites.length + 1,
       });
       trackLocationFunnelStepCompleted("invite_shared");
-      toast.success(
-        copiedToClipboard
-          ? "Invite to One link created and copied."
-          : "Invite to One link created.",
-      );
+      if (copiedToClipboard) {
+        toast.success("Link copied.");
+      }
       void refresh().catch(() => null);
     } catch (error) {
       if (!isCurrentOwner()) return;
@@ -9499,7 +9509,7 @@ export function OneLocationAgentPageContent({
           targetType: "contacts",
           countBucket: "1",
         });
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
         return true;
       } else {
         toast.error("Could not copy the Invite to One link.");
@@ -9539,7 +9549,7 @@ export function OneLocationAgentPageContent({
         countBucket: "1",
       });
       if (delivery === "copied") {
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (!isCurrentOwner() || isShareCancellationError(error)) return;
@@ -9916,7 +9926,6 @@ export function OneLocationAgentPageContent({
           notificationType: "location_circle_renamed",
           circleId,
         });
-        toast.success("Circle name updated.");
         return circle;
       } catch (error) {
         throw new Error(
@@ -9980,7 +9989,6 @@ export function OneLocationAgentPageContent({
             rotate,
           },
         );
-        toast.success(rotate ? "Invite code rotated." : "Invite code ready.");
         return inviteCode;
       } catch (error) {
         throw new Error(
@@ -9995,7 +10003,7 @@ export function OneLocationAgentPageContent({
 
   const handleCopyNamedCircleCode = useCallback(async (code: string) => {
     if (await copyToClipboard(code)) {
-      toast.success("Circle code copied.");
+      toast.success("Code copied.");
       return;
     }
     toast.error("Could not copy the Circle code.");
@@ -10028,7 +10036,7 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "circle",
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10218,7 +10226,7 @@ export function OneLocationAgentPageContent({
           dialogTitle: "Share Circle code",
           url: joinUrl,
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10445,7 +10453,6 @@ export function OneLocationAgentPageContent({
           inviteId,
           source: "one_location_circle_member_invite",
         });
-        toast.success("Circle invitation declined.");
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(
@@ -10894,7 +10901,6 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "person",
         });
-        toast.success("Request denied.");
         scheduleOneLocationStateRefresh("location_access_denied");
         return true;
       } catch (error) {
@@ -12174,6 +12180,7 @@ export function OneLocationAgentPageContent({
           };
         }
         if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          writeTimedPauseRestorePreviewPreference(auth.userId, null);
           void resumeLocationUpdates(vaultOwnerToken)
             .then((updated) => {
               if (auth.userId) {
@@ -12184,7 +12191,6 @@ export function OneLocationAgentPageContent({
         }
         setLastLocationCheckedMessage(null);
         setMapViewportResetKey((current) => current + 1);
-        toast.success("Your live location preview is ready.");
         return {
           status: "succeeded",
           summary: "Location updates are on again for this device.",
@@ -12253,6 +12259,7 @@ export function OneLocationAgentPageContent({
       setBusy((current) => (current === "selfLocation" ? null : current));
 
       automaticPrivatePublishingAllowedRef.current = false;
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
       updateOneLocationControlState(auth.userId, (current) => ({
         ...current,
         paused: true,
@@ -14426,11 +14433,6 @@ export function OneLocationAgentPageContent({
               }
             : current,
         );
-        toast.success(
-          enabled
-            ? "Auto-approve is on. Waiting requests still need your answer."
-            : "Auto-approve is off.",
-        );
         CacheSyncService.onOneLocationStateMutated(
           auth.userId,
           ["workspace"],
@@ -14513,11 +14515,6 @@ export function OneLocationAgentPageContent({
             precision,
           });
           LocationAccountSettingsResource.write(ownerId, result.settings);
-          toast.success(
-            precision === "approximate"
-              ? "Location precision set to Nearby area (~1 km)."
-              : "Location precision set to Exact spot.",
-          );
         } catch (error) {
           if (previousSettings) {
             LocationAccountSettingsResource.write(ownerId, previousSettings);
@@ -14542,6 +14539,7 @@ export function OneLocationAgentPageContent({
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
       const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      const wasLocationActive = locationEnabled || locationControl.selfPreviewEnabled;
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, {
           ...previousSettings,
@@ -14553,6 +14551,7 @@ export function OneLocationAgentPageContent({
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
         LocationAccountSettingsResource.write(auth.userId, updated);
+        writeTimedPauseRestorePreviewPreference(auth.userId, wasLocationActive);
         updateOneLocationControlState(auth.userId, (current) => ({
           ...current,
           paused: true,
@@ -14572,7 +14571,12 @@ export function OneLocationAgentPageContent({
         setAccountSettingsBusy(false);
       }
     },
-    [auth.userId, vaultOwnerToken],
+    [
+      auth.userId,
+      locationControl.selfPreviewEnabled,
+      locationEnabled,
+      vaultOwnerToken,
+    ],
   );
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
@@ -14589,11 +14593,31 @@ export function OneLocationAgentPageContent({
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
       LocationAccountSettingsResource.write(auth.userId, updated);
-      updateOneLocationControlState(auth.userId, (current) => ({
-        ...current,
-        paused: false,
-      }));
-      toast.success("Location updates resumed.");
+      const priorActive = readTimedPauseRestorePreviewPreference(auth.userId);
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
+      const canRestorePreview =
+        priorActive === true && !locationBlockReason(permission);
+      if (canRestorePreview) {
+        automaticPrivatePublishingAllowedRef.current = true;
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+          selfPreviewEnabled: true,
+        }));
+        if (permission?.state === "granted") {
+          void ensureForegroundLocationReady({
+            capturePoint: true,
+            autoOpenSettings: false,
+            announce: false,
+            fastNetworkFallback: true,
+          }).catch(() => undefined);
+        }
+      } else {
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+        }));
+      }
     } catch (error) {
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, previousSettings);
@@ -14604,7 +14628,12 @@ export function OneLocationAgentPageContent({
     } finally {
       setAccountSettingsBusy(false);
     }
-  }, [auth.userId, vaultOwnerToken]);
+  }, [
+    auth.userId,
+    ensureForegroundLocationReady,
+    permission,
+    vaultOwnerToken,
+  ]);
 
   useEffect(() => {
     if (isWeb()) return;
@@ -15397,7 +15426,7 @@ export function OneLocationAgentPageContent({
   const showLocationOnboarding =
     locationOnboardingGate === "show" &&
     (mode === "setup" || !loadError) &&
-    Boolean(auth.userId && (mode === "setup" || vaultOwnerToken));
+    Boolean(auth.userId && (mode === "setup" || isVaultUnlocked));
 
   if (showLocationOnboarding) {
     // Render the full-screen onboarding takeover through a portal to
@@ -15443,7 +15472,10 @@ export function OneLocationAgentPageContent({
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
-            existingLocations: savedPlacesAvailability?.places ?? [],
+            existingLocations:
+              savedPlacesAvailability?.session === savedPlacesDisplaySession
+                ? savedPlacesAvailability.places
+                : [],
             onSearchPlaces: vaultOwnerToken ? searchBannerSavedPlaces : undefined,
             onSelectPlace: vaultOwnerToken ? selectBannerSavedPlace : undefined,
             reverseGeocode: vaultOwnerToken ? reverseGeocodeForSavedLocation : undefined,
@@ -15511,8 +15543,8 @@ export function OneLocationAgentPageContent({
     userId: auth.userId ?? null,
     canShare,
     savedPlacesBanner: {
-      visible: Boolean(savedPlacesVaultSession &&
-        savedPlacesAvailability?.session === savedPlacesVaultSession &&
+      visible: Boolean(savedPlacesDisplaySession &&
+        savedPlacesAvailability?.session === savedPlacesDisplaySession &&
         savedPlacesAvailability.revision === savedPlacesRevision &&
         savedPlacesAvailability.empty &&
         placesBannerEntry.key === placesBannerKey && !placesBannerEntry.dismissed),
@@ -15710,7 +15742,9 @@ export function OneLocationAgentPageContent({
     onLoadNamedCircleOverview: handleLoadNamedCircleOverview,
     onLoadNamedCircleMembersPage: handleLoadNamedCircleMembersPage,
     onCreateNamedCircle: handleCreateNamedCircle,
-    circleSessionScope: vaultOwnerToken,
+    circleSessionScope: isVaultUnlocked
+      ? `unlock:${vaultUnlockGeneration}`
+      : null,
     onRenameNamedCircle: handleRenameNamedCircle,
     onResolveNamedCircleCode: handleResolveNamedCircleCode,
     onJoinNamedCircle: handleJoinNamedCircle,

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import fs from "node:fs";
 import path from "node:path";
 import { stripAppFontFaces } from "./fixtures/product-font";
@@ -91,7 +91,7 @@ test("opening mobile Profile preserves the canvas and exits beyond its bounded i
 
 test("reserved centered dialog counts keyboard clearance once and bounds the booking form", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
-  await page.setContent(`<html class="native-ios kb-open" style="--native-overlay-top:154px;--native-overlay-bottom:335px;--kb-height:335px;--app-native-safe-area-top:62px"><head><style>${css} ${calendarCss}</style></head><body><div data-native-workspace-seat="true"></div><section data-slot="dialog-content" class="${dialogClass} dialog"><h2>Schedule meeting</h2><div class="fields"><label>Title<input style="width:100%;min-width:0" /></label><label>Calendar account and destination<button type="button" class="${pickerClass}"><span class="${pickerValueClass}"><span class="truncate">long-calendar-owner@example.com · Primary calendar</span></span></button></label><button class="whitespace-nowrap">Allow scheduling</button></div></section></body></html>`);
+  await page.setContent(`<html class="native-ios kb-open" style="--native-overlay-top:154px;--native-overlay-bottom:335px;--kb-height:335px;--app-native-safe-area-top:62px"><head><style>${css} ${calendarCss}</style></head><body><div data-native-workspace-seat="true"></div><section data-slot="dialog-content" data-keyboard-band="" class="${dialogClass} dialog"><h2>Schedule meeting</h2><div class="fields"><label>Title<input style="width:100%;min-width:0" /></label><label>Calendar account and destination<button type="button" class="${pickerClass}"><span class="${pickerValueClass}"><span class="truncate">long-calendar-owner@example.com · Primary calendar</span></span></button></label><button class="whitespace-nowrap">Allow scheduling</button></div></section></body></html>`);
   const dialog = page.locator('[data-slot="dialog-content"]');
   const metrics = await dialog.evaluate(node => [node, ...node.querySelectorAll(".fields,label,input,select,button,h2")].map(n => ({ tag: n.tagName, width: n.getBoundingClientRect().width, scroll: n.scrollWidth, min: getComputedStyle(n).minWidth, grid: getComputedStyle(n).gridTemplateColumns, whiteSpace: getComputedStyle(n).whiteSpace })));
   const metricsPath = test.info().outputPath("booking-layout-metrics.json");
@@ -136,7 +136,7 @@ test("full-window mobile chat sidebar header avoids a lighter band below the sta
   await page.setContent(`<html class="dark native-ios" style="--app-native-safe-area-top:59px;--agent-chat-header-safe-top:59px">
     <head><style>${css}</style></head>
     <body style="margin:0;height:844px">
-      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative;display:flex;flex-direction:column;height:844px">
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:relative;display:flex;flex-direction:column;height:844px">
         <div class="agent-chat-header" data-one-centered-header="true">
           <div data-agent-chat-header-region="identity"><div data-agent-chat-brand-tile style="height:44px"></div><div style="height:40px">One</div></div>
         </div>

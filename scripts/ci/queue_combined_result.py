@@ -23,6 +23,8 @@ from urllib.parse import quote
 SHA = re.compile(r"[a-f0-9]{40}")
 DESTINATIONS = {"main", "dev", "uat", "uat-isolated", "integration/pr-train"}
 MAX_MEMBERS = 100
+# Same names as verify-pr-base-policy.py; a test fails if they drift apart.
+URGENT_UAT_HOTFIX_PREFIXES = ("hotfix/uat-", "uat-hotfix/", "fix/uat-hotfix-")
 
 
 class Refused(ValueError):
@@ -284,6 +286,14 @@ def current_head_reviewers(member, policy, latest):
                   and row["state"] == "APPROVED" and row["commit_id"] == member["head"])
 
 
+def source_branch(repository, member):
+    """Read the live source branch name for this exact queued head."""
+    head = (api(f"repos/{repository}/pulls/{member['number']}") or {}).get("head") or {}
+    require(head.get("sha") == member["head"] and isinstance(head.get("ref"), str) and head["ref"],
+            "Queued UAT source branch is unavailable")
+    return head["ref"]
+
+
 def authorize(repository, branch, base, included, *, policy=None, authority_revision=None):
     if policy is None:
         policy = json.loads(git("show", f"{base}:config/ci-governance.json"))
@@ -325,6 +335,13 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
                                      "maintainer_queue_request" if maintainer_self else
                                      "current_head_review")
         member["current_head_reviewers"] = independent
+        if branch == "uat":
+            # Runs in Main's permission job, so the pull request cannot edit this
+            # rule. Membership is the live team, not a saved list.
+            head_ref = source_branch(repository, member)
+            require(not head_ref.startswith(URGENT_UAT_HOTFIX_PREFIXES)
+                    or member["requester"] in protected_owners,
+                    "Only pipeline editors may land an urgent UAT hotfix")
         # Compare the actual contribution at its merge parent, including renames
         # as deletion/addition, so a protected file cannot evade approval.
         changed = git("diff", "--no-renames", "--name-only", f"{member['combined']}^1", member["combined"]).splitlines()
@@ -1050,6 +1067,18 @@ def record_receipt():
             "result": "success"}
 
 
+def require_review_group(number):
+    """Refuse an admin landing whose review group was never asked."""
+    path = Path(__file__).resolve().parents[2] / ".agents/skills/repo-operations/scripts/pr_review_routing.py"
+    spec = importlib.util.spec_from_file_location("admin_review_group", path)
+    routing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(routing)
+    try:
+        return routing.require_group(number)
+    except routing.FAILURES as error:
+        raise Refused(f"Review group is not confirmed: {error}") from None
+
+
 def owner_admin_snapshot(number, expected_head):
     """Explicit owner route reuses the queue's exact-attempt and tree receipts."""
     repository = "hushh-labs/hushh-research"
@@ -1095,6 +1124,7 @@ def owner_admin_snapshot(number, expected_head):
         and actor in guard.resolve_allowed_users(main),
         "Only the named owner may explicitly approve their own exact-head Admin merge",
     )
+    require_review_group(number)
     governance = _module("apply-governance.py", "admin_live_governance")
     governance.reconcile_owner_admin_ruleset(policy, branch=branch, verify_only=True)
     # A shell inherited from a Dev/UAT task must not inspect that lane instead.

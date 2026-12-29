@@ -30,6 +30,7 @@ Run only affected core tests on a pull request, and the full core set once on th
 | Let work already in the queue finish before an owner merge. | An owner merge moves the branch and restarts the queue's checks. |
 | Deploy a commit that has its own passing check. | An owner merge commit has none, so the deploy refuses it. |
 | Combine your own protected pull requests into one before the owner merge. | The owner route needs the latest base branch in each one, so landing them one at a time repeats every check. |
+| When Dev moves while a protected pull request waits, merge Dev in and fold the next batch into it. | On 29 December two linked batches waited 30 minutes on a Mac, then neither could land because Dev had moved. One combined run replaced both. |
 | Retry the same commit once after a GitHub read failure. | Short read failures look like refusals. |
 | Count how often a known flaky check fails. If it fails twice in a row, carry the fix instead of rerunning. | One test failed 3 of 4 tries on a release. Each try cost about 16 minutes, and the fix was two lines. |
 

@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -22,6 +21,11 @@ from repo_governance_plan import MAX_CHANGED_BYTES, MAX_CHANGED_PATHS, MAX_PATH_
 
 REPO = "hushh-labs/hushh-research"
 TEAMS = {"allowed-maintainers-to-approve", "pipeline-editors"}
+BRANCHES = {"dev", "uat", "main"}
+MAX_PR_PAGES = 5
+APP_HELP = ("The hussh-ci-team-authority app needs Pull requests: Read and write, "
+            "approved for this repository in the organization's GitHub App settings.")
+FAILURES = (Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
 
 
 def git(*args):
@@ -54,6 +58,10 @@ def select_team(pr, authority):
     if not protected and set(files).intersection(guard.SEMANTIC_PIPELINE_PATHS):
         protected = guard.semantic_pipeline_changes(files, base=base, head=head, authority=authority, repository_root=ROOT)
     return "pipeline-editors" if protected else "allowed-maintainers-to-approve"
+
+
+class Moved(Refused):
+    """The PR changed while it was being routed. Its own event or the next sweep routes it."""
 
 
 def same_pr(before, current):
@@ -117,21 +125,30 @@ def target_team(prefix, count, read_page):
     return "allowed-maintainers-to-approve"
 
 
-def route_target(event, *, apply=False, read=cli_read, read_page=read_file_page, write=None):
+def read_open_prs(page):
+    # Keep only identities and requests. Titles and descriptions never leave gh.
+    projection = ("map({number, state, draft, user: {login: .user.login},"
+                  " head: {sha: .head.sha}, requested_teams: [.requested_teams[] | {slug}],"
+                  " base: {ref: .base.ref, sha: .base.sha, repo: {full_name: .base.repo.full_name}}})")
+    return json.loads(bounded_stdout(
+        ["gh", "api", f"repos/{REPO}/pulls?state=open&per_page=100&page={page}", "--jq", projection],
+        max_bytes=MAX_CHANGED_BYTES, timeout=30,
+    ))
+
+
+def route_target(source, *, apply=False, read=cli_read, read_page=read_file_page, write=None, teams=None):
     """Request only. Leave approval decisions and existing reviewers untouched."""
-    number = event["number"]
-    source = event["pull_request"]
+    number = source["number"]
     if (type(number) is not int or number <= 0 or source["base"]["repo"]["full_name"] != REPO
-            or (source["head"].get("repo") or {}).get("full_name") != REPO
-            or source["base"]["ref"] not in {"dev", "uat", "main"}
+            or source["base"]["ref"] not in BRANCHES
             or not all(SHA.fullmatch(source[part]["sha"]) for part in ("base", "head"))):
-        raise Refused("Invalid routing event identity")
+        raise Refused("Invalid routing identity")
     prefix = f"repos/{REPO}/pulls/{number}"
 
     def current():
         pr = read(prefix)
         if pr["base"]["repo"]["full_name"] != REPO or not same_pr(source, pr):
-            raise Refused("Pull request changed during automatic routing")
+            raise Moved("Pull request changed during automatic routing")
         return pr
 
     count = current()["changed_files"]
@@ -140,23 +157,81 @@ def route_target(event, *, apply=False, read=cli_read, read_page=read_file_page,
     def requested():
         pr = current()
         if pr["changed_files"] != count:
-            raise Refused("Changed file inventory moved during routing")
+            raise Moved("Changed file inventory moved during routing")
         return team in {item["slug"] for item in pr["requested_teams"]}
 
+    def answered():
+        """GitHub clears a team request once a member reviews. Do not ask again for the same head."""
+        reviews = read(prefix + "/reviews?per_page=100")
+        if not isinstance(reviews, list) or len(reviews) >= 100:
+            raise Refused("Review inventory unavailable or incomplete")
+        members = {login.lower() for login in (teams() if teams else read_teams(read))[team]}
+        return any(
+            review["commit_id"] == source["head"]["sha"]
+            and review["state"] in {"APPROVED", "CHANGES_REQUESTED", "COMMENTED"}
+            and (review.get("user") or {}).get("login", "").lower() in members - {source["user"]["login"].lower()}
+            for review in reviews
+        )
+
     result = {"pr": number, "head": source["head"]["sha"], "team": team, "applied": False}
-    if requested() or not apply:
+    if requested() or answered():
         return result
+    if not apply:
+        return {**result, "missing": True}
     try:
         write(prefix + "/requested_reviewers", "POST", {"team_reviewers": [team]})
     except subprocess.CalledProcessError as error:
-        # The job token can lack organization membership access, which GitHub needs
-        # to resolve a team. That is a missing permission, not a routing fault.
-        if not re.search(r"\(HTTP (403|422)\)", str(error.stderr)):
-            raise
-        return {**result, "manual": True}
+        if re.search(r"\(HTTP (403|404|422)\)", str(error.stderr)):
+            raise Refused(f"GitHub refused the review group request. {APP_HELP}") from None
+        raise
     if not requested():
         raise Refused("Review request unconfirmed")
     return {**result, "applied": True}
+
+
+def route_open(head=None, *, apply=False, read=cli_read, read_prs=read_open_prs, read_page=read_file_page, write=None):
+    """Route ready PRs with this head, or every ready PR that has no managed group yet."""
+    if head is not None and not SHA.fullmatch(head):
+        raise Refused("Invalid routing identity")
+    prs = []
+    for page in range(1, MAX_PR_PAGES + 1):
+        rows = read_prs(page)
+        prs.extend(rows)
+        if len(rows) < 100:
+            break
+    else:
+        raise Refused("Open pull request inventory exceeds routing bounds")
+    selected = [
+        pr for pr in prs
+        if not pr["draft"] and pr["base"]["ref"] in BRANCHES
+        and (pr["head"]["sha"] == head if head else not TEAMS & {team["slug"] for team in pr["requested_teams"]})
+    ]
+    roster = []
+
+    def teams():
+        if not roster:
+            roster.append(read_teams(read))
+        return roster[0]
+
+    results, failures = [], []
+    for pr in selected:
+        try:
+            results.append(route_target(pr, apply=apply, read=read, read_page=read_page, write=write, teams=teams))
+        except Moved as error:
+            print(f"PR #{pr['number']}: {error}")
+        except FAILURES as error:
+            failures.append(f"PR #{pr['number']}: {error}")
+    return results, failures
+
+
+def require_group(pr_number, *, read=cli_read, classify=select_team):
+    """An admin landing still needs its review group. The stricter group covers the ordinary one."""
+    plan = route(pr_number, read=read, classify=classify)
+    requested = {team["slug"] for team in read(f"repos/{REPO}/pulls/{pr_number}")["requested_teams"]}
+    if plan["add"] and "pipeline-editors" not in requested:
+        raise Refused(f"The {plan['team']} group is not on this PR. "
+                      f"Run ./bin/hushh agents review-route --pr {pr_number} --apply")
+    return plan["team"]
 
 
 def native_codeowner_teams(pr_number, pr):
@@ -287,7 +362,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--pr", type=int)
-    source.add_argument("--pull-request-event", action="store_true", help="Request only from the review routing workflow")
+    source.add_argument("--open", action="store_true", help="Request missing groups on ready PRs (review routing workflow)")
+    parser.add_argument("--head", default="", help="With --open, only the PRs at this exact head")
     parser.add_argument("--apply", action="store_true", help="Request the routed Team (manual --pr also reconciles managed Teams)")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
@@ -296,24 +372,22 @@ def main():
     if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be positive")
     try:
-        if args.pull_request_event:
-            if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("GITHUB_REPOSITORY") != REPO:
-                raise Refused("Expected a canonical pull_request event")
-            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-            result = route_target(event, apply=args.apply, write=write_request)
-        else:
-            result = route(args.pr, apply=args.apply, write=write_request)
+        if args.open:
+            results, failures = route_open(args.head or None, apply=args.apply, write=write_request)
+            for result in results:
+                print(f"PR #{result['pr']}: {result['team']} · {'requested' if result['applied'] else 'missing' if result.get('missing') else 'already covered'}")
+            for failure in failures:
+                print(f"::error::{failure}")
+            return 1 if failures else 0
+        result = route(args.pr, apply=args.apply, write=write_request)
         status = "reconciled" if result["applied"] else "no writes"
         if result.get("retained_native_codeowners"):
             if result["already_approved"]:
                 status = "approval recorded"
             status += "; native code-owner request retained: " + ", ".join(result["retained_native_codeowners"])
-        if result.get("manual"):
-            print(f"::warning::GitHub refused the team request from this token. Run ./bin/hushh agents review-route --pr {result['pr']} --apply")
-            status = "manual request needed"
         print(json.dumps(result, indent=2) if args.json else f"PR #{result['pr']}: {result['team']} · {status}")
         return 0
-    except (Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+    except FAILURES as error:
         print(f"Review routing refused: {error}", file=sys.stderr)
         return 1
 

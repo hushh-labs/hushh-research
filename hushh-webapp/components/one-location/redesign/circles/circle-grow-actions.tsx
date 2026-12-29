@@ -272,7 +272,6 @@ export function CircleInvitePeopleSheet({
     setCancellingInviteId(inviteId);
     try {
       await onCancelMemberInvite(inviteId);
-      toast.success("Circle invitation cancelled.", { className: connectTypography.toast });
       await load();
     } catch (error) {
       toast.error(growErrorMessage(error, "Could not cancel the invitation."), { className: connectTypography.toast });
@@ -297,9 +296,9 @@ export function CircleInvitePeopleSheet({
     >
       <AdaptiveSheetContent size="lg" data-circle-invite-picker dragDismiss={false} className={taskSurfaceStyles.people}
       >
-        <SheetHeader>
+        <SheetHeader data-circle-invite-header>
           <SheetTitle>Add people to {circleName}</SheetTitle>
-          <SheetDescription>
+          <SheetDescription data-circle-invite-help>
             Choose connections. They join right away.
           </SheetDescription>
         </SheetHeader>

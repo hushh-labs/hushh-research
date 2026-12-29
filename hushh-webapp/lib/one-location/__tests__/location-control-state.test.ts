@@ -5,8 +5,10 @@ import {
   deriveLocationEnabled,
   forgetOneLocationControlPreference,
   readOneLocationControlState,
+  readTimedPauseRestorePreviewPreference,
   subscribeOneLocationControlState,
   updateOneLocationControlState,
+  writeTimedPauseRestorePreviewPreference,
 } from "@/lib/one-location/location-control-state";
 
 const userId = "location-control-user";
@@ -190,5 +192,15 @@ describe("deriveLocationEnabled", () => {
     expect(
       deriveLocationEnabled(readOneLocationControlState(userId), active),
     ).toBe(false);
+  });
+
+  it("persists timed-pause prior preview posture next to control state and erases it on forget", () => {
+    expect(readTimedPauseRestorePreviewPreference(userId)).toBeNull();
+    writeTimedPauseRestorePreviewPreference(userId, true);
+    expect(readTimedPauseRestorePreviewPreference(userId)).toBe(true);
+    writeTimedPauseRestorePreviewPreference(userId, false);
+    expect(readTimedPauseRestorePreviewPreference(userId)).toBe(false);
+    forgetOneLocationControlPreference(userId);
+    expect(readTimedPauseRestorePreviewPreference(userId)).toBeNull();
   });
 });

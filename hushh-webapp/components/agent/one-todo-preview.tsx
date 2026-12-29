@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { User } from "firebase/auth";
 import { ClipboardList, Plus } from "@/components/icons";
 import { TodoListPkmService, createTodo, type TodoItem } from "@/lib/services/todo-list-pkm-service";
@@ -10,7 +10,8 @@ import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { TodoTaskSources } from "@/components/todos/todo-task-sources";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
-import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { snapshotVaultSessionEpoch, snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import styles from "./one-agent-profile-sheet.module.css";
 import workspace from "@/components/todos/todo-workspace.module.css";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
@@ -43,7 +44,20 @@ export function OneTodoPreview({
   const [choicesOwner, setChoicesOwner] = useState<symbol | null>(null);
   const [detail, setDetail] = useState<{ identity: symbol; task: TodoItem } | null>(null);
   const [snapshot, setSnapshot] = useState({ identity, tasks: [] as TodoItem[], loading: true, error: false, mutationError: false, savingTaskId: null as string | null });
-  const [editorOpen, setEditorOpen] = useState(false);
+  // A token renewal must not erase a draft. A different owner, authentication
+  // session or vault unlock must discard the pane, even during its exit.
+  const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
+  const unlockGeneration = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, () => 0);
+  const editorIdentity = useMemo(
+    () => ready && ownerId && vaultKey ? Symbol(`todo-editor-${authGeneration}-${unlockGeneration}`) : null,
+    [ready, ownerId, vaultKey, authGeneration, unlockGeneration],
+  );
+  const [editor, setEditor] = useState<{ identity: symbol; open: boolean } | null>(null);
+  const editorCurrent = ready && editor?.identity === editorIdentity;
+  const editorOpen = editorCurrent && editor.open;
+  const setEditorOpen = useCallback((open: boolean) => {
+    if (editorIdentity) setEditor({ identity: editorIdentity, open });
+  }, [editorIdentity]);
   const addTrigger = useRef<HTMLButtonElement>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -209,7 +223,7 @@ export function OneTodoPreview({
         {completedTasks.map(task => <TodoCompactRow key={task.id} task={task} saving={loading || Boolean(savingTaskId)} onToggle={toggleTask} onOpen={task => setDetail({ identity, task })} />)}
       </details> : null}
       </div>
-      <TodoAddItemSheet
+      {editorCurrent ? <TodoAddItemSheet
         presentation="pane"
         onBackChange={onDetailBackChange}
         onCloseAutoFocus={() => addTrigger.current?.focus()}
@@ -218,7 +232,7 @@ export function OneTodoPreview({
         error={saveError ? "Couldn’t save. Try again." : null}
         onOpenChange={setEditorOpen}
         onSave={saveManualTask}
-      />
+      /> : null}
     </div>
   );
 }

@@ -21,6 +21,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The live verifier loads this file by path, so its own folder may not be importable yet.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from prepared_branch_governance import actor_keys, org_admin_actors  # noqa: E402
+
 REPO = "hushh-labs/hushh-research"
 ORG = "hushh-labs"
 # Historical policy projections remain readable during the team-authority transition.
@@ -264,7 +269,8 @@ def protected_pipeline_review_rulesets(policy: dict, *, read=gh_json) -> list[di
     return [{
         "name": f"{name}{suffix} {index + 1}", "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": refs, "exclude": []}},
-        "bypass_actors": actors,
+        # "inherited" lanes have no emergency override.
+        "bypass_actors": actors if suffix else [*actors, *org_admin_actors(policy, "main")],
         "rules": [{"type": "pull_request", "parameters": {
             "required_approving_review_count": 0,
             "dismiss_stale_reviews_on_push": True,
@@ -508,6 +514,7 @@ def main_owner_admin_ruleset(policy: dict, *, read=gh_json, branch="main") -> di
                     "bypass_mode": "pull_request",
                 }
             )
+    actors.extend(org_admin_actors(policy, branch))
     return {
         "name": main["owner_admin_ruleset_name"],
         "target": "branch",
@@ -548,9 +555,7 @@ def same_owner_admin_ruleset(observed: dict, desired: dict) -> bool:
     for key in ("name", "target", "enforcement", "conditions"):
         if observed.get(key) != desired[key]:
             return False
-    if sorted(
-        observed.get("bypass_actors", []), key=lambda x: json.dumps(x, sort_keys=True)
-    ) != sorted(desired["bypass_actors"], key=lambda x: json.dumps(x, sort_keys=True)):
+    if actor_keys(observed.get("bypass_actors", [])) != actor_keys(desired["bypass_actors"]):
         return False
     actual = observed.get("rules", [])
     if len(actual) != 2 or {r.get("type") for r in actual} != {
@@ -617,7 +622,7 @@ def main_review_ruleset(policy: dict, *, read=gh_json) -> dict:
     if not name or sorted(main["review_bypass_users"]) != owners or main.get("review_bypass_team_slug"):
         raise SystemExit("Main review ruleset must name only the protected owners")
     if policy.get("authorization", {}).get("native_teams"):
-        actors = [pipeline_team_actor(read)]
+        actors = [pipeline_team_actor(read), *org_admin_actors(policy, "main")]
     else:
         actors = []
         for login in owners:
@@ -659,9 +664,7 @@ def same_review_ruleset(observed: dict, desired: dict) -> bool:
     for key in ("name", "target", "enforcement", "conditions"):
         if observed.get(key) != desired[key]:
             return False
-    actors = observed.get("bypass_actors", [])
-    if sorted(actors, key=lambda a: json.dumps(a, sort_keys=True)) != sorted(
-            desired["bypass_actors"], key=lambda a: json.dumps(a, sort_keys=True)):
+    if actor_keys(observed.get("bypass_actors", [])) != actor_keys(desired["bypass_actors"]):
         return False
     rules = observed.get("rules", [])
     if len(rules) != 1 or rules[0].get("type") != "pull_request":
@@ -676,6 +679,15 @@ def same_review_ruleset(observed: dict, desired: dict) -> bool:
         k in defaults and v == defaults[k] for k, v in extras.items())
 
 
+def main_requires_ci(policy: dict, checks: dict, *, read) -> bool:
+    """CI is required by classic protection, or by the verified owner rule once the override is on."""
+    if org_admin_actors(policy, "main"):
+        reconcile_owner_admin_ruleset(policy, verify_only=True, read=read)
+        return not checks.get("checks")
+    return any(row.get("context") == policy["main"]["required_status_check"] and row.get("app_id") == 15368
+               for row in checks.get("checks", []))
+
+
 def reconcile_main_review_ruleset(policy: dict, *, apply: bool) -> bool:
     """Install/read back replacement before retiring only classic review controls."""
     from prepared_branch_governance import _write
@@ -688,11 +700,7 @@ def reconcile_main_review_ruleset(policy: dict, *, apply: bool) -> bool:
     if (
         not protection.get("enforce_admins", {}).get("enabled")
         or not protection.get("required_conversation_resolution", {}).get("enabled")
-        or not any(
-            c.get("context") == policy["main"]["required_status_check"]
-            and c.get("app_id") == 15368
-            for c in checks.get("checks", [])
-        )
+        or not main_requires_ci(policy, checks, read=gh_json)
     ):
         raise SystemExit(
             "Independent Main CI/admin/conversation protections must remain enabled"
@@ -727,8 +735,7 @@ def reconcile_main_review_ruleset(policy: dict, *, apply: bool) -> bool:
             "Remove and verify Main queue bypass before migrating review enforcement"
         )
     if queue.get("bypass_actors"):
-        if sorted(queue["bypass_actors"], key=lambda a: a.get("actor_id", 0)) != sorted(
-                desired["bypass_actors"], key=lambda a: a.get("actor_id", 0)):
+        if actor_keys(queue["bypass_actors"]) != actor_keys(desired["bypass_actors"]):
             raise SystemExit("Main queue bypass must name only the approved protected owners")
         reconcile_owner_admin_ruleset(policy, verify_only=True, read=gh_json)
     existing = (
@@ -821,7 +828,7 @@ def reconcile_main_merge_policy(policy: dict, *, apply: bool) -> bool:
             "Reconcile required Main review and admin enforcement before queue rollout"
         )
     checks = protection.get("required_status_checks") or {}
-    if not any(
+    if not org_admin_actors(policy, "main") and not any(
         row.get("context") == main["required_status_check"]
         for row in checks.get("checks", [])
     ):
@@ -877,10 +884,8 @@ def reconcile_main_merge_policy(policy: dict, *, apply: bool) -> bool:
         # Native PR/CI/review boundaries remain independent of requester checks.
         reconcile_protected_pipeline_review(policy, verify_only=True, read=gh_json)
         reconcile_owner_admin_ruleset(policy, branch="main", verify_only=True, read=gh_json)
-        if not protection.get("required_conversation_resolution", {}).get("enabled") or not any(
-            row.get("context") == main["required_status_check"] and row.get("app_id") == 15368
-            for row in checks.get("checks", [])
-        ):
+        if (not protection.get("required_conversation_resolution", {}).get("enabled")
+                or not main_requires_ci(policy, checks, read=gh_json)):
             raise SystemExit("Main conversation or GitHub Actions check boundary differs")
         if current and restricted != {"users": users, "teams": [], "apps": []}:
             raise SystemExit("Main writer configuration has unreviewed changes; inspect before removal")
@@ -890,7 +895,7 @@ def reconcile_main_merge_policy(policy: dict, *, apply: bool) -> bool:
     bypass = []
     if policy.get("authorization", {}).get("native_teams"):
         reconcile_owner_admin_ruleset(policy, apply=apply, read=gh_json)
-        bypass = [pipeline_team_actor(gh_json)]
+        bypass = [pipeline_team_actor(gh_json), *org_admin_actors(policy, "main")]
     elif main.get("merge_queue_bypass_users"):
         # Install and read back the native strict CI/PR-only guard BEFORE granting
         # direct merge authority. Ordinary queue users never inherit this exception.
@@ -1120,6 +1125,94 @@ def transition_native_teams(policy, previous, *, apply=False, read=gh_json, auth
     return result
 
 
+def reconcile_org_admin_bypass(policy, *, apply=False, read=gh_json, authority_sha=None):
+    """Match live rules to the emergency override policy, on or off, and change nothing else.
+
+    Turning it on admits the admins to the named rules first and drops the duplicate
+    classic check last. Turning it off runs in reverse, so CI is required at every step.
+    """
+    from prepared_branch_governance import _write
+
+    branches = ("main", "dev", "uat")
+    enabled = bool(org_admin_actors(policy, "main"))
+    other = json.loads(json.dumps(policy))
+    other["authorization"]["org_admin_emergency_bypass"] = not enabled
+    inventory = read(["api", f"repos/{REPO}/rulesets?per_page=100"])
+    if not isinstance(inventory, list) or len(inventory) >= 100:
+        raise SystemExit("Emergency override ruleset inventory is incomplete")
+
+    def rules(source):
+        yield main_review_ruleset(source, read=read), same_review_ruleset
+        for rule in protected_pipeline_review_rulesets(source, read=read):
+            if "refs/heads/main" in rule["conditions"]["ref_name"]["include"]:
+                yield rule, same_review_ruleset
+        for branch in branches:
+            yield main_owner_admin_ruleset(source, read=read, branch=branch), same_owner_admin_ruleset
+        for branch in branches:
+            name = (source["main"]["merge_queue_ruleset_name"] if branch == "main"
+                    else source["branch_flow"]["prepared_branches"][branch]["merge_queue_ruleset_name"])
+            yield {"name": name, "target": "branch", "enforcement": "active",
+                   "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
+                   "bypass_actors": [pipeline_team_actor(read), *org_admin_actors(source, branch)]}, same_queue
+
+    def same_queue(observed, desired):
+        return (all(observed.get(key) == desired[key] for key in ("name", "target", "enforcement", "conditions"))
+                and [rule.get("type") for rule in observed.get("rules", [])] == ["merge_queue"]
+                and actor_keys(observed.get("bypass_actors", [])) == actor_keys(desired["bypass_actors"]))
+
+    rule_plans, check_plans = [], []
+    for (desired, same), (previous, _) in zip(rules(policy), rules(other), strict=True):
+        matches = [row for row in inventory if row.get("name") == desired["name"]]
+        if len(matches) != 1:
+            raise SystemExit(f"Emergency override needs exactly one live rule named {desired['name']}")
+        path = f"repos/{REPO}/rulesets/{matches[0]['id']}"
+        before = read(["api", path])
+        if not (same(before, desired) or same(before, previous)):
+            raise SystemExit(f"Emergency override refuses a rule changed elsewhere: {desired['name']}")
+        body = {key: before[key] for key in ("name", "target", "enforcement", "conditions", "rules")}
+        body["bypass_actors"] = desired["bypass_actors"]
+        rule_plans.append((desired["name"], path, before, body, "PUT", not same(before, desired),
+                           lambda after, desired=desired, same=same: same(after, desired)))
+    for branch in branches:
+        path = f"repos/{REPO}/branches/{branch}/protection/required_status_checks"
+        protection = read(["api", f"repos/{REPO}/branches/{branch}/protection"])
+        ci = [{"context": policy["main"]["required_status_check"], "app_id": 15368}]
+        before = protection.get("required_status_checks") or {}
+        if (not protection.get("enforce_admins", {}).get("enabled") or before.get("strict") is not False
+                or before.get("checks") not in ([], ci)):
+            raise SystemExit(f"Emergency override refuses changed classic protection on {branch}")
+        wanted = [] if enabled else ci
+        check_plans.append((f"{branch} classic check", path, before, {"strict": False, "checks": wanted}, "PATCH",
+                            before["checks"] != wanted,
+                            lambda after, wanted=wanted: after.get("checks") == wanted and after.get("strict") is False))
+    changed = 0
+    for name, path, before, body, method, differs, confirmed in (
+            rule_plans + check_plans if enabled else check_plans + rule_plans):
+        print(f"  {name}: change={differs}")
+        changed += differs
+        if not (apply and differs):
+            continue
+        if authority_sha and read(["api", f"repos/{REPO}/git/ref/heads/main"]).get("object", {}).get("sha") != authority_sha:
+            raise SystemExit("Main advanced; replan before changing protections")
+        if read(["api", path]) != before:
+            raise SystemExit(f"{name} changed during planning; nothing was replaced")
+        _write(path, body, method)
+        if not confirmed(read(["api", path])):
+            raise SystemExit(f"{name} readback differs; inspect before continuing")
+    return changed
+
+
+def require_landed_main(policy: dict, current: str) -> None:
+    from github_team_authority import local_policy
+
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != current:
+        raise SystemExit("This transition must execute from the landed Main revision")
+    if policy != local_policy(json.loads(subprocess.check_output(["git", "show", f"{current}:config/ci-governance.json"], text=True))):
+        raise SystemExit("This transition's policy differs from landed Main")
+    subprocess.run(["git", "diff", "--exit-code", current, "--", "scripts/ci/apply-governance.py",
+                    "scripts/ci/prepared_branch_governance.py", "config/ci-governance.json"], check=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1135,6 +1228,8 @@ def main() -> int:
                     help="Stage A: add independent native path review while retaining all existing safeguards.")
     ap.add_argument("--native-team-transition", metavar="PREVIOUS_MAIN_SHA",
                     help="Reconcile exact historical user exceptions to current pipeline-editor Team; preserves all controls.")
+    ap.add_argument("--org-admin-emergency-bypass", action="store_true",
+                    help="Match the live rules to authorization.org_admin_emergency_bypass on main, dev and uat.")
     ap.add_argument("--queue-timeouts", action="store_true",
                     help="Reconcile reviewed queue response/build limits; preserve merge and review authority.")
     args = ap.parse_args()
@@ -1153,16 +1248,19 @@ def main() -> int:
             raise SystemExit("Native transition requires an immutable preceding Main SHA")
         current = gh_json(["api", f"repos/{REPO}/git/ref/heads/main"])["object"]["sha"]
         subprocess.run(["git", "merge-base", "--is-ancestor", prior, current], check=True, timeout=30)
-        if args.apply and subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != current:
-            raise SystemExit("Native transition must execute from the landed Main revision")
         if args.apply:
-            from github_team_authority import local_policy
-            if policy != local_policy(json.loads(subprocess.check_output(["git", "show", f"{current}:config/ci-governance.json"], text=True))):
-                raise SystemExit("Native transition policy differs from landed Main")
-            subprocess.run(["git", "diff", "--exit-code", current, "--", "scripts/ci/apply-governance.py",
-                            "scripts/ci/prepared_branch_governance.py", "config/ci-governance.json"], check=True)
+            require_landed_main(policy, current)
         previous = json.loads(subprocess.check_output(["git", "show", f"{prior}:config/ci-governance.json"], text=True))
         transition_native_teams(policy, previous, apply=args.apply, authority_sha=current)
+        return 0
+    if args.org_admin_emergency_bypass:
+        if args.branch or args.main_review_policy or args.main_merge_policy or args.protected_pipeline_review_policy:
+            raise SystemExit("The emergency override cannot be combined with another governance operation")
+        current = gh_json(["api", f"repos/{REPO}/git/ref/heads/main"])["object"]["sha"]
+        if args.apply:
+            require_landed_main(policy, current)
+        changed = reconcile_org_admin_bypass(policy, apply=args.apply, authority_sha=current)
+        print(f"Emergency override: {changed} setting(s) {'updated' if args.apply else 'would change'}.")
         return 0
     if args.queue_timeouts:
         if args.branch or args.main_review_policy or args.main_merge_policy or args.protected_pipeline_review_policy:

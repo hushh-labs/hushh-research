@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, Mic, Play, StopSquare, Trash2 } from "@/components/icons";
+import { ArrowDown, Mic, Play, StopSquare } from "@/components/icons";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
 import { appendVoiceMessage, formatVoiceDuration, MAX_VOICE_MESSAGE_MS } from "@/lib/direct-messages/voice-message";
@@ -288,13 +288,37 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         </button>
       </span>
     ) : null}
-    <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
-    <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" title={phase === "starting" ? "Cancel recording" : "Discard recording"} onClick={cancel}><Trash2 className={styles.recordingDiscardIcon} aria-hidden="true" /></button>
+    <span className={styles.recordingStatus} role="status">
+      <span className={styles.recordingDot} data-paused={phase === "paused" || undefined} aria-hidden="true" />
+      {phase === "paused" ? (
+        <>
+          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+          {" · "}
+          <span className={styles.recordingStatusLabel}>Paused</span>
+        </>
+      ) : phase === "recording" ? (
+        <>
+          <span className={styles.recordingStatusLabel}>Recording</span>
+          {" "}
+          <span className={styles.recordingTimer}>{formatVoiceDuration(elapsed)}</span>
+        </>
+      ) : (
+        <span className={styles.recordingStatusLabel}>
+          {phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : "Pausing…"}
+        </span>
+      )}
+    </span>
+    <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" title={phase === "starting" ? "Cancel recording" : "Discard recording"} onClick={cancel}>
+      <span>Cancel</span>
+    </button>
     <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
       disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
       onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>
       {phase === "paused" ? <Play className="h-5 w-5" aria-hidden="true" /> : <StopSquare className={styles.recordingStopIcon} aria-hidden="true" />}
     </button>
-    <button type="button" className={styles.sendButton} aria-label="Send voice message" disabled={phase !== "recording" && phase !== "paused"} onClick={() => void finish()}><ArrowDown className={styles.recordingSendIcon} aria-hidden="true" /></button>
+    <button type="button" className={`${styles.sendButton} ${styles.recordingSendPill}`} aria-label="Send voice message" disabled={phase !== "recording" && phase !== "paused"} onClick={() => void finish()}>
+      <ArrowDown className={styles.recordingSendIcon} aria-hidden="true" />
+      <span>Send</span>
+    </button>
   </div>;
 }

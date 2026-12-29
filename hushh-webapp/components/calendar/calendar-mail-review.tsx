@@ -5,10 +5,12 @@ import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
+import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import { MailEmailDialog } from "@/components/gmail/mail-email-dialog";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
 import { zoneAbbreviation, upperMeridiem } from "@/lib/calendar/calendar-insights-library-model";
 import { rangeLabel } from "@/lib/calendar/calendar-schedule-model";
+import { proposalBody } from "@/lib/calendar/calendar-proposal-mail";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
 import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
@@ -67,6 +69,10 @@ export function CalendarMailReview({ readDay, request, zone, busy, onClose, onRe
   useEffect(() => { lanes.current = mail?.readableLanes; }, [mail?.readableLanes]);
   const { box, source, action } = request;
   const waiting = Boolean(action.mail?.waiting);
+  const account = mail?.accounts?.find(row => row.accountId === box.account);
+  const checked = mail?.private && !mail.inventoryFailed && !mail.resolving && !mail.revalidating;
+  const needsMail = checked && (!account || account.credentialId !== box.connection ||
+    account.status !== "connected" || !account.capabilities.manage);
   const proposed = proposedTime(request.proposal);
   const due = action.due ? shortDay(action.due) : "";
   const from = [`${waiting ? "Waiting on" : "From"} ${request.person || "Mail"}`, proposed ? "" : shortDay(request.askedOn)].filter(Boolean).join(" · ");
@@ -100,7 +106,12 @@ export function CalendarMailReview({ readDay, request, zone, busy, onClose, onRe
   const answers = <>
     <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${sheet.soft}`}
       disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving…" : "Mark done"}</MorphyButton>
-    {source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
+    {request.meeting && source && !waiting && needsMail ? <>
+      <span>{account ? "Reconnect Mail to send a proposal." : "Connect Mail to send a proposal."}</span>
+      <ProfileConnectorsLink connectorId="gmail" onClick={onClose} className={`${sheet.pill} ${sheet.soft}`}>
+        {account ? "Reconnect Mail" : "Connect Mail"}
+      </ProfileConnectorsLink>
+    </> : source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
       disabled={busy || saving} onClick={() => waiting ? setView("email") : draft()}>{waiting ? "View mail" : "Draft reply"}</MorphyButton> : null}
   </>;
 
@@ -113,6 +124,10 @@ export function CalendarMailReview({ readDay, request, zone, busy, onClose, onRe
           links={source && !waiting ? [{ label: "View email", run: () => setView("email") }] : []}
           actions={request.meeting ? null : answers}>
           {request.meeting ? <MeetingTimeFields key={JSON.stringify(request.proposal)} readDay={readDay} proposal={request.proposal} zone={zone} busy={busy || saving} onReview={onReview}
+            onPropose={source && !waiting && !needsMail ? (start, end, timeZone) => setReply({
+              kind: "reply", box, source, subject: action.title, to: null,
+              initialBody: proposalBody(request.person, { start_at: start, end_at: end }, timeZone),
+            }) : undefined}
             buttonClassName={`${sheet.pill} ${sheet.primary}`} trailing={answers} /> : null}
           {request.documents && !waiting ? <FindDocuments busy={busy || saving} /> : null}
         </RequestDetail>

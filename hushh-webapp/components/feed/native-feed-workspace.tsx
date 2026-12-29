@@ -212,7 +212,7 @@ function NativeFeedBody({ model, presentation, runWeb, activationRevision, view,
       const item = selected.value, view = presentFeedItem(item);
       section("history-actions", [
         ...(view.href || item.event_type === "document_share_files_sent" ? [action("open-history", "Open", () => item.event_type === "document_share_files_sent" ? runWeb(() => model.openHistory(item)) : model.openHistory(item), { chevron: true })] : []),
-        action("keep", "Keep in Feed", () => toast.success("Kept in Feed")),
+        action("keep", "Keep in Feed", () => setSelectedKey(null)),
         action("remove", armed === "history-remove" ? "Confirm remove from Feed" : "Remove from Feed", async () => {
           if (armed !== "history-remove") { setArmed("history-remove"); return; }
           setArmed(null); await model.removeHistory(item); if (current()) setSelectedKey(null);
