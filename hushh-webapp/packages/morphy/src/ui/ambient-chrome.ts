@@ -644,7 +644,16 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   // mutation the tone genuinely depends on; route settles arrive through
   // requestAmbientChromeSample() from the controller instead of a body-wide
   // subtree observer.
-  const observer = new MutationObserver(requestSample);
+  // <html> also carries keyboard and platform classes. Those say nothing about
+  // the surface colour, and sampling on them forced a whole-page style pass in
+  // the frame the keyboard starts to move.
+  let dark = root.classList.contains("dark");
+  const observer = new MutationObserver(() => {
+    const next = root.classList.contains("dark");
+    if (next === dark) return;
+    dark = next;
+    requestSample();
+  });
   observer.observe(root, { attributes: true, attributeFilter: ["class"] });
   // A route settle asks for a sample on the same frame the incoming page
   // takes its first style, layout and paint; the hit-tests and computed-style

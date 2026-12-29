@@ -91,6 +91,27 @@ const NON_BAR_FOCUS =
 const BAR_FOCUS =
   '[data-agent-chat-composer-form="root"],[data-agent-dock-composer],[data-direct-message-composer-input]';
 
+const KB_SURFACE =
+  '[data-slot="dialog-content"],[data-slot="sheet-content"],[data-vaul-drawer],[data-agent-history-drawer]';
+const kbHosts = new Set<HTMLElement>();
+
+/**
+ * Where the keyboard height is published. Every element inherits a custom
+ * property from <html>, so writing it there restyles the whole app, hidden
+ * tabs and closed panes included. A sheet, dialog or drawer sits directly
+ * under <body>, apart from the app, so while its own field is focused it
+ * alone gets the height and the page behind it is left alone. The native
+ * overlay geometry is computed on <html>, so that mode keeps the root write.
+ */
+function keyboardHost(): HTMLElement {
+  const root = document.documentElement;
+  const surface = document.activeElement?.closest<HTMLElement>(KB_SURFACE);
+  if (!surface || root.dataset.pageMarks?.includes("native-seat")) return root;
+  let host = surface;
+  while (host.parentElement && host.parentElement !== document.body) host = host.parentElement;
+  return host.parentElement && !host.matches("[data-app-shell-root], :has([data-app-shell-root])") ? host : root;
+}
+
 const isVisible = (el: HTMLElement | null): el is HTMLElement =>
   Boolean(el?.isConnected && !el.closest("[hidden],[inert],.hidden"));
 
@@ -292,8 +313,18 @@ function setKeyboardHeight(px: number, open: boolean = px > 0, resizes = false):
   const nextResizes = open && resizes;
   window.__HUSHH_KB_OPEN__ = open;
   window.__HUSHH_KB_HEIGHT_PX__ = clamped;
-  if (root.style.getPropertyValue("--kb-height") !== nextHeight) {
-    root.style.setProperty("--kb-height", nextHeight);
+  // A surface keeps its height until the keyboard closes, so moving to a field
+  // in another surface never drops the first one behind the keyboard.
+  if (clamped > 0) kbHosts.add(keyboardHost());
+  else {
+    for (const host of kbHosts) if (host !== root) host.style.removeProperty("--kb-height");
+    kbHosts.clear();
+    kbHosts.add(root);
+  }
+  for (const host of kbHosts) {
+    if (host.style.getPropertyValue("--kb-height") !== nextHeight) {
+      host.style.setProperty("--kb-height", nextHeight);
+    }
   }
   if (root.style.getPropertyValue("--kb-live-height")) {
     root.style.removeProperty("--kb-live-height");
@@ -384,6 +415,10 @@ export function KeyboardInsetManager() {
     const onFocusIn = (event: FocusEvent) => {
       cancelScroll();
       if (!isKeyboardOpenNow()) return;
+      const height = window.__HUSHH_KB_HEIGHT_PX__ ?? 0;
+      if (height > 0 && isEditableElement(event.target as HTMLElement | null) && !kbHosts.has(keyboardHost())) {
+        setKeyboardHeight(height, true, document.documentElement.classList.contains("kb-resizes"));
+      }
       scrollEditableIntoView(event.target as HTMLElement | null);
     };
     document.addEventListener("focusin", onFocusIn, true);

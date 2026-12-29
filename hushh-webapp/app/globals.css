@@ -4453,7 +4453,10 @@ html.native-ios .agent-chat-workspace[data-agent-chat-workspace="page"] {
    This max-height replaces the base rule's, so it repeats the top safe-area
    subtraction; otherwise a dialog with a search field (e.g. Connect's scopes
    modal) would lose Dynamic Island clearance the moment its keyboard opened. */
-html.kb-open [data-slot="dialog-content"]:not([data-keyboard-anchor="bottom"]):not(.native-feature-page) {
+/* A page-wide keyboard rule must end in an attribute only its own element has.
+   One that ends in a tag or in data-slot restyles every element that matches,
+   in the frame the keyboard starts to move. */
+html.kb-open [data-keyboard-band]:not([data-keyboard-anchor="bottom"]):not(.native-feature-page) {
   max-height: calc(
     100dvh - 2rem - var(--kb-height, 0px) -
       var(--app-safe-area-top-effective, 0px)
@@ -4578,14 +4581,14 @@ html.kb-open [data-agent-bar-shell]:has([data-voice-mode="typing"]) [data-testid
 
 /* The small iPhone keyboard leaves room for the Circle search, result list,
    and invite action only when its already-read helper line is collapsed. */
-html.kb-open [data-circle-invite-picker] [data-slot="sheet-description"] {
+html.kb-open [data-circle-invite-picker] [data-circle-invite-help] {
   display: none;
 }
 html.kb-open [data-circle-invite-picker] {
   padding-top: .25rem;
   padding-bottom: .25rem;
 }
-html.kb-open [data-circle-invite-picker] [data-slot="sheet-header"] {
+html.kb-open [data-circle-invite-picker] [data-circle-invite-header] {
   gap: 0;
   padding: .375rem .5rem 0;
 }
@@ -4593,7 +4596,7 @@ html.kb-open [data-circle-invite-content] {
   margin-top: 0;
   gap: 0;
 }
-html.kb-open [data-circle-invite-picker] .circle-invite-group > div:first-child {
+html.kb-open [data-circle-invite-picker] .circle-invite-group > [data-settings-group-header] {
   position: absolute;
   width: 1px;
   height: 1px;
