@@ -18,6 +18,7 @@ import {
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
+import { createPointerVelocityTracker } from "../physics/closed-form-spring";
 import { afterMotion, isMotionActive } from "../physics/motion-activity";
 
 // afterMotion can wake during a long gesture. Check again in the frame
@@ -146,6 +147,15 @@ export function clampSwipePosition(
   const upperBound = Math.max(0, optionCount - 1);
   if (!Number.isFinite(position)) return 0;
   return Math.min(Math.max(position, 0), upperBound);
+}
+
+const DRAG_THRESHOLD = 6;
+const FLICK_PX_PER_SECOND = 450;
+
+function releasePage(start: number, position: number, velocity: number, count: number) {
+  const page = Math.abs(velocity) < FLICK_PX_PER_SECOND ? Math.round(position)
+    : velocity > 0 ? Math.ceil(position) : Math.floor(position);
+  return clampSwipePosition(Math.max(start - 1, Math.min(start + 1, page)), count);
 }
 
 /**
@@ -524,6 +534,8 @@ export function SwipeViews({
   useLayoutEffect(() => {
     disabledRef.current = disabled;
   }, [disabled]);
+  const velocityTracker = useMemo(() => createPointerVelocityTracker(), []);
+  const mouseDrag = useRef(false);
   const watchDrag = useCallback(
     (emblaApi: EmblaCarouselType, event: Event) => {
       if (
@@ -534,11 +546,16 @@ export function SwipeViews({
       ) {
         return false;
       }
+      mouseDrag.current = event.type === "mousedown";
+      const point = mouseDrag.current ? event as MouseEvent : (event as TouchEvent).touches?.[0];
+      if (point) velocityTracker.reset(point.clientX, event.timeStamp);
       return true;
     },
-    [],
+    [velocityTracker],
   );
+  const [direction, setDirection] = useState<"ltr" | "rtl">("ltr");
   const [emblaRef, emblaApi] = useEmblaCarousel({
+    direction,
     loop: false,
     dragFree: false,
     // Every pane rests with its own left edge on the viewport's. Embla's
@@ -552,7 +569,7 @@ export function SwipeViews({
     // snap parameter (not milliseconds); 16 is deliberately quicker than
     // the default while retaining enough motion for the live tab underline.
     duration: 16,
-    dragThreshold: 6,
+    dragThreshold: DRAG_THRESHOLD,
     skipSnaps: false,
     // Pane content streams, charts, and cached resources change height often.
     // Embla's default ResizeObserver reacts to every observed target -- the
@@ -574,6 +591,10 @@ export function SwipeViews({
     watchResize: false,
     watchDrag,
   });
+  const attachViewport = useCallback((node: HTMLDivElement | null) => {
+    if (node) setDirection(node.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr");
+    emblaRef(node);
+  }, [emblaRef]);
   const panels = useMemo(() => React.Children.toArray(children), [children]);
   const selectedIndex = options.findIndex((option) => option.value === activeValue);
   const activeIndex = Math.max(0, selectedIndex);
@@ -1234,7 +1255,49 @@ export function SwipeViews({
         reportArrivalRef.current(arrivedIndex);
       }
     };
+    let restoreTarget: (() => void) | undefined;
+    const clearRelease = () => {
+      restoreTarget?.();
+      restoreTarget = undefined;
+    };
     const onPointerDown = () => {
+      clearRelease();
+      const engine = emblaApi.internalEngine?.();
+      const width = engine?.slideRects?.[0]?.width;
+      if (engine?.scrollTo && typeof width === "number" && width > 0) {
+        const start = resolveVisualIndex(emblaApi, options.length);
+        const mouse = mouseDrag.current;
+        const node = mouse ? engine.ownerDocument : emblaApi.rootNode();
+        let velocity = 0;
+        const move = (event: Event) => {
+          const point = mouse ? event as MouseEvent : (event as TouchEvent).touches[0];
+          if (point) velocityTracker.push(point.clientX, event.timeStamp);
+        };
+        const release = (event: Event) => {
+          velocity = -engine.axis.direction(velocityTracker.velocityPxPerSec(event.timeStamp));
+        };
+        node.addEventListener(mouse ? "mousemove" : "touchmove", move, { capture: true, passive: true });
+        node.addEventListener(mouse ? "mouseup" : "touchend", release, true);
+
+        // Embla 8 releases through distance before pointerUp. Replace its
+        // selected-index step here so no offscreen selection reaches the route.
+        const { distance } = engine.scrollTo;
+        engine.scrollTo.distance = (force, snap) => {
+          if (!snap) return distance(force, false);
+          const rendered = engine.offsetLocation.get();
+          const target = engine.target.get();
+          // A flick can finish before the first drag frame is drawn.
+          const offset = Math.abs(rendered + start * width) <= ARRIVED_TOLERANCE_PX ? target : rendered;
+          const speed = Math.abs(target + start * width) > DRAG_THRESHOLD ? velocity : 0;
+          const index = releasePage(start, -offset / width, speed, options.length);
+          distance(-index * width - target, true);
+        };
+        restoreTarget = () => {
+          node.removeEventListener(mouse ? "mousemove" : "touchmove", move, true);
+          node.removeEventListener(mouse ? "mouseup" : "touchend", release, true);
+          engine.scrollTo.distance = distance;
+        };
+      }
       arrivedValueRef.current = null;
       dragClickPending.current = false;
       suppressDraggedControlClickUntilRef.current = 0;
@@ -1247,6 +1310,7 @@ export function SwipeViews({
       syncTabIndicator(true);
     };
     const onPointerUp = () => {
+      clearRelease();
       // Preserve the progress-driven indicator until Embla settles after a
       // real horizontal move. A tap or vertical intent has no settle motion,
       // so it can return to route-driven state immediately.
@@ -1266,8 +1330,11 @@ export function SwipeViews({
     emblaApi.on("scroll", onScroll);
     emblaApi.on("pointerDown", onPointerDown);
     emblaApi.on("pointerUp", onPointerUp);
+    emblaApi.on("reInit", clearRelease);
 
     return () => {
+      clearRelease();
+      emblaApi.off("reInit", clearRelease);
       emblaApi.off("scroll", onScroll);
       emblaApi.off("pointerDown", onPointerDown);
       emblaApi.off("pointerUp", onPointerUp);
@@ -1279,6 +1346,7 @@ export function SwipeViews({
     emblaApi,
     options.length,
     preserveControlActivationAfterSwipe,
+    velocityTracker,
     releaseHeightFloor,
     syncTabIndicator,
   ]);
@@ -1291,19 +1359,19 @@ export function SwipeViews({
     if (!emblaApi) return;
     const root = emblaApi.rootNode();
     if (!root) return;
+    const sign = direction === "rtl" ? -1 : 1;
     let handoff: {
-      rail: HTMLElement;
       startX: number;
       startY: number;
-      startTime: number;
+      velocity: ReturnType<typeof createPointerVelocityTracker>;
       rootWidth: number;
-      atLeftEdge: boolean;
-      atRightEdge: boolean;
+      atStart: boolean;
+      atEnd: boolean;
       locked: "undecided" | "handoff" | "rail";
     } | null = null;
 
     const onTouchStart = (event: TouchEvent) => {
-      if (disabledRef.current || event.touches.length !== 1) {
+      if (disabledRef.current || event.touches.length !== 1 || emblaApi.internalEngine?.().dragHandler?.pointerDown?.()) {
         handoff = null;
         return;
       }
@@ -1317,22 +1385,26 @@ export function SwipeViews({
         handoff = null;
         return;
       }
-      const atLeftEdge = rail.scrollLeft <= 1;
-      const atRightEdge = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2;
-      if (!atLeftEdge && !atRightEdge) {
+      const max = rail.scrollWidth - rail.clientWidth;
+      const left = rail.closest<HTMLElement>("[dir]")?.dir === "rtl" ? max + rail.scrollLeft : rail.scrollLeft;
+      const offset = direction === "rtl" ? max - left : left;
+      const atStart = offset <= 1;
+      const atEnd = offset >= max - 2;
+      if (!atStart && !atEnd) {
         handoff = null;
         return;
       }
       const cachedWidth =
         emblaApi.internalEngine?.().containerRect?.width ?? root.clientWidth;
+      const velocity = createPointerVelocityTracker();
+      velocity.reset(touch.clientX, event.timeStamp);
       handoff = {
-        rail,
         startX: touch.clientX,
         startY: touch.clientY,
-        startTime: event.timeStamp || performance.now(),
+        velocity,
         rootWidth: Math.max(1, cachedWidth || 1),
-        atLeftEdge,
-        atRightEdge,
+        atStart,
+        atEnd,
         locked: "undecided",
       };
     };
@@ -1341,15 +1413,16 @@ export function SwipeViews({
       if (!handoff || event.touches.length !== 1) return;
       const touch = event.touches[0];
       if (!touch) return;
-      const dx = touch.clientX - handoff.startX;
+      handoff.velocity.push(touch.clientX, event.timeStamp);
+      const dx = (touch.clientX - handoff.startX) * sign;
       const dy = touch.clientY - handoff.startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
       if (handoff.locked === "undecided") {
         if (absX < 10 && absY < 10) return;
-        const pullsPastLeft = dx > 0 && handoff.atLeftEdge && activeIndexRef.current > 0;
-        const pullsPastRight = dx < 0 && handoff.atRightEdge && activeIndexRef.current < options.length - 1;
-        if (absX > absY * 1.4 && (pullsPastLeft || pullsPastRight)) {
+        const pullsPastStart = dx > 0 && handoff.atStart && activeIndexRef.current > 0;
+        const pullsPastEnd = dx < 0 && handoff.atEnd && activeIndexRef.current < options.length - 1;
+        if (absX > absY * 1.4 && (pullsPastStart || pullsPastEnd)) {
           handoff.locked = "handoff";
         } else {
           handoff.locked = "rail";
@@ -1372,19 +1445,14 @@ export function SwipeViews({
       if (current.locked !== "handoff" || event.changedTouches.length !== 1) return;
       const touch = event.changedTouches[0];
       if (!touch) return;
-      const dx = touch.clientX - current.startX;
+      const dx = (touch.clientX - current.startX) * sign;
       const dy = touch.clientY - current.startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
-      const elapsed = Math.max(1, (event.timeStamp || performance.now()) - current.startTime);
-      const velocity = absX / elapsed;
-      const targetIndex = activeIndexRef.current + (dx < 0 ? 1 : -1);
-      if (
-        targetIndex >= 0 &&
-        targetIndex < options.length &&
-        absX > absY * 1.35 &&
-        (absX >= 52 || (absX >= 24 && velocity >= 0.45))
-      ) {
+      const start = activeIndexRef.current;
+      const speed = -sign * current.velocity.velocityPxPerSec(event.timeStamp);
+      const targetIndex = releasePage(start, start - dx / current.rootWidth, speed, options.length);
+      if (targetIndex !== start && absX > absY * 1.35 && absX >= 24) {
         suppressDraggedControlClickUntilRef.current =
           (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
         const nextValue = options[targetIndex]?.value;
@@ -1416,7 +1484,7 @@ export function SwipeViews({
       root.removeEventListener("touchend", onTouchEnd);
       root.removeEventListener("touchcancel", onCancel);
     };
-  }, [emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
+  }, [direction, emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
 
   return (
     <div
@@ -1456,7 +1524,7 @@ export function SwipeViews({
         "relative w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
         className,
       )}
-      ref={emblaRef}
+      ref={attachViewport}
       style={{
         minHeight: fillMode
           ? fillMinHeight !== null
