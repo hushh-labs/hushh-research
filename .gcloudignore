@@ -86,6 +86,9 @@ assets/
 # Approved Wallet artwork is runtime content, including its nested asset folder.
 !consent-protocol/hushh_mcp/resources/wallet-artwork/assets/
 !consent-protocol/hushh_mcp/resources/wallet-artwork/assets/**
+# Approved Ink & Gold onboarding runtime assets (fonts, mascot, grain, skateboard).
+!hushh-webapp/components/one-ui/assets/
+!hushh-webapp/components/one-ui/assets/**
 # deploy/
 *.sh
 *.ps1
