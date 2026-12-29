@@ -384,6 +384,7 @@ import {
   AGENT_FAULT_TEXT,
   resolveAgentEdgeState,
   resolveAgentFault,
+  useAgentRimState,
 } from "@/lib/agent/agent-edge-state";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
@@ -4458,20 +4459,24 @@ export function AgentChatWorkspace({
     statusText: null,
   }) : null;
 
-  // The pill's border is the only status mark beside the name; the subtitle
-  // says the same thing in words. See `resolveAgentEdgeState`.
   const agentHeaderStatusId = useId();
-  const agentEdgeState = resolveAgentEdgeState({
-    isPuppySurface,
-    hasAgentAccess: !authLoading && Boolean(applicationOwnerId) && isVaultUnlocked &&
-      Boolean(vaultOwnerToken) && tokenIsFresh,
-    isConfirmedStart,
-    isPendingWake: chatWake.isChecking || isQueueWarmingWait || isTurnWaking ||
-      chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking",
-    fault: agentFault,
-    livePresence: chatWake.livePresence,
-    isStreaming,
-    isBusy: isChatLoading || isToolWorking || isVisiblePkmMemoryWorking || activeToolCalls.length > 0,
+  const agentBusy = isChatLoading || isToolWorking || isVisiblePkmMemoryWorking ||
+    activeToolCalls.length > 0 || voiceState === "thinking";
+  const agentEdgeState = useAgentRimState({
+    enabled: runtimeEnabled && !isPuppySurface,
+    includeRefresh: true,
+    active: isStreaming || agentBusy,
+    connection: resolveAgentEdgeState({
+      isPuppySurface,
+      hasAgentAccess: hasChatAccess,
+      isConfirmedStart,
+      isPendingWake: chatWake.isChecking || isQueueWarmingWait || isTurnWaking ||
+        chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking",
+      fault: agentFault,
+      livePresence: chatWake.livePresence,
+      isStreaming,
+      isBusy: agentBusy,
+    }),
   });
 
   useEffect(() => {

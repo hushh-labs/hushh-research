@@ -58,6 +58,7 @@ import {
   type AgentActivityIcon,
 } from "@/components/agent/agent-turn-stream-panel";
 import { MailRowsProvider, mailRowsOf } from "@/components/agent/mail-answer-rows";
+import { AgentThinkingRim } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
@@ -844,6 +845,7 @@ export const AgentBubble = memo(function AgentBubble({
       <Collapsible
         open={thoughtExpandedInline}
         onOpenChange={setThoughtExpandedInline}
+        data-agent-thought-rim="true"
         className="mb-1"
       >
         <div className="flex items-center justify-between gap-2">
@@ -860,13 +862,11 @@ export const AgentBubble = memo(function AgentBubble({
                 "group relative inline-flex min-h-7 [@media(pointer:coarse)]:min-h-11 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
-              {isThinkingStreaming ? (
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-                />
-              ) : null}
-              <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
+              <AgentThinkingRim
+                active={isStreaming}
+                fault={streamEvents.some((event) => event.status === "error")}
+              />
+              <span>
                 {isThinkingStreaming ? "Thinking…" : "Thought process"}
               </span>
               {isThinkingStreaming && activeHeading ? (
