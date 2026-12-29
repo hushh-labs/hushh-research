@@ -25,6 +25,7 @@ import {
 import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
 import { ensureSharedToAceMigration } from "@/lib/services/shared-to-ace-migration-service";
 import { warmGeminiRuntimeConnection } from "@/lib/connections/gemini-runtime-configuration";
+import { prewarmKaiPlacement } from "@/lib/finance/finance-placement";
 
 import { normalizeStoredPortfolio } from "@/lib/utils/portfolio-normalize";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
@@ -290,6 +291,8 @@ async function warmAgentResources(
   }
   if (priority !== "pkm") {
     void prewarmPrivateGoogleConnectorStatuses(owner.userId, epoch);
+    // Finance asks where the agent runs before it opens. Have that read under way.
+    prewarmKaiPlacement();
   }
   // A successful chat import already invalidates the workspace's history.
   if (priority !== "pkm" && !chat) {

@@ -5,6 +5,9 @@ import type { PortfolioData } from "@/components/finance/types/portfolio";
 import { publishPublicStockQuotes } from "@/lib/finance/public-quote-cache";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
 const USER_ID = "owner-live-wait";
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -13,9 +16,9 @@ vi.mock("@/hooks/use-auth", () => ({
 
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({
-    isVaultUnlocked: false,
-    vaultKey: null,
-    vaultOwnerToken: null,
+    isVaultUnlocked: true,
+    vaultKey: "fixture",
+    vaultOwnerToken: "fixture",
   }),
 }));
 
@@ -30,6 +33,7 @@ vi.mock("@/lib/services/public-stock-quote", async (importOriginal) => {
 describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.spyOn(KaiFinancialResourceService, "readForAnswer").mockImplementation(() => new Promise(() => {}));
     CacheService.getInstance().clear();
     publishPublicStockQuotes([
       {
@@ -47,7 +51,43 @@ describe("FinanceMoneySummaryCard live-quote wait fallback", () => {
   afterEach(() => {
     cleanup();
     CacheService.getInstance().clear();
+    vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  const saved = {
+    total_value: 200, cash_balance: 200,
+    account_info: { currency: "USD" },
+    account_summary: { ending_value: 200, cash_balance: 200 },
+    holdings: [{ symbol: "CASH", quantity: 200, price: 1, market_value: 200, is_cash_equivalent: true }],
+  } as PortfolioData;
+
+  it.each([true, false])("settles a superseded balance read with prior paint=%s", async (warm) => {
+    let resolve!: (value: null) => void;
+    vi.mocked(KaiFinancialResourceService.readForAnswer).mockReturnValueOnce(
+      new Promise<null>((done) => { resolve = done; }),
+    );
+    const cache = CacheService.getInstance();
+    const key = CACHE_KEYS.KAI_FINANCIAL_RESOURCE(USER_ID);
+    if (warm) cache.set(key, { userId: USER_ID, activePortfolio: saved }, 1);
+    vi.advanceTimersByTime(10);
+    render(<FinanceMoneySummaryCard />);
+    expect(Boolean(screen.queryByTestId("finance-home-money-summary"))).toBe(warm);
+    act(() => KaiFinancialResourceService.invalidate(USER_ID));
+    await act(async () => resolve(null));
+    act(() => cache.set(key, { userId: USER_ID, activePortfolio: saved }));
+    expect(Boolean(screen.queryByTestId("finance-home-money-summary"))).toBe(warm);
+    expect(Boolean(screen.queryByTestId("finance-home-money-cta"))).toBe(!warm);
+    act(() => advanceVaultSessionEpoch());
+    expect(screen.queryByTestId("finance-home-money-summary")).toBeNull();
+  });
+
+  it("does not substitute a legacy portfolio when the active source is empty", () => {
+    const cache = CacheService.getInstance();
+    cache.set(CACHE_KEYS.PORTFOLIO_DATA(USER_ID), saved);
+    cache.set(CACHE_KEYS.KAI_FINANCIAL_RESOURCE(USER_ID), { userId: USER_ID, activePortfolio: null });
+    render(<FinanceMoneySummaryCard />);
+    expect(screen.queryByTestId("finance-home-money-summary")).toBeNull();
   });
 
   it("exits loading after 1200ms when global cache has unrelated quotes and portfolio holding is unpriced", () => {

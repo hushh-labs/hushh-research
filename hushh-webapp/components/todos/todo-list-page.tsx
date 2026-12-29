@@ -196,7 +196,8 @@ function OwnerTodoListPage({
   const [scheduleDetailId, setScheduleDetailId] = useState<string | null>(null);
   const [linkedOccurrenceId, setLinkedOccurrenceId] = useState<string | null>(null);
   const [itemsLoading, setItemsLoading] = useState(false);
-  const [itemsLoaded, setItemsLoaded] = useState(false);
+  // Which owner, unlock and goal the live lists on screen belong to.
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [itemsLoadError, setItemsLoadError] = useState(false);
   const itemsLoadRevision = useRef(0);
   const [savingTaskIds, setSavingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -222,7 +223,10 @@ function OwnerTodoListPage({
   const writeReady = Boolean(
     userId && isVaultUnlocked && vaultKey && vaultOwnerToken,
   );
-  const confirmed = writeReady && itemsLoaded && !itemsLoading && !itemsLoadError;
+  // A background reload keeps the live lists, so changes stay possible while it runs.
+  const itemsScope = `${userId ?? ""}:${epoch}:${requestedGoal ?? ""}`;
+  const itemsLoaded = loadedScope === itemsScope;
+  const confirmed = writeReady && itemsLoaded && !itemsLoadError;
   const waitingForFirstCopy = writeReady && (!itemsLoaded || itemsLoading) && !previous && !choicesLoaded;
   const coldPrivateAllowed = Boolean(userId && !writeReady && !explicitlyLocked);
   const [coldPodState, setColdPodState] = useState<{
@@ -339,13 +343,12 @@ function OwnerTodoListPage({
     if (!userId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
       setTasks([]);
       setItemsLoading(false);
-      setItemsLoaded(false);
+      setLoadedScope(null);
       setItemsLoadError(false);
       return;
     }
     const startedAt = performance.now();
     setItemsLoading(true);
-    setItemsLoaded(false);
     setItemsLoadError(false);
     try {
       const credentials = { userId, vaultKey, vaultOwnerToken };
@@ -396,11 +399,11 @@ function OwnerTodoListPage({
       morphyToast.error("Your list couldn’t load. Try refreshing the page.");
     } finally {
       if (revision === itemsLoadRevision.current) {
-        setItemsLoaded(true);
+        setLoadedScope(itemsScope);
         setItemsLoading(false);
       }
     }
-  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal, display, epoch, previous]);
+  }, [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, requestedGoal, display, epoch, itemsScope, previous]);
 
   useEffect(() => {
     void loadItems();
@@ -671,7 +674,7 @@ function OwnerTodoListPage({
         actions={
           <div className="flex max-w-full flex-wrap items-center gap-2">
             {schedulesEnabled && !inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks /> : null}
-            {!goalScoped && writeReady && userId && vaultKey && vaultOwnerToken ? <TodoTaskSources open={sourcesOpen} onOpenChange={setSourcesOpen} persistence={{ userId, vaultKey, vaultOwnerToken }} selected={selected} coverage={liveTasks.coverage} loading={liveTasks.sourceLoading} disabled={itemsLoading || !itemsLoaded || itemsLoadError || isSaving}
+            {!goalScoped && writeReady && userId && vaultKey && vaultOwnerToken ? <TodoTaskSources open={sourcesOpen} onOpenChange={setSourcesOpen} persistence={{ userId, vaultKey, vaultOwnerToken }} selected={selected} coverage={liveTasks.coverage} loading={liveTasks.sourceLoading} disabled={!itemsLoaded || itemsLoadError || isSaving}
               isCurrent={isCurrent} onChange={setSelected} /> : null}
             {!goalScoped && writeReady && agentLoadError ? (
               <Button
@@ -753,7 +756,7 @@ function OwnerTodoListPage({
     >
       <div className="space-y-3">{headerInner}</div>
       <div className="space-y-6 pb-6">
-        {writeReady && itemsLoaded && !itemsLoading && !itemsLoadError && (!goalScoped || activeGoal?.status === "active") ? (
+        {confirmed && (!goalScoped || activeGoal?.status === "active") ? (
           <form
             className="flex items-center gap-2"
             onSubmit={(event) => {
@@ -925,7 +928,7 @@ function OwnerTodoListPage({
     >
       <AppPageHeaderRegion>{headerInner}</AppPageHeaderRegion>
       <AppPageContentRegion className="space-y-6 pb-6">
-        {writeReady && itemsLoaded && !itemsLoading && !itemsLoadError && (!goalScoped || activeGoal?.status === "active") ? (
+        {confirmed && (!goalScoped || activeGoal?.status === "active") ? (
           <form
             className="flex items-center gap-2"
             onSubmit={(event) => {
@@ -1151,7 +1154,7 @@ function OwnerTodoListPage({
     openSchedules: schedulesEnabled ? () => schedules.changeOpen(true) : undefined,
     calendarIncomplete: !goalScoped && upcoming.incomplete,
     openGoal: goalScoped && activeGoal ? () => router.push(goalHref(activeGoal.id)) : undefined,
-    openSources: goalScoped ? undefined : () => setSourcesOpen(true), sourcesEnabled: !goalScoped && !itemsLoading && itemsLoaded && !itemsLoadError && !isSaving,
+    openSources: goalScoped ? undefined : () => setSourcesOpen(true), sourcesEnabled: !goalScoped && itemsLoaded && !itemsLoadError && !isSaving,
     errors: [
       ...(itemsLoadError ? [{ label: "Your saved items couldn’t load.", retry: () => { void loadItems(); } }] : []),
       ...(!goalScoped && agentLoadError ? [{ label: "Some agent tasks couldn’t refresh. Your other items are still here.", retry: () => { void Promise.all([agentFeed.retry(), retryKyc()]).catch(() => morphyToast.error("Agent tasks couldn’t refresh. Try again.")); } }] : []),
