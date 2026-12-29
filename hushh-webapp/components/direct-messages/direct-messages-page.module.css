@@ -2150,6 +2150,19 @@ article[data-message-role] .messageActions .messageActionButton {
   background: var(--chat-surface);
   color: var(--chat-text);
   overflow: hidden;
+  opacity: 0;
+  transform: translate3d(24px, 0, 0);
+  transition:
+    transform var(--morphy-spring-route-pop-duration) var(--morphy-spring-route-pop-ease),
+    opacity var(--morphy-spring-route-pop-duration) var(--morphy-spring-route-pop-ease);
+  will-change: transform, opacity;
+}
+.contactInfoDrawer[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--morphy-spring-route-push-duration) var(--morphy-spring-route-push-ease),
+    opacity var(--morphy-spring-route-push-duration) var(--morphy-spring-route-push-ease);
 }
 @media (max-width: 1023px) {
   .contactInfoDrawer {
@@ -2157,6 +2170,22 @@ article[data-message-role] .messageActions .messageActionButton {
     inset: 0;
     z-index: 40;
     border-left: 0;
+    opacity: 0;
+    transform: translate3d(100%, 0, 0);
+  }
+  .contactInfoDrawer[data-open="true"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  .contactInfoHeader {
+    padding-top: calc(var(--messages-top-clearance, var(--app-safe-area-top-effective, 0px)) + 12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .contactInfoDrawer,
+  .contactInfoDrawer[data-open="true"] {
+    transition: none;
+    transform: none;
   }
 }
 .contactInfoHeader {
@@ -2175,8 +2204,10 @@ article[data-message-role] .messageActions .messageActionButton {
 }
 .contactInfoClose {
   display: inline-flex;
-  width: 32px;
-  height: 32px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
   align-items: center;
   justify-content: center;
   border: 0;
@@ -2231,8 +2262,8 @@ article[data-message-role] .messageActions .messageActionButton {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--chat-line);
   background: var(--chat-surface);
@@ -2253,7 +2284,7 @@ article[data-message-role] .messageActions .messageActionButton {
   background: var(--chat-surface-2);
 }
 .contactInfoTab {
-  height: 32px;
+  min-height: 44px;
   border: 0;
   border-radius: 999px;
   background: transparent;

@@ -784,10 +784,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
   const [contactInfoOpen, setContactInfoOpen] = useState(false);
+  const [contactInfoPresent, setContactInfoPresent] = useState(false);
+  const [contactInfoVisible, setContactInfoVisible] = useState(false);
   const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
   useEffect(() => {
     setContactInfoOpen(false);
+    setContactInfoPresent(false);
+    setContactInfoVisible(false);
   }, [activeConversationId, lane]);
+  useEffect(() => {
+    if (contactInfoOpen) {
+      setContactInfoPresent(true);
+      const frame = window.requestAnimationFrame(() => setContactInfoVisible(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setContactInfoVisible(false);
+    if (!contactInfoPresent) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setContactInfoPresent(false), reduced ? 0 : 420);
+    return () => window.clearTimeout(timer);
+  }, [contactInfoOpen, contactInfoPresent]);
   const vaultKey = vault?.vaultKey ?? null;
   const bookmarksScopeRef = useRef<string | null>(null);
 
@@ -2289,6 +2305,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchQuery("");
     return true;
   });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && contactInfoOpen ? 2 : 0, () => {
+    setContactInfoOpen(false);
+    return true;
+  });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection ? 1 : 0, () => {
     backToConnections();
     return true;
@@ -3083,7 +3103,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         data-theme={isDark ? "dark" : "light"}
         data-chat-lane={lane}
         data-chat-open={(lane === "people" ? hasRouteSelection : circleThreadOpen) ? "true" : "false"}
-        data-contact-info-open={lane === "people" && hasRouteSelection && contactInfoOpen ? "true" : undefined}
+        data-contact-info-open={lane === "people" && hasRouteSelection && contactInfoPresent ? "true" : undefined}
 
         data-native-route="native-route-direct-messages"
       >
@@ -4668,8 +4688,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </TaskAlertDialogContent>
               </AlertDialog>
         </section>
-        {lane === "people" && hasRouteSelection && contactInfoOpen ? (
-          <aside className={styles.contactInfoDrawer} aria-label="Contact info">
+        {lane === "people" && hasRouteSelection && contactInfoPresent ? (
+          <aside
+            className={styles.contactInfoDrawer}
+            aria-label="Contact info"
+            aria-hidden={!contactInfoOpen || undefined}
+            data-open={contactInfoVisible ? "true" : "false"}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && !contactInfoOpen) {
+                setContactInfoPresent(false);
+              }
+            }}
+          >
             <header className={styles.contactInfoHeader}>
               <h2>Contact info</h2>
               <button
