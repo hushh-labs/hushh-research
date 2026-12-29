@@ -184,6 +184,9 @@ export default defineConfig({
         /consent-center-row\.layout\.spec\.ts/,
         /consent-tab-strip\.layout\.spec\.ts/,
         /shared-with-you-card\.layout\.spec\.ts/,
+        // vault-login-cards: the secure save, send and open-once login cards are
+        // used on an iPhone first; own document, no app shell.
+        /vault-login-cards\.layout\.spec\.ts/,
         // Paid photos need WebKit's native image loader and browser recipient
         // crypto; a synthetic Image in JSDOM cannot prove decoding.
         /answer-profile-photo\.layout\.spec\.ts/,

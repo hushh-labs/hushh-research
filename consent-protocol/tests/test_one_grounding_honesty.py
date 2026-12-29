@@ -320,3 +320,68 @@ def test_one_never_reports_a_removal_as_done_before_it_is_stored() -> None:
         assert "what was forgotten" not in text
         assert "what is being removed" in text
         assert "already removed" in text
+
+
+def test_vault_login_cards_offer_labels_only_and_restore():
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+    from hushh_mcp.one_adk.vault_login_cards import (
+        SAVE_LOGIN_CARD_TYPE,
+        SHARE_LOGIN_CARD_TYPE,
+        person_hint,
+        share_minutes,
+        show_save_login_card,
+        show_share_login_card,
+        vault_login_card_history_descriptor,
+        website_host,
+    )
+
+    def ctx(surface, user):
+        return SimpleNamespace(state={STATE_EXECUTION_SURFACE: surface, STATE_USER_ID: user})
+
+    saved = show_save_login_card("https://www.Netflix.com/login?x=1", ctx("typed_chat", "owner"))
+    assert saved["status"] == "card_offered"
+    assert saved["structured"]["type"] == SAVE_LOGIN_CARD_TYPE
+    assert saved["structured"]["website"] == "netflix.com"
+    assert set(saved["structured"]) == {"type", "offerId", "website"}
+    assert show_save_login_card("x.com", ctx("voice", "owner")) == {"status": "unavailable"}
+    assert show_save_login_card("x.com", ctx("typed_chat", None)) == {"status": "unavailable"}
+
+    shared = show_share_login_card("Rohan", "netflix.com", 7, ctx("typed_chat", "owner"))
+    assert shared["structured"] == {
+        "type": SHARE_LOGIN_CARD_TYPE,
+        "offerId": shared["structured"]["offerId"],
+        "person": "Rohan",
+        "website": "netflix.com",
+        "minutes": 10,
+    }
+
+    # Nothing that could be a credential survives the hints.
+    assert website_host("user:pass@site.com") == ""
+    assert website_host("not a site") == ""
+    assert person_hint("hunter2") == ""
+    assert person_hint("rohan@example.com") == ""
+    assert [share_minutes(v) for v in (None, True, 0, 5, 11, 61, 99999)] == [
+        10,
+        10,
+        10,
+        5,
+        30,
+        1440,
+        1440,
+    ]
+
+    part = SimpleNamespace(
+        function_response=SimpleNamespace(name="show_share_login_card", response=shared)
+    )
+    restored = vault_login_card_history_descriptor(part)
+    assert restored["activityType"] == SHARE_LOGIN_CARD_TYPE
+    assert restored["content"]["historical"] is True
+    assert restored["content"]["person"] == "Rohan"
+    forged = dict(shared, structured=dict(shared["structured"], offerId="nope"))
+    part = SimpleNamespace(
+        function_response=SimpleNamespace(name="show_share_login_card", response=forged)
+    )
+    assert vault_login_card_history_descriptor(part) is None

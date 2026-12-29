@@ -47,6 +47,8 @@ import { FinanceStockPreviewCard } from "@/components/agent/finance-stock-previe
 import { FinancePortfolioCard } from "@/components/agent/finance-portfolio-card";
 import { FinancePortfolioSwitchCard } from "@/components/agent/finance-portfolio-switch-card";
 import { FinancePortfolioUploadCard } from "@/components/agent/finance-portfolio-upload-card";
+import { VaultLoginSaveCard } from "@/components/secrets/login-cards/vault-login-save-card";
+import { VaultLoginShareCard } from "@/components/secrets/login-cards/vault-login-share-card";
 import { FinanceTopGainersCard } from "@/components/agent/finance-top-gainers-card";
 import { CustomConnectorProbeCard } from "@/components/agent/custom-connector-probe-card";
 import { StructuredExperienceErrorBoundary } from "@/components/agent/chat-render-error-boundary";
@@ -230,6 +232,26 @@ function AgentStructuredExperienceBody({
           conversationId={conversationId}
           defaultOpen={experience.section !== "sources" && Boolean(allowPortfolioUpload && !experience.historical)}
           onFollowUpPrompt={followUp}
+        />
+      );
+    case "one.vault_login_save.v1":
+      return (
+        <VaultLoginSaveCard
+          key={experience.offerId}
+          offerId={experience.offerId}
+          website={experience.website}
+          live={!experience.historical}
+        />
+      );
+    case "one.vault_login_share.v1":
+      return (
+        <VaultLoginShareCard
+          key={experience.offerId}
+          offerId={experience.offerId}
+          person={experience.person}
+          website={experience.website}
+          minutes={experience.minutes}
+          live={!experience.historical}
         />
       );
     case "one.finance_portfolio_upload.v1":
