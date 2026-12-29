@@ -208,3 +208,172 @@ def test_bug12_pod_data_door_preserves_numeric_fee_summary() -> None:
     )
     assert "0.75%" in out
     assert "$250K min" in out
+
+
+def test_blocker1_unpublished_advisor_fees_show_not_published_yet_including_demo_crds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import advisor_review_directory as ard
+
+    demo_rows = [
+        {
+            "ria_profile_id": f"rid-{crd}",
+            "user_id": f"adv-{crd}",
+            "public_person_ref": f"ref-{crd}",
+            "display_name": name,
+            "advisory_status": "verified",
+            "bio": "Fiduciary advisor.",
+            "services_offered": ["portfolio_review"],
+            "fee_structure": [],
+            "certifications": [cert],
+            "crd": crd,
+            "regulator": "SEC",
+            "min_engagement_amount": None,
+            "min_engagement_currency": "USD",
+            "key_id": "k1",
+            "public_key_jwk": {"kty": "EC"},
+        }
+        for crd, name, cert in (
+            ("847934", "Elena Vance, CFA", "CFA"),
+            ("873059", "Marcus Sterling, CFP", "CFP"),
+            ("6102945", "Priya Nair, ChFC", "ChFC"),
+        )
+    ]
+
+    class _FakeResult:
+        def __init__(self, rows: list[dict]):
+            self._rows = rows
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: [r["user_id"] for r in self._rows])
+
+        def mappings(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if "FROM ria_profiles r" in sql:
+                return _FakeResult(demo_rows)
+            if "FROM ria_profiles" in sql:
+                return _FakeResult(demo_rows)
+            return _FakeResult([])
+
+    fake_engine = SimpleNamespace(connect=lambda: _FakeConn(), begin=lambda: _FakeConn())
+    monkeypatch.setattr(ard, "get_db", lambda: SimpleNamespace(engine=fake_engine))
+    monkeypatch.setattr(
+        ard,
+        "_get_schema_capabilities",
+        lambda _conn, _eng: {
+            "iam_ready": True,
+            "has_contacts": False,
+            "has_mp": False,
+            "has_firms": False,
+        },
+    )
+    monkeypatch.setattr(
+        ard.OneLocationAgentService,
+        "search_directory_candidates",
+        lambda self, **kwargs: {
+            "items": [{"userId": r["user_id"]} for r in demo_rows],
+        },
+    )
+
+    out = ard.candidates(
+        viewer="viewer-1",
+        crds=["847934", "873059", "6102945"],
+    )
+    items = out["items"]
+    assert len(items) == 3
+    for item in items:
+        fee_summary = str(item.get("feeSummary") or "")
+        assert "not published yet" in fee_summary.lower(), (item["crd"], fee_summary)
+        assert "%" not in fee_summary, (item["crd"], fee_summary)
+        assert "$3,500" not in fee_summary and "$2,500" not in fee_summary
+
+
+def test_blocker3_stage1_early_agent_complete_preserves_metrics_targets_sources_and_omits_missing_stance() -> (
+    None
+):
+    from api.routes.finance.stream import _build_stage1_agent_complete_payload
+
+    dossier = {
+        "sec_facts": {
+            "source": "SEC EDGAR",
+            "latest_10k": {"revenue": 130_497_000_000, "net_income": 72_880_000_000},
+        },
+        "news": [
+            {"title": "NVDA ships next-gen chips", "source": "Reuters"},
+            {"title": "AI datacenter demand grows", "source": "Bloomberg"},
+        ],
+        "quote": {
+            "price": 138.25,
+            "pe_ratio": 42.1,
+            "forward_pe": 31.5,
+            "market_cap": 3_400_000_000_000,
+            "analyst_target_price": 165.0,
+            "source": "Yahoo Finance",
+        },
+        "peer_quotes": {
+            "AMD": {"price": 124.0, "pe_ratio": 34.0},
+            "AVGO": {"price": 232.0, "pe_ratio": 39.5},
+        },
+    }
+
+    fund_ev = _build_stage1_agent_complete_payload(
+        desk="fundamental",
+        raw_desk={
+            "summary": "Revenue doubled on data-center demand.",
+            "stance": "BUY",
+            "confidence": 0.84,
+            "business_moat": "CUDA ecosystem moat.",
+            "bull_case": "Sustained hyperscaler capex.",
+            "bear_case": "Customer concentration risk.",
+        },
+        dossier=dossier,
+    )
+    assert fund_ev["key_metrics"]["revenue"] == 130_497_000_000
+    assert fund_ev["bull_case"] == "Sustained hyperscaler capex."
+    assert fund_ev["bear_case"] == "Customer concentration risk."
+    assert fund_ev["sources"] == ["SEC EDGAR"]
+    assert fund_ev["recommendation"] == "buy"
+    assert fund_ev["confidence"] == pytest.approx(0.84)
+
+    # Missing recommendation and confidence must be omitted rather than defaulted to hold / 0.65.
+    sent_ev = _build_stage1_agent_complete_payload(
+        desk="sentiment",
+        raw_desk={
+            "summary": "Headlines are mixed across supply chain reports.",
+            "key_catalysts": ["Next-gen chip ramp"],
+        },
+        dossier=dossier,
+    )
+    assert "recommendation" not in sent_ev
+    assert "confidence" not in sent_ev
+    assert sent_ev["key_catalysts"] == ["Next-gen chip ramp"]
+    assert sent_ev["sources"] == ["Bloomberg", "Reuters"]
+
+    val_ev = _build_stage1_agent_complete_payload(
+        desk="valuation",
+        raw_desk={
+            "summary": "Attractive forward multiple vs peers.",
+            "valuation_verdict": "undervalued",
+            "confidence": 78,
+        },
+        dossier=dossier,
+    )
+    assert val_ev["valuation_metrics"]["price"] == pytest.approx(138.25)
+    assert val_ev["valuation_metrics"]["pe_ratio"] == pytest.approx(42.1)
+    assert val_ev["price_targets"]["base_case"] == pytest.approx(165.0)
+    assert "AMD" in val_ev["peer_comparison"] and "AVGO" in val_ev["peer_comparison"]
+    assert val_ev["sources"] == ["Yahoo Finance"]
+    assert val_ev["recommendation"] == "undervalued"
+    assert val_ev["confidence"] == pytest.approx(0.78)

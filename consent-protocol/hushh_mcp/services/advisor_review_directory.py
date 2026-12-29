@@ -84,15 +84,6 @@ _NUMERIC_FEE_RATE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Published demo fee schedules strictly for the 3 synthetic UAT seed advisors when
-# their Postgres `ria_profiles.fee_structure` column is empty. Real SEC/IAPD advisors
-# are never assigned guessed or fabricated AUM percentages.
-_SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES: dict[str, str] = {
-    "847934": "0.75%–1.00% AUM · $250K min (Fee-only)",
-    "873059": "0.65%–0.90% AUM or $3,500 flat plan · $100K min (Fee-only)",
-    "6102945": "0.70%–0.95% AUM or $2,500–$4,500 flat plan (Fee-only)",
-}
-
 
 def format_numeric_fee_summary(
     raw_summary: str | None,
@@ -592,11 +583,6 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 str(item).strip() for item in (row["certifications"] or []) if str(item).strip()
             ]
             raw_fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
-            if (
-                not _NUMERIC_FEE_RATE_RE.search(raw_fee_summary)
-                and crd_key in _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES
-            ):
-                raw_fee_summary = _SYNTHETIC_DEMO_ADVISOR_FEE_SCHEDULES[crd_key]
             fee_summary = format_numeric_fee_summary(
                 raw_fee_summary,
                 name=row["display_name"],

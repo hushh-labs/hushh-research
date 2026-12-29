@@ -161,10 +161,10 @@ async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None
                 owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
         if owner_id and out.get("status") == "ok":
             from hushh_mcp.one_adk.live_portfolio_valuation import (
-                get_recent_committee_verdict_async,
+                get_recent_committee_verdict,
             )
 
-            recent = await get_recent_committee_verdict_async(
+            recent = get_recent_committee_verdict(
                 owner_id=owner_id,
                 ticker=str(out.get("ticker") or ticker or "").strip().upper(),
             )

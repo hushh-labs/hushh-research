@@ -2260,6 +2260,168 @@ def _insights_from_stream_committee(
     return fundamental, sentiment, valuation
 
 
+def _build_stage1_agent_complete_payload(
+    *,
+    desk: str,
+    raw_desk: Dict[str, Any],
+    dossier: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build a complete Stage-1 specialist payload preserving metrics, targets, and sources.
+
+    Missing `recommendation` or `confidence` values are omitted rather than defaulted
+    so live specialist cards never fabricate a synthetic "hold" or 65% score.
+    """
+    raw_sec_facts = dossier.get("sec_facts")
+    sec_facts: dict[str, Any] = raw_sec_facts if isinstance(raw_sec_facts, dict) else {}
+    raw_quote = dossier.get("quote")
+    quote: dict[str, Any] = raw_quote if isinstance(raw_quote, dict) else {}
+    raw_peer_quotes = dossier.get("peer_quotes")
+    peer_quotes: dict[str, Any] = raw_peer_quotes if isinstance(raw_peer_quotes, dict) else {}
+    raw_news_items = dossier.get("news")
+    news_items: list[Any] = raw_news_items if isinstance(raw_news_items, list) else []
+
+    summary = str(
+        raw_desk.get("summary") or raw_desk.get("thesis") or raw_desk.get("rationale") or ""
+    ).strip()[:600]
+
+    raw_conf = _safe_float(raw_desk.get("confidence"))
+    if raw_conf is not None and raw_conf > 1.0:
+        raw_conf = raw_conf / 100.0
+    valid_conf = raw_conf if raw_conf is not None and 0.0 <= raw_conf <= 1.0 else None
+
+    stance = normalize_specialist_stance(raw_desk)
+    stance_lower = stance.lower() if stance is not None else None
+
+    payload: dict[str, Any] = {
+        "agent": desk,
+        "status": "available",
+        "summary": summary,
+        "analysis_degraded": False,
+        "round": 1,
+        "phase": "analysis",
+    }
+    if valid_conf is not None:
+        payload["confidence"] = valid_conf
+
+    if desk == "fundamental":
+        if stance_lower in {"buy", "hold", "reduce"}:
+            payload["recommendation"] = stance_lower
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else ([str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [])
+        )
+        payload.update(
+            {
+                "key_metrics": dict(sec_facts.get("latest_10k") or {})
+                if isinstance(sec_facts.get("latest_10k"), dict)
+                else {},
+                "quant_metrics": dict(raw_desk.get("quant_metrics") or {})
+                if isinstance(raw_desk.get("quant_metrics"), dict)
+                else {},
+                "business_moat": str(raw_desk.get("business_moat") or ""),
+                "financial_resilience": str(raw_desk.get("financial_resilience") or ""),
+                "growth_efficiency": str(raw_desk.get("growth_efficiency") or ""),
+                "bull_case": str(raw_desk.get("bull_case") or ""),
+                "bear_case": str(raw_desk.get("bear_case") or ""),
+                "sources": sources,
+            }
+        )
+    elif desk == "sentiment":
+        sent_rec = (
+            "bullish"
+            if stance_lower == "buy"
+            else "bearish"
+            if stance_lower == "reduce"
+            else "neutral"
+            if stance_lower == "hold"
+            else None
+        )
+        if sent_rec is not None:
+            payload["recommendation"] = sent_rec
+        raw_sent_score = _safe_float(raw_desk.get("sentiment_score"))
+        raw_catalysts = raw_desk.get("key_catalysts")
+        catalysts = (
+            [str(c) for c in raw_catalysts if str(c or "").strip()]
+            if isinstance(raw_catalysts, list)
+            else []
+        )
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else sorted(
+                {
+                    str(item.get("source") or "").strip()
+                    for item in news_items
+                    if isinstance(item, dict) and str(item.get("source") or "").strip()
+                }
+            )
+        )
+        payload.update(
+            {
+                "sentiment_score": raw_sent_score if raw_sent_score is not None else 0.0,
+                "key_catalysts": catalysts,
+                "sources": sources,
+            }
+        )
+    elif desk == "valuation":
+        explicit_verdict = str(raw_desk.get("valuation_verdict") or "").strip().lower()
+        val_rec = explicit_verdict or (
+            "undervalued"
+            if stance_lower == "buy"
+            else "overvalued"
+            if stance_lower == "reduce"
+            else "fair"
+            if stance_lower == "hold"
+            else None
+        )
+        if val_rec is not None:
+            payload["recommendation"] = val_rec
+        val_metrics: dict[str, float] = {}
+        for metric_key in ("price", "pe_ratio", "forward_pe", "pb_ratio", "market_cap"):
+            raw_val = quote.get(metric_key)
+            if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+                val_metrics[metric_key] = float(raw_val)
+        if "price" in val_metrics:
+            val_metrics["current_price"] = val_metrics["price"]
+        price_targets: dict[str, float] = {}
+        raw_pt = raw_desk.get("price_targets")
+        if isinstance(raw_pt, dict):
+            for k, v in raw_pt.items():
+                fv = _safe_float(v)
+                if fv is not None and fv > 0:
+                    price_targets[str(k)] = fv
+        target_price = quote.get("analyst_target_price")
+        if (
+            "base_case" not in price_targets
+            and isinstance(target_price, (int, float))
+            and not isinstance(target_price, bool)
+            and target_price > 0
+        ):
+            price_targets["base_case"] = float(target_price)
+        quote_source = str(quote.get("source") or "").strip() if quote else ""
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else ([quote_source] if quote_source else [])
+        )
+        payload.update(
+            {
+                "valuation_metrics": val_metrics,
+                "peer_comparison": {sym: dict(data) for sym, data in peer_quotes.items()},
+                "peer_ranking": raw_desk.get("peer_ranking")
+                if isinstance(raw_desk.get("peer_ranking"), list)
+                else [],
+                "price_targets": price_targets,
+                "sources": sources,
+            }
+        )
+    return payload
+
+
 # ============================================================================
 # STREAMING GENERATOR
 # ============================================================================
@@ -2902,35 +3064,13 @@ async def analyze_stream_generator(
                         and isinstance(raw_desk, dict)
                     ):
                         streamed_stage1_desks.add(desk)
-                        raw_rec = (
-                            str(
-                                raw_desk.get("recommendation")
-                                or raw_desk.get("stance")
-                                or raw_desk.get("vote")
-                                or "hold"
-                            )
-                            .strip()
-                            .lower()
-                        )
-                        raw_conf = _safe_float(raw_desk.get("confidence"))
-                        if raw_conf is not None and raw_conf > 1.0:
-                            raw_conf = raw_conf / 100.0
                         yield create_event(
                             "agent_complete",
-                            {
-                                "agent": desk,
-                                "status": "available",
-                                "summary": str(
-                                    raw_desk.get("summary")
-                                    or raw_desk.get("thesis")
-                                    or raw_desk.get("rationale")
-                                    or ""
-                                ).strip()[:600],
-                                "recommendation": raw_rec,
-                                "confidence": raw_conf if raw_conf is not None else 0.65,
-                                "round": 1,
-                                "phase": "analysis",
-                            },
+                            _build_stage1_agent_complete_payload(
+                                desk=desk,
+                                raw_desk=raw_desk,
+                                dossier=dossier,
+                            ),
                         )
 
             committee_outcome, canceled_during_committee = await _await_with_cancel(

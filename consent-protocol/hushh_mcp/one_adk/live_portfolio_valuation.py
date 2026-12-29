@@ -11,7 +11,6 @@ market quotes are available.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import math
 import re
 import threading
@@ -793,11 +792,6 @@ def _canonical_plain_stance(raw: Any) -> str | None:
     return None
 
 
-def _owner_verdict_cache_key(owner_id: str, ticker: str) -> str:
-    owner_hash = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
-    return f"owner_verdict:v1:{owner_hash}:{ticker}"
-
-
 def record_recent_committee_verdict(
     *,
     owner_id: str,
@@ -807,11 +801,10 @@ def record_recent_committee_verdict(
     price: float | None = None,
     confidence: float | None = None,
 ) -> None:
-    """Cache the latest completed Finance committee verdict so Finance and Chat stay aligned.
+    """Cache the latest completed Finance committee verdict in-process for same-worker parity.
 
-    Persists bounded metadata-only fields (ticker, stance, confidence, price, timestamp —
-    zero prose or transcripts) into shared Postgres L2 cache in addition to process RAM so
-    multi-worker Cloud Run Hub instances stay deterministically aligned.
+    Never writes personal verdicts into any shared/public cache; durable cross-worker
+    alignment is served from the owner's encrypted saved decisions on the client.
     """
     clean_owner = str(owner_id or "").strip()
     clean_ticker = str(ticker or "").strip().upper()
@@ -840,31 +833,6 @@ def record_recent_committee_verdict(
                 _RECENT_COMMITTEE_VERDICTS.pop(k, None)
         _RECENT_COMMITTEE_VERDICTS[(clean_owner, clean_ticker)] = (now, payload)
 
-    # Best-effort metadata-only shared L2 persistence (zero prose/PII) across workers.
-    try:
-        from hushh_mcp.services.shared_public_cache import get_shared_public_cache
-
-        bounded_meta = {
-            "ticker": clean_ticker,
-            "stance": stance,
-            "price": _finite_float(price),
-            "confidence": _finite_float(confidence),
-            "recorded_at_epoch": recorded_epoch,
-        }
-        cache = get_shared_public_cache()
-        coro = cache.set_json(
-            _owner_verdict_cache_key(clean_owner, clean_ticker),
-            bounded_meta,
-            ttl_seconds=86_400,
-        )
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(coro)
-        except RuntimeError:
-            coro.close()
-    except Exception:  # noqa: BLE001 - optional cross-worker cache sync
-        pass
-
 
 def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any] | None:
     clean_owner = str(owner_id or "").strip()
@@ -882,74 +850,6 @@ def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any
         return dict(entry[1])
 
 
-async def get_recent_committee_verdict_async(
-    *, owner_id: str, ticker: str
-) -> dict[str, Any] | None:
-    """Resolve latest owner committee verdict from RAM, shared Postgres L2 cache, or PKM decisions."""
-    local = get_recent_committee_verdict(owner_id=owner_id, ticker=ticker)
-    if local is not None:
-        return local
-    clean_owner = str(owner_id or "").strip()
-    clean_ticker = str(ticker or "").strip().upper()
-    if not clean_owner or not clean_ticker:
-        return None
-    try:
-        from hushh_mcp.services.shared_public_cache import get_shared_public_cache
-
-        cached = await get_shared_public_cache().get_json(
-            _owner_verdict_cache_key(clean_owner, clean_ticker)
-        )
-        if isinstance(cached, dict) and _canonical_plain_stance(cached.get("stance")):
-            stance = _canonical_plain_stance(cached.get("stance"))
-            if stance:
-                out = {
-                    "ticker": clean_ticker,
-                    "stance": stance,
-                    "raw_decision": stance,
-                    "summary": "",
-                    "price": _finite_float(cached.get("price")),
-                    "confidence": _finite_float(cached.get("confidence")),
-                    "recorded_at_epoch": int(cached.get("recorded_at_epoch") or 0),
-                }
-                with _RECENT_COMMITTEE_VERDICTS_LOCK:
-                    _RECENT_COMMITTEE_VERDICTS[(clean_owner, clean_ticker)] = (
-                        time.monotonic(),
-                        out,
-                    )
-                return dict(out)
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from hushh_mcp.runtime_settings import pod_mode
-
-        if not pod_mode():
-            from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
-
-            records = await get_pkm_service().get_recent_decision_records(clean_owner, limit=50)
-            for rec in records or []:
-                if not isinstance(rec, dict):
-                    continue
-                rec_ticker = str(rec.get("ticker") or rec.get("symbol") or "").strip().upper()
-                if rec_ticker != clean_ticker:
-                    continue
-                stance = _canonical_plain_stance(
-                    rec.get("decision") or rec.get("decision_type") or rec.get("verdict")
-                )
-                if stance:
-                    return {
-                        "ticker": clean_ticker,
-                        "stance": stance,
-                        "raw_decision": stance,
-                        "summary": "",
-                        "price": _finite_float(rec.get("price")),
-                        "confidence": _finite_float(rec.get("confidence")),
-                        "recorded_at_epoch": 0,
-                    }
-    except Exception:  # noqa: BLE001
-        pass
-    return None
-
-
 __all__ = [
     "ASSET_BUCKETS",
     "CASH_EQUIVALENT_SYMBOLS",
@@ -962,7 +862,6 @@ __all__ = [
     "compute_canonical_asset_allocation",
     "fetch_live_quotes_map_for_holdings",
     "get_recent_committee_verdict",
-    "get_recent_committee_verdict_async",
     "is_cash_equivalent_holding",
     "plain_loser_action",
     "record_recent_committee_verdict",
