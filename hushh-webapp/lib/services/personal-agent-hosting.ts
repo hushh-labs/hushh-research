@@ -1,5 +1,9 @@
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
+import { withDeadline } from "@/lib/utils/with-deadline";
+
+// Covers the reply body too, on native bridges that ignore abort. A normal read takes under a second.
+const STATUS_BUDGET_MS = 10_000;
 
 type OwnerFetch = (path: string, options: RequestInit) => Promise<Response>;
 
@@ -33,13 +37,17 @@ export async function readPersonalAgentStatus(
   const key = `${getAuthSessionGeneration() ?? "ssr"}:${token ?? "__anonymous__"}`;
   let pending = statusInFlightGlobal.get(key);
   if (!pending) {
-    pending = (
+    const controller = new AbortController();
+    pending = withDeadline(
       readOwnerHosting(
         token,
         fetchOwner,
         "/api/one/personal-agent/status",
-      ) as Promise<PersonalAgentStatus>
+        controller.signal,
+      ) as Promise<PersonalAgentStatus>,
+      Date.now() + STATUS_BUDGET_MS,
     ).finally(() => {
+      controller.abort();
       if (statusInFlightGlobal.get(key) === pending) {
         statusInFlightGlobal.delete(key);
       }

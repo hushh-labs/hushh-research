@@ -638,13 +638,19 @@ describe("supported connector catalog", () => {
     expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 
     // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.
-    view.rerender(<ConnectorsPanel open surface="profile" activeConnector="plaid" showAccessDetails {...callbacks} />);
+    let bankPresentation!: ConnectorsPanelPresentation;
+    view.rerender(<ConnectorsPanel open surface="profile" activeConnector="plaid" showAccessDetails {...callbacks}
+      render={model => { bankPresentation = model; return model.webBody; }} />);
     const plaidDetail = await screen.findByTestId('private-connector-detail-plaid');
     expect(within(plaidDetail).getByTestId('private-plaid-projection-summary')).toHaveTextContent('Net worth $115,000');
     expect(within(plaidDetail).getByRole('button', { name: 'Add bank' })).toHaveAttribute('data-connector-action', 'primary');
     expect(within(plaidDetail).getByRole('button', { name: 'Refresh live' })).toHaveAttribute('data-connector-action', 'secondary');
     expect(within(plaidDetail).getByText('First Platypus Bank')).toBeInTheDocument();
     expect(within(plaidDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
+    const native = renderHook(() => useNativeConnectors(bankPresentation, "owner-a", true));
+    const rows = native.result.current.pages.at(-1)!.sections.flatMap(section => section.rows);
+    expect(rows.some(row => /Live snapshot ready/i.test(row.label ?? ""))).toBe(false);
+    expect(rows.find(row => row.label === "First Platypus Bank")?.detail).toMatch(/Updated /);
 
     state.token = null;
     view.rerender(panel());
