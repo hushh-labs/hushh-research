@@ -755,3 +755,107 @@ def test_kushal_blocker2_old_saved_buy_never_suppresses_live_avoid_warning() -> 
         == "Material restatement warning issued this week"
     )
     assert "IMPORTANT LIVE WARNING" in resp["preliminary_decision"]["plain_wording_rule"]
+
+
+@pytest.mark.asyncio
+async def test_in_pod_financial_mirror_fails_closed_on_store_faults_and_bridges_when_absent(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Proves _load_in_pod_financial_mirror fails closed (never serving the 900s RAM cache)
+    when durable store access raises PermissionError, PodLogFenced, PodPkmOwnerMismatch, or
+    a store error, while still bridging the owner RAM mirror when no durable mirror exists yet."""
+    import logging
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_portfolio_context import cache_ephemeral_portfolio_mirror
+    from hushh_mcp.services import pod_pkm_resolver as ppr
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+    from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
+
+    owner_id = "email_fail_closed_mirror_owner"
+    cache_ephemeral_portfolio_mirror(
+        owner_id,
+        "conv_prior_chat_thread",
+        {
+            "status": "ok",
+            "total_value": 1752848.73,
+            "holdings": {"positions": [{"ticker": "AMZN", "market_value": 164460.0}]},
+        },
+    )
+
+    async def _passthrough_live(mirror: dict) -> dict:
+        return mirror
+
+    monkeypatch.setattr(fdt, "mark_mirror_live", _passthrough_live)
+
+    # New voice/chat thread with no thread-local mirror in state or thread cache.
+    tool_ctx = SimpleNamespace(
+        user_id=owner_id,
+        state={"hussh:portfolio_thread_id": "voice_fresh_session_99"},
+    )
+
+    class _FailingStore:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        async def read_financial_mirror(
+            self, *, owner_user_id: str, expected_owner_id: str
+        ) -> dict | None:
+            raise self._exc
+
+    # Negative controls: security, authority, erasure-fence, and store faults MUST fail closed.
+    for fault in (
+        PermissionError("owner access revoked"),
+        PodLogFenced("pod log fenced for erasure"),
+        PodPkmOwnerMismatch("foreign owner requested"),
+        RuntimeError("sqlite store unreadable"),
+    ):
+        failing_store = _FailingStore(fault)
+
+        async def _resolve_failing(
+            _owner: str, _store: _FailingStore = failing_store
+        ) -> _FailingStore:
+            return _store
+
+        monkeypatch.setattr(ppr, "resolve_pod_pkm_store", _resolve_failing)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=fdt.__name__):
+            result = await fdt._load_in_pod_financial_mirror(tool_ctx, owner_id=owner_id)
+        assert result is None, f"Must fail closed on {type(fault).__name__}, got {result!r}"
+        assert any(type(fault).__name__ in rec.message for rec in caplog.records)
+        # Sensitive details must not be logged.
+        assert all(owner_id not in rec.message for rec in caplog.records)
+
+    # Also fail closed if resolve_pod_pkm_store itself raises PodPkmOwnerMismatch / PodLogFenced.
+    async def _resolve_raises(_owner: str) -> object:
+        raise PodPkmOwnerMismatch("resolver owner mismatch")
+
+    monkeypatch.setattr(ppr, "resolve_pod_pkm_store", _resolve_raises)
+    assert await fdt._load_in_pod_financial_mirror(tool_ctx, owner_id=owner_id) is None
+
+    # Positive control 1: resolve_pod_pkm_store cleanly returns None (store not ready / disabled)
+    # -> bridges the same-owner RAM mirror.
+    async def _resolve_none(_owner: str) -> None:
+        return None
+
+    monkeypatch.setattr(ppr, "resolve_pod_pkm_store", _resolve_none)
+    bridged_when_no_store = await fdt._load_in_pod_financial_mirror(tool_ctx, owner_id=owner_id)
+    assert bridged_when_no_store is not None
+    assert bridged_when_no_store["total_value"] == pytest.approx(1752848.73)
+
+    # Positive control 2: store exists and read_financial_mirror cleanly returns None (no durable
+    # mirror persisted yet) -> bridges the same-owner RAM mirror.
+    class _EmptyStore:
+        async def read_financial_mirror(
+            self, *, owner_user_id: str, expected_owner_id: str
+        ) -> None:
+            return None
+
+    async def _resolve_empty(_owner: str) -> _EmptyStore:
+        return _EmptyStore()
+
+    monkeypatch.setattr(ppr, "resolve_pod_pkm_store", _resolve_empty)
+    bridged_when_empty = await fdt._load_in_pod_financial_mirror(tool_ctx, owner_id=owner_id)
+    assert bridged_when_empty is not None
+    assert bridged_when_empty["total_value"] == pytest.approx(1752848.73)
