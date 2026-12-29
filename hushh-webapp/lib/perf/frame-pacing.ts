@@ -177,6 +177,8 @@ type ProbeWindow = {
   domNodes: number | null;
   /** Divergence between the bottom navigation and the chat composer while they ride a scroll. */
   chromeSync: BottomChromeSync | null;
+  /** When the finger landed, by the system's clock, and the frames since. */
+  input: { at: number; ticks: number; toPaintMs: number | null } | null;
 };
 
 function keepTop<T>(list: T[], item: T, limit: number, value: (item: T) => number): void {
@@ -246,6 +248,12 @@ export type ProbeWindowReport = FrameWindowStats & {
   worst_frames: WorstFrame[];
   dom_nodes: number | null;
   bottom_chrome_sync: BottomChromeSync | null;
+  /**
+   * Finger down until the first frame that could show its effect was handed
+   * over. Two frame budgets or less means no frame was missed. It cannot tell
+   * whether anything moved; a screen recording can.
+   */
+  input_to_paint_ms: number | null;
 };
 
 export type ProbeExport = {
@@ -483,6 +491,7 @@ export function startFramePacingProbe(options: { hud: boolean; experiments?: str
       worst: [],
       domNodes: null,
       chromeSync: null,
+      input: null,
     };
     windows.push(current);
   };
@@ -545,6 +554,13 @@ export function startFramePacingProbe(options: { hud: boolean; experiments?: str
   };
 
   const tickBody = (now: number) => {
+    const input = current?.input;
+    if (input && input.toPaintMs === null) {
+      // The first tick starts the frame that paints the response; the second
+      // one starts only after that frame is done, commits included.
+      input.ticks += 1;
+      if (input.ticks === 2) input.toPaintMs = round(performance.now() - input.at);
+    }
     sampleKeyboardTrace(now);
     if (booting) {
       if (bootStart === 0) {
@@ -615,7 +631,14 @@ export function startFramePacingProbe(options: { hud: boolean; experiments?: str
 
   const onPointerDown = (event: Event) => {
     const kind = classifyTarget(event.target);
-    openWindow(kind, performance.now());
+    const handledAt = performance.now();
+    openWindow(kind, handledAt);
+    // The event's own time includes the wait for a busy main thread. Ignore a
+    // clock that does not share this page's origin.
+    const waited = handledAt - event.timeStamp;
+    if (current) {
+      current.input = { at: waited >= 0 && waited < 2_000 ? event.timeStamp : handledAt, ticks: 0, toPaintMs: null };
+    }
   };
   const onPointerUp = () => {
     if (!current) return;
@@ -740,6 +763,7 @@ export function startFramePacingProbe(options: { hud: boolean; experiments?: str
         worst_frames: w.worst,
         dom_nodes: w.domNodes,
         bottom_chrome_sync: w.chromeSync,
+        input_to_paint_ms: w.input?.toPaintMs ?? null,
       };
     });
     const idleReports = Array.from(idle.entries()).map(([key, entry]) => ({

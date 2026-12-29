@@ -34,6 +34,7 @@ Measured on a real phone with the gestures below, three runs, median.
 |---|---|---|---|
 | Hitch time ratio per gesture | Instruments *Animation Hitches* (`xctrace`) | ≤ 5 ms/s (Apple's "good") | ≤ 10 ms/s |
 | p95 / p99 frame interval at native display rate (`16.67 ms` at `60 Hz`; `8.33 ms` at `120 Hz` ProMotion/LTPO) | in-app probe | ≤ native VSync budget / ≤ 2× budget (0 dropped frames) | p99 ≤ 50 ms |
+| Touch to paint (the `0ms` start): finger down until the first frame that can show its effect is done | in-app probe, `input_to_paint_ms` | ≤ 2 frame budgets (`33.3 ms` at `60 Hz`, `16.7 ms` at `120 Hz`): no frame missed | ≤ 50 ms |
 | Frames over 50 ms during any gesture | in-app probe | 0 | ≤ 1 per gesture |
 | Forced synchronous layouts per second of scroll | Web Inspector (iOS), CDP tracing (Android, CI) | 0 | 0 |
 | Tab switch, tap to settled | probe `→route` window + the 150ms token | ≤ 150 ms and no frame over 33 ms | |
@@ -52,6 +53,12 @@ boot is when frames drop, and an average over it read a 120 Hz Android panel
 as 102 Hz and judged it against a 90 Hz budget. The export keeps the mean as
 `raf_hz.mean` for comparison, and a summary takes the rate most launches
 agreed on.
+
+**What `0ms` means.** No display can change sooner than its next frame. A `0ms`
+start is a visible response on the first frame after the finger lands, with no
+timer, network reply or route load in front of it. The probe times that frame;
+it cannot see whether anything moved, so a new shared part also needs one
+screen recording.
 
 **Before believing a card, read its window kinds.** A flick, swipe, pan, tab
 switch or pane opens `scroll`, `pager` or route windows. When every window
