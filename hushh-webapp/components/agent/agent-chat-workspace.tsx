@@ -84,6 +84,8 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
@@ -531,6 +533,7 @@ import {
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
   clearAgentChatHistoryCache,
+  AgentChatHistoryInvalidatedError,
   isAgentChatHistorySnapshotCurrent,
   type AgentChatHistorySnapshot,
 } from "@/lib/agent/agent-chat-history-cache";
@@ -7408,24 +7411,36 @@ export function AgentChatWorkspace({
             isAgentTurnWatched(applicationOwnerId, currentSelectedId || "");
           await applySnapshot(effectiveCached);
           if (!restoreCurrent()) return;
-          if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) throw new Error("Chat history was invalidated.");
-          retainedCache = true;
-          setHistoryReadyForSlot(true);
-          setIsLoadingHistory(false);
-          // A fresh settled thread needs no network request. Watched turns
-          // remain visibly pending while their existing recovery reads settle.
-          if (!needsRefresh) return;
+          if (isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) {
+            retainedCache = true;
+            setHistoryReadyForSlot(true);
+            setIsLoadingHistory(false);
+            // A fresh settled thread needs no network request. Watched turns
+            // remain visibly pending while their existing recovery reads settle.
+            if (!needsRefresh) return;
+          }
         }
-        const next = await warmAgentChatHistoryCache({
-          userId: applicationOwnerId,
-          vaultOwnerToken,
-          vaultKey: vaultKeyRef.current ?? "",
-          force: Boolean(effectiveCached),
-        });
-        // List warming may finish before its transcript fetch. Join that
-        // service-owned flight so background reconciliation publishes new text.
-        await applySnapshot(next, Boolean(effectiveCached));
-        if (restoreCurrent() && isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) setHistoryReadyForSlot(true);
+        // A consent change clears this cache at any moment, often right after
+        // unlock. The chat itself is fine, so read it again before giving up.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            const next = await warmAgentChatHistoryCache({
+              userId: applicationOwnerId,
+              vaultOwnerToken,
+              vaultKey: vaultKeyRef.current ?? "",
+              force: Boolean(effectiveCached),
+            });
+            // List warming may finish before its transcript fetch. Join that
+            // service-owned flight so background reconciliation publishes new text.
+            await applySnapshot(next, Boolean(effectiveCached));
+            if (!restoreCurrent()) return;
+            if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
+            setHistoryReadyForSlot(true);
+            break;
+          } catch (error) {
+            if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
+          }
+        }
       } catch {
         if (restoreCurrent() && !retainedCache) {
           historyLoadKeyRef.current = null;
@@ -12704,9 +12719,16 @@ export function AgentChatWorkspace({
             lastTransition: useAgentVoiceState.getState().lastTransition,
           });
           const cachedFinancial = applicationOwnerId && isVaultUnlocked
-            ? CacheService.getInstance().get<FinancialDomain>(
+            ? (CacheService.getInstance().get<FinancialDomain>(
                 CACHE_KEYS.DOMAIN_DATA(applicationOwnerId, "financial"),
-              )
+              ) ??
+              (PkmDomainResourceService.peek({
+                userId: applicationOwnerId,
+                domain: "financial",
+              })?.data?.data as FinancialDomain | undefined) ??
+              (KaiFinancialResourceService.peek(applicationOwnerId)?.data
+                ?.financialDomain as FinancialDomain | undefined) ??
+              null)
             : null;
           const plaidCount = cachedFinancial
             ? Object.keys(vaultConnections(cachedFinancial)).length

@@ -117,9 +117,17 @@ function generationFor(userId: string): string {
   return `${globalGeneration}:${generationByUser.get(userId) || 0}`;
 }
 
+/** The cache was cleared during a read. The chat is intact, so the caller may read again. */
+export class AgentChatHistoryInvalidatedError extends Error {
+  constructor() {
+    super("Agent chat history cache was invalidated.");
+    this.name = "AgentChatHistoryInvalidatedError";
+  }
+}
+
 function assertCurrentGeneration(userId: string, generation: string): void {
   if (generationFor(userId) !== generation) {
-    throw new Error("Agent chat history cache was invalidated.");
+    throw new AgentChatHistoryInvalidatedError();
   }
 }
 

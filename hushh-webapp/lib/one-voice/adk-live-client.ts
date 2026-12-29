@@ -1180,7 +1180,12 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       | {
           interrupted?: unknown;
           turnComplete?: unknown;
-          modelTurn?: { parts?: Array<{ inlineData?: { data?: unknown; mimeType?: unknown } }> };
+          modelTurn?: {
+            parts?: Array<{
+              text?: unknown;
+              inlineData?: { data?: unknown; mimeType?: unknown };
+            }>;
+          };
         }
       | undefined;
     if (!serverContent || typeof serverContent !== "object") return;
@@ -1202,6 +1207,14 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
               typeof inlineData.mimeType === "string" && inlineData.mimeType
                 ? inlineData.mimeType
                 : OUTPUT_MIME,
+            turn_id: this.activeTurnId,
+          });
+        } else if (typeof part?.text === "string" && part.text.trim().length > 0) {
+          this.ensureModelTurnStarted();
+          this.emitFrame({
+            type: "transcript.output",
+            text: part.text,
+            final: false,
             turn_id: this.activeTurnId,
           });
         }

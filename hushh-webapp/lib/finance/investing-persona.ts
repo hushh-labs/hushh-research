@@ -8,6 +8,13 @@ import type {
 } from "@/lib/services/finance-profile-service";
 
 export type LossCapacity = "essentials" | "delay_goal" | "flexible";
+export type PrimaryGoal =
+  | "grow_wealth"
+  | "retirement"
+  | "steady_income"
+  | "major_purchase"
+  | "preserve_capital";
+export type IncomePreference = "reinvest_growth" | "balanced_income" | "regular_income";
 
 export type PersonaPreferences = Pick<
   KaiPreferences,
@@ -15,6 +22,8 @@ export type PersonaPreferences = Pick<
   | "drawdown_response"
   | "volatility_preference"
   | "loss_capacity"
+  | "primary_goal"
+  | "income_preference"
   | "detailed_assessment_v1"
 >;
 
@@ -35,6 +44,24 @@ export function normalizeLossCapacity(value: unknown): LossCapacity | null {
   return value === "essentials" ||
     value === "delay_goal" ||
     value === "flexible"
+    ? value
+    : null;
+}
+
+export function normalizePrimaryGoal(value: unknown): PrimaryGoal | null {
+  return value === "grow_wealth" ||
+    value === "retirement" ||
+    value === "steady_income" ||
+    value === "major_purchase" ||
+    value === "preserve_capital"
+    ? value
+    : null;
+}
+
+export function normalizeIncomePreference(value: unknown): IncomePreference | null {
+  return value === "reinvest_growth" ||
+    value === "balanced_income" ||
+    value === "regular_income"
     ? value
     : null;
 }

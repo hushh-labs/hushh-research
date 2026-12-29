@@ -231,7 +231,24 @@ def _extract_state_context(
                 if isinstance(ephemeral, dict):
                     mirror = dict(ephemeral)
 
-        raw_persona = getter("temp:kai_risk_profile") or getter("hussh:risk_profile") or ""
+        voice_ctx = getter("hussh:voice_context")
+        voice_persona = ""
+        if isinstance(voice_ctx, dict):
+            voice_persona = (
+                str(voice_ctx.get("investor_persona") or voice_ctx.get("risk_profile") or "")
+                .strip()
+                .lower()
+            )
+            locality = str(
+                voice_ctx.get("locality")
+                or voice_ctx.get("city")
+                or voice_ctx.get("location")
+                or ""
+            ).strip()
+
+        raw_persona = (
+            voice_persona or getter("temp:kai_risk_profile") or getter("hussh:risk_profile") or ""
+        )
         if not raw_persona and isinstance(mirror, dict):
             nested_snap = mirror.get("portfolio_snapshot")
             raw_persona = (
@@ -241,21 +258,6 @@ def _extract_state_context(
                 or ""
             )
         persona = str(raw_persona or "").strip().lower()
-
-        voice_ctx = getter("hussh:voice_context")
-        if isinstance(voice_ctx, dict):
-            if not persona:
-                persona = (
-                    str(voice_ctx.get("investor_persona") or voice_ctx.get("risk_profile") or "")
-                    .strip()
-                    .lower()
-                )
-            locality = str(
-                voice_ctx.get("locality")
-                or voice_ctx.get("city")
-                or voice_ctx.get("location")
-                or ""
-            ).strip()
         if not persona:
             raw_pkm = getter("hussh:pkm_context")
             if raw_pkm:
