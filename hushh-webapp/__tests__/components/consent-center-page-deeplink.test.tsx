@@ -1,3 +1,5 @@
+import { Profiler } from "react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
   act,
@@ -15,6 +17,8 @@ import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surf
 
 const mocks = vi.hoisted(() => ({
   openProfilePane: vi.fn(),
+  loadExchange: vi.fn(),
+  scheduleIdleSteps: vi.fn((_steps: Array<() => void>) => vi.fn()),
   push: vi.fn(),
   replace: vi.fn(),
   pathname: "/consents",
@@ -71,6 +75,20 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/lib/perf/idle-scheduler", async (original) => ({
+  ...await original<typeof import("@/lib/perf/idle-scheduler")>(),
+  scheduleIdleSteps: mocks.scheduleIdleSteps,
+}));
+
+// Each cold-entry case needs a fresh module closure regardless of test order.
+async function coldAccessPage(scenario: string) {
+  // Isolate just the page. Resetting the whole graph re-registers Capacitor plugins.
+  const page = await vi.importActual<typeof import("@/components/consent/consent-center-page")>(
+    `@/components/consent/consent-center-page.tsx?review=${scenario}`,
+  );
+  return page.ConsentCenterPage;
+}
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
   usePathname: () => mocks.pathname,
@@ -122,9 +140,12 @@ vi.mock("@/lib/navigation/profile-pane", async (importOriginal) => ({
 }));
 
 vi.mock("@/components/consent/exchange-envelope-open-panel", () => ({
-  ExchangeEnvelopeOpenPanel: ({ envelopeId }: { envelopeId: string }) => (
-    <div data-testid="exchange-envelope-panel">{envelopeId}</div>
-  ),
+  get ExchangeEnvelopeOpenPanel() {
+    mocks.loadExchange();
+    return function ExchangeEnvelopePanel({ envelopeId }: { envelopeId: string }) {
+      return <div data-testid="exchange-envelope-panel">{envelopeId}</div>;
+    };
+  },
 }));
 
 vi.mock("@/components/consent/answer-request-card", () => ({
@@ -807,6 +828,115 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
   });
 
+  it("ignores a late review import after switching to another request", async () => {
+    const ConsentCenterPage = await coldAccessPage("switch");
+    mocks.search = "tab=pending";
+    const view = render(<ConsentCenterPage />);
+    await screen.findByRole("textbox");
+    expect(mocks.loadExchange).not.toHaveBeenCalled();
+
+    mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
+    view.rerender(<ConsentCenterPage />);
+    expect(screen.getByText("Loading request details…")).toBeVisible();
+    expect(screen.getByLabelText("Close detail panel")).toBeVisible();
+
+    const id = "22222222-2222-4222-8222-222222222222";
+    mocks.search = `tab=pending&requestId=answer_request%3A${id}`;
+    view.rerender(<ConsentCenterPage />);
+    expect(await screen.findByTestId("answer-request-card")).toHaveTextContent(id);
+    await waitFor(() => expect(mocks.loadExchange).toHaveBeenCalled());
+    expect(screen.queryByTestId("exchange-envelope-panel")).toBeNull();
+    expect(mocks.handleApprove).not.toHaveBeenCalled();
+    expect(mocks.handleDeny).not.toHaveBeenCalled();
+  });
+
+  it("can dismiss a direct exchange before the review module arrives", async () => {
+    const ConsentCenterPage = await coldAccessPage("dismiss");
+    mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
+    render(<ConsentCenterPage />);
+    expect(screen.getByText("Loading request details…")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("Close detail panel"));
+    await waitFor(() => expect(mocks.loadExchange).toHaveBeenCalled());
+    expect(screen.queryByTestId("exchange-envelope-panel")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.handleApprove).not.toHaveBeenCalled();
+    expect(mocks.handleDeny).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed review import in place without making a consent decision", async () => {
+    const ConsentCenterPage = await coldAccessPage("retry");
+    mocks.loadExchange.mockImplementationOnce(() => { throw new Error("chunk unavailable"); });
+    mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
+    render(<ConsentCenterPage />);
+    const dialog = screen.getByRole("dialog", { name: "Shared information" });
+    expect(within(dialog).getByText("Loading request details…")).toBeVisible();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Retry" }));
+    expect(await within(dialog).findByTestId("exchange-envelope-panel")).toHaveTextContent("ie_0123456789abcdef0123");
+    expect(mocks.handleApprove).not.toHaveBeenCalled();
+    expect(mocks.handleDeny).not.toHaveBeenCalled();
+  });
+
+  it("reopens a resolved review for a new request without a loading commit", async () => {
+    const ConsentCenterPage = await coldAccessPage("reopen");
+    mocks.search = "tab=pending&requestId=ie_0123456789abcdef0123";
+    const view = render(<ConsentCenterPage />);
+    await screen.findByTestId("exchange-envelope-panel");
+    view.unmount();
+
+    const loading: boolean[] = [];
+    mocks.search = "tab=pending&requestId=ie_abcdef0123456789abcd";
+    render(
+      <Profiler id="reopen" onRender={() => {
+        loading.push(!!screen.queryByText("Loading request details…"));
+      }}>
+        <ConsentCenterPage />
+      </Profiler>,
+    );
+    expect(screen.getByTestId("exchange-envelope-panel")).toHaveTextContent("ie_abcdef0123456789abcd");
+    expect(loading).toContain(false);
+    expect(loading).not.toContain(true);
+    expect(mocks.loadExchange).toHaveBeenCalledTimes(1);
+  });
+
+  it("warms one review per idle turn after the list arrives and cancels the next on unmount", async () => {
+    const ConsentCenterPage = await coldAccessPage("idle");
+    mocks.search = "tab=pending";
+    const view = render(<ConsentCenterPage />);
+    expect(mocks.scheduleIdleSteps).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(1));
+    const [steps] = mocks.scheduleIdleSteps.mock.calls[0]!;
+    expect(steps).toHaveLength(1);
+    steps[0]!();
+    expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(2));
+    const cancel = mocks.scheduleIdleSteps.mock.results[1]!.value;
+    view.unmount();
+    expect(cancel).toHaveBeenCalled();
+    expect(mocks.loadExchange).not.toHaveBeenCalled();
+  });
+
+  it("defers import during motion and cancels the outstanding turn when hidden", async () => {
+    const ConsentCenterPage = await coldAccessPage("motion");
+    mocks.search = "tab=pending";
+    render(<ConsentCenterPage />);
+    await waitFor(() => expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(1));
+    const end = beginMotion();
+    try {
+      mocks.scheduleIdleSteps.mock.calls[0]![0][0]!();
+      expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(2);
+      const cancel = mocks.scheduleIdleSteps.mock.results[1]!.value;
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      try {
+        fireEvent(document, new Event("visibilitychange"));
+        expect(cancel).toHaveBeenCalled();
+      } finally {
+        hidden.mockRestore();
+      }
+    } finally {
+      end();
+    }
+  });
+
   it("routes a cold document link only to its private review, never generic consent or voice decisions", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
     mocks.search = `tab=pending&requestId=document_share_request%3A${id}&notificationAction=approve`;
@@ -958,11 +1088,29 @@ describe("ConsentCenterPage requestId deep links", () => {
   );
 
   it("routes a cold Request scope link to its own card, never the document review", async () => {
+    const ConsentCenterPage = await coldAccessPage("direct");
     const id = "22222222-2222-4222-8222-222222222222";
     mocks.search = `tab=pending&requestId=answer_request%3A${id}&notificationAction=approve`;
-    render(<ConsentCenterPage />);
-    expect(await screen.findByTestId("answer-request-card")).toHaveTextContent(id);
-    expect(screen.getByRole("dialog", { name: "Request scope" })).toBeVisible();
+    // A direct open owns the sheet immediately, even with both list reads pending.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    mocks.getSummary.mockReturnValueOnce(pending.then(() => summaryResponse()));
+    mocks.listEntries.mockReturnValueOnce(pending.then(() => emptyListResponse()));
+    const frames: boolean[] = [];
+    render(
+      <Profiler id="access" onRender={() => {
+        if (!screen.queryByRole("dialog")) frames.push(!!screen.queryByTestId("consent-manager-list"));
+      }}>
+        <ConsentCenterPage />
+      </Profiler>,
+    );
+    expect(frames).toContain(false);
+    expect(frames).not.toContain(true);
+    const dialog = screen.getByRole("dialog", { name: "Request scope" });
+    expect(within(dialog).getByText("Loading request details…")).toBeVisible();
+    expect(await within(dialog).findByTestId("answer-request-card")).toHaveTextContent(id);
+    expect(dialog).toBeVisible();
+    await act(async () => { release(); await pending; });
     expect(screen.queryByTestId("private-document-review")).toBeNull();
     expect(screen.queryByText("Document request")).toBeNull();
     expect(screen.queryByText("Google Drive")).toBeNull();

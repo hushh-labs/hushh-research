@@ -7,7 +7,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { NativeConnectWorkspace, type NativeConnectModel, type NativeConnectPerson } from "@/components/connect/native-connect-workspace";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -606,6 +606,155 @@ function findClosePeopleMatches(
     .map((entry) => entry.person);
 }
 
+type SavedConnectionActions = {
+  connectReturnHref: string;
+  blockingConnection: boolean;
+  onRemove: (connection: ConnectionSummaryEntry) => void;
+  handleBlockConnection: (connection: ConnectionSummaryEntry) => Promise<void>;
+};
+
+// A route reveal reconnects the toolbar, directory and request effects
+// independently. Only a changed person or action needs a new row and menu.
+const SavedConnections = memo(function SavedConnections({
+  sortedConnections, ...actions
+}: SavedConnectionActions & { sortedConnections: readonly ConnectionSummaryEntry[] }) {
+  return sortedConnections.map((connection) => (
+    <SavedConnectionRow {...connection} {...actions} key={connection.connectionId} />
+  ));
+});
+
+// Summary entries contain scalar fields. Compare the values through React.memo
+// so a fresh page object does not invalidate every unchanged row.
+const SavedConnectionRow = memo(function SavedConnectionRow({
+  connectReturnHref, blockingConnection, onRemove, handleBlockConnection, ...connection
+}: SavedConnectionActions & ConnectionSummaryEntry) {
+  const router = useRouter();
+  const connectionName = connectPersonName(connection);
+  return (
+    <ConnectPersonRow
+      leading={
+        <ConnectionPersonAvatar
+          size="compact"
+          className="!size-9 max-[350px]:!size-8"
+          fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(connection.userId))}
+          photoUrl={connection.photoUrl ?? null}
+          label={connectionName}
+          verified={connection.isRia === true}
+          fromContacts={connection.connectedFromContacts === true}
+          showBadgeDetails
+        />
+      }
+      leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
+      title={connectionName}
+      description={
+        connection.createdAt &&
+        !Number.isNaN(
+          Date.parse(connection.createdAt),
+        )
+          ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
+          : undefined
+      }
+      voiceLabel={connectionName}
+      openLabel={`Open ${connectionName}'s profile`}
+      onOpen={
+        connection.publicPersonRef
+          ? () =>
+              router.push(
+                buildPersonProfileRoute(
+                  connection.publicPersonRef!,
+                  { from: connectReturnHref },
+                ),
+              )
+          : undefined
+      }
+      trailing={
+        <span className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
+          {connection.publicPersonRef ? (
+            <Button
+              type="button"
+              variant="plain"
+              size="icon-touch"
+            className="size-11"
+              aria-label={`Message ${connectionName}`}
+              title={`Message ${connectionName}`}
+              onClick={() => {
+                void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
+              }}
+            >
+              <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
+            </Button>
+          ) : <span className="size-11 shrink-0" aria-hidden="true" />}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="plain"
+                size="icon-touch"
+                className="size-11"
+                aria-label={`Options for ${connectionName}`}
+              >
+                <MoreHorizontal aria-hidden="true" className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              data-testid="connect-row-options-menu"
+            >
+              {connection.publicPersonRef ? (
+                <DropdownMenuItem
+                  className="min-h-11 px-3"
+                  onSelect={() =>
+                    router.push(
+                      buildPersonProfileRoute(
+                        connection.publicPersonRef!,
+                        { from: connectReturnHref },
+                      ),
+                    )
+                  }
+                >
+                  View profile
+                </DropdownMenuItem>
+              ) : null}
+              {connection.publicPersonRef ? (
+                <DropdownMenuItem
+                  className="min-h-11 px-3"
+                  onSelect={() => {
+                    void navigateDirectMessage(router, {
+                      personRef: connection.publicPersonRef,
+                    });
+                  }}
+                >
+                  Message
+                </DropdownMenuItem>
+              ) : null}
+              {connection.publicPersonRef ? (
+                <DropdownMenuSeparator />
+              ) : null}
+              <DropdownMenuItem
+                className="min-h-11 px-3"
+                variant="destructive"
+                onSelect={() => onRemove(connection)}
+              >
+                Remove connection
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11 px-3"
+                variant="destructive"
+                disabled={blockingConnection}
+                onSelect={() => {
+                  void handleBlockConnection(connection);
+                }}
+              >
+                Block user
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      }
+    />
+  );
+});
+
 export default function ConnectPageClient() {
   useInterfaceRevision();
   const { user, userId, phoneNumber, resolveVerifiedPhoneNumber } = useRequireAuth();
@@ -909,6 +1058,11 @@ export default function ConnectPageClient() {
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
+  const requestRemoval = useCallback((connection: ConnectionSummaryEntry) => {
+    setPendingRemoveTarget(userId
+      ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection }
+      : null);
+  }, [userId]);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   // The Circles search sticks beneath the header. Observe its actual portal
@@ -1081,6 +1235,7 @@ export default function ConnectPageClient() {
       removedConnection = false,
       background = false,
       quiet = false,
+      restoreThrough = 1,
       accountCheck = background ? "observe" : undefined,
     }: {
       audience: ConnectionAudience;
@@ -1088,6 +1243,7 @@ export default function ConnectPageClient() {
       removedConnection?: boolean;
       background?: boolean;
       quiet?: boolean;
+      restoreThrough?: number;
       accountCheck?: "observe" | "reconcile";
     }) => {
       const requestId = background
@@ -1115,24 +1271,41 @@ export default function ConnectPageClient() {
       try {
         const result = await loadConnectionsPage(1, audience, "", accountCheck);
         if (requestId !== connectionsRequestRef.current) return false;
+        if (result && (background || (quiet && !clearBeforeLoad)) &&
+            JSON.stringify(result) === JSON.stringify(verifiedConnectionsFirstPage.current)) {
+          // An unchanged first page does not invalidate later pages on reveal.
+          setConnectionsRefreshError(false);
+          if (cacheKey && !background) CacheService.getInstance().set(cacheKey, result, CACHE_TTL.MEDIUM);
+          return true;
+        }
         if (background) {
           if (!result) return false;
-          if (JSON.stringify(result) === JSON.stringify(verifiedConnectionsFirstPage.current)) {
-            setConnectionsRefreshError(false);
-            return true;
-          }
           ++connectionsRequestRef.current;
           setConnectionsLoadingMore(false);
           setDirectoryRefreshNonce((nonce) => nonce + 1);
         }
 
         if (result) {
+          // A changed first page shifts offsets. Re-read only the depth already
+          // visible to this owner, then swap once so the scroll range never
+          // collapses between pages. A failed continuation remains retryable.
+          let last = result;
+          const items = restoreThrough > 1 && result.hasMore
+            ? new Map(result.items.map(row => [row.connectionId, row]))
+            : null;
+          for (let page = 2; items && page <= restoreThrough && last.hasMore; page++) {
+            const next = await loadConnectionsPage(page, audience);
+            if (requestId !== connectionsRequestRef.current) return false;
+            if (!next || next.page !== page) break;
+            for (const row of next.items) items.set(row.connectionId, row);
+            last = next;
+          }
           verifiedConnectionsFirstPage.current = result;
           setConnectionsRefreshError(false);
-          setConnections(result.items);
-          setConnectionsPage(result.page);
-          setConnectionsHasMore(result.hasMore);
-          setConnectionsTotalCount(result.totalCount);
+          setConnections(items ? Array.from(items.values()) : result.items);
+          setConnectionsPage(last.page);
+          setConnectionsHasMore(last.hasMore);
+          setConnectionsTotalCount(last.totalCount);
           if (cacheKey) {
             CacheService.getInstance().set(cacheKey, result, CACHE_TTL.MEDIUM);
           }
@@ -1270,6 +1443,9 @@ export default function ConnectPageClient() {
     },
   });
 
+  // Read the latest page only when the effect reconnects. Appending a page
+  // must not trigger a new first-page request.
+  const visibleConnectionDepth = useEffectEvent(() => connectionsPage);
   useEffect(() => {
     // Audience is part of the server-side truth for this list. Clear the
     // previous audience before loading so a failed RIAs request cannot leave
@@ -1284,6 +1460,7 @@ export default function ConnectPageClient() {
       audience: connectionAudience,
       clearBeforeLoad,
       quiet: true,
+      restoreThrough: clearBeforeLoad ? 1 : visibleConnectionDepth(),
     });
     return () => {
       connectionsRequestRef.current += 1;
@@ -3674,7 +3851,11 @@ export default function ConnectPageClient() {
                           />
                         )}
                       </div>
-                      <div ref={setCircleSearchHost} hidden={activeUnifiedConnectTab !== "circles" || !vaultOwnerToken} />
+                      {/* Activity detaches refs when Connect hides. Only own a portal
+                          while the Circles field can actually use it. */}
+                      {activeUnifiedConnectTab === "circles" && vaultOwnerToken && !circleBody ? (
+                        <div ref={setCircleSearchHost} />
+                      ) : null}
                       <div
                         data-testid="connect-search-row"
                         data-top-chrome-collapse-consumer=""
@@ -4220,143 +4401,13 @@ export default function ConnectPageClient() {
                             />
                           )
                         ) : (
-                          sortedConnections.map((connection) => {
-                            const connectionName = connectPersonName(connection);
-                            return (
-                              <ConnectPersonRow
-                                key={connection.connectionId}
-                                leading={
-                                  <ConnectionPersonAvatar
-                                    size="compact"
-                                    className="!size-9 max-[350px]:!size-8"
-                                    fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(connection.userId))}
-                                    photoUrl={connection.photoUrl ?? null}
-                                    label={connectionName}
-                                    verified={connection.isRia === true}
-                                    fromContacts={connection.connectedFromContacts === true}
-                                    showBadgeDetails
-                                  />
-                                }
-                                leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
-                                title={connectionName}
-                                description={
-                                  connection.createdAt &&
-                                  !Number.isNaN(
-                                    Date.parse(connection.createdAt),
-                                  )
-                                    ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
-                                    : undefined
-                                }
-                                voiceLabel={connectionName}
-                                openLabel={`Open ${connectionName}'s profile`}
-                                onOpen={
-                                  connection.publicPersonRef
-                                    ? () =>
-                                        router.push(
-                                          buildPersonProfileRoute(
-                                            connection.publicPersonRef!,
-                                            { from: connectReturnHref },
-                                          ),
-                                        )
-                                    : undefined
-                                }
-                                trailing={
-                                  <span className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
-                                    {connection.publicPersonRef ? (
-                                      <Button
-                                        type="button"
-                                        variant="plain"
-                                        size="icon-touch"
-                                      className="size-11"
-                                        aria-label={`Message ${connectionName}`}
-                                        title={`Message ${connectionName}`}
-                                        onClick={() => {
-                                          void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
-                                        }}
-                                      >
-                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
-                                      </Button>
-                                    ) : <span className="size-11 shrink-0" aria-hidden="true" />}
-                                    <DropdownMenu>
-                                      <DropdownMenuTrigger asChild>
-                                        <Button
-                                          type="button"
-                                          variant="plain"
-                                          size="icon-touch"
-                                          className="size-11"
-                                          aria-label={`Options for ${connectionName}`}
-                                        >
-                                          <MoreHorizontal aria-hidden="true" className="size-5" />
-                                        </Button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuContent
-                                        align="end"
-                                        data-testid="connect-row-options-menu"
-                                      >
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuItem
-                                            className="min-h-11 px-3"
-                                            onSelect={() =>
-                                              router.push(
-                                                buildPersonProfileRoute(
-                                                  connection.publicPersonRef!,
-                                                  { from: connectReturnHref },
-                                                ),
-                                              )
-                                            }
-                                          >
-                                            View profile
-                                          </DropdownMenuItem>
-                                        ) : null}
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuItem
-                                            className="min-h-11 px-3"
-                                            onSelect={() => {
-                                              void navigateDirectMessage(router, {
-                                                personRef: connection.publicPersonRef,
-                                              });
-                                            }}
-                                          >
-                                            Message
-                                          </DropdownMenuItem>
-                                        ) : null}
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuSeparator />
-                                        ) : null}
-                                        <DropdownMenuItem
-                                          className="min-h-11 px-3"
-                                          variant="destructive"
-                                          onSelect={() =>
-                                            setPendingRemoveTarget(
-                                              userId
-                                                ? {
-                                                    ownerId: userId,
-                                                    generation: batchDraftGenerationRef.current,
-                                                    connection,
-                                                  }
-                                                : null,
-                                            )
-                                          }
-                                        >
-                                          Remove connection
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          className="min-h-11 px-3"
-                                          variant="destructive"
-                                          disabled={blockingConnection}
-                                          onSelect={() => {
-                                            void handleBlockConnection(connection);
-                                          }}
-                                        >
-                                          Block user
-                                        </DropdownMenuItem>
-                                      </DropdownMenuContent>
-                                    </DropdownMenu>
-                                  </span>
-                                }
-                              />
-                            );
-                          })
+                          <SavedConnections
+                            sortedConnections={sortedConnections}
+                            connectReturnHref={connectReturnHref}
+                            blockingConnection={blockingConnection}
+                            onRemove={requestRemoval}
+                            handleBlockConnection={handleBlockConnection}
+                          />
                         )}
                       </SettingsGroup>
                       {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (

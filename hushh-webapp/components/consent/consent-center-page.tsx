@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
   useSyncExternalStore,
   useTransition,
@@ -103,10 +104,6 @@ import {
   sortedTrailEvents,
 } from "@/components/consent/consent-history-trails";
 export { formatLifecycleEventLabel };
-import { DocumentRequestReviewRouter } from "@/components/consent/calendar-meeting-review-card";
-import { DriveQueryRequestCard } from "@/components/consent/drive-query-request-card";
-import { AnswerRequestCard } from "@/components/consent/answer-request-card";
-import { ExchangeEnvelopeOpenPanel } from "@/components/consent/exchange-envelope-open-panel";
 import {
   answerRequestId,
   isAnswerRequestEntry,
@@ -213,6 +210,8 @@ import {
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
 import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
+import { isMotionActive } from "@hushh/morphy/physics/motion-activity";
+import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { cn } from "@/lib/utils";
 import {
@@ -225,6 +224,91 @@ import {
   useVoiceSurfaceControlTracking,
   type VoiceSurfaceActionDefinition,
 } from "@/lib/finance/actions/voice-surface-metadata";
+
+// Keep the sheet, including its close control, mounted during a chunk load.
+// Retry only the import. A review's own errors and actions stay with that review.
+function deferredReview<Props extends object>(load: () => Promise<ComponentType<Props>>) {
+  // Share code only. Each open still mounts a fresh review with current props.
+  let resolved: ComponentType<Props> | null = null;
+  async function warm() {
+    if (!resolved) resolved = await load();
+    return resolved;
+  }
+  function DeferredReview(props: Props) {
+    const [Review, setReview] = useState<ComponentType<Props> | null>(() => resolved);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      if (Review || failed) return;
+      let active = true;
+      void warm().then(
+        (component) => { if (active) setReview(() => component); },
+        () => { if (active) setFailed(true); },
+      );
+      return () => { active = false; };
+    }, [Review, failed]);
+
+    if (failed) {
+      return (
+        <ApiRetryState
+          variant="compact"
+          title="Could not open request details"
+          description="Try loading the details again."
+          onRetry={() => setFailed(false)}
+        />
+      );
+    }
+    if (!Review) return <p role="status">Loading request details…</p>;
+    return <Review {...props} />;
+  }
+  return Object.assign(DeferredReview, { warm, ready: () => resolved !== null });
+}
+
+const DocumentRequestReviewRouter = deferredReview(async () =>
+  (await import("@/components/consent/calendar-meeting-review-card")).DocumentRequestReviewRouter,
+);
+const DriveQueryRequestCard = deferredReview(async () =>
+  (await import("@/components/consent/drive-query-request-card")).DriveQueryRequestCard,
+);
+const AnswerRequestCard = deferredReview(async () =>
+  (await import("@/components/consent/answer-request-card")).AnswerRequestCard,
+);
+const ExchangeEnvelopeOpenPanel = deferredReview(async () =>
+  (await import("@/components/consent/exchange-envelope-open-panel")).ExchangeEnvelopeOpenPanel,
+);
+
+const reviews = [AnswerRequestCard, DocumentRequestReviewRouter, DriveQueryRequestCard, ExchangeEnvelopeOpenPanel];
+
+function warmReviews() {
+  let cancelled = false;
+  let cancelStep: (() => void) | undefined;
+  const queue = reviews.filter(review => !review.ready());
+  function allowed() {
+    const network = (navigator as Navigator & {
+      connection?: { saveData?: boolean; metered?: boolean };
+    }).connection;
+    return !cancelled && !document.hidden && navigator.onLine && !network?.saveData && !network?.metered;
+  }
+  function scheduleNext() {
+    if (!queue.length || !allowed()) return;
+    // The scheduler spaces starts, but doesn't await promises. Queue the next
+    // turn only once this import settles, including on a speculative failure.
+    cancelStep = scheduleIdleSteps([() => {
+      if (!allowed()) return;
+      if (isMotionActive()) return scheduleNext();
+      const review = queue.shift();
+      if (review) void review.warm().then(scheduleNext, scheduleNext);
+    }], { fallbackDelay: 120 });
+  }
+  function cancel() {
+    cancelled = true;
+    cancelStep?.();
+    document.removeEventListener("visibilitychange", cancel);
+  }
+  if (!queue.length || !allowed()) return;
+  document.addEventListener("visibilitychange", cancel);
+  scheduleNext();
+  return cancel;
+}
 
 type ConsentTab = "requests" | "active" | "history" | "connections";
 type ConsentManagerMode = ConsentCenterMode;
@@ -3782,6 +3866,24 @@ export function ConsentCenterPage() {
       ? selectedEntry.id
       : selectedId,
   );
+  // On direct entry the adaptive sheet waits for its media query. Show only
+  // review feedback until its body actually mounts, without delaying list reads.
+  const [waitingForSheet, setWaitingForSheet] = useState(() => {
+    const review = selectedExchangeId ? ExchangeEnvelopeOpenPanel
+      : selectedAnswerRequestId ? AnswerRequestCard
+      : selectedQueryRequestId ? DriveQueryRequestCard
+      : selectedDocumentRequestId ? DocumentRequestReviewRouter : null;
+    return review ? (review.ready() ? "ready" : "loading") : null;
+  });
+  const sheetMounted = useCallback((node: HTMLDivElement | null) => {
+    if (node) setWaitingForSheet(null);
+  }, []);
+  const canWarmReviews = Boolean(userId && isVaultUnlocked && hasVisibleConsentListData &&
+    !activeListLoading && !activeListRefreshing && !activeListError && !isPanelOpen);
+  useEffect(() => {
+    if (!canWarmReviews) return;
+    return warmReviews();
+  }, [canWarmReviews]);
   const reconcileDocumentRequest = useCallback(() => {
     // Re-fetch authoritative buckets; HTTP acceptance does not mean shared.
     window.dispatchEvent(
@@ -4401,6 +4503,9 @@ export function ConsentCenterPage() {
       </TopBarRouteExtension>
       <SettingsPresentationProvider density="compact">
         <AppPageContentRegion>
+          {waitingForSheet && isPanelOpen ? (
+            waitingForSheet === "loading" ? <p role="status">Loading request details…</p> : null
+          ) : (
           <section data-testid="consent-manager-primary" className="min-h-0">
             <AccessibilityStatusAnnouncer message={accessibilityStatusMessage} />
             {/* The pager is the page body, edge to edge and down to the bottom
@@ -4581,6 +4686,7 @@ export function ConsentCenterPage() {
               </SwipeViews>
             </section>
           </section>
+          )}
         </AppPageContentRegion>
 
         <SettingsDetailPanel
@@ -4655,7 +4761,7 @@ export function ConsentCenterPage() {
               : undefined
           }
         >
-          <div className="contents" data-one-type-scale="16-14-12">
+          <div ref={waitingForSheet ? sheetMounted : undefined} className="contents" data-one-type-scale="16-14-12">
           {!isDocumentSelection &&
           !isQuerySelection &&
           !isAnswerSelection &&

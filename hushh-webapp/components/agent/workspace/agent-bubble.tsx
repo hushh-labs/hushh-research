@@ -920,10 +920,12 @@ export const AgentBubble = memo(function AgentBubble({
     });
   })();
 
+  // Undefined until first use. On dismissal, null clears the payload and
+  // lets the mounted sheet finish its close animation and restore focus.
   const [progressiveEditorReq, setProgressiveEditorReq] =
-    useState<A2uiProgressiveEditorRequest | null>(null);
+    useState<A2uiProgressiveEditorRequest | null>();
   const [deliverablePreview, setDeliverablePreview] =
-    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>();
   const [ephemeralCode, setEphemeralCode] = useState<RevealedEphemeralCode | null>(null);
   const [inlineA2uiNotice, setInlineA2uiNotice] = useState<{
     tone: "ok" | "err";
@@ -1523,26 +1525,30 @@ export const AgentBubble = memo(function AgentBubble({
             {inlineA2uiNotice.text}
           </p>
         ) : null}
-        <A2uiProgressiveEditorSheet
-          request={progressiveEditorReq}
-          onClose={() => setProgressiveEditorReq(null)}
-          onSubmit={handleProgressiveEditorSubmit}
-        />
-        <FilesMediaPreviewSheet
-          target={deliverablePreview}
-          onClose={() => setDeliverablePreview(null)}
-          onDownload={
-            deliverablePreview?.entry.id
-              ? (entry) => {
-                  void downloadChatAttachment({
-                    fileId: entry.id!,
-                    fileName: entry.name,
-                    download: true,
-                  });
-                }
-              : undefined
-          }
-        />
+        {progressiveEditorReq !== undefined ? (
+          <A2uiProgressiveEditorSheet
+            request={progressiveEditorReq}
+            onClose={() => setProgressiveEditorReq(null)}
+            onSubmit={handleProgressiveEditorSubmit}
+          />
+        ) : null}
+        {deliverablePreview !== undefined ? (
+          <FilesMediaPreviewSheet
+            target={deliverablePreview}
+            onClose={() => setDeliverablePreview(null)}
+            onDownload={
+              deliverablePreview?.entry.id
+                ? (entry) => {
+                    void downloadChatAttachment({
+                      fileId: entry.id!,
+                      fileName: entry.name,
+                      download: true,
+                    });
+                  }
+                : undefined
+            }
+          />
+        ) : null}
         {advisorPickerState && isAdvisorSessionCurrent(advisorPickerState) ? (
           <InlineAdvisorRequestFlow
             key={`${advisorPickerState.owner.userId}:${advisorPickerState.openedEpoch}`}
@@ -1573,28 +1579,30 @@ export const AgentBubble = memo(function AgentBubble({
             onClose={() => setActiveAdvisorRequest(null)}
           />
         ) : null}
-        <MessageLongPressSheet
-          target={longPressTarget}
-          onClose={() => setLongPressTarget(null)}
-          onReply={(text) => {
-            const detail: OneChatReplyMessageDetail = {
-              messageId: message.id,
-              role: message.role,
-              text,
-              conversationId: conversationId ?? null,
-            };
-            if (onReplyMessage) {
-              onReplyMessage(detail);
-            } else {
-              dispatchOneChatReplyMessage(detail);
-            }
-          }}
-          rating={rating}
-          onRate={!isUser && !isStreaming && !isError ? onRate : undefined}
-          onRetry={!isUser && !isStreaming && !isError ? onRetry : undefined}
-          retryDisabled={retryDisabled}
-          onDelete={onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
-        />
+        {longPressTarget ? (
+          <MessageLongPressSheet
+            target={longPressTarget}
+            onClose={() => setLongPressTarget(null)}
+            onReply={(text) => {
+              const detail: OneChatReplyMessageDetail = {
+                messageId: message.id,
+                role: message.role,
+                text,
+                conversationId: conversationId ?? null,
+              };
+              if (onReplyMessage) {
+                onReplyMessage(detail);
+              } else {
+                dispatchOneChatReplyMessage(detail);
+              }
+            }}
+            rating={rating}
+            onRate={!isUser && !isStreaming && !isError ? onRate : undefined}
+            onRetry={!isUser && !isStreaming && !isError ? onRetry : undefined}
+            retryDisabled={retryDisabled}
+            onDelete={onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
+          />
+        ) : null}
       </div>
     </div>
   );

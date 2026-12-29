@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Activity } from "react";
 import {
   act,
   fireEvent,
@@ -684,6 +685,50 @@ describe("P0 connection reconciliation", () => {
       expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith(
         expect.objectContaining({ accountCheck: trigger === "live event" ? "reconcile" : "observe" }),
       );
+    },
+  );
+
+  it.each(["same", "changed", "shorter", "failed continuation"] as const)(
+    "retains the verified Connect depth when Activity returns with a %s first page",
+    async (condition) => {
+      let resumed = false;
+      mocks.searchParams = new URLSearchParams();
+      mocks.listConnectionsPage.mockImplementation(async ({ page }) => {
+        if (resumed && page === 2 && condition === "failed continuation") throw new Error("offline");
+        const shorter = resumed && condition === "shorter";
+        const updated = resumed && condition !== "same" && page === 1;
+        return {
+          items: [{
+            connectionId: "row-" + page, userId: "person-" + page,
+            displayName: updated ? "Updated name" : "Friend " + page,
+          }],
+          page, hasMore: !shorter && page < 3, totalCount: shorter ? 1 : 3, audience: "all",
+        };
+      });
+      const page = <ConnectPageClient />;
+      const view = render(<Activity mode="visible">{page}</Activity>);
+      for (const number of [2, 3]) {
+        fireEvent.click(await screen.findByRole("button", { name: "Load more connections" }));
+        await screen.findByText("Friend " + number);
+      }
+      const last = screen.getByText("Friend 3");
+      view.rerender(<Activity mode="hidden">{page}</Activity>);
+      resumed = true;
+      mocks.listConnectionsPage.mockClear();
+      await act(async () => view.rerender(<Activity mode="visible">{page}</Activity>));
+      expect(mocks.listConnectionsPage.mock.calls.map(([options]) => options.page)).toEqual(
+        condition === "changed" ? [1, 2, 3] : condition === "failed continuation" ? [1, 2] : [1],
+      );
+      expect(screen.getByText(condition === "same" ? "Friend 1" : "Updated name")).toBeVisible();
+      if (condition === "same" || condition === "changed") {
+        expect(screen.getByText("Friend 3")).toBe(last);
+        expect(last).toBeVisible();
+      } else {
+        expect(last).not.toBeInTheDocument();
+        if (condition === "failed continuation") {
+          expect(screen.getByRole("button", { name: "Load more connections" })).toBeEnabled();
+        }
+      }
     },
   );
 
@@ -3518,6 +3563,40 @@ describe("Connect — inviting someone who is not on One yet", () => {
 });
 
 describe("Connect — Circles", () => {
+  it("does not rebuild the people list when a retained Connect pane hides", async () => {
+    const page = <ConnectPageClient />;
+    const view = render(<Activity mode="visible">{page}</Activity>);
+    await screen.findByTestId("connect-my-connections-group");
+    await act(async () => {});
+    // A page-owned hook, called once per Connect render even when network reads are cached.
+    mocks.periodicTask.mockClear();
+    await act(async () => view.rerender(<Activity mode="hidden">{page}</Activity>));
+    expect(mocks.periodicTask.mock.calls.filter(([key]) =>
+      key === "connect-directory-availability:me",
+    )).toHaveLength(0);
+    view.rerender(<Activity mode="visible">{page}</Activity>);
+    expect(await screen.findByRole("tab", { name: "Circles" })).toBeVisible();
+  });
+
+  it("reconnects a single Circles filter with its draft when the pane returns", async () => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    const { OneLocationService } = await import("@/lib/one-location/service");
+    const list = vi.spyOn(OneLocationService, "listCircleWorkspace").mockResolvedValue({ circles: [] });
+    const vault = { isVaultUnlocked: true, vaultOwnerToken: "fixture-token" } as NonNullable<React.ContextType<typeof VaultContext>>;
+    mocks.searchParams = new URLSearchParams("tab=circles");
+    const page = <VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>;
+    try {
+      const view = render(<Activity mode="visible">{page}</Activity>);
+      const filter = await screen.findByPlaceholderText("Filter circles");
+      fireEvent.change(filter, { target: { value: "Family" } });
+      view.rerender(<Activity mode="hidden">{page}</Activity>);
+      view.rerender(<Activity mode="visible">{page}</Activity>);
+      expect(await screen.findByPlaceholderText("Filter circles")).toHaveValue("Family");
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("opens the directory filter as a portalled material popover on web", async () => {
     render(<ConnectPageClient />);
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
