@@ -413,8 +413,12 @@ async def _load_in_pod_financial_mirror(
             )
             if isinstance(loaded, dict):
                 return await mark_mirror_live(_normalize_financial_mirror(loaded))
-    except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
-        pass
+    except Exception as exc:  # noqa: BLE001 - fail closed on store, authority, or erasure-fence faults
+        logger.warning(
+            "In-pod financial mirror read failed closed (%s)",
+            type(exc).__name__,
+        )
+        return None
 
     latest_owner_mirror = get_latest_ephemeral_portfolio_mirror_for_owner(owner_id)
     if isinstance(latest_owner_mirror, dict):
