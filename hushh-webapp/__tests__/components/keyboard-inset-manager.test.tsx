@@ -54,6 +54,7 @@ describe("KeyboardInsetManager on native", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     setInnerHeight(768);
   });
@@ -147,14 +148,40 @@ describe("KeyboardInsetManager on native", () => {
     expect(document.documentElement.classList.contains("kb-resizes")).toBe(true);
   });
 
-  it("corrects the inset when the resize lands after the keyboard event", async () => {
+  it("coalesces WebView shrink and expansion with Android keyboard edges", async () => {
+    vi.useFakeTimers();
+    setInnerHeight(891);
+    await mount();
+    const write = vi.spyOn(document.documentElement.style, "setProperty");
+    act(() => {
+      handlers.get("keyboardWillShow")?.({ keyboardHeight: 384 });
+      setInnerHeight(507);
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersToNextFrame();
+    });
+    expect(inset()).toBe("0px");
+    expect(document.documentElement.classList.contains("kb-resizes")).toBe(true);
+    act(() => {
+      setInnerHeight(891);
+      window.dispatchEvent(new Event("resize"));
+      handlers.get("keyboardWillHide")?.({});
+      vi.advanceTimersToNextFrame();
+    });
+    expect(document.documentElement.classList.contains("kb-open")).toBe(false);
+    expect(write).not.toHaveBeenCalledWith("--kb-height", "384px");
+  });
+
+  it("corrects an unabsorbed inset when the resize lands in a later frame", async () => {
+    vi.useFakeTimers();
     setInnerHeight(891);
     await mount();
     act(() => handlers.get("keyboardWillShow")?.({ keyboardHeight: 384 }));
+    act(() => { vi.advanceTimersToNextFrame(); });
     expect(inset()).toBe("384px");
     setInnerHeight(507);
     act(() => {
       window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersToNextFrame();
     });
     expect(inset()).toBe("0px");
   });
@@ -165,6 +192,16 @@ describe("KeyboardInsetManager on native", () => {
     setInnerHeight(600);
     act(() => handlers.get("keyboardDidShow")?.({ keyboardHeight: 384 }));
     expect(inset()).toBe("93px");
+  });
+
+  it("does not publish an Android willShow after unmount", async () => {
+    vi.useFakeTimers();
+    await mount();
+    act(() => handlers.get("keyboardWillShow")?.({ keyboardHeight: 336 }));
+    cleanup();
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(inset()).toBe("0px");
+    expect(document.documentElement.classList.contains("kb-open")).toBe(false);
   });
 
   it("returns to zero on hide", async () => {

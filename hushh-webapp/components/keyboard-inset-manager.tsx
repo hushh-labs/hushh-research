@@ -173,6 +173,23 @@ export function KeyboardInsetManager() {
           : 0;
         setKeyboardHeight(Math.max(0, keyboardPx - absorbed), true, absorbed >= KB_ABSORBED_MIN_PX);
       };
+      // Android can report willShow before the WebView shrinks, and grow
+      // the WebView before willHide. Sample provisional geometry once just
+      // before paint so an already absorbed keyboard never lifts the tree
+      // and drops it again within the same frame.
+      let insetFrame = 0;
+      const cancelInset = () => {
+        if (insetFrame) cancelAnimationFrame(insetFrame);
+        insetFrame = 0;
+      };
+      cleanups.push(cancelInset);
+      const scheduleInset = () => {
+        if (insetFrame) return;
+        insetFrame = requestAnimationFrame(() => {
+          insetFrame = 0;
+          publishInset();
+        });
+      };
       const onWindowResize = () => {
         // With no keyboard up, a taller viewport is the new baseline (an
         // orientation change, the system bars settling). A shorter one is
@@ -182,7 +199,8 @@ export function KeyboardInsetManager() {
           if (window.innerHeight > baselineInnerHeight) baselineInnerHeight = window.innerHeight;
           return;
         }
-        publishInset();
+        if (absorbsKeyboard) scheduleInset();
+        else publishInset();
       };
       const onOrientationChange = () => {
         if (keyboardPx <= 0) baselineInnerHeight = window.innerHeight;
@@ -207,9 +225,13 @@ export function KeyboardInsetManager() {
           // iOS normally emits `will*`, but an interrupted animation/reopened
           // command palette can arrive only as `did*`. Subscribe to both so the
           // CSS inset always converges on the keyboard's final geometry.
-          const handleKeyboardShow = (height: number) => {
+          const handleKeyboardShow = (height: number, provisional = false) => {
             keyboardPx = height > 0 ? height : 0;
-            publishInset();
+            if (absorbsKeyboard && provisional) scheduleInset();
+            else {
+              cancelInset();
+              publishInset();
+            }
             // `focusin` fires before iOS publishes keyboard visibility, so it
             // intentionally does nothing on a first focus. The native event is
             // the authoritative second chance that keeps the active phone/OTP
@@ -218,7 +240,7 @@ export function KeyboardInsetManager() {
           };
           register(
             Keyboard.addListener("keyboardWillShow", (info) =>
-              handleKeyboardShow(info.keyboardHeight ?? 0),
+              handleKeyboardShow(info.keyboardHeight ?? 0, true),
             ),
           );
           register(
@@ -228,6 +250,7 @@ export function KeyboardInsetManager() {
           );
           const handleKeyboardHide = () => {
             cancelScroll();
+            cancelInset();
             keyboardPx = 0;
             setKeyboardHeight(0);
           };
