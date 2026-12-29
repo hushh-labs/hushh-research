@@ -473,7 +473,9 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     });
 
     expect(root.style.height).toBe("520px");
-    expect(panels(view.container)[0]?.style.maxHeight).toBe("520px");
+    // The leaving panel is held to the track, and the track to the viewport.
+    expect((root.firstElementChild as HTMLElement).style.height).toBe("100%");
+    expect(panels(view.container)[0]?.style.maxHeight).toBe("100%");
     expect(panels(view.container)[0]?.style.overflow).toBe("hidden");
   });
 });
