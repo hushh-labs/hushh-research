@@ -1,6 +1,7 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
+import { afterMotion } from "@hushh/morphy/physics/motion-activity";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
@@ -894,7 +895,11 @@ export default function ConnectPageClient() {
   useEffect(() => { if (directoryEntry) setTab(entryDirectory); }, [directoryEntry, entryDirectory]);
   const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam.slice(0, CONNECT_SEARCH_MAX_LENGTH) : "" });
   const connectionsQuery = connectionsSearchDraft.ownerId === userId ? connectionsSearchDraft.query : "";
-  const setConnectionsQuery = useCallback((value: string) => setConnectionsSearchDraft({ ownerId: userId, query: value.slice(0, CONNECT_SEARCH_MAX_LENGTH) }), [userId]);
+  const setConnectionsQuery = useCallback((value: string) => {
+    const query = value.slice(0, CONNECT_SEARCH_MAX_LENGTH);
+    setConnectionsSearchDraft(current =>
+      current.ownerId === userId && current.query === query ? current : { ownerId: userId, query });
+  }, [userId]);
   const debouncedConnectionsDraft = useDebouncedValue(connectionsSearchDraft, 300);
   const debouncedConnectionsQuery = debouncedConnectionsDraft.ownerId === userId ? debouncedConnectionsDraft.query : "";
   useEffect(() => {
@@ -1141,7 +1146,7 @@ export default function ConnectPageClient() {
     setBatchConnectDraft(null);
     setBusyId(null);
     setPendingRemoveTarget(null);
-    setSelectedPeople(new Map());
+    setSelectedPeople(current => current.size ? new Map() : current);
     setIsConnectingMultiple(false);
     batchSendingRef.current = false;
     openedCommandReview.current = null;
@@ -1743,6 +1748,7 @@ export default function ConnectPageClient() {
     setLoading(true);
   }
 
+  const directoryInBackground = useEffectEvent(() => surface !== "all" || connectionView !== "discover");
   useEffect(() => {
     let cancelled = false;
     const generation = ++directoryReadGenerationRef.current;
@@ -1867,9 +1873,13 @@ export default function ConnectPageClient() {
         }
       }
     }
-    void run();
+    const cancel = directoryInBackground()
+      ? afterMotion(() => { if (isCurrent()) void run(); })
+      : undefined;
+    if (!cancel) void run();
     return () => {
       cancelled = true;
+      cancel?.();
     };
   }, [
     user,

@@ -641,12 +641,12 @@ function FeedPageSession({
     if (attention.modeRef.current !== "legacy") return;
     if (!notificationsShownRef.current) return;
     const latestId = latestIdRef.current;
-    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
-    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     const throughTime = latestTimeRef.current;
     const snapshotFingerprint = latestFingerprintRef.current;
     const snapshot = latestSnapshotKeyRef.current;
     if (searchingActivityRef.current || !userId || !latestId || markedReadUpToRef.current === snapshot) return;
+    // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
+    if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
     markedReadUpToRef.current = snapshot;
     CacheSyncService.onFeedReadStarted(userId, latestId);
     dispatchFeedStateChanged("read");

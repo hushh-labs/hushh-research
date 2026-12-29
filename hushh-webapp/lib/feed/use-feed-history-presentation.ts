@@ -92,6 +92,7 @@ export function useFeedHistoryPresentation(userId: string | undefined, data: Fee
       restoring.current = false;
       return;
     }
+    if (previous === data && latest.current.pagination.initialized) return;
     if (previous && data.items.length > 0 && scrollTop.current > 100) {
       const known = new Set([
         ...previous.items, ...latest.current.pagination.additionalItems,

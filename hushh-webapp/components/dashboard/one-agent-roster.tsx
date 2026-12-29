@@ -207,6 +207,8 @@ function isPositiveMover(
   );
 }
 
+const savedMemoryCounts = new WeakMap<NonNullable<ReturnType<typeof peekMarkdownMemory>>, number>();
+
 /**
  * Read-only cache metrics for the One roster. These never trigger a fetch and
  * only expose existing, non-sensitive workspace summaries.
@@ -287,10 +289,12 @@ export function resolveCachedAgentMetrics(
   // every private domain, so they never matched what the owner had saved.
   const memory = peekMarkdownMemory(userId);
   if (memory) {
-    metrics.pkm = {
-      value: String(markdownMemoryToAgentContext(memory).totalAttributes),
-      label: "saved",
-    };
+    let count = savedMemoryCounts.get(memory);
+    if (count === undefined) {
+      count = markdownMemoryToAgentContext(memory).totalAttributes;
+      savedMemoryCounts.set(memory, count);
+    }
+    metrics.pkm = { value: String(count), label: "saved" };
   }
 
   const access = cache.peek<Record<string, unknown>>(
