@@ -625,6 +625,11 @@ function connectAccessEnded(error: unknown): boolean {
   return error instanceof ConnectionsServiceRequestError && [401, 403, 410].includes(error.status);
 }
 
+/** Ended access answers with nothing. Any other failure has no answer. */
+function requestsAfterFailure(error: unknown): ConnectionRequest[] | null {
+  return connectAccessEnded(error) ? [] : null;
+}
+
 // A cached ConnectionPage is plain owner/audience-scoped JSON. It can
 // paint the roster, but only a live result enables actions and pagination.
 function readRosterPreview(key: string | null) {
@@ -1261,29 +1266,24 @@ export default function ConnectPageClient() {
   const loadOutgoingRequestIds = useCallback(async () => {
     if (!user || locked) return;
     const generation = ++requestsGeneration.current;
-    try {
-      const idToken = await user.getIdToken();
-      const [requests, incoming] = await Promise.all([
-        ConnectionsService.listRequests({
-          idToken,
-          direction: "outgoing",
-        }),
-        typeof ConnectionsService.listIncomingRequests === "function"
-          ? ConnectionsService.listIncomingRequests({ idToken }).catch(() => [])
-          : Promise.resolve([] as ConnectionRequest[]),
-      ]);
-      if (generation !== requestsGeneration.current) return;
-      setOutgoingRequests(current => requests.length || current.length ? requests : current);
-      setIncomingRequests(current => incoming.length || current.length ? incoming : current);
-      setOutgoingRequestIds(requests.length
-        ? Object.fromEntries(requests.map(request => [request.counterpartUserId, request.id]))
-        : EMPTY_REQUEST_IDS);
-    } catch (error) {
-      // A bad network keeps the last answer, so Requested never turns back
-      // into Connect. Only ended access clears it.
-      if (generation === requestsGeneration.current && connectAccessEnded(error)) clearRequests();
-    }
-  }, [clearRequests, user, locked]);
+    const idToken = await user.getIdToken().catch(() => null);
+    if (!idToken) return;
+    // Each direction settles alone. A bad network keeps its last answer, so
+    // Requested never turns back into Connect. Only ended access clears it.
+    const [outgoing, incoming] = await Promise.all([
+      ConnectionsService.listRequests({ idToken, direction: "outgoing" }).catch(requestsAfterFailure),
+      typeof ConnectionsService.listIncomingRequests === "function"
+        ? ConnectionsService.listIncomingRequests({ idToken }).catch(requestsAfterFailure)
+        : null,
+    ]);
+    if (generation !== requestsGeneration.current) return;
+    if (incoming) setIncomingRequests(current => incoming.length || current.length ? incoming : current);
+    if (!outgoing) return;
+    setOutgoingRequests(current => outgoing.length || current.length ? outgoing : current);
+    setOutgoingRequestIds(outgoing.length
+      ? Object.fromEntries(outgoing.map(request => [request.counterpartUserId, request.id]))
+      : EMPTY_REQUEST_IDS);
+  }, [user, locked]);
 
   const refreshConnectionsFirstPage = useCallback(
     async ({
@@ -4216,7 +4216,8 @@ export default function ConnectPageClient() {
                           <SettingsRow
                             title="Could not refresh connections"
                             description="Your list may be out of date. Tap to retry."
-                            onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
+                            // Search has no owner until the list itself is live again.
+                            onClick={connectionSearch.active && rosterState.live ? connectionSearch.retry : handleRefreshConnections}
                             disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
                             density="compact"
                           />

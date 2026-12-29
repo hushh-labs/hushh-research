@@ -725,6 +725,16 @@ describe("KeyboardInsetManager on native", () => {
       field("docked").focus();
       keyboardFrame("start", 0, true);
       expect([height(), inset()]).toEqual(["", "378px"]);
+      // A sheet that opens over the keyboard gets the height from its own frame,
+      // and one that has gone never gets another.
+      document.body.insertAdjacentHTML("beforeend", `<div data-kb-fixture data-slot="dialog-content" id="next" tabindex="-1"></div>`);
+      field("sheet-field").focus();
+      const next = document.getElementById("next")!;
+      next.focus();
+      expect([height(), next.style.getPropertyValue("--kb-height")]).toEqual(["378px", "378px"]);
+      sheet.remove();
+      keyboardFrame("start", 0, true);
+      expect([height(), next.style.getPropertyValue("--kb-height")]).toEqual(["", "378px"]);
     } finally { document.querySelectorAll("[data-kb-fixture]").forEach(node => node.remove()); }
   });
 

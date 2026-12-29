@@ -851,6 +851,52 @@ describe("P0 connection reconciliation", () => {
     expect(CacheService.getInstance().peek(key)).toBeNull();
   });
 
+  it("settles received and sent requests apart: an outage keeps its rows, ended access clears them", async () => {
+    const { ConnectionsService, ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const service = ConnectionsService as unknown as { listIncomingRequests?: ReturnType<typeof vi.fn> };
+    service.listIncomingRequests = vi.fn().mockResolvedValue([
+      { id: "req-in", counterpartUserId: "asker", counterpartDisplayName: "Waiting Asker", direction: "incoming", status: "pending" },
+    ]);
+    const refresh = async () => {
+      const calls = mocks.listRequests.mock.calls.length;
+      await act(async () => { dispatchConnectionGraphChanged("me", { broadcast: false }); });
+      await waitFor(() => expect(mocks.listRequests.mock.calls.length).toBeGreaterThan(calls));
+      await act(async () => {});
+    };
+    try {
+      render(<ConnectPageClient />);
+      await screen.findByText("Waiting Asker");
+      service.listIncomingRequests.mockRejectedValue(new ConnectionsServiceRequestError(503, "Unavailable"));
+      await refresh();
+      expect(screen.getByText("Waiting Asker")).toBeVisible();
+      service.listIncomingRequests.mockRejectedValue(new ConnectionsServiceRequestError(403, "Denied"));
+      mocks.listRequests.mockRejectedValue(new Error("offline"));
+      await refresh();
+      expect(screen.queryByText("Waiting Asker")).toBeNull();
+    } finally { delete service.listIncomingRequests; }
+  });
+
+  it("retries the list first when a search was refused, then finishes the search", async () => {
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const friend = { connectionId: "c1", userId: "u1", displayName: "Found Friend" };
+    const page = { items: [friend], page: 1, hasMore: false, totalCount: 1, audience: "all" };
+    let denied = false;
+    mocks.listConnectionsPage.mockImplementation(async () => {
+      if (denied) throw new ConnectionsServiceRequestError(403, "Denied");
+      return page;
+    });
+    render(<ConnectPageClient />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    await screen.findByText("Found Friend");
+    denied = true;
+    fireEvent.change(screen.getByPlaceholderText("Search your connections"), { target: { value: "found" } });
+    const retry = await screen.findByText("Could not refresh connections");
+    denied = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText("Found Friend")).toBeVisible();
+    await waitFor(() => expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "found" })));
+  });
+
   it("keeps directory cards visible during a background graph refresh", async () => {
     const refreshed = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
     mocks.searchDirectory.mockResolvedValueOnce({

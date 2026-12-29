@@ -315,11 +315,12 @@ function setKeyboardHeight(px: number, open: boolean = px > 0, resizes = false):
   window.__HUSHH_KB_HEIGHT_PX__ = clamped;
   // A surface keeps its height until the keyboard closes, so moving to a field
   // in another surface never drops the first one behind the keyboard.
-  if (clamped > 0) kbHosts.add(keyboardHost());
-  else {
-    for (const host of kbHosts) if (host !== root) host.style.removeProperty("--kb-height");
-    kbHosts.clear();
+  for (const host of kbHosts) {
+    if (clamped > 0 && host.isConnected) continue;
+    if (host !== root) host.style.removeProperty("--kb-height");
+    kbHosts.delete(host);
   }
+  if (clamped > 0) kbHosts.add(keyboardHost());
   for (const host of clamped > 0 ? kbHosts : [root]) {
     if (host.style.getPropertyValue("--kb-height") !== nextHeight) {
       host.style.setProperty("--kb-height", nextHeight);
@@ -415,10 +416,13 @@ export function KeyboardInsetManager() {
       cancelScroll();
       if (!isKeyboardOpenNow()) return;
       const height = window.__HUSHH_KB_HEIGHT_PX__ ?? 0;
-      if (height > 0 && isEditableElement(event.target as HTMLElement | null) && !kbHosts.has(keyboardHost())) {
+      const target = event.target as HTMLElement | null;
+      // A sheet that opens over the keyboard may focus its own frame first.
+      const needsHeight = Boolean(target?.closest(KB_SURFACE)) || isEditableElement(target);
+      if (height > 0 && needsHeight && !kbHosts.has(keyboardHost())) {
         setKeyboardHeight(height, true, document.documentElement.classList.contains("kb-resizes"));
       }
-      scrollEditableIntoView(event.target as HTMLElement | null);
+      scrollEditableIntoView(target);
     };
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", cancelScroll, true);
