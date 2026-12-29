@@ -278,6 +278,30 @@ describe("useGoalsActionCount", () => {
     ).toBe(2);
   });
 
+  it("renews an unchanged count without notifying cache subscribers again", async () => {
+    const userId = "owner-unchanged";
+    const key = CACHE_KEYS.GOALS_ACTION_COUNT(userId);
+    const load = vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue(null);
+    const { result } = renderHook(() => useGoalsActionCount(userId), { wrapper: VaultWrapper });
+    await waitFor(() => expect(result.current).toBe(0));
+    const writes = vi.fn();
+    const unsubscribe = CacheService.getInstance().subscribe((event) => {
+      if (event.type === "set" && event.key === key) writes();
+    });
+    try {
+      await act(async () => {
+        dispatchLocalPkmDomainChanged({
+          userId, domain: TODO_LIST_PKM_DOMAIN, operation: "stored", dataVersion: 2, updatedAt: NOW,
+        });
+      });
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(writes).not.toHaveBeenCalled();
+      expect(CacheService.getInstance().peek(key)?.data).toBe(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("ignores stale responses after vault session epoch advances", async () => {
     let resolveLoad!: (value: Record<string, unknown> | null) => void;
     vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockImplementationOnce(

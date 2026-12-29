@@ -232,4 +232,35 @@ describe("AuthStep account collision copy and recovery", () => {
       screen.getByRole("button", { name: "Continue with Apple" }),
     ).toBeInTheDocument();
   });
+
+  it("keeps one native sign-in while it finishes, so a second tap cannot replace it", async () => {
+    vi.useFakeTimers();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    try {
+      state.web = false;
+      await act(async () => {
+        render(<AuthStep redirectPath="/one" />);
+      });
+      const google = screen.getByRole("button", { name: "Continue with Google" });
+      await act(async () => {
+        fireEvent.click(google);
+      });
+      // Back from the account picker while Firebase is still finishing.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(google).toBeDisabled();
+      fireEvent.click(google);
+      expect(state.google).toHaveBeenCalledTimes(1);
+
+      // A provider that never answers still leaves a way to try again.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(google).toBeEnabled();
+    } finally {
+      focus.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -2942,8 +2942,15 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
   z-index: 2 !important;
   gap: 4px !important;
   padding: var(--app-side-pane-header-padding) !important;
-  border-color: var(--profile-pane-hair) !important;
   background: linear-gradient(180deg, var(--profile-pane-surface-soft), transparent);
+}
+
+/* The list blends into the header, so the header draws no line. Without the
+   blend the line comes back. */
+@media (prefers-reduced-transparency: reduce) {
+  .profile-pane-header {
+    box-shadow: 0 1px 0 var(--profile-pane-hair);
+  }
 }
 
 .profile-pane-header [data-slot="sheet-title"] {
@@ -7962,6 +7969,23 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
   --infinity-bottom-chrome: 0px;
   --infinity-bottom-feather: 40px;
   --infinity-bottom-span: 40px;
+  /* A contained list sits under a header on the same surface, not under a
+   * floating bar, so it blends out at the top exactly as it does at the
+   * bottom. */
+  --infinity-top-cut-0: 1;
+  --infinity-top-cut-1: var(--infinity-cut-1);
+  --infinity-top-cut-2: var(--infinity-cut-2);
+  --infinity-top-cut-3: var(--infinity-cut-3);
+  --infinity-top-cut-4: var(--infinity-cut-4);
+}
+
+/* A header pinned inside the scroller must stay solid while rows pass it. */
+[data-infinity-scroll-self="true"]:is([data-slot="table-container"], :has(.sticky.top-0)) {
+  --infinity-top-cut-0: 0;
+  --infinity-top-cut-1: 0;
+  --infinity-top-cut-2: 0;
+  --infinity-top-cut-3: 0;
+  --infinity-top-cut-4: 0;
 }
 
 /* Balanced perceptual alpha-dimming weights (zero white/color emission, zero

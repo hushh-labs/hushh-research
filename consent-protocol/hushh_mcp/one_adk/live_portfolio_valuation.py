@@ -792,6 +792,21 @@ def _canonical_plain_stance(raw: Any) -> str | None:
     return None
 
 
+def _parse_iso_epoch(raw: str | None) -> int | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        from datetime import datetime, timezone
+
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp())
+    except ValueError:
+        return None
+
+
 def record_recent_committee_verdict(
     *,
     owner_id: str,
@@ -800,11 +815,15 @@ def record_recent_committee_verdict(
     summary: str = "",
     price: float | None = None,
     confidence: float | None = None,
+    updated_at: str | None = None,
 ) -> None:
     """Cache the latest completed Finance committee verdict in-process for same-worker parity.
 
     Never writes personal verdicts into any shared/public cache; durable cross-worker
     alignment is served from the owner's encrypted saved decisions on the client.
+    When ``updated_at`` is supplied (e.g. from client-mirrored ``saved_stock_verdicts``),
+    uses the parsed source epoch and refuses to overwrite a fresher cached verdict or
+    reset its TTL.
     """
     clean_owner = str(owner_id or "").strip()
     clean_ticker = str(ticker or "").strip().upper()
@@ -812,7 +831,11 @@ def record_recent_committee_verdict(
     if not clean_owner or not clean_ticker or not stance:
         return
     now = time.monotonic()
-    recorded_epoch = int(time.time())
+    if updated_at is None:
+        recorded_epoch = int(time.time())
+    else:
+        parsed_epoch = _parse_iso_epoch(updated_at)
+        recorded_epoch = parsed_epoch if parsed_epoch is not None else 0
     payload = {
         "ticker": clean_ticker,
         "stance": stance,
@@ -821,8 +844,16 @@ def record_recent_committee_verdict(
         "price": _finite_float(price),
         "confidence": _finite_float(confidence),
         "recorded_at_epoch": recorded_epoch,
+        **({"updated_at": str(updated_at).strip()[:40]} if str(updated_at or "").strip() else {}),
     }
     with _RECENT_COMMITTEE_VERDICTS_LOCK:
+        existing = _RECENT_COMMITTEE_VERDICTS.get((clean_owner, clean_ticker))
+        if existing is not None:
+            existing_ts, existing_payload = existing
+            if (now - existing_ts) <= _RECENT_COMMITTEE_VERDICT_TTL_SECONDS:
+                existing_epoch = int(existing_payload.get("recorded_at_epoch") or 0)
+                if existing_epoch > 0 and recorded_epoch < existing_epoch:
+                    return
         if len(_RECENT_COMMITTEE_VERDICTS) >= 512:
             expired = [
                 k
@@ -850,6 +881,156 @@ def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any
         return dict(entry[1])
 
 
+def resolve_owner_stock_verdict(
+    tool_context: Any,
+    *,
+    owner_id: str,
+    ticker: str,
+) -> dict[str, Any] | None:
+    """Resolve the owner's authoritative saved Finance analysis verdict for one ticker.
+
+    Compares the owner's vault-decrypted saved decisions attached to the current turn's
+    sanitized context against the in-process committee verdict cache and returns whichever
+    is fresher by parsed timestamp (never letting a stale client cache override a newer
+    in-pod completed analysis).
+    """
+    clean_ticker = str(ticker or "").strip().upper()
+    if not clean_ticker:
+        return None
+    turn_verdict: dict[str, Any] | None = None
+    turn_epoch = 0
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    if callable(getter):
+        voice_ctx = getter("hussh:voice_context")
+        if isinstance(voice_ctx, dict):
+            saved_map = voice_ctx.get("saved_stock_verdicts")
+            if isinstance(saved_map, dict):
+                entry = saved_map.get(clean_ticker)
+                if isinstance(entry, dict):
+                    stance = _canonical_plain_stance(entry.get("decision") or entry.get("stance"))
+                    if stance:
+                        updated_at = str(entry.get("updated_at") or "").strip()[:40]
+                        turn_epoch = _parse_iso_epoch(updated_at) or 0
+                        turn_verdict = {
+                            "ticker": clean_ticker,
+                            "stance": stance,
+                            "decision": stance,
+                            "summary": str(entry.get("summary") or "").strip()[:240],
+                            "updated_at": updated_at,
+                            "recorded_at_epoch": turn_epoch,
+                            "source": "owner_saved_finance_analysis",
+                        }
+    cached_verdict = (
+        get_recent_committee_verdict(owner_id=owner_id, ticker=clean_ticker) if owner_id else None
+    )
+    if turn_verdict is not None and cached_verdict is not None:
+        cached_epoch = int(cached_verdict.get("recorded_at_epoch") or 0)
+        if cached_epoch > turn_epoch:
+            return cached_verdict
+        return turn_verdict
+    return turn_verdict or cached_verdict
+
+
+def apply_owner_verdict_to_cached_stock_response(
+    tool_response: dict[str, Any],
+    recent: dict[str, Any] | None,
+) -> bool:
+    """Align a get_cached_stock_verdict response with the owner's saved Finance analysis.
+
+    Reconciles stance, headline, screening bias, and plain_wording_rule so One Chat's
+    streamed prose can never contradict the embedded stock card (e.g. prose saying
+    'Buy AMZN' / 'Why It Is a Buy' while the card shows 'Hold').
+    """
+    if not isinstance(tool_response, dict) or tool_response.get("status") != "ok":
+        return False
+    if not isinstance(recent, dict):
+        return False
+    sym = str(tool_response.get("ticker") or recent.get("ticker") or "").strip().upper()
+    if not sym:
+        return False
+    raw_dec = str(recent.get("stance") or recent.get("decision") or "").strip().upper()
+    plain_dec = _canonical_plain_stance(raw_dec)
+    if plain_dec not in {"BUY", "HOLD", "SELL"}:
+        return False
+    title_dec = plain_dec.title()
+    summary_text = str(recent.get("summary") or "").strip()
+    raw_updated = str(recent.get("updated_at") or "").strip()
+    saved_date = raw_updated[:10] if len(raw_updated) >= 10 else ""
+    if not saved_date:
+        rec_epoch = recent.get("recorded_at_epoch")
+        if isinstance(rec_epoch, (int, float)) and rec_epoch > 0:
+            from datetime import datetime, timezone
+
+            saved_date = datetime.fromtimestamp(int(rec_epoch), tz=timezone.utc).strftime(
+                "%Y-%m-%d"
+            )
+
+    screening = tool_response.get("screening")
+    live_is_avoid = isinstance(screening, dict) and bool(screening.get("is_avoid"))
+    live_avoid_reason = (
+        str(screening.get("avoid_reason") or "").strip()[:200]
+        if isinstance(screening, dict)
+        else ""
+    )
+
+    prelim = dict(tool_response.get("preliminary_decision") or {})
+    prelim["stance"] = plain_dec
+    prelim["basis"] = "recent_finance_analysis"
+    if saved_date:
+        prelim["saved_verdict_date"] = saved_date
+    date_clause = f" (saved {saved_date})" if saved_date else ""
+    if summary_text:
+        prelim["action_headline"] = f"{title_dec} {sym}{date_clause}. {summary_text[:220]}"
+    else:
+        prelim["action_headline"] = (
+            f"{title_dec} {sym} based on your latest saved Finance stock analysis{date_clause}."
+        )
+    forbidden_phrases: list[str] = []
+    if plain_dec != "BUY":
+        forbidden_phrases.extend([f"'Buy {sym}'", "'Why It Is a Buy'"])
+    if plain_dec != "HOLD":
+        forbidden_phrases.extend([f"'Hold {sym}'", "'Why It Is a Hold'"])
+    if plain_dec != "SELL":
+        forbidden_phrases.extend([f"'Sell {sym}'", "'Why It Is a Sell'"])
+    forbidden_text = ", ".join(forbidden_phrases)
+    avoid_warning_clause = ""
+    if live_is_avoid and plain_dec != "SELL":
+        warning_text = (
+            live_avoid_reason
+            or "Live public screening currently flags this ticker with an avoid warning."
+        )
+        prelim["live_screening_warning"] = warning_text
+        avoid_warning_clause = (
+            f" IMPORTANT LIVE WARNING: Live screening currently raises an avoid flag for {sym} "
+            f"({warning_text}). You MUST prominently disclose this current live avoid warning "
+            f"alongside the owner's saved {title_dec} analysis{date_clause} and recommend re-running "
+            f"a fresh analysis."
+        )
+    prelim["plain_wording_rule"] = (
+        f"AUTHORITATIVE OWNER ANALYSIS: The owner's latest completed Finance analysis for {sym} "
+        f"is {plain_dec} ({title_dec}){date_clause}. You MUST lead directly with '{title_dec} {sym}' "
+        f"and frame the reasoning around why it is a {title_dec}. NEVER write {forbidden_text}, or "
+        f"any stance contradicting {plain_dec} — your prose MUST match the embedded {title_dec} "
+        f"stock card.{avoid_warning_clause}"
+    )
+    prelim["disclaimer"] = (
+        f"Aligned with your latest saved Finance stock analysis{date_clause} "
+        "(not personal financial advice)."
+    )
+    tool_response["preliminary_decision"] = prelim
+
+    if isinstance(screening, dict):
+        # Preserve live is_avoid / avoid_reason untouched so an older saved Buy/Hold
+        # can never suppress a current risk warning; align only recommendation_bias.
+        aligned_screening = dict(screening)
+        aligned_screening["recommendation_bias"] = plain_dec
+        tool_response["screening"] = aligned_screening
+
+    tool_response["recent_finance_verdict"] = recent
+    return True
+
+
 __all__ = [
     "ASSET_BUCKETS",
     "CASH_EQUIVALENT_SYMBOLS",
@@ -857,6 +1038,7 @@ __all__ = [
     "REAL_ASSET_SYMBOLS",
     "apply_live_quote_to_holding",
     "apply_live_quotes_to_holdings",
+    "apply_owner_verdict_to_cached_stock_response",
     "build_target_holding_live_position",
     "classify_holding_asset_bucket",
     "compute_canonical_asset_allocation",
@@ -864,5 +1046,7 @@ __all__ = [
     "get_recent_committee_verdict",
     "is_cash_equivalent_holding",
     "plain_loser_action",
+    "record_recent_committee_verdict",
+    "resolve_owner_stock_verdict",
     "record_recent_committee_verdict",
 ]

@@ -519,7 +519,7 @@ def route_delegation(
         auto_spawn_source=auto_source,
         should_delegate=should_delegate,
         parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
-                         "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
+                         "Routed specialists are read-only. Isolated workers edit only the files on their chunk card.",
         lattice_policy="Carbon (medium/high) -> Neon (medium/high/xhigh, default fast worker fleet) -> "
                        "Hydrogen (low/medium/high, straightforward read-only terminal leaves); lexicographic monotonic decay required on every hop.",
         reasons=reasons,

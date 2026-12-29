@@ -104,6 +104,7 @@ from hushh_mcp.one_adk.agent_tree import (
 from hushh_mcp.operons.voice import (
     LiveActionSettlementPlugin,
     LiveCaMeLTaintPlugin,
+    LiveOwnerFinanceStatePlugin,
     LiveRunConfigOptions,
     LiveTelemetryPlugin,
     build_live_run_config,
@@ -727,6 +728,29 @@ async def run_one_live_session(
             from hushh_mcp.services.pod_memory_document import memory_excerpt
 
             memory_document = await private.memory_document()
+        live_portfolio_mirror: dict[str, Any] | None = None
+        if private is not None and private.user_id:
+            try:
+                from hushh_mcp.services.pod_pkm_resolver import ready_pod_pkm_store
+
+                pod_store = await ready_pod_pkm_store(private.user_id)
+                if pod_store is not None:
+                    raw_mirror = await pod_store.read_financial_mirror(
+                        private.user_id, expected_owner_id=private.user_id
+                    )
+                    if isinstance(raw_mirror, dict):
+                        live_portfolio_mirror = raw_mirror
+            except Exception:  # noqa: BLE001 - absent mirror falls back cleanly
+                live_portfolio_mirror = None
+        live_extra_plugins: list[Any] = [camel_taint_plugin, settlement_plugin, telemetry_plugin]
+        if private is not None and private.user_id:
+            live_extra_plugins.append(
+                LiveOwnerFinanceStatePlugin(
+                    owner_user_id=private.user_id,
+                    session_id=private.session_id,
+                    portfolio_mirror=live_portfolio_mirror,
+                )
+            )
         runner = build_one_live_runner(
             single_memory=memory_document is not None,
             runtime_mode=runtime_mode,
@@ -736,7 +760,7 @@ async def run_one_live_session(
             runtime_vertex_location=runtime_vertex_location,
             public_intro_only=private is None,
             require_access=private.require_access if private is not None else None,
-            extra_plugins=(camel_taint_plugin, settlement_plugin, telemetry_plugin),
+            extra_plugins=tuple(live_extra_plugins),
         )
     except (ValueError, RuntimeError) as exc:
         # Safe class-only close reasons. Never reflect the credential or a raw

@@ -28,10 +28,15 @@ function variant(glyph: string, weight: string): ComponentType<CanonicalIconProp
 }
 
 export const BOTTOM_NAVIGATION_ICONS = Object.fromEntries(
-  Object.entries(definitions).map(([key, definition]) => [key, {
-    icon: variant(definition.glyph, definition.weight),
-    activeIcon: variant(definition.glyph, definition.selectedWeight),
-  }]),
+  Object.entries(definitions).map(([key, definition]) => {
+    // A fresh component type would replace the SVG on every press, even
+    // when selection changes only its inherited color.
+    const icon = variant(definition.glyph, definition.weight);
+    const activeIcon = definition.selectedWeight === definition.weight
+      ? icon
+      : variant(definition.glyph, definition.selectedWeight);
+    return [key, { icon, activeIcon }];
+  }),
 ) as Record<BottomNavigationIconKey, {
   icon: ComponentType<CanonicalIconProps>;
   activeIcon?: ComponentType<CanonicalIconProps>;

@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_PORTFOLIO_THREAD_ID,
     cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
+    get_latest_ephemeral_portfolio_mirror_for_owner,
 )
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
@@ -85,17 +86,29 @@ def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str
     getter = getattr(state, "get", None)
     state_uid = str(getter(_STATE_USER_ID) or "").strip() if callable(getter) else ""
     ctx_uid = str(getattr(tool_context, "user_id", "") or "").strip()
+    auth_pod_owner = (
+        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
+    )
+    if auth_pod_owner:
+        if auth_pod_owner.startswith("anonymous:"):
+            return None, "missing_owner_identity"
+        if state_uid and state_uid != auth_pod_owner:
+            return None, "pod_owner_mismatch"
+        pod_handle = (os.getenv("HUSSH_ID") or "").strip()
+        # Live Voice sessions bind ADK session.user_id to the pod's verified ha1_ handle
+        # (private.hushh_id) while STATE_USER_ID and _STATE_AUTHENTICATED_POD_OWNER hold
+        # the owner's authenticated Firebase UID. Permit that exact pod handle; reject all else.
+        if ctx_uid and ctx_uid != auth_pod_owner:
+            if not (pod_mode() and pod_handle and ctx_uid == pod_handle):
+                return None, "pod_owner_mismatch"
+        return auth_pod_owner, None
+
     user_id = ctx_uid or state_uid
     if not user_id or user_id.startswith("anonymous:"):
         return None, "missing_owner_identity"
     if ctx_uid and state_uid and ctx_uid != state_uid:
         return None, "owner_identity_mismatch"
-    auth_pod_owner = (
-        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
-    )
-    if auth_pod_owner and user_id != auth_pod_owner:
-        return None, "pod_owner_mismatch"
-    if pod_mode() and not auth_pod_owner:
+    if pod_mode():
         pod_owner = (os.getenv("HUSSH_ID") or "").strip()
         # Live Confidential Sandbox pods set HUSSH_ID to the ha1_... agent handle rather
         # than the owner's Firebase UID; do not falsely reject a verified UID against ha1_.
@@ -159,30 +172,19 @@ async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None
                 owner_id = str(getter(STATE_USER_ID) or "").strip()
             if not owner_id:
                 owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
-        if owner_id and out.get("status") == "ok":
+        if out.get("status") == "ok":
             from hushh_mcp.one_adk.live_portfolio_valuation import (
-                get_recent_committee_verdict,
+                apply_owner_verdict_to_cached_stock_response,
+                resolve_owner_stock_verdict,
             )
 
-            recent = get_recent_committee_verdict(
+            recent = resolve_owner_stock_verdict(
+                tool_context,
                 owner_id=owner_id,
                 ticker=str(out.get("ticker") or ticker or "").strip().upper(),
             )
-            if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
-                raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
-                plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
-                if plain_dec in {"BUY", "HOLD", "SELL"}:
-                    prelim = dict(out.get("preliminary_decision") or {})
-                    sym = str(out.get("ticker") or ticker or "").strip().upper()
-                    prelim["stance"] = plain_dec
-                    prelim["basis"] = "recent_finance_analysis"
-                    summary_text = str(recent.get("summary") or "").strip()
-                    if summary_text:
-                        prelim["action_headline"] = (
-                            f"{plain_dec.title()} {sym}. {summary_text[:220]}"
-                        )
-                    out["preliminary_decision"] = prelim
-                    out["recent_finance_verdict"] = recent
+            if recent is not None:
+                apply_owner_verdict_to_cached_stock_response(out, recent)
         return out
     return {
         "status": "unavailable",
@@ -412,7 +414,11 @@ async def _load_in_pod_financial_mirror(
             if isinstance(loaded, dict):
                 return await mark_mirror_live(_normalize_financial_mirror(loaded))
     except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
-        return None
+        pass
+
+    latest_owner_mirror = get_latest_ephemeral_portfolio_mirror_for_owner(owner_id)
+    if isinstance(latest_owner_mirror, dict):
+        return await mark_mirror_live(_normalize_financial_mirror(latest_owner_mirror))
     return None
 
 

@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({ appInteract
 import { dispatchDirectMessagesUpdated } from "@/lib/direct-messages/direct-message-events";
 import { useDirectMessagesUnreadCount } from "@/lib/direct-messages/use-direct-messages-unread-count";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -36,6 +38,74 @@ describe("Messages action count", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("holds only changed passive replies over a verified count and releases the newest", async () => {
+    const user = owner("owner");
+    const initial = deferred<number>();
+    mocks.unreadCount.mockReturnValueOnce(initial.promise);
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      return useDirectMessagesUnreadCount(user, user.uid);
+    });
+    const task = mocks.registerPeriodicTask.mock.calls[0][0];
+    const end = beginMotion();
+    try {
+      await act(async () => { initial.resolve(0); });
+      expect(result.current).toBe(0);
+      const count = renders;
+      for (const next of [0, 2, 3]) {
+        mocks.unreadCount.mockResolvedValue(next);
+        await act(async () => { await task.run(); });
+        expect(result.current).toBe(0);
+      }
+      expect(renders).toBe(count);
+    } finally {
+      act(end);
+    }
+    await waitFor(() => expect(result.current).toBe(3));
+    const settled = renders;
+    await act(async () => { await task.run(); });
+    expect(renders).toBe(settled);
+  });
+
+  it("shows the first count when the vault unlocks while it loads", async () => {
+    const first = deferred<number>();
+    mocks.unreadCount.mockReturnValueOnce(first.promise);
+    const user = owner("owner");
+    const { result } = renderHook(() => useDirectMessagesUnreadCount(user, user.uid));
+    await waitFor(() => expect(mocks.unreadCount).toHaveBeenCalledOnce());
+    act(() => advanceVaultSessionEpoch());
+    await act(async () => { first.resolve(3); });
+    expect(result.current).toBe(3);
+  });
+
+  it.each(["feed", "vault", "owner"])("drops a deferred poll on %s change", async (change) => {
+    const user = owner("owner");
+    const replacement = deferred<number>();
+    mocks.unreadCount.mockResolvedValueOnce(1).mockResolvedValueOnce(2)
+      .mockReturnValue(change === "owner" ? replacement.promise : Promise.resolve(4));
+    const { result, rerender } = renderHook(
+      (id: string) => useDirectMessagesUnreadCount(user, id), { initialProps: user.uid },
+    );
+    await waitFor(() => expect(result.current).toBe(1));
+    const end = beginMotion();
+    try {
+      await act(async () => { await mocks.registerPeriodicTask.mock.calls[0][0].run(); });
+      expect(result.current).toBe(1);
+      if (change === "feed") await act(async () => { dispatchFeedStateChanged("arrived"); });
+      if (change === "vault") act(() => advanceVaultSessionEpoch());
+      if (change === "owner") {
+        rerender("other");
+        expect(result.current).toBeNull();
+        await act(async () => { replacement.resolve(4); });
+      }
+      expect(result.current).toBe(change === "vault" ? 1 : 4);
+    } finally {
+      act(end);
+    }
+    expect(result.current).toBe(change === "vault" ? 1 : 4);
   });
 
   it("recounts every arrival/read, including 100+ messages and repeated read cycles", async () => {
@@ -72,8 +142,13 @@ describe("Messages action count", () => {
     await act(async () => { oldRequest.resolve(137); });
     await waitFor(() => expect(mocks.unreadCount).toHaveBeenCalledTimes(3));
     expect(result.current).toBe(1);
-    await act(async () => { afterRead.resolve(0); });
-    expect(result.current).toBe(0);
+    const end = beginMotion();
+    try {
+      await act(async () => { afterRead.resolve(0); });
+      expect(result.current).toBe(0);
+    } finally {
+      act(end);
+    }
   });
 
   it("fences late requests across A to B to A, even when the same A user object returns", async () => {
