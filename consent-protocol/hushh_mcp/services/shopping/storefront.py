@@ -11,7 +11,7 @@ from .comparison import LISTINGS, MODEL, UPC, Listing, read_listing
 
 
 async def _json(client: httpx.AsyncClient, url: str) -> dict:
-    async with client.stream("GET", url, params={"currency": "USD"}) as response:
+    async with client.stream("GET", httpx.URL(url).copy_merge_params({"currency": "USD"})) as response:
         response.raise_for_status()
         body = bytearray()
         async for chunk in response.aiter_bytes():

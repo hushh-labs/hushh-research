@@ -6214,9 +6214,15 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "4d774fd0e08885340f01b6a96626234d83dbf4d9c84e9a042eced07fbf4ccce8",
+      "system_instruction_sha256": "e82979523ac3abdcf9b0150063623ded51a66f576df32e5b7e0666ab826ed891",
       "telemetry_namespace": "agent.one",
       "tools": [
+        {
+          "description": "Find current available product variants at a selected US catalog on an authorized shopping turn.",
+          "name": "search_product_offers",
+          "py_func": "hushh_mcp.one_adk.shopping_tool.search_product_offers",
+          "required_scope": "vault.owner"
+        },
         {
           "description": "Read verified US retailer prices and dated issuer terms for a new HD 600 on an owner-authorized chat turn.",
           "name": "compare_hd600_offers",

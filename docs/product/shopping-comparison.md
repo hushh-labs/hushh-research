@@ -5,7 +5,23 @@ price, and would an existing or new card improve the decision? An optional
 information sale is a separate transaction between the owner and a named
 buyer. Buyers cannot pay to improve a card or retailer ranking.
 
-## Try the comparison
+## Search from Agent One
+
+Ask “Find a kettle under $150” in an unlocked Agent One chat, then change the budget
+or name a retailer. The shopping tool checks a selected catalog, verifies USD and
+reads the available variant before giving a price. For another product category,
+a cross-store comparison or a specific retailer outside the catalog, the agent can
+use its existing Private Browser. Browser access depends on the host deployment.
+A store outage or missing variant should produce a partial result or an explicit
+unavailable state. Only the same model and variant support an exact comparison.
+
+Open `/one/shopping` to run the catalog search directly. Choose Mobile Pixels,
+Keychron, Apos, Fellow, Hario USA or Allbirds. Only the product words are sent to
+the selected store. The optional spending limit is applied locally by the service.
+An owner token is required for the native search endpoint. Looking up a price
+does not release private information, create a referral, authorize a buyer or move money.
+
+## Try the exact-model comparison
 
 1. Open the signed-in Agent One chat and ask “Where should I buy a new
    Sennheiser HD 600 in the US?” A completed shopping tool call attaches the controls

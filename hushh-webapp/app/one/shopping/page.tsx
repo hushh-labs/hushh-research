@@ -1,5 +1,6 @@
 "use client";
 
+import { ProductSearch } from "@/components/shopping/product-search";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 
 import { useEffect, useState } from "react";
@@ -125,6 +126,9 @@ export default function ShoppingPage() {
   if (!shoppingComparisonEnabled()) return notFound();
   return (
     <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+      <ProductSearch key={userId + String(isVaultUnlocked)} token={isVaultUnlocked ? vaultOwnerToken : null} />
+      <details>
+        <summary>HD 600 comparison and optional account settings</summary>
       {userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
         <OwnerComparison
           key={userId + vaultOwnerToken}
@@ -135,6 +139,7 @@ export default function ShoppingPage() {
       ) : (
         <ShoppingComparison accountState="offline" />
       )}
+      </details>
     </PkmSettingsShell>
   );
 }

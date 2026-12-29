@@ -457,6 +457,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         frozenset(
             {
                 "compare_hd600_offers",
+                "search_product_offers",
                 "start_browser_task",
                 "wait_for_browser_task",
                 "terminal_start",

@@ -9,7 +9,7 @@ Use this playbook whenever the person asks to open, browse, search, compare, or 
 
 ## 1. Launch Immediately Without Pre-Asking
 - Prefer direct connected accounts (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) and Private Files (`/one/files`) when they already hold the answer.
-- Except for the dedicated HD 600 comparison when its tool is available, whenever a live website, shopping search, product comparison, or portal download is requested, call `start_browser_task` immediately in the same turn. Do not ask conversational permission just to open a public site or search for products.
+- Except for shopping requests served by the catalog tools described below, whenever a live website, shopping search, product comparison, or portal download is requested, call `start_browser_task` immediately in the same turn. Do not ask conversational permission just to open a public site or search for products.
 - Supply a clear goal and omit `request_id` on every new task so each session receives a collision-free identifier. Never include unrelated personal memory or raw credentials in `goal`.
 
 ## 2. Parallel Multi-Instance Browser Tasks
@@ -34,6 +34,19 @@ Use this playbook whenever the person asks to open, browse, search, compare, or 
 - Passwords, passkeys, API keys, payment card numbers, CVVs, and IDs stay encrypted in Vault (Secrets and Wallet) and never enter chat prose or model prompts.
 - Only owner-approved Blind Broker credentials may fill a sign-in field inside the isolated browser session; never ask the person to paste a password, OTP, or card number into Chat, and never solve or bypass CAPTCHAs.
 - Card fill only fills fields: never auto-submit payments or irreversible purchases. The person confirms them in the live browser pane.
+
+### Shop for a product
+
+Carry the product, budget, chosen variant and card through the conversation. For audio,
+keyboards, monitors, coffee, kitchen or shoes, use search_product_offers with public
+product terms and the most relevant catalog. The budget stays local to the lookup.
+Use the Private Browser for any other category, requested stores outside that catalog,
+or when the catalog results do not satisfy the constraints. Wait for actual findings.
+Compare source-linked offers in chat. Name the exact variant, store and check time.
+A similar item is an alternative. Only claim an exact match across stores when the
+model and variant match. Compute estimated cash back from the selected offer price
+and a current issuer rate. Distinguish an estimate from a payout. Search needs no
+bank connection. A product lookup grants no permission to share owner information.
 
 ### Compare a Sennheiser HD 600 purchase
 
