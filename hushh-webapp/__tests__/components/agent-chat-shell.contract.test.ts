@@ -151,8 +151,7 @@ describe("private-agent chat shell contract", () => {
     // The transcript's bottom band follows the composer's measured height.
     expect(workspace).toContain("--agent-chat-composer-stack-height");
     expect(workspace).not.toContain("h-[30dvh]");
-    expect(workspace).toContain('transformOrigin: "center bottom"');
-    expect(workspace).toContain("prefers-reduced-motion: reduce");
+    expect(workspace).toContain("useComposerMotion(composerTextareaRef");
     expect(workspace).toContain("composerExpanded ?");
     expect(workspace).not.toContain("Expanded message</span>");
     expect(workspace).not.toContain("Writing in expanded composer");

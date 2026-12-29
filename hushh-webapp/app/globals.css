@@ -8735,18 +8735,33 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   white-space: nowrap;
   overflow: hidden;
 }
-/* Send arrives with the first character and leaves with the last. */
+/* Send arrives with the first character and leaves with the last, on one
+   spring. Leaving, it gives up its space at once and fades in its own seat. */
+[data-one-editor] .agent-chat-composer-actions:last-child {
+  position: relative;
+}
 [data-one-editor] .one-editor-send {
-  animation: one-editor-send-in var(--morphy-spring-press-duration) var(--morphy-spring-press-ease);
+  transition: opacity var(--morphy-spring-press-duration) var(--morphy-spring-press-ease),
+    scale var(--morphy-spring-press-duration) var(--morphy-spring-press-ease),
+    visibility var(--morphy-spring-press-duration);
 }
 [data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send {
-  display: none;
+  position: absolute;
+  right: 0;
+  visibility: hidden;
+  opacity: 0;
+  scale: 0.7;
+  pointer-events: none;
 }
-@keyframes one-editor-send-in {
-  from { opacity: 0; transform: scale(0.7); }
+/* It is disabled the moment the draft empties. Leave in colour, not grey. */
+[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send .shell-action-surface {
+  color: var(--app-accent-fg);
+}
+[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send .shell-action-surface::before {
+  background: var(--app-accent);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-one-editor] .one-editor-send { animation: none; }
+  [data-one-editor] .one-editor-send { transition: none; }
 }
 .agent-chat-composer-actions .shell-action-surface {
   width: 2.75rem;
