@@ -1,4 +1,5 @@
 import { MAX_CALENDAR_ACCOUNTS, calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
+import { forgetCalendarCopies } from "@/lib/calendar/calendar-schedule-resource";
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import {
@@ -435,6 +436,12 @@ export class GoogleCalendarService {
     /** The account the owner reviewed, for a private agent. Without it the agent's current list still names the login. */
     review?: CalendarDisconnectReview,
   ): Promise<GoogleCalendarStatus> {
+    // Both Calendar and Connectors remove an account here. The copies go even when the outcome is unknown: they only paint.
+    try { return await this.removeAccount(idToken, userId, accountId, review); }
+    finally { forgetCalendarCopies(userId); }
+  }
+
+  private static async removeAccount(idToken: string, userId: string, accountId: string, review?: CalendarDisconnectReview): Promise<GoogleCalendarStatus> {
     if (await ownerUsesPrivateConnectorCustody(userId)) {
       await disconnectPrivateCalendarAccount(accountId, review);
       return this.status(idToken, userId);

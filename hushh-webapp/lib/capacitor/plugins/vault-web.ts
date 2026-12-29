@@ -8,6 +8,7 @@
  */
 
 import { WebPlugin } from "@capacitor/core";
+import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 import type {
   EncryptDataOptions,
   EncryptedPayload,
@@ -19,16 +20,6 @@ import type {
   DeriveKeyOptions,
   DeriveKeyResult,
 } from "../types";
-
-function bytesToBase64(bytes: Uint8Array): string {
-  // Avoid spreading large arrays into fromCharCode, which can overflow the stack.
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
 
 export class HushhVaultWeb extends WebPlugin {
   /**
@@ -151,15 +142,9 @@ export class HushhVaultWeb extends WebPlugin {
       ["decrypt"],
     );
 
-    const ciphertext = Uint8Array.from(atob(options.payload.ciphertext), (c) =>
-      c.charCodeAt(0),
-    );
-    const tag = Uint8Array.from(atob(options.payload.tag), (c) =>
-      c.charCodeAt(0),
-    );
-    const iv = Uint8Array.from(atob(options.payload.iv), (c) =>
-      c.charCodeAt(0),
-    );
+    const ciphertext = base64ToBytes(options.payload.ciphertext);
+    const tag = base64ToBytes(options.payload.tag);
+    const iv = base64ToBytes(options.payload.iv);
 
     // Concatenate ciphertext + tag for Web Crypto
     const combined = new Uint8Array(ciphertext.length + tag.length);

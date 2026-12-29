@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
@@ -133,6 +134,33 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
     // Clicking dismiss closes the overlay with ZERO write requests
     fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it.each(["finish", "lock", "owner", "route"])("releases input on dismissal and retires the email offer on %s", async end => {
+    const view = render(<EmailOptInBanner />);
+    const overlay = await screen.findByTestId("one-email-optin-overlay");
+    const exit = { cancel: vi.fn(), currentTime: 20, onfinish: () => {} };
+    const animate = vi.fn(() => exit);
+    Object.defineProperty(overlay, "animate", { value: animate });
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
+    expect(animate).toHaveBeenCalledOnce();
+    expect(overlay).toHaveAttribute("inert");
+    expect(screen.getByTestId("one-email-optin-banner")).toHaveClass("pointer-events-none");
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe("1");
+    if (end === "lock") act(() => advanceVaultSessionEpoch());
+    if (end === "owner" || end === "route") {
+      if (end === "owner") mocks.userId = "owner-banner-2";
+      else mocks.pathname = "/one/location";
+      view.rerender(<EmailOptInBanner />);
+    }
+    if (end !== "finish") {
+      expect(overlay).not.toBeInTheDocument();
+      expect(exit.cancel).toHaveBeenCalledOnce();
+    }
+    act(() => exit.onfinish());
+    expect(overlay).not.toBeInTheDocument();
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-2")).toBeNull();
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 

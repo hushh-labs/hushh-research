@@ -1,5 +1,6 @@
 "use client";
 
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { useLayoutEffect, type RefObject } from "react";
 
 /**
@@ -55,14 +56,24 @@ export function useOneHeaderPillGeometry(sectionRef: RefObject<HTMLElement | nul
       ":scope > .agent-chat-header",
     );
     if (!header) return;
-    const publish = () => publishOneHeaderPillGeometry(header);
-    publish();
-    if (typeof ResizeObserver === "undefined") return;
+    let cancel: (() => void) | undefined;
+    const publish = () => {
+      cancel?.();
+      if (isMotionActive()) cancel = afterMotion(publish);
+      else publishOneHeaderPillGeometry(header);
+    };
+    if (typeof ResizeObserver === "undefined") {
+      publish();
+      return () => cancel?.();
+    }
     const observer = new ResizeObserver(publish);
     observer.observe(header);
     const pill = header.querySelector<HTMLElement>("[data-agent-chat-identity-pill]");
     if (pill) observer.observe(pill);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancel?.();
+    };
   }, [sectionRef]);
 }
 

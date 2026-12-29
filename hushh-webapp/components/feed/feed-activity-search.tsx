@@ -282,7 +282,9 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     const dated = new Map<string, FeedItem[]>();
     for (const item of visible.filter(item => !activityHit || item.id !== activityHit.id)) {
         const label = feedDayLabel(item.created_at);
-        dated.set(label, [...(dated.get(label) || []), item]);
+        const day = dated.get(label);
+        if (day) day.push(item);
+        else dated.set(label, [item]);
     }
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));

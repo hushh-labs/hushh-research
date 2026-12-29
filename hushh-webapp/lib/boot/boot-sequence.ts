@@ -68,6 +68,18 @@ export const AGENT_WAKE_MESSAGES = [
   "Ready in a heartbeat…",
 ] as const;
 
+/** Said in the chat header while One is awake and only catching up. */
+export const AGENT_REFRESH_MESSAGES = [
+  "Catching up on what you missed…",
+  "Checking the post…",
+  "Fluffing the pillows…",
+  "Bringing in today's news…",
+  "Dusting off the latest…",
+  "Topping up the tea…",
+  "Putting fresh flowers out…",
+  "Reading the room again…",
+] as const;
+
 /**
  * Fisher-Yates shuffle over follow-up wake message indices (`1..total-1`).
  * When `avoidFirst` is provided (from the previous exhausted deck), avoids

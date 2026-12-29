@@ -33,6 +33,7 @@ export function resolvePhoneFailureMessage(error: unknown, fallback: string, bac
   if (code === "PHONE_TRANSFER_SHARED_AUTH_UNAVAILABLE") return "Moving a number isn't available in this environment. Delete your previous account or use a different number.";
   if (code === "PHONE_TRANSFER_REAL_SMS_REQUIRED") return "A shared test code cannot transfer a number. Use fresh real SMS verification.";
   if (code === "PHONE_ALREADY_VERIFIED" || code === "PHONE_TEST_NUMBER_IN_USE") return PHONE_CONFLICT_COPY.verifiedElsewhere;
+  if (code === "PHONE_SESSION_RELEASED") return "This number is free now. Request a new code to finish.";
   if (code === "PHONE_VERIFICATION_CHANGED" || code === "phone-verification-required") return "Request a new verification code before trying again.";
   if (["IDENTITY_PROVIDER_UNAVAILABLE", "PHONE_IDENTITY_SAVE_FAILED", "DATABASE_UNAVAILABLE", "PHONE_TEST_START_UNAVAILABLE"].includes(code)) return "Phone verification is temporarily unavailable. Wait a moment and retry.";
   if (["credential-already-in-use", "phone-number-already-exists"].includes(code)) return PHONE_CONFLICT_COPY.inApp;

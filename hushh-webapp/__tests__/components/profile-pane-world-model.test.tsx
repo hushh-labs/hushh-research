@@ -5,7 +5,11 @@
  * menu and never a redirect back to the route (which proxy.ts sends back here).
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ContextType, type ReactNode } from "react";
+import * as navigation from "next/navigation";
+import { AppRouterContext, LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 
@@ -22,11 +26,14 @@ const nav = vi.hoisted(() => ({
     forward: vi.fn(),
   },
 }));
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/one",
-  useRouter: () => nav.router,
-  useSearchParams: () => new URLSearchParams(nav.query),
-}));
+vi.mock("next/navigation", async (importOriginal) => {
+  const real = await importOriginal<typeof import("next/navigation")>();
+  return {
+    usePathname: () => real.usePathname() ?? "/one",
+    useRouter: () => nav.router,
+    useSearchParams: () => real.useSearchParams() ?? new URLSearchParams(nav.query),
+  };
+});
 const auth = vi.hoisted(() => ({
   userId: "owner-a",
   user: {
@@ -101,6 +108,7 @@ vi.mock("@/lib/agent/agent-pkm-capture-runtime", async (importOriginal) => ({
 }));
 
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
+import * as portrait from "@/components/profile/use-native-profile-portrait";
 import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { WorldModelResearchService } from "@/lib/services/world-model-research-service";
 import { WorldModelDecisionService } from "@/lib/services/world-model-decision-service";
@@ -145,6 +153,40 @@ function activeScreen() {
     '[data-profile-stack-active="true"]',
   );
 }
+
+it("retains Profile across ten closed tab changes and opens on the current route", async () => {
+  const real = await vi.importActual<typeof navigation>("next/navigation");
+  vi.spyOn(navigation, "useRouter").mockImplementation(real.useRouter);
+  const profileRender = vi.spyOn(portrait, "useNativeProfilePortrait");
+  const location = { panel: null, detail: null };
+  const page = <ProfilePage presentation="pane" paneLocation={location} />;
+  const router = { ...nav.router, bfcacheId: "root" };
+  const frame = (path: string, open = false) => (
+    <AppRouterContext.Provider value={router}>
+      <LayoutRouterContext.Provider value={{ url: path, parentRenderTree: { data: { bfcacheId: 1 } } } as ContextType<typeof LayoutRouterContext>}>
+        <PathnameContext.Provider value={path}>
+          <SearchParamsContext.Provider value={new URLSearchParams(open ? "profile_pane=1" : "")}>
+            <StepProgressProvider>
+              <VoiceSurfaceActivityBoundary active={open}>{page}</VoiceSurfaceActivityBoundary>
+            </StepProgressProvider>
+          </SearchParamsContext.Provider>
+        </PathnameContext.Provider>
+      </LayoutRouterContext.Provider>
+    </AppRouterContext.Provider>
+  );
+  const view = render(frame("/one"));
+  await act(async () => {});
+  expect(profileRender).toHaveBeenCalled();
+  const row = within(activeScreen()!).getByText("Personal research");
+  profileRender.mockClear();
+  for (let i = 0; i < 10; i++) view.rerender(frame(i % 2 ? "/one/connect" : "/one/feed"));
+  expect(profileRender).toHaveBeenCalledTimes(0);
+  view.rerender(frame("/one/connect", true));
+  expect(within(activeScreen()!).getByText("Personal research")).toBe(row);
+  fireEvent.click(row);
+  expect(window.location.pathname).toBe("/one/connect");
+  expect(new URLSearchParams(window.location.search).get("profile_panel")).toBe("world-model");
+});
 
 describe("Profile pane: Personal World Model", () => {
   it("keeps both native Close paths locked until uncertain phone transfer settles", async () => {

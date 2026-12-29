@@ -15,6 +15,7 @@ import {
   ROUTES,
 } from "@/lib/navigation/routes";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { slidePageAway } from "@/lib/navigation/page-slide";
 
 type SearchParamsLike = { get(name: string): string | null } | null | undefined;
 
@@ -149,17 +150,27 @@ export function navigateTopShellBack(params: {
   breadcrumb?: TopShellBreadcrumbConfig | null;
   sectionOrigin?: string | null;
   navigate: (action: TopShellBackAction) => void;
+  /**
+   * `slide` moves the page off screen first when the parent is a kept tab.
+   * `done` means a gesture already moved it. The default commits at once.
+   */
+  motion?: "slide" | "done";
 }): boolean {
   if (typeof document !== "undefined" && dismissTopmostOverlay()) return true;
   if (unwindBackLayer(params.pathname, params.searchParams)) return true;
   const action = resolveTopShellBackAction(params);
   if (!action) return false;
-  // Leaving a section spends its origin, so a later return records a fresh
-  // one instead of retracing to a route the person has long left. Closing an
-  // overlay is a `replace` on the same screen and spends nothing.
-  if (action.mode === "push" && isDestinationRoot(params.pathname)) {
-    consumeDestinationOrigin(params.pathname);
-  }
-  params.navigate(action);
+  // The page has already left the screen, so the new route must not enter again.
+  const leave = (gone: boolean) => {
+    // Leaving a section spends its origin, so a later return records a fresh
+    // one instead of retracing to a route the person has long left. Closing an
+    // overlay is a `replace` on the same screen and spends nothing.
+    if (action.mode === "push" && isDestinationRoot(params.pathname)) {
+      consumeDestinationOrigin(params.pathname);
+    }
+    params.navigate(gone ? { ...action, transitionMode: "contextual" } : action);
+  };
+  const slides = params.motion === "slide" && action.transitionMode === "full";
+  if (!slides || !slidePageAway(action.href, () => leave(true))) leave(params.motion === "done");
   return true;
 }

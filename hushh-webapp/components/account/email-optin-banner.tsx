@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import {
@@ -63,20 +65,15 @@ export function EmailOptInBanner() {
       ? userId
       : null;
 
-  const [dismissedOwner, setDismissedOwner] = useState<{
-    ownerId: string | null;
-    dismissed: boolean;
-  }>(() => ({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) }));
+  // A new owner must never inherit the previous submission, error or exit.
+  return activeOwnerId ? (
+    <EmailOffer key={activeOwnerId} activeOwnerId={activeOwnerId} normalizedPath={normalizedPath} />
+  ) : null;
+}
 
-  useEffect(() => {
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) });
-  }, [activeOwnerId]);
-
-  const isDismissed =
-    !activeOwnerId ||
-    dismissedOwner.ownerId !== activeOwnerId ||
-    dismissedOwner.dismissed;
-
+function EmailOffer({ activeOwnerId, normalizedPath }: { activeOwnerId: string; normalizedPath: string }) {
+  const [isDismissed, setDismissed] = useState(() => readDismissed(activeOwnerId));
+  const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, () => 0);
   const queryOwnerId = isDismissed ? null : activeOwnerId;
   const marketing = useMarketingPreference(queryOwnerId, "account");
   const lifecycle = useLifecycleEmailPreference(queryOwnerId);
@@ -86,7 +83,7 @@ export function EmailOptInBanner() {
 
   const dismiss = useCallback(() => {
     writeDismissed(activeOwnerId);
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: true });
+    setDismissed(true);
   }, [activeOwnerId]);
 
   // Fail closed: only render once both preference reads succeed AND the owner
@@ -104,11 +101,17 @@ export function EmailOptInBanner() {
     !lifecycle.value?.enabled &&
     !lifecycle.value?.deliveryBlocked;
 
-  const topClearancePx = useTopChromeClearancePx(shouldRender, {
+  // Only our own dismissal may retain the offer. A failed read or a choice
+  // published by another settings surface invalidates it immediately.
+  const { target, closing, rootRef } = useExitPresence(shouldRender ? true : null, {
+    scope: shouldRender || isDismissed ? epoch : null,
+    preset: "fade",
+  });
+  const topClearancePx = useTopChromeClearancePx(target !== null, {
     refreshKey: normalizedPath,
   });
 
-  if (!shouldRender) {
+  if (target === null) {
     return null;
   }
 
@@ -149,6 +152,9 @@ export function EmailOptInBanner() {
 
   return createPortal(
     <div
+      ref={rootRef}
+      inert={closing}
+      aria-hidden={closing || undefined}
       data-testid="one-email-optin-overlay"
       style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
       className={cn(
@@ -160,7 +166,10 @@ export function EmailOptInBanner() {
         role="region"
         aria-label="Email alerts"
         data-testid="one-email-optin-banner"
-        className="pointer-events-auto flex w-full max-w-[720px] flex-col items-center animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
+        className={cn(
+          "flex w-full max-w-[720px] flex-col items-center",
+          closing ? "pointer-events-none" : "pointer-events-auto",
+        )}
       >
         <div className="flex w-full items-start gap-2.5 rounded-2xl border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-2 text-[color:var(--app-primary-label)] shadow-[0_12px_32px_-12px_rgba(15,23,42,0.18),0_2px_8px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)] sm:items-center sm:gap-3 sm:px-3.5">
           <span
@@ -191,7 +200,7 @@ export function EmailOptInBanner() {
               />
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || closing}
                 onClick={() => void handleAllowEmails()}
                 aria-label="Turn on email alerts"
                 className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors before:absolute before:-inset-x-1 before:-inset-y-1.5 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
@@ -200,7 +209,7 @@ export function EmailOptInBanner() {
               </button>
               <Link
                 href="/one/profile/account#email-updates"
-                onClick={dismiss}
+                onClick={closing ? undefined : dismiss}
                 className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium text-[color:var(--app-secondary-label)] transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Options
@@ -209,8 +218,8 @@ export function EmailOptInBanner() {
           </div>
           <button
             type="button"
-            onClick={dismiss}
-            disabled={busy}
+            onClick={closing ? undefined : dismiss}
+            disabled={busy || closing}
             aria-label="Dismiss email alerts prompt"
             className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors before:absolute before:-inset-2 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
           >

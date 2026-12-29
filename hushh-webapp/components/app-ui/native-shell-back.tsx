@@ -266,7 +266,7 @@ function ShellBackPresentation({ label, onBack, owner, context, eligible }: {
         customNativePresentationEnabled() &&
           "!border-transparent !bg-transparent !shadow-none hover:!bg-transparent active:!scale-100",
       )}>
-      <ArrowLeftIcon className="h-5 w-5" />
+      <ArrowLeftIcon data-workspace-back-icon="" className="h-5 w-5" />
     </ShellActionSurface>
   </div>;
 }

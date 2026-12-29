@@ -418,8 +418,17 @@ export class KaiFinancialResourceService {
     params: KaiFinancialResourceRequest & {
       forceRefresh?: boolean;
       backgroundRefresh?: boolean;
+      awaitRefresh?: boolean;
     }
   ): Promise<KaiFinancialResource | null> {
+    // The hook already paints a copy from the cache. Keep the refresh in its
+    // load promise so an error reaches useStaleResource instead of escaping it.
+    const fromCopy = (copy: KaiFinancialResource) => {
+      if (params.backgroundRefresh === false) return copy;
+      if (params.awaitRefresh) return this.refresh(params);
+      void this.refresh(params);
+      return copy;
+    };
     const cache = CacheService.getInstance();
     const cacheKey = CACHE_KEYS.KAI_FINANCIAL_RESOURCE(params.userId);
     const memorySnapshot = cache.peek<KaiFinancialResource>(cacheKey);
@@ -437,10 +446,7 @@ export class KaiFinancialResourceService {
         tier: "memory",
         userId: params.userId,
       });
-      if (params.backgroundRefresh !== false) {
-        void this.refresh(params);
-      }
-      return memorySnapshot.data;
+      return fromCopy(memorySnapshot.data);
     }
 
     logRequest("cache_miss", {
@@ -454,10 +460,7 @@ export class KaiFinancialResourceService {
         vaultKey: params.vaultKey,
       });
       if (secure) {
-        if (params.backgroundRefresh !== false) {
-          void this.refresh(params);
-        }
-        return secure;
+        return fromCopy(secure);
       }
 
       const financialDomainSnapshot = await PkmDomainResourceService.getStaleFirst({
@@ -489,10 +492,7 @@ export class KaiFinancialResourceService {
               userId: params.userId,
             }
           );
-          if (params.backgroundRefresh !== false) {
-            void this.refresh(params);
-          }
-          return derivedFromDomain;
+          return fromCopy(derivedFromDomain);
         }
       }
     }
@@ -578,10 +578,11 @@ export function useKaiFinancialResource(
     enabled: Boolean(params.enabled ?? true) && Boolean(params.userId),
     resourceLabel: REQUEST_LABEL,
     refreshKey,
-    load: async () =>
-      await KaiFinancialResourceService.getStaleFirst({
+    load: (options) =>
+      KaiFinancialResourceService.getStaleFirst({
         ...params,
-        backgroundRefresh: params.backgroundRefresh,
+        forceRefresh: options?.force,
+        awaitRefresh: true,
       }),
   });
 }

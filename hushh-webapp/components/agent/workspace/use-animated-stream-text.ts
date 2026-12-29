@@ -6,6 +6,12 @@ const DEFAULT_STREAM_RENDER_FRAME_MS = 16;
 /** The longest wait between two paints. The reveal speed below holds up to here. */
 const MAX_PAINT_GAP_MS = 48;
 
+function reducedMotion() {
+  return typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
 }
@@ -74,6 +80,7 @@ export function useAnimatedStreamText(
   const displayedTextRef = useRef(displayedText);
   const targetTextRef = useRef(targetText);
   const activeRef = useRef(active);
+  const disconnectedRef = useRef(false);
   const frameRef = useRef(0);
   const lastPaintAtRef = useRef(0);
   const paintStartedAtRef = useRef(0);
@@ -83,20 +90,28 @@ export function useAnimatedStreamText(
   // is one block. Text that takes long to render is painted less often, so it
   // uses at most half of the main thread until the longest wait is reached.
   useLayoutEffect(() => {
+    // Activity keeps hook state but disconnects effects. Catch up before the
+    // first visible paint, then animate only chunks arriving after reconnect.
+    if (disconnectedRef.current) {
+      disconnectedRef.current = false;
+      activeRef.current = active;
+      displayedTextRef.current = targetText;
+      if (displayedText !== targetText) setDisplayedText(targetText);
+      return;
+    }
     if (!paintStartedAtRef.current) return;
     paintCostRef.current = performance.now() - paintStartedAtRef.current;
     paintStartedAtRef.current = 0;
-  }, [displayedText]);
+  }, [active, displayedText, targetText]);
 
   useEffect(() => {
     const wasActive = activeRef.current;
     activeRef.current = active;
     targetTextRef.current = targetText;
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Restored rows already display their final text. Do not query motion
+    // preferences or enqueue a state update for each one on tab return.
+    if (!active && !wasActive && displayedTextRef.current === targetText) return;
 
     if (!active) {
       if (frameRef.current) {
@@ -106,20 +121,29 @@ export function useAnimatedStreamText(
       lastPaintAtRef.current = 0;
       const hadRemainingTail =
         wasActive &&
-        !reducedMotion &&
-        displayedTextRef.current.length < targetText.length;
+        displayedTextRef.current.length < targetText.length &&
+        !reducedMotion();
       displayedTextRef.current = targetText;
       setDisplayedText(targetText);
       if (hadRemainingTail) {
         setTailSettling(true);
-        const timer = window.setTimeout(() => setTailSettling(false), 160);
-        return () => window.clearTimeout(timer);
+        let pending = true;
+        const timer = window.setTimeout(() => {
+          pending = false;
+          setTailSettling(false);
+        }, 160);
+        return () => {
+          if (!pending) return;
+          window.clearTimeout(timer);
+          // Hidden tabs and replacement text both retire the old tail.
+          setTailSettling(false);
+        };
       }
       return undefined;
     }
 
     if (
-      reducedMotion ||
+      reducedMotion() ||
       (typeof document !== "undefined" && document.visibilityState === "hidden")
     ) {
       displayedTextRef.current = targetText;
@@ -213,8 +237,11 @@ export function useAnimatedStreamText(
     return undefined;
   }, [active, frameMs, targetText]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
+      disconnectedRef.current = true;
+      lastPaintAtRef.current = 0;
+      paintStartedAtRef.current = 0;
       if (frameRef.current) {
         window.cancelAnimationFrame(frameRef.current);
         frameRef.current = 0;

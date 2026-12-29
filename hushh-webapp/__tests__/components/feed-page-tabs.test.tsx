@@ -29,12 +29,16 @@ it("opens on For you when nothing waits, and leaves Notifications unread until t
   await screen.findByText("row-5");
   await waitFor(() => expect(screen.getByTestId("feed-tab")).toHaveAttribute("data-tab", "for-you"));
   await flush();
+  expect(screen.queryByText("Reconnect notifications")).toBeNull();
   expect(mocks.readStarted).not.toHaveBeenCalled();
   expect(mocks.markRead).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Show Notifications" }));
   await waitFor(() => expect(mocks.markRead).toHaveBeenCalled());
   expect(screen.getByTestId("feed-tab")).toHaveAttribute("data-tab", "notifications");
+  expect(screen.getByText("Reconnect notifications")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show For you" }));
+  expect(screen.queryByText("Reconnect notifications")).toBeNull();
 });
 
 it("opens on Notifications while a request waits, and keeps the owner's pick", async () => {

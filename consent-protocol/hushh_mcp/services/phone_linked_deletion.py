@@ -3,9 +3,10 @@
 A fresh real SMS proof (or, in UAT only, the configured fixture code) authorizes
 the existing full-account erasure of the number's current verified holder.
 Preparation is opaque: nothing about the holder is decided or revealed before
-the proof verifies. The requester then claims the number through the existing
-phone writers, which never treat an admitted deletion as an owner. Production
-stays off unless explicitly enabled.
+the proof verifies. An admitted deletion binds the number to the requester in the
+same request, under the proof that authorized it, through the existing phone
+writer. That writer still refuses any live holder. Production stays off unless
+explicitly enabled.
 """
 
 from __future__ import annotations
@@ -239,7 +240,7 @@ async def confirm(
     refused = await _admit(owner, operation, row, proof)
     if refused is not None:
         return refused
-    return await _dispatch(owner, operation, row, delete, proof=proof)
+    return await _dispatch(owner, operation, row, delete, proof=proof, phone=normalized)
 
 
 async def _refuse(owner: str, operation: str, code: str) -> dict[str, Any]:
@@ -280,7 +281,7 @@ async def _admit(owner: str, operation: str, row: Any, proof: _Proof) -> dict[st
 
 
 async def _dispatch(
-    owner: str, operation: str, row: Any, delete: DeletePort, *, proof: _Proof
+    owner: str, operation: str, row: Any, delete: DeletePort, *, proof: _Proof, phone: str
 ) -> dict[str, Any]:
     try:
         result = await delete(row["target_user_id"], _admission_check(row, proof.valid_until))
@@ -304,6 +305,7 @@ async def _dispatch(
     if finished["state"] == "admitted":
         from hushh_mcp.services.account_cleanup_runtime import wake_cleanup_worker
 
+        await _claim_released_number(owner, phone, row["transport"])
         wake_cleanup_worker()  # Erase the holder now, not at the next cleanup tick.
         logger.info(
             "phone_linked_deletion.admitted operation=%s requester=%s target=%s proof=%s",
@@ -313,6 +315,26 @@ async def _dispatch(
             row["transport"],
         )
     return _receipt(finished)
+
+
+async def _claim_released_number(owner: str, phone: str, transport: str) -> None:
+    """Give the released number to the person who just proved it.
+
+    Best effort: the deletion is already durable, so a failed claim keeps its
+    admitted receipt and the client asks for a fresh code instead.
+    """
+    from hushh_mcp.services.actor_identity_service import ActorIdentityService
+
+    source = "uat_test_phone_claim" if transport == "configured_test" else "firebase_phone_claim"
+    try:
+        claimed = await ActorIdentityService().claim_verified_phone(
+            user_id=owner, phone_number=phone, source=source
+        )
+    except Exception as exc:
+        logger.warning("phone_linked_deletion.claim_failed error=%s", type(exc).__name__)
+        return
+    if not claimed:
+        logger.warning("phone_linked_deletion.claim_unavailable")
 
 
 def _admission_check(row: Any, valid_until: float | None) -> Callable[[Any], None]:

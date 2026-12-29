@@ -7,8 +7,8 @@ export function useFeedPaymentClock(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    setNow(Date.now());
     if (!enabled || typeof window === "undefined") return;
+    setNow(Date.now());
 
     const tick = () => {
       if (document.visibilityState === "visible") setNow(Date.now());

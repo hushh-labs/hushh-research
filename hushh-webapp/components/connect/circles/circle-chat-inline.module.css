@@ -10,13 +10,15 @@
     overflow-y: auto;
   }
 
-  :global(html.kb-open) .surface > :not(.thread) {
+  /* Only a flex parent reads this, so it needs no keyboard condition. A rule
+     that starts at html.kb-open and ends in any element restyles the page. */
+  .surface > :not(.thread),
+  .body > :not(.transcript) {
     flex-shrink: 0;
   }
 
   /* Keep one text line visible beside the stable action slot on small phones. */
-  :global(html.kb-open) .surface > :empty { display: none; }
-  :global(html.kb-open) .surface > :first-child { padding-block: 0; }
+  :global(html.kb-open) .head { padding-block: 0; }
   :global(html.kb-open) .body > :global([data-circle-chat-composer]) { padding-block: var(--messages-gap, 8px); }
 
   :global(html.kb-open) .thread:not([hidden]),
@@ -25,10 +27,6 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
-  }
-
-  :global(html.kb-open) .body > :not(.transcript) {
-    flex-shrink: 0;
   }
 
   :global(html.kb-open) .surface .transcript {

@@ -2140,6 +2140,52 @@ async def confirm_email_alias_verification(
     return {"success": True, "user_id": user_id, "alias": alias}
 
 
+async def _claim_phone_left_by_deleted_account(
+    owner: str, phone_number: str, proof_uid: str, phone_id_token: str
+) -> dict | None:
+    """Claim a number whose only remaining sign-in belongs to a deleted account.
+
+    Requires transfer-grade proof (fresh, real SMS). The ordinary writer still
+    refuses every live holder, and no Firebase identity is changed.
+    """
+    from hushh_mcp.services.phone_holder_release import proof_identity_is_deleted
+    from hushh_mcp.services.phone_transfer_authority import assert_real_sms_provider
+    from hushh_mcp.services.phone_transfer_service import refuse
+
+    try:
+        if not await proof_identity_is_deleted(proof_uid):
+            return None
+    except Exception as exc:
+        logger.warning("account.phone_claim.release_check_failed error=%s", type(exc).__name__)
+        return None
+    fresh_phone, fresh_uid = await _verify_phone_claim_id_token(phone_id_token, transfer=True)
+    if fresh_phone != phone_number or fresh_uid != proof_uid:
+        raise refuse("PHONE_TRANSFER_STALE", 401)
+    await run_in_threadpool(assert_real_sms_provider, get_firebase_auth_app(), phone_number)
+    try:
+        identity = await ActorIdentityService().claim_verified_phone(
+            user_id=owner, phone_number=phone_number
+        )
+    except ActorIdentityPhoneClaimConflictError:
+        raise refuse("PHONE_TRANSFER_CONFIRMATION_REQUIRED") from None
+    if not identity or identity.get("phone_verified") is not True:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "PHONE_CLAIM_PERSISTENCE_UNAVAILABLE",
+                "message": "Phone verification was accepted but could not be persisted.",
+            },
+        )
+    logger.info("Account phone claim released from a deleted account")
+    return {
+        "success": True,
+        "user_id": owner,
+        "identity": identity,
+        "phone_verified": True,
+        "phone_session_cleanup": "deleted_account",
+    }
+
+
 @router.post("/phone/claim")
 async def claim_account_phone(
     payload: PhoneClaimRequest,
@@ -2161,6 +2207,12 @@ async def claim_account_phone(
             raise HTTPException(
                 status_code=503, detail={"code": "ACCOUNT_IDENTITY_UNAVAILABLE"}
             ) from None
+    if phone_session_uid and phone_session_uid != protected_identity:
+        released = await _claim_phone_left_by_deleted_account(
+            firebase_uid, phone_number, phone_session_uid, payload.phone_id_token
+        )
+        if released:
+            return released
     phone_session_cleanup = await _prepare_safe_phone_session_cleanup_intent(
         uid=phone_session_uid,
         phone_number=phone_number,
@@ -2198,6 +2250,8 @@ async def claim_account_phone(
             detail={
                 "code": "PHONE_VERIFICATION_CHANGED",
                 "message": "Link this phone to your signed-in account and verify it again.",
+                # The leftover phone-only sign-in is gone, so a fresh code can link.
+                "session_released": phone_session_cleanup == "pending",
             },
         )
 
