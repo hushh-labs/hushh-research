@@ -155,13 +155,13 @@ Read the authored `.agents/subagents/` lane through root `AGENTS.md`, then deleg
 2. Do not add uncontrolled fan-out. Every non-trivial task should run the checkpoint before choosing a local-only path.
 3. Use subagents for independent evidence lanes, not for final authority, branch operations, approval, merge, deploy, push, or credential handling.
 4. Most repo custom agents should stay `read-only`.
-5. Repo custom agents follow the 2D `Carbon -> Neon -> Hydrogen` lexicographic monotonic capability lattice (`Carbon: medium, high` frontier orchestrator -> `Neon: medium, high, xhigh` primary fast worker and sub-orchestrator fleet -> `Hydrogen: low, medium, high` fast read-only terminal leaf probes). Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `.agents/subagents/`. Keep warm domain specialists on byte-stable prompt prefixes (append-only `send_message` tail updates, capped at `<= 2` warm specialists) and sequentially dispose one-shot terminal leaves on handoff.
+5. Repo custom agents follow the 2D `Carbon -> Neon -> Hydrogen` lexicographic monotonic capability lattice (`Carbon: medium, high` frontier orchestrator -> `Neon: medium, high, xhigh` primary fast worker and sub-orchestrator fleet -> `Hydrogen: low, medium, high` fast read-only terminal leaf probes). Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `.agents/subagents/`. Inspect active/warm specialists first and keep warm domain specialists on byte-stable prompt prefixes (append-only `send_message` tail updates, scaled intentionally to verified host headroom with `max_warm_specialists = 2` as the constrained-host fallback default), and immediately sequentially dispose one-shot terminal leaves on handoff.
 6. The parent session or explicitly authorized disjoint-file workers own edits unless a narrower workflow says otherwise.
-7. Repo-level fan-out stays capped in `.agents/config.json`:
-   - `max_threads = 6`
+7. Concurrency scales elastically with verified host capacity while `.agents/config.json` defines the constrained-host fallback defaults and monotonic depth ceiling:
+   - `max_threads = 6` and `max_warm_specialists = 2` (constrained-host fallback defaults only when host capacity is unverified; never upper ceilings on capable workstations, which scale elastically to 10, 20, 50, or 100+ disjoint cloud-backed lanes bounded by verified CPU, RAM, disk, API, and hardware locks)
    - `max_depth = 6` (governed by N-level lexicographic monotonic `Model` and `Thinking` lattice decay, with cross-tier step-down or strict same-tier thinking step-down for `depth >= 2`)
-8. The effective-spawn budget is lower than the hard cap: count known open child threads, reserve one thread for recovery or synthesis, and spawn only the remaining safe lanes.
-9. The CLI estimate of two read-only evidence lanes is a fallback. Request independent lanes up to the effective host/repository budget, reserve synthesis capacity, reuse idle sessions and verify owned-process cleanup after each handoff. Close sessions through supported controls; report unavailable closure honestly.
+8. The effective-spawn budget tracks verified host slots (or the constrained-host fallback default when host slots are unverified): count known open child threads, reserve one thread for recovery or synthesis, and spawn only the remaining safe lanes.
+9. The CLI estimate of two read-only evidence lanes is a fallback when capacity is unverified. Request independent lanes up to the effective verified host budget, reserve synthesis capacity, reuse warm idle sessions first, and verify owned-process cleanup after each handoff. Close sessions through supported controls; report unavailable closure honestly.
 10. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
 11. Apply the close freeze circuit breaker: if `close_agent` hangs, freezes, or is interrupted in the current turn, stop all further close/spawn attempts, treat live child state as saturated, continue locally, and report the host-management gap.
 12. If a child result is truncated or too large, ask that child for a compact handoff instead of waiting again.
@@ -183,7 +183,7 @@ python3 .agents/skills/agent-orchestration-governance/scripts/subagent_budget.py
 
 ### Subagent close freeze RCA
 
-Observed failure: the host-level `close_agent` operation can block the parent Codex turn while trying to close an old child thread. This is a host lifecycle-management issue, not a repo config issue: `.agents/config.json` bounds concurrent threads at six (`max_threads = 6`) with monotonic six-step lattice depth (`max_depth = 6`), and local validation passes.
+Observed failure: the host-level `close_agent` operation can block the parent Codex turn while trying to close an old child thread. This is a host lifecycle-management issue, not a repo config issue: `.agents/config.json` sets constrained-host fallback defaults (`max_threads = 6`, `max_warm_specialists = 2`) and monotonic six-step lattice depth (`max_depth = 6`), and local validation passes.
 
 Operational conclusion:
 
