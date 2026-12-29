@@ -78,19 +78,25 @@ def booking(tmp_path, monkeypatch):
     log = PodCommitLog(LocalObjectStore(str(tmp_path)), seal_key=b"k" * 32)
     calendar = Calendar()
     service = PodBookingGrants(OWNER, log, calendar)
-    tomorrow = (datetime.now(UTC) + timedelta(days=1)).replace(
-        hour=12, minute=0, second=0, microsecond=0
-    )
+    schedule = AvailabilitySchedule.booking_default("UTC")
+    noon = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    # Tomorrow may be closed. Use the next working day in the actual approval schedule.
+    for days in range(1, 8):
+        start = noon + timedelta(days=days)
+        if schedule.weekly.get(start.weekday()):
+            break
+    else:
+        pytest.fail("Default booking schedule has no open days")
     approval = Approval(
         link_id="link-one",
         revision="first-review",
         event=EventType(
             max_uses=1, destination_account_id="default", conflict_account_ids=["default"]
         ),
-        schedule=AvailabilitySchedule.booking_default("UTC"),
+        schedule=schedule,
         grants={"default": calendar.generation},
     )
-    return service, calendar, tomorrow, approval
+    return service, calendar, start, approval
 
 
 async def approve(service, approval):
