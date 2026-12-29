@@ -9451,11 +9451,9 @@ export function OneLocationAgentPageContent({
         active_invite_count: activeCircleInvites.length + 1,
       });
       trackLocationFunnelStepCompleted("invite_shared");
-      toast.success(
-        copiedToClipboard
-          ? "Invite to One link created and copied."
-          : "Invite to One link created.",
-      );
+      if (copiedToClipboard) {
+        toast.success("Link copied.");
+      }
       void refresh().catch(() => null);
     } catch (error) {
       if (!isCurrentOwner()) return;
@@ -9501,7 +9499,7 @@ export function OneLocationAgentPageContent({
           targetType: "contacts",
           countBucket: "1",
         });
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
         return true;
       } else {
         toast.error("Could not copy the Invite to One link.");
@@ -9541,7 +9539,7 @@ export function OneLocationAgentPageContent({
         countBucket: "1",
       });
       if (delivery === "copied") {
-        toast.success("Invite to One link copied.");
+        toast.success("Link copied.");
       }
     } catch (error) {
       if (!isCurrentOwner() || isShareCancellationError(error)) return;
@@ -9918,7 +9916,6 @@ export function OneLocationAgentPageContent({
           notificationType: "location_circle_renamed",
           circleId,
         });
-        toast.success("Circle name updated.");
         return circle;
       } catch (error) {
         throw new Error(
@@ -9982,7 +9979,6 @@ export function OneLocationAgentPageContent({
             rotate,
           },
         );
-        toast.success(rotate ? "Invite code rotated." : "Invite code ready.");
         return inviteCode;
       } catch (error) {
         throw new Error(
@@ -9997,7 +9993,7 @@ export function OneLocationAgentPageContent({
 
   const handleCopyNamedCircleCode = useCallback(async (code: string) => {
     if (await copyToClipboard(code)) {
-      toast.success("Circle code copied.");
+      toast.success("Code copied.");
       return;
     }
     toast.error("Could not copy the Circle code.");
@@ -10030,7 +10026,7 @@ export function OneLocationAgentPageContent({
           routeId: "one_location",
           targetType: "circle",
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10220,7 +10216,7 @@ export function OneLocationAgentPageContent({
           dialogTitle: "Share Circle code",
           url: joinUrl,
         });
-        if (delivery === "copied") toast.success("Circle code copied.");
+        if (delivery === "copied") toast.success("Code copied.");
       } catch (error) {
         if (isShareCancellationError(error)) return;
         toast.error("Could not open the share sheet.");
@@ -10447,7 +10443,6 @@ export function OneLocationAgentPageContent({
           inviteId,
           source: "one_location_circle_member_invite",
         });
-        toast.success("Circle invitation declined.");
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(
