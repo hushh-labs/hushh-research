@@ -124,6 +124,7 @@ describe("a reply", () => {
     expect(mail.sendReply).not.toHaveBeenCalled();
     expect(mail.draft).not.toHaveBeenCalled();
     const send = button("Confirm and send");
+    expect(button("Cancel").compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(send);
     fireEvent.click(send);
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));

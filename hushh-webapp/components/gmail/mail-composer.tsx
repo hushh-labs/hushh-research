@@ -377,7 +377,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     words.body !== prefill.body || words.subject !== prefill.subject || to !== prefill.to || files.map((file) => file.id).join() !== (prefill.attachments ?? []).map((file) => file.id).join() ||
     extra.cc?.length || extra.bcc?.length || unfinished || wish.trim(),
   ) : Boolean(
-    words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
+    (reply?.initialBody === undefined ? words.body.trim() : words.body !== reply.initialBody) || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
     (!bound && (to.trim() || words.subject.trim())),
   );
   useUnsavedWork(open && typed);
@@ -896,6 +896,12 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     />
   );
 
+  const proposal = reply?.initialBody !== undefined;
+  const sendButton = (
+    <button type="button" className={proposal ? `${styles.send} ms-auto` : styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
+      {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
+    </button>
+  );
   return (
     <>
     <AdaptiveDetailSurface
@@ -985,9 +991,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button type="button" className={styles.link} disabled={blocked} aria-busy={busy === "send"} onClick={send}>Send without file</button>
                 </div>
               ) : <div className={styles.actions}>
-                <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
-                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill && !prefill.title ? "Approve & send" : "Confirm and send"}
-                </button>
+                {proposal ? (
+                  <button type="button" className={styles.link} disabled={still} onClick={askToClose}>Cancel</button>
+                ) : sendButton}
                 {prefill && !sendAt ? (
                   <button type="button" className={styles.link} disabled={still || attaching || !words.body.trim()} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
                     {busy === "save" ? "Saving…" : "Save draft"}
@@ -999,6 +1005,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   <button ref={laterButton} type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setTiming(new Date())}>Send later</button>
                 ) : null}
                 {bin}
+                {proposal ? sendButton : null}
               </div>}
               {(schedule || canSendLater) && !sendAt && !(card && !bound) && !(draftCanWait && (filesCanWait || !files.length)) ? <p className={styles.note}>Your private agent needs an update to schedule {draftCanWait ? "an email with files" : "a draft"}.</p> : null}
             </>
