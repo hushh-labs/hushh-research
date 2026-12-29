@@ -102,7 +102,7 @@ async function conflict(page) {
   await code.fill("123456");
   stage = "phone_code_confirm_valid";
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await page.getByRole("heading", { name: "This number is linked to another account", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Number already linked", exact: true }).waitFor();
   stage = "phone_conflict";
 }
 async function handoff(page, action, origin) {
@@ -228,10 +228,10 @@ try {
           stage = "delete_pending_login";
           await page.waitForURL(url => url.pathname === "/login" &&
             url.searchParams.get("auth_notice") === "account_deletion_requested");
-          await page.getByRole("status").filter({ hasText: /^Deletion requested\./ }).waitFor();
+          await page.getByRole("status").filter({ hasText: /^Deleting your account…/ }).waitFor();
           await page.getByTestId("phone-fixture-auth").filter({ hasText: /^anonymous:settled$/ }).waitFor();
           await page.reload();
-          await page.getByRole("status").filter({ hasText: /^Deletion requested\./ }).waitFor();
+          await page.getByRole("status").filter({ hasText: /^Deleting your account…/ }).waitFor();
           assert.equal(erasures, 1);
           await fixtureRequest("drain", scenario);
           assert.equal(new URL(page.url()).searchParams.get("auth_notice"), "account_deletion_requested",
@@ -258,15 +258,10 @@ try {
         const receipt = await confirmed;
         assert.equal(receipt.status, 200); assert.equal(receipt.body.state, "admitted");
         assert.equal(linkedConfirms, 1); assert.equal(erasures, 0); assert.equal(transfers, 0);
-        await page.getByText("Deletion requested. Verify this number again to continue.", { exact: true }).waitFor();
+        // The deletion's own proof links the number: no second code.
+        await page.getByTestId("phone-fixture-destination").filter({ hasText: /^\/$/ }).waitFor();
         stage = "delete_linked_worker";
         await fixtureRequest("drain", scenario);
-        await page.getByRole("button", { name: "Verify this number again", exact: true }).click();
-        await page.getByRole("textbox", { name: "Phone number", exact: true }).fill("6505550101");
-        await page.getByRole("button", { name: "Continue", exact: true }).click();
-        await page.getByRole("textbox", { name: "One-time code", exact: true }).fill("123456");
-        await page.getByRole("button", { name: "Confirm", exact: true }).click();
-        await page.getByTestId("phone-fixture-destination").filter({ hasText: "/one/setup" }).waitFor();
         record("delete_linked_phone_proof_claim_and_worker_erasure");
       } else if (scenario === "transfer") {
         await page.getByRole("button", { name: "Use this number on this account", exact: true }).click();
@@ -316,7 +311,7 @@ try {
           transferClick,
         ]);
         assert.equal(receipt.status, 200); assert.equal(receipt.body.transfer_status, "completed");
-        await page.getByTestId("phone-fixture-destination").filter({ hasText: "/one/setup" }).waitFor();
+        await page.getByTestId("phone-fixture-destination").filter({ hasText: /^\/$/ }).waitFor();
         assert.equal(transfers, 1); assert.equal(erasures, 0);
         record("transfer_lost_response_status_only_completion_preserved_information");
       } else {
@@ -331,8 +326,10 @@ try {
         await page.getByRole("button", { name: "Send code", exact: true }).click();
         await page.getByRole("textbox", { name: "Device verification code", exact: true }).fill("123456");
         await page.getByRole("button", { name: "Unlink device", exact: true }).click();
+        await page.getByRole("button", { name: /^Revoked devices \(1\)/ }).click();
         await page.getByText("Revoked · awaiting device seal confirmation", { exact: true }).waitFor();
         await page.reload();
+        await page.getByRole("button", { name: /^Revoked devices \(1\)/ }).click();
         await page.getByText("Revoked · awaiting device seal confirmation", { exact: true }).waitFor();
         assert.equal(revocations, 1);
         record("device_fresh_proof_confirmation_and_readback");

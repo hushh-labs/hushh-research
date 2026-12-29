@@ -78,7 +78,7 @@ export class UserLocalStateService {
     const { clearAgentActionLog } = await import("@/lib/agent/agent-action-log-store");
     const { clearAgentChatHistoryCache } = await import("@/lib/agent/agent-chat-history-cache");
     const { clearFilesCache } = await import("@/lib/files/files-cache");
-    const { deleteEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
+    const { purgeEncryptedOwnerUiRecords } = await import("@/lib/storage/encrypted-owner-ui-cache");
     clearMarkdownMemory(userId);
     clearCachedGmailReceipts(userId);
     clearLiveActivity(userId);
@@ -113,7 +113,7 @@ export class UserLocalStateService {
 
     const tasks: [Promise<unknown>, ...Promise<unknown>[]] = [
       messageDraftCleanup,
-      deleteEncryptedOwnerUiRecords(userId),
+      purgeEncryptedOwnerUiRecords(userId),
       DeviceResourceCacheService.invalidateResourcePrefix(userId, ""),
       deleteOwnerPodRecords(userId),
       PreVaultOnboardingService.clear(userId),

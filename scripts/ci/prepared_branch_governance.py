@@ -47,12 +47,32 @@ def queue_rules(policy: dict, rules: list[dict]) -> list[dict]:
     return result
 
 
+def org_admin_actors(policy: dict, branch: str) -> list[dict]:
+    """The emergency override: organization admins, through a PR, on three branches only."""
+    enabled = policy.get("authorization", {}).get("org_admin_emergency_bypass", False)
+    if type(enabled) is not bool:
+        raise SystemExit("Emergency override policy must be an explicit boolean")
+    if not enabled or branch not in {"main", "dev", "uat"}:
+        return []
+    return [{"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]
+
+
+def actor_keys(actors: list[dict]) -> list[str]:
+    """Compare every field. GitHub ignores the ID of the organization admin role."""
+    return sorted(json.dumps({
+        key: value for key, value in actor.items()
+        if key != "actor_id" or actor.get("actor_type") != "OrganizationAdmin"
+    }, sort_keys=True) for actor in actors)
+
+
 def branch_policy(policy: dict, branch: str) -> dict:
     """Project named-owner exceptions without changing shared cohorts."""
     config = policy["branch_flow"]["prepared_branches"][branch]
     source = copy.deepcopy(policy[config["policy_key"]])
     if policy.get("authorization", {}).get("native_teams"):
         source["native_team_authority"] = True
+    if org_admin_actors(policy, branch):
+        source["org_admin_emergency_bypass"] = True
     if branch == "uat-isolated":
         source.update(
             required_approving_reviews=1, require_code_owner_reviews=True,
@@ -87,9 +107,13 @@ def branch_policy(policy: dict, branch: str) -> dict:
 
 def protection_payload(policy: dict) -> dict:
     return {
+        # With the emergency override, the "owner validated merge" rule alone holds
+        # this check, because classic protection cannot exempt organization admins
+        # from one check without exempting them from everything else.
         "required_status_checks": {
             "strict": bool(policy["require_strict_status_checks"]),
-            "checks": [{"context": policy["required_status_check"], "app_id": 15368}],
+            "checks": [] if policy.get("org_admin_emergency_bypass") else [
+                {"context": policy["required_status_check"], "app_id": 15368}],
         },
         "enforce_admins": True,
         "required_pull_request_reviews": {
@@ -162,9 +186,7 @@ def _same_actors(actual, expected):
     """GitHub may reorder actors; retain duplicates and compare every field."""
     if not isinstance(actual, list) or not isinstance(expected, list):
         return False
-    return sorted(json.dumps(actor, sort_keys=True) for actor in actual) == sorted(
-        json.dumps(actor, sort_keys=True) for actor in expected
-    )
+    return actor_keys(actual) == actor_keys(expected)
 
 
 def _same_queue(actual, expected, *, snapshot=False):
@@ -256,7 +278,7 @@ def reconcile(policy: dict, branches: list[str], *, repo: str, read, raw, apply:
         team = read(["api", f"orgs/{repo.split('/')[0]}/teams/{slug}"]) if slug else None
         actors = []
         if native and source.get("native_team_authority"):
-            actors = [governance.pipeline_team_actor(read)]
+            actors = [governance.pipeline_team_actor(read), *org_admin_actors(policy, branch)]
         elif native:
             for owner in source["merge_queue_bypass_users"]:
                 user = read(["api", f"users/{owner}"])
@@ -294,7 +316,10 @@ def reconcile(policy: dict, branches: list[str], *, repo: str, read, raw, apply:
         current = json.loads(output) if not code else {}
         desired = protection_payload(source)
         if native:
-            legacy = protection_payload(policy[config["policy_key"]])
+            legacy = protection_payload({
+                **policy[config["policy_key"]],
+                "org_admin_emergency_bypass": source.get("org_admin_emergency_bypass", False),
+            })
             legacy["required_status_checks"]["strict"] = (
                 True if branch == "uat-isolated"
                 else (current.get("required_status_checks") or {}).get("strict")

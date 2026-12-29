@@ -1,5 +1,5 @@
 import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { chromium, expect, test } from "@playwright/test";
+import { chromium, expect, test } from "./helpers/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";

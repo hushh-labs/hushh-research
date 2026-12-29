@@ -630,7 +630,8 @@ const REMARK_PLUGINS = [
 
 const REHYPE_PLUGINS = [rehypeTableFit];
 
-function AgentMarkdownSection({
+// Finished parts of a reply stay as they are while its last lines stream in.
+const AgentMarkdownSection = memo(function AgentMarkdownSection({
   content,
   clobberPrefix,
 }: {
@@ -652,7 +653,7 @@ function AgentMarkdownSection({
       {content}
     </ReactMarkdown>
   );
-}
+});
 
 function AgentDetailsBlock({
   summary,

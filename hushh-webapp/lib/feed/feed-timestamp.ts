@@ -1,4 +1,4 @@
-import { formatLocalDateTime } from "@/lib/utils/local-date-time";
+import { formatLocalDateTime, localDateTimeFormatter } from "@/lib/utils/local-date-time";
 
 /**
  * Local-midnight day offset of `date` from `now`: 0 = today, 1 = yesterday,
@@ -38,5 +38,5 @@ export function feedDayLabel(value: string): string {
   const days = daysSinceToday(date);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return date.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+  return localDateTimeFormatter({ month: "long", day: "numeric", year: "numeric" }).format(date);
 }

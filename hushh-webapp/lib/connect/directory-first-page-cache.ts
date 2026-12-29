@@ -16,7 +16,7 @@ import type {
  * short-lived, and keeping one per keystroke would only be noise.
  */
 
-/** How long a saved list may stand in for a read the server refused. */
+/** Freshness window. Restored and older entries remain display-only previews. */
 export const DIRECTORY_SAVED_LIST_KEEP_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -43,9 +43,9 @@ export function readSavedDirectoryFirstPage(
   audience: DirectoryAudience,
 ): DirectoryPage | null {
   if (!userId) return null;
-  return CacheService.getInstance().get<DirectoryPage>(
+  return CacheService.getInstance().peek<DirectoryPage>(
     CACHE_KEYS.CONNECT_DIRECTORY_FIRST_PAGE(userId, audience),
-  );
+  )?.data ?? null;
 }
 
 /**

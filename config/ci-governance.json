@@ -267,6 +267,7 @@
   },
   "authorization": {
     "native_teams": true,
+    "org_admin_emergency_bypass": true,
     "owner_ring_ceiling_users": [
       "ankitkumarsingh1702",
       "kushaltrivedi5"

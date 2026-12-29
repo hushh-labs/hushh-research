@@ -14,7 +14,7 @@ import { calendarDate } from "@/components/calendar/calendar-schedule-presentati
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
 import { CacheService } from "@/lib/services/cache-service";
-import { invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
+import { forgetCalendarCopies, invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
   readMeetingMail: vi.fn(), readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
@@ -1084,6 +1084,8 @@ describe("three-account Calendar board", () => {
     expect(mocks.openBrowser).toHaveBeenCalledTimes(1);
     vi.setSystemTime(new Date(`${date}T08:00:00Z`));
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
+    // The page forgets every copy with the connection it belonged to.
+    act(() => forgetCalendarCopies("owner"));
     view.rerender(cloneElement(node, { connectionRevision: 1 }));
     await screen.findByRole("button", { name: /^Planning review/ });
     const meet = joinAction();

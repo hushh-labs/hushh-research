@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { CapabilityVaultPrerequisite } from "@/components/vault/capability-vault-prerequisite";
+import { ROUTES } from "@/lib/navigation/routes";
+import { VaultContext } from "@/lib/vault/vault-context";
 import { useAuth } from "@/hooks/use-auth";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { DirectMessagesResourceService, type DirectMessageSelection } from "@/lib/services/direct-messages-resource-service";
@@ -19,6 +22,20 @@ import {
 } from "@/lib/direct-messages/last-selection";
 
 export function DirectMessagesRoute() {
+  const vault = useContext(VaultContext);
+  // OneAuthGate handles locked vaults. Its guard passes children through
+  // when no vault exists yet, so let the shared setup screen handle that case.
+  if (vault?.isVaultUnlocked === false) {
+    return (
+      <CapabilityVaultPrerequisite capabilityLabel="Messages" routeKey={ROUTES.ONE_MESSAGES}>
+        {null}
+      </CapabilityVaultPrerequisite>
+    );
+  }
+  return <UnlockedMessagesRoute />;
+}
+
+function UnlockedMessagesRoute() {
   const params = useSearchParams();
   const router = useRouter();
   const { user, userId, loading } = useAuth();
@@ -57,6 +74,7 @@ export function DirectMessagesRoute() {
   const personRef = params?.get("person") || "";
   const selectionKey = JSON.stringify([userId || "", token, conversationId, personRef]);
   const [selection, setSelection] = useState<{ key: string; kind: "conversation" | "person"; ref: string } | null>(null);
+  const [retry, setRetry] = useState(0);
   const [failedSelection, setFailedSelection] = useState<string | null>(null);
   const [opening, setOpening] = useState<(DirectMessageSelection & { ownerId: string }) | null>(null);
   const openingRequest = useRef<DirectMessageSelection | null>(null);
@@ -74,6 +92,10 @@ export function DirectMessagesRoute() {
   }, [clearOpening, user, userId]);
   const selected = Boolean(token || conversationId || personRef);
   const cachedSelection = user && userId && token ? DirectMessagesResourceService.readRoute(userId, token) : null;
+  // An expired route may paint its last transcript, but must wait for live
+  // token resolution before requesting history or admitting actions.
+  const preview = !loading && user && userId && token && !cachedSelection && failedSelection !== selectionKey
+    ? DirectMessagesResourceService.peekRoute(userId, token) : null;
   const visibleSelection = opening?.ownerId === userId ? opening
     : selection?.key === selectionKey ? selection : cachedSelection;
   useLayoutEffect(() => {
@@ -122,6 +144,7 @@ export function DirectMessagesRoute() {
     setFailedSelection(null);
     if (!user || !userId || !selected) return;
     const session = DirectMessagesResourceService.beginRequest(userId);
+    const retryResolution = () => setRetry(value => value + 1);
     void (async () => {
       try {
         const cached = token ? DirectMessagesResourceService.readRoute(userId, token) : null;
@@ -137,12 +160,27 @@ export function DirectMessagesRoute() {
         replaceMessageHistory({ owner: userId, token: result.token });
         writeLastMessagesSelection(userId, { lane: "people", token: result.token });
         setSelection({ key: token ? selectionKey : JSON.stringify([userId, result.token, "", ""]), kind: result.kind, ref: result.ref });
-      } catch {
-        if (active) setFailedSelection(selectionKey);
+      } catch (error) {
+        if (!active) return;
+        if (token && DirectMessagesResourceService.peekRoute(userId, token)) {
+          const status = error instanceof Error && "status" in error ? error.status : null;
+          if (status !== 401 && status !== 403 && status !== 404) {
+            // Keep the preview read-only while offline.
+            window.addEventListener("online", retryResolution);
+            window.addEventListener("focus", retryResolution);
+            return;
+          }
+          DirectMessagesResourceService.revoke(userId);
+        }
+        setFailedSelection(selectionKey);
       }
     })();
-    return () => { active = false; };
-  }, [user, userId, selected, token, conversationId, personRef, selectionKey, router]);
+    return () => {
+      active = false;
+      window.removeEventListener("online", retryResolution);
+      window.removeEventListener("focus", retryResolution);
+    };
+  }, [user, userId, selected, token, conversationId, personRef, selectionKey, router, retry]);
   useEffect(() => {
     // Defer a source-link failure while another person is opening. If that
     // opening also fails, return to the inbox instead of waiting indefinitely.
@@ -151,5 +189,5 @@ export function DirectMessagesRoute() {
     writeLastMessagesSelection(userId, { lane: "people", token: null });
     router.replace("/one/messages", { scroll: false });
   }, [failedSelection, selectionKey, opening, userId, router]);
-  return <DirectMessagesPage key={userId || "signed-out"} resolvingSelection={loading || Boolean(user && selected && !visibleSelection)} selection={visibleSelection} onSelect={openSelection} onClearSelection={clearOpening} restoredSelection={explicitCirclesLane ? { lane: "circles", circleId: explicitCircleId || null } : hasExplicitSelection || selected ? null : saved} />;
+  return <DirectMessagesPage key={userId || "signed-out"} resolvingSelection={loading || Boolean(user && selected && !visibleSelection)} selection={visibleSelection ?? preview} onSelect={openSelection} onClearSelection={clearOpening} restoredSelection={explicitCirclesLane ? { lane: "circles", circleId: explicitCircleId || null } : hasExplicitSelection || selected ? null : saved} />;
 }

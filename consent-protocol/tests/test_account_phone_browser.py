@@ -126,6 +126,11 @@ class RecordedFirebase:
                 return {"success": True}
             if operation == "token":
                 return {"token": self.token(body.get("uid"))}
+            if operation == "reload":
+                owner = next((k for k, uid in OWNERS.items() if uid == body.get("uid")), None)
+                if owner is None or owner != self.active:
+                    raise HTTPException(403)
+                return self.describe(owner)
             if operation == "reauthenticate":
                 if (
                     not self.active

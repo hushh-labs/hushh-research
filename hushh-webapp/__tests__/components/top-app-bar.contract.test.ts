@@ -181,7 +181,7 @@ describe("Top app bar responsive contract", () => {
     // In-place closes are exercised in top-shell-back.test.ts. Keep both
     // callers delegated to that owner without copying its branch conditions.
     expect(back).toContain('return action(breadcrumb.backHref, "replace")');
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(source).toContain('replace: action.mode === "replace"');
     expect(source).toContain('source: "back"');
     // The resolver owns whether back is a screen change or an in-place close.
@@ -444,7 +444,7 @@ describe("Top app bar responsive contract", () => {
     );
     expect(source).toContain("navigateTopShellBack({");
     expect(back).toContain("navigate: (action: TopShellBackAction) => void;");
-    expect(back).toContain("params.navigate(action);");
+    expect(back).toContain("params.navigate(gone ?");
     expect(backGraph).toContain(
       'items: [{ label: "Location" }],',
     );

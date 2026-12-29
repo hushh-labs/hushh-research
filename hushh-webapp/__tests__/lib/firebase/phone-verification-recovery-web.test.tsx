@@ -32,7 +32,8 @@ describe("@feature_auth_reliability @trace_loop web phone verification recovery"
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send phone OTP" })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete with verified phone" })); });
     expect(deletion).toHaveBeenCalledOnce();
-    expect(mocks.identityClaim).not.toHaveBeenCalled();
+    // Only the provider conflict asks the server; the deletion never replays the proof.
+    expect(mocks.identityClaim).toHaveBeenCalledExactlyOnceWith(mocks.firebaseUser, "fresh-conflict-proof");
     deletion.mockRestore();
   });
 

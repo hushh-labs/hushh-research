@@ -197,7 +197,7 @@ RiskSnapshot.load(str(manifest))
     _check("agui-client-pins", "python3", "scripts/ops/test_verify_agui_agent_chat_contract.py", groups=("agent",)),
     _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
     _check("pr-base-policy-tests", "python3", "scripts/ci/test_verify_pr_base_policy.py", groups=("controller", "operations")),
-    _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_review_dismissal_authority.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
+    _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_emergency_merge.py", "scripts/ci/test_review_dismissal_authority.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
     _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
     _check("branch-governance-docs", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", diagnostic=True),
     _check("branch-governance-docs-selftest", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", "--self-test", diagnostic=True),
@@ -490,6 +490,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             return frozenset({"controller"}), None
         if path in {
             "scripts/ci/assert-governed-actor.py",
+            "scripts/ci/emergency_merge.py",
+            "scripts/ci/test_emergency_merge.py",
             "scripts/ci/promotion_approval.py",
             "scripts/ci/github_team_authority.py",
             "scripts/ci/review_dismissal_authority.py",

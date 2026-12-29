@@ -139,5 +139,5 @@ it("lays one line and two rows out the same way on every screen width", () => {
   expect(value(")) .one-editor-text", "order")).toEqual(["0"]);
   expect(rules.find(rule => rule.selector === "[data-one-editor]")?.toString()).toContain("flex-wrap: wrap");
   expect(rules.find(rule => rule.selector === "[data-one-editor] .one-editor-text")?.toString()).toContain("order: -1");
-  expect(value('[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send', "display")).toEqual(["none"]);
+  expect(value('[data-one-editor="idle"]:has(.one-editor-mic) .one-editor-send', "visibility")).toEqual(["hidden"]);
 });

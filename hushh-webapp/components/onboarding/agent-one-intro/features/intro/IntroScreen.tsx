@@ -17,6 +17,7 @@ interface IntroScreenProps {
   onStart: MouseEventHandler<HTMLElement>;
   headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
   motionEnabled?: boolean | undefined;
+  motionPaused?: boolean | undefined;
 }
 
 /** The first screen: who One is, in one look. */
@@ -26,10 +27,11 @@ export function IntroScreen({
   onStart,
   headingRef,
   motionEnabled = true,
+  motionPaused = false,
 }: IntroScreenProps) {
   const { headline, pills, start, links } = INTRO;
   return (
-    <Screen device={device} motionEnabled={motionEnabled}>
+    <Screen device={device} motionEnabled={motionEnabled} motionPaused={motionPaused}>
       <div className={styles.stage}>
         <div className={styles.lettering}>
           <OneLettering device={device} />

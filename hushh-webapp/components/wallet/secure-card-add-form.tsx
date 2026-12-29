@@ -317,8 +317,8 @@ export function SecureCardAddFormView({ owner, onCancel, backRoute, compact, sho
       <FlowActionGroup
         className={cn(styles.actions, inSheet && styles.sheetActions)}
         separateSecondary={false}
-        primary={<Button type="submit" form={`${id}-form`} size="prominent" disabled={submitting || scanning || networkLoading || !draftVisible} data-testid="secure-card-save">{submitting ? "Saving…" : inSheet ? "Save card" : "Add to Wallet"}</Button>}
-        secondary={onCancel ? <Button type="button" variant={inSheet ? "ghost" : "secondary"} size={inSheet ? "prominent" : "action"} onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
+        primary={<Button type="submit" className={styles.action} form={`${id}-form`} size="prominent" disabled={submitting || scanning || networkLoading || !draftVisible} data-testid="secure-card-save">{submitting ? "Saving…" : inSheet ? "Save card" : "Add to Wallet"}</Button>}
+        secondary={onCancel ? <Button type="button" className={styles.action} variant={inSheet ? "ghost" : "secondary"} size={inSheet ? "prominent" : "action"} onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
       />
   );
 

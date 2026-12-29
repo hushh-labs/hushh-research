@@ -1,7 +1,9 @@
 "use client";
 
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -24,7 +26,13 @@ async function retryKey(ownerId: string, message: DirectMessage, recipient: stri
   return `messages-forward:v1:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, isCurrent, onClose, onSent, onBusyChange }: {
+export function DirectMessageForwardDialog({
+  message, ownerId, user, vaultKey, vaultUnlocked, isCurrent, open = true, onClose, onExited, onRestoreFocus, onSent, onBusyChange,
+}: {
+  open?: boolean;
+  vaultUnlocked?: boolean;
+  onExited?: () => void;
+  onRestoreFocus?: () => void;
   message: DirectMessage;
   ownerId: string;
   user: User;
@@ -34,6 +42,25 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   onSent: (result: DirectMessageSendResult) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  // A visit is keyed by the caller. Never carry its recipients through a
+  // replacement owner, changed vault, or loss of source-message admission.
+  const unlock = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
+  const [visit] = useState(() => ({ ownerId, vaultKey, vaultUnlocked, unlock }));
+  const admitted = visit.ownerId === ownerId && visit.unlock === unlock && visit.vaultKey === vaultKey &&
+    visit.vaultUnlocked === vaultUnlocked && !message.deletedForEveryoneAt && isCurrent();
+  const { rootRef, panelRef, target, closing } = useExitPresence(open ? message : null, {
+    scope: admitted ? ownerId : null,
+    preset: "sheet",
+    onExitComplete: () => {
+      if (isCurrent() && (document.activeElement === document.body || rootRef.current?.contains(document.activeElement))) {
+        onRestoreFocus?.();
+      }
+    },
+  });
+  useLayoutEffect(() => {
+    if (!target) onExited?.();
+  }, [target, onExited]);
+  const activeVisit = open && admitted;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [people, setPeople] = useState<ConnectionSummaryEntry[]>([]);
@@ -54,7 +81,8 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   }))), [people]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!activeVisit) return;
     mounted.current = true;
     heading.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -77,9 +105,9 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       mounted.current = false;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, activeVisit]);
   useEffect(() => {
-    if (!forwardable) return;
+    if (!activeVisit || !forwardable) return;
     let active = true;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -103,10 +131,10 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       })();
     }, query ? 180 : 0);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [user, ownerId, page, query, isCurrent, forwardable, loadAttempt]);
+  }, [activeVisit, user, ownerId, page, query, isCurrent, forwardable, loadAttempt]);
 
   const forward = async () => {
-    if (singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
+    if (!activeVisit || singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
     if (!vaultKey || !/^[a-f0-9]{64}$/i.test(vaultKey)) {
       setError(vaultUnlockPrompt("before forwarding, so retries stay private and safe."));
       return;
@@ -169,15 +197,20 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     }
   };
 
-  if (typeof document === "undefined") return null;
+  if (!target || typeof document === "undefined") return null;
   return createPortal(
     <div
+      ref={rootRef}
+      inert={closing}
+      aria-hidden={closing || undefined}
+      style={{ pointerEvents: closing ? "none" : undefined }}
       className="fixed inset-0 z-[var(--z-feature-page)] flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget && !sending) onClose();
       }}
     >
       <section
+        ref={panelRef}
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[24px] border-t border-border bg-background text-foreground shadow-2xl sm:max-h-[min(78dvh,600px)] sm:max-w-[440px] sm:rounded-[20px] sm:border"

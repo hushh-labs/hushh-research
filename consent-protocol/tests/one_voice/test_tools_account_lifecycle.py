@@ -255,7 +255,9 @@ async def test_pending_deletion_uses_server_barrier_evidence_without_sign_in_or_
 
 
 async def test_reset_is_verified_by_a_fresh_stamp_after_the_step_was_issued():
-    ctx = _ctx(account=AccountDouble({"setup_completed": None, "setup_state_updated_at_ms": 5_000}))
+    ctx = _ctx(
+        account=AccountDouble({"setup_completed": False, "setup_state_updated_at_ms": 5_000})
+    )
     result = await lifecycle.report_account_lifecycle(
         ctx, _report("reset", "reset", issued_at_ms=4_000)
     )

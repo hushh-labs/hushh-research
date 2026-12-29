@@ -31,6 +31,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -2852,16 +2853,21 @@ export function ConsentNotificationProvider({
     }
   }, [isVaultUnlocked, pathname]);
 
+  // The whole app is under this provider. A new object per render would redraw
+  // every reader, the closed Profile pane included, on each tab switch.
+  const notificationState = useMemo(
+    () => ({
+      deliveryMode,
+      deliveryDetail,
+      pendingCount,
+      retryPushRegistration,
+      isRetryingPushRegistration,
+    }),
+    [deliveryMode, deliveryDetail, pendingCount, retryPushRegistration, isRetryingPushRegistration],
+  );
+
   return (
-    <ConsentNotificationStateContext.Provider
-      value={{
-        deliveryMode,
-        deliveryDetail,
-        pendingCount,
-        retryPushRegistration,
-        isRetryingPushRegistration,
-      }}
-    >
+    <ConsentNotificationStateContext.Provider value={notificationState}>
       <IncomingConsentChatBanner
         item={chatShortcutBanner}
         onReview={(banner) => {

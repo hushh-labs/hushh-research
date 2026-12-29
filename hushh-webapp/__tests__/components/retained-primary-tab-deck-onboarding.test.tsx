@@ -64,7 +64,7 @@ vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
   SandboxCutoverStatusPill: () => null,
 }));
 vi.mock("@/components/feed/feed-push-prompt", () => ({
-  OneAppNotificationBanner: () => null,
+  OneNotificationPermissionDialog: () => null,
 }));
 vi.mock("@/components/observability/location-funnel-observer", () => ({
   LocationFunnelObserver: () => null,
@@ -227,7 +227,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
         activeSlot="chat"
         ownerId="owner-1"
         chatReturnTo="/one"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -256,7 +255,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
         activeSlot="dashboard"
         ownerId="owner-1"
         chatReturnTo={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -274,7 +272,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
         activeSlot="chat"
         ownerId="owner-1"
         chatReturnTo={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -290,7 +287,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
         activeSlot="chat"
         ownerId="owner-1"
         chatReturnTo={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -326,7 +322,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
         activeSlot="chat"
         ownerId="owner-1"
         chatReturnTo={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -349,7 +344,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
           activeSlot="dashboard"
           ownerId="owner-1"
           chatReturnTo={null}
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -365,7 +359,6 @@ describe("RetainedPrimaryTabDeck + ProtectedChatEntry + OnboardingJourneyGuard i
           activeSlot="chat"
           ownerId="owner-1"
           chatReturnTo={null}
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );

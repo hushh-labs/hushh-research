@@ -38,5 +38,23 @@ The `HUSHH_TEST_SURFACE_` prefix keeps the input map separate from the
 `REVIEWER_*` pairs, so a surface key is never mistaken for a reviewer alias,
 and the `_UID` and `_VAULT_PASSPHRASE` suffixes mirror the canonical pair.
 Values travel only through process env. Never print, log, commit, screenshot
-or paste them into a prompt. Treat the UID as private too. Put real values only
-in an ignored overlay such as `hushh-webapp/.env.local.local`.
+or paste them into a prompt. Treat the UID as private too. Keep test accounts in
+the private file below.
+
+## Add your own two test accounts
+
+Use two distinct accounts you own. Never share a pair or put values in cloud
+secrets, chat, commits or screenshots. A person must open dark staging and
+Production manually. Never use this file to unlock either.
+
+1. From the repository root, run `bash scripts/env/bootstrap.sh --test-accounts`.
+   It creates `~/.config/hushh/operator-test-surfaces.env` with mode `600`
+   and refuses to overwrite an existing file.
+2. In that private file, fill in `REVIEWER_UID` and `REVIEWER_VAULT_PASSPHRASE`
+   for account A, then `REVIEWER_COUNTERPART_UID` and
+   `REVIEWER_COUNTERPART_VAULT_PASSPHRASE` for account B. Leave the optional
+   `HUSHH_OPERATOR_COUNTERPART_*` and `HUSHH_TEST_SURFACE_*` overrides blank
+   unless you need them.
+3. Run `bash scripts/env/doctor.sh local` (add `--json` for JSON). Under
+   **Test accounts**, check that both accounts are set and distinct. A surface
+   without an override uses account A. Missing accounts never block doctor.

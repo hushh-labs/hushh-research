@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { readFileSync } from "node:fs";
 
-// The veil rules and their theme tokens are plain CSS. No utility classes
+// The dissolve rules and their theme tokens are plain CSS. No utility classes
 // or provider boot are needed to measure the four production pseudo-elements.
 const css = readFileSync("app/globals.css", "utf8").replace(/^@import .*;/gm, "");
 
@@ -31,7 +31,7 @@ for (const width of [390, 1280]) {
         </body></html>`);
 
       const pairs = await page.evaluate(() => {
-        function veil(selector: string, pseudo: string) {
+        function edge(selector: string, pseudo: string) {
           const style = getComputedStyle(document.querySelector(selector)!, pseudo);
           return {
             gradient: style.backgroundImage,
@@ -44,33 +44,27 @@ for (const width of [390, 1280]) {
           };
         }
         return [
-          { top: veil("#top", "::after"), bottom: veil("#dock", "::after"), chrome: 112 },
-          { top: veil("header", "::before"), bottom: veil("form", "::before"), chrome: 68 },
+          { top: edge("#top", "::after"), bottom: edge("#dock", "::after"), chrome: 112 },
+          { top: edge("header", "::before"), bottom: edge("form", "::before"), chrome: 68 },
         ];
       });
       for (const { top, bottom, chrome } of pairs) {
-        const mirrored = top.gradient.replaceAll(/linear-gradient\((?:to bottom, )?/g, "linear-gradient(to top, ");
-        expect(mirrored.match(/linear-gradient\(to top/g)).toHaveLength(2);
-        expect(bottom.gradient).toBe(mirrored);
-        const expectedHeight = chrome + Math.min(72, Math.max(52, chrome * 0.85));
-        expect(bottom.height).toBeCloseTo(expectedHeight, 1);
+        // One gradient in the page color, mirrored between the two edges.
+        expect(top.gradient.match(/linear-gradient\(/g)).toHaveLength(1);
+        expect(bottom.gradient).toBe(top.gradient.replace(/linear-gradient\((?:to bottom, )?/, "linear-gradient(to top, "));
+        expect(top.gradient).not.toMatch(/rgba?\(0, 0, 0/);
+        expect(bottom.height).toBeCloseTo(chrome + 40, 1);
         expect(bottom.height).toBe(top.height);
-        // Both layers follow the bar height: strong through it, then fading out past it.
-        for (const gradient of [top.gradient, bottom.gradient]) {
-          expect(gradient.match(/(?<![.\d])0px\b/g)?.length).toBe(2);
-          expect(gradient.match(new RegExp(`(?<![.\\d])${chrome}px\\b`, "g"))?.length).toBe(2);
-          expect(gradient).not.toContain("14%");
-        }
         expect(bottom).toMatchObject({ bottom: "0px", width, opacity: "1", pointer: "none", filter: "none" });
       }
-      // Bottom cover slides with scroll-hide progress and resets when the keyboard opens on chat docks.
+      // The bottom dissolve closes down with scroll-hide progress and resets when the keyboard opens on chat docks.
       await page.evaluate(() => {
         document.body.style.setProperty("--bottom-chrome-progress", "1");
         document.body.style.setProperty("--bottom-nav-travel", "60px");
       });
       await expect
-        .poll(() => page.evaluate(() => getComputedStyle(document.querySelector("#dock")!, "::after").transform))
-        .toBe("matrix(1, 0, 0, 1, 0, 60)");
+        .poll(() => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector("#dock")!, "::after").transform).d))
+        .toBeCloseTo((152 - 60) / 152, 3);
       await page.evaluate(() => {
         document.documentElement.classList.add("kb-open");
         document.querySelector("[data-app-bottom-shell]")!.setAttribute("data-agent-dock-chat", "true");

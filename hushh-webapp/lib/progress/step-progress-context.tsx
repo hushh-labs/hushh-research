@@ -69,6 +69,8 @@ const StepProgressContext = createContext<StepProgressContextValue | undefined>(
   undefined
 );
 
+export const StepLoadingContext = createContext(false);
+
 interface StepProgressProviderProps {
   children: ReactNode;
 }
@@ -172,7 +174,7 @@ export function StepProgressProvider({ children }: StepProgressProviderProps) {
         endTask,
       }}
     >
-      {children}
+      <StepLoadingContext value={metrics.isLoading}>{children}</StepLoadingContext>
     </StepProgressContext.Provider>
   );
 }
