@@ -166,7 +166,7 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
-import { useComposerExpansion, useComposerFieldSize } from "@/components/agent/composer-layout";
+import { useComposerExpansion, useComposerFieldSize, useComposerMotion } from "@/components/agent/composer-layout";
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
@@ -3345,7 +3345,6 @@ export function AgentChatWorkspace({
   const activeActionRun = useActiveActionRun();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
   const historyDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileTriggerPointerDownAtRef = useRef(0);
   const historyChromeRef = useRef<NativeChatChromeHandle | null>(null);
@@ -4765,51 +4764,7 @@ export function AgentChatWorkspace({
     Boolean(nativeDockPorts?.owned),
     pendingMediaAttachments.length > 0 || longPromptAttachment !== null || Boolean(activeDriveSearchSelection || replyTarget));
 
-  useLayoutEffect(() => {
-    const surface = composerSurfaceRef.current;
-    if (!surface || !editorVisible || typeof ResizeObserver === "undefined") return;
-    // Animate the painted frame, including the retained shell that clips its
-    // contents. Layout is already final. No per-keystroke geometry reads.
-    // Coming back to Chat, the shell still reads "voice" when this runs.
-    const frame = surface.parentElement?.closest<HTMLElement>("[data-agent-dock-surface]") ?? surface;
-    let previous = 0;
-    let motion: Animation | undefined;
-    let held: Animation[] = [];
-    const observer = new ResizeObserver(([entry]) => {
-      const next = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
-      const before = previous;
-      previous = next;
-      if (!before || !next || before === next || !frame.animate ||
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const from = motion?.playState === "running" ? frame.getBoundingClientRect().height : before;
-      motion?.cancel();
-      held.forEach(animation => animation.cancel());
-      held = [];
-      const spring = getComputedStyle(frame).getPropertyValue("--morphy-spring-default-ease").trim();
-      if (!spring) return;
-      const grow = frame.animate([
-        { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${from / next})` },
-        { transformOrigin: "center bottom", transform: "translateZ(0) scaleY(1)" },
-      ], { duration: 200, easing: spring });
-      motion = grow;
-      // Only the frame stretches. The microphone and actions undo it, so they
-      // hold their shape and seat while the bar grows above them.
-      const undo = Array.from({ length: 21 }, (_, step) => {
-        // Never seek to the end: that would finish the animation being sampled.
-        if (step < 20) grow.currentTime = step * 10;
-        const progress = step < 20 ? grow.effect?.getComputedTiming().progress ?? 1 : 1;
-        const scale = from / next + (1 - from / next) * progress;
-        return { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${1 / scale})` };
-      });
-      held = Array.from(surface.querySelectorAll(".agent-chat-composer-actions"), controls =>
-        controls.animate(undo, { duration: 200 }));
-      // One start time keeps both halves on the same frame.
-      const started = document.timeline.currentTime;
-      [grow, ...held].forEach(animation => { animation.startTime = started; });
-    });
-    observer.observe(frame);
-    return () => { observer.disconnect(); motion?.cancel(); held.forEach(animation => animation.cancel()); };
-  }, [agentDockHost, editorVisible]);
+  useComposerMotion(composerTextareaRef, agentDockHost, editorVisible, composerDraft.context, Boolean(nativeDockPorts?.owned));
 
   useEffect(() => {
     return () => {
@@ -22178,7 +22133,6 @@ export function AgentChatWorkspace({
                    * corner control and the labels change. */}
                   <AgentBarSurface
                     embedded={isCanonicalChatRoute}
-                    ref={composerSurfaceRef}
                     data-testid={composerExpanded ? "agent-chat-composer-expanded" : "agent-chat-composer"}
                     onClick={(event) => {
                       const target = event.target;
