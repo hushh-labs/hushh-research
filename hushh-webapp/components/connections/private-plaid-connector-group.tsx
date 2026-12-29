@@ -304,14 +304,14 @@ export function usePrivatePlaidConnectorModel({
           const relinkText = "Reconnect needed on at least one bank.";
           setMessage(relinkText);
           morphyToast.error(relinkText);
-        } else if (outcome.refreshed > 0) {
-          const refreshedText = "Bank balances updated.";
-          setMessage(refreshedText);
-          morphyToast.success(refreshedText);
         } else if (outcome.failed > 0) {
           const failText = "Could not refresh all bank records. Try again.";
           setMessage(failText);
           morphyToast.error(failText);
+        } else if (outcome.refreshed > 0) {
+          const refreshedText = "Bank balances updated.";
+          setMessage(refreshedText);
+          morphyToast.success(refreshedText);
         } else {
           setMessage("Balances are up to date.");
         }
@@ -374,7 +374,7 @@ export function usePrivatePlaidConnectorModel({
         : needsRelinkCount > 0
           ? `${banks.length} linked · Reconnect needed`
           : banks.length > 0
-            ? `${banks.length} connected ${banks.length === 1 ? "bank" : "banks"} · Live snapshot ready`
+            ? `${banks.length} connected ${banks.length === 1 ? "bank" : "banks"}`
             : "Not connected · Connect a bank for real-time financial insights";
 
   const detailPresentation: Extract<ConnectorDetailPresentation, { kind: "plaid" }> = {
@@ -391,7 +391,11 @@ export function usePrivatePlaidConnectorModel({
     banks: banks.map((bank) => ({
       key: bank.key,
       name: bank.name,
-      status: [bank.status, bank.amountLabel].filter(Boolean).join(" · "),
+      status: [
+        bank.status,
+        bank.amountLabel,
+        bank.lastRefreshedLabel ? `Updated ${bank.lastRefreshedLabel}` : null,
+      ].filter(Boolean).join(" · "),
       disconnect: {
         label: "Disconnect",
         disabled: !access || busy,

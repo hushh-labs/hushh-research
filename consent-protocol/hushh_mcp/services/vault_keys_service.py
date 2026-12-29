@@ -495,6 +495,23 @@ class VaultKeysService:
             raise RuntimeError("Failed to refresh user entry in vault_keys")
         return self._serialize_user_entry(refreshed.data[0])
 
+    async def read_setup_capability_ids(self, user_id: str) -> list[str]:
+        """Observe setup without ensuring an account or recording a sign-in."""
+
+        def read() -> list[str]:
+            rows = (
+                self._get_db()
+                .table("vault_keys")
+                .select("setup_capability_ids")
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            return self._normalize_explored_ids(rows[0].get("setup_capability_ids")) if rows else []
+
+        return await run_in_threadpool(read)
+
     async def get_pre_vault_state(self, user_id: str) -> Dict[str, Any]:
         return await run_in_threadpool(self._get_pre_vault_state_sync, user_id)
 

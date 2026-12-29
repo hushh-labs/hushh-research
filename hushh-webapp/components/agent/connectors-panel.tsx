@@ -2799,10 +2799,10 @@ function OwnerConnectorsPanel({
       setPlaidMessage(
         outcome.needsRelink.length > 0
           ? "Reconnect needed before refreshing."
-          : outcome.refreshed > 0
-            ? "Live bank snapshot updated."
-            : outcome.failed > 0
-              ? "Could not refresh live bank data. Try again."
+          : outcome.failed > 0
+            ? "Could not refresh all bank records. Try again."
+            : outcome.refreshed > 0
+              ? "Live bank snapshot updated."
               : "Bank records are already up to date.",
       );
     } catch {
