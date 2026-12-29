@@ -114,6 +114,41 @@ _RECEIVABLES_TEXT_RE = re.compile(
 )
 # Word-bounded match strictly against security name/type/class/sector (NEVER ticker symbol),
 # so tickers like MCD (McDonald's Corp) are never misclassified as CDs / Fixed Income.
+_CRYPTO_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "BTC",
+        "CUR:BTC",
+        "CURBTC",
+        "BTC-USD",
+        "ETH",
+        "CUR:ETH",
+        "CURETH",
+        "ETH-USD",
+        "SOL",
+        "CUR:SOL",
+        "CURSOL",
+        "SOL-USD",
+        "XRP",
+        "ADA",
+        "DOGE",
+        "AVAX",
+        "MATIC",
+        "LTC",
+        "BCH",
+        "USDT",
+        "USDC",
+        "WBTC",
+        "IBIT",
+        "FBTC",
+        "GBTC",
+        "ETHE",
+        "BITO",
+    }
+)
+_CRYPTO_TEXT_RE = re.compile(
+    r"\b(?:crypto|cryptocurrency|bitcoin|ethereum|digital\s+asset|stablecoin)\b",
+    re.IGNORECASE,
+)
 _FIXED_INCOME_TEXT_RE = re.compile(
     r"\b(?:fixed[\s_-]?income|bond|bonds|treasury|treasuries|t-bill|t-note|municipal|muni|"
     r"debenture|certificate\s+of\s+deposit|brokered\s+cd|time\s+deposit|corporate\s+note|"
@@ -166,6 +201,10 @@ def classify_holding_asset_bucket(
 
     if _RECEIVABLES_TEXT_RE.search(descriptor):
         return "receivables"
+
+    bare_sym = sym[4:] if sym.startswith("CUR:") else sym
+    if sym in _CRYPTO_SYMBOLS or bare_sym in _CRYPTO_SYMBOLS or _CRYPTO_TEXT_RE.search(descriptor):
+        return "other"
 
     if sym in FIXED_INCOME_SYMBOLS or _FIXED_INCOME_TEXT_RE.search(descriptor):
         return "fixed_income"

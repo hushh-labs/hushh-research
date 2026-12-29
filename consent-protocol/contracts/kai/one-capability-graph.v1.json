@@ -65604,12 +65604,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "screens:screen:/one/shopping"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "9aee54e8d3fb0322",
     "migrated": [],
     "removed": []
   },

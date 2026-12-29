@@ -23,10 +23,14 @@ import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { PERSON_PROFILE_PREVIEW_EVENT } from "@/lib/connections/person-profile-preview";
 
 function goToAccess() {
-  for (let index = 0; index < 2; index++) {
-    const next = screen.queryByRole("button", { name: "Continue", exact: true });
-    if (next) fireEvent.click(next);
-  }
+  const step1Next = screen.queryByRole("button", { name: "Continue", exact: true });
+  if (step1Next) fireEvent.click(step1Next);
+  const allocationBox = screen.queryByRole("checkbox", { name: /^Allocation/i });
+  const performanceBox = screen.queryByRole("checkbox", { name: /^Performance/i });
+  if (allocationBox && !(allocationBox as HTMLInputElement).checked) fireEvent.click(allocationBox);
+  if (performanceBox && !(performanceBox as HTMLInputElement).checked) fireEvent.click(performanceBox);
+  const step2Next = screen.queryByRole("button", { name: "Continue", exact: true });
+  if (step2Next) fireEvent.click(step2Next);
 }
 function openPreview() {
   goToAccess();
@@ -350,6 +354,14 @@ it("keeps selections through all three sharing steps and preview Back without pu
   fireEvent.click(next);
   await waitFor(() => expect(screen.getByRole("heading", { name: "What do you want to share?" })).toHaveFocus());
   expect(screen.queryByRole("heading", { name: "Access" })).toBeNull();
+  // All sharing checkboxes must start unchecked until the owner explicitly opts in.
+  const allocBox = screen.getByRole("checkbox", { name: /^Allocation/i });
+  const perfBox = screen.getByRole("checkbox", { name: /^Performance/i });
+  expect(allocBox).not.toBeChecked();
+  expect(perfBox).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  fireEvent.click(allocBox);
+  fireEvent.click(perfBox);
   fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }));
   await waitFor(() => expect(screen.getByRole("heading", { name: "Access" })).toHaveFocus());
   expect(mocks.saved).not.toHaveBeenCalled();

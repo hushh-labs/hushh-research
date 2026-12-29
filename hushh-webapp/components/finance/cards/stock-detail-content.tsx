@@ -13,6 +13,7 @@ import { StockQuoteHeader } from "./stock-quote-header";
 import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
 import type { SavedAnalysisDecision } from "@/lib/services/finance-history-service";
 import { resolveLocalPortfolioPosition } from "@/lib/finance/local-portfolio-position";
+import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 
 import { formatMoney, formatNativeCurrency } from "@/lib/finance/market-value-format";
 import { formatShortWrittenDate, isSameLocalCalendarDay } from "@/lib/finance/market-quote-time";
@@ -73,15 +74,26 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
     typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
       ? effectivePrice
       : null;
+  const [portfolioRevision, setPortfolioRevision] = useState(0);
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeToPkmDomainChanges((change) => {
+      if (change.userId === userId && change.domain === "financial") {
+        setPortfolioRevision((rev) => rev + 1);
+      }
+    });
+  }, [userId]);
   const localPosition = useMemo(
-    () =>
-      resolveLocalPortfolioPosition({
+    () => {
+      void portfolioRevision;
+      return resolveLocalPortfolioPosition({
         userId,
         isVaultUnlocked,
         symbol,
         livePrice: liveDetailPrice,
-      }),
-    [isVaultUnlocked, liveDetailPrice, symbol, userId],
+      });
+    },
+    [isVaultUnlocked, liveDetailPrice, portfolioRevision, symbol, userId],
   );
   const effectiveChangePct =
     typeof activeLiveQuote?.changePct === "number" && Number.isFinite(activeLiveQuote.changePct)
@@ -109,14 +121,14 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
           : null;
   const hasEffectivePrice = typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0;
   // Every stock chart carries a plain Buy, Hold, or Sell decision (N11):
-  // prefer curated screening bias, then the user's latest completed analysis,
-  // then a preliminary Hold view aligned with One Chat's preliminary_decision.
+  // prefer the owner's latest completed Full AI Analysis decision so Quick Preview
+  // never contradicts Full Analysis, then curated screening bias, then preliminary Hold.
   const verdictAction: "Buy" | "Hold" | "Sell" | null =
-    curatedVerdictAction ?? savedVerdictAction ?? (hasEffectivePrice ? "Hold" : null);
-  const verdictSource: "curated" | "saved" | "preliminary" | null = curatedVerdictAction
-    ? "curated"
-    : savedVerdictAction
-      ? "saved"
+    savedVerdictAction ?? curatedVerdictAction ?? (hasEffectivePrice ? "Hold" : null);
+  const verdictSource: "curated" | "saved" | "preliminary" | null = savedVerdictAction
+    ? "saved"
+    : curatedVerdictAction
+      ? "curated"
       : hasEffectivePrice
         ? "preliminary"
         : null;

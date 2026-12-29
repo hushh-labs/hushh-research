@@ -102,6 +102,10 @@ test("Finance sharing swipes retain one fixed frame across resize and reduced mo
   await page.emulateMedia({ reducedMotion: "reduce" });
   await edit.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(edit.getByRole("heading", { name: "What do you want to share?" })).toBeFocused();
+  await expect(edit.getByRole("checkbox", { name: /^Allocation/i })).not.toBeChecked();
+  await expect(edit.getByRole("checkbox", { name: /^Performance/i })).not.toBeChecked();
+  await edit.getByRole("checkbox", { name: /^Allocation/i }).check();
+  await edit.getByRole("checkbox", { name: /^Performance/i }).check();
   await edit.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(edit.getByRole("heading", { name: "Access", exact: true })).toBeFocused();
   const active = edit.getByRole("tabpanel", { name: "Access", exact: true });
@@ -133,6 +137,8 @@ for (const width of [393, 1440]) for (const theme of ["light", "dark"]) {
     await expect(edit.getByRole("heading", { name: "What do you want to share?" })).toBeFocused();
     expect((await edit.boundingBox())!.height).toBeCloseTo(frameHeight, 0);
     expect(await edit.getByRole("heading", { name: "What do you want to share?" }).evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeLessThanOrEqual(16);
+    await edit.getByRole("checkbox", { name: /^Allocation/i }).check();
+    await edit.getByRole("checkbox", { name: /^Performance/i }).check();
     await edit.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(edit.getByRole("heading", { name: "Access", exact: true })).toBeFocused();
     expect((await edit.boundingBox())!.height).toBeCloseTo(frameHeight, 0);
@@ -189,6 +195,8 @@ for (const width of [393, 1440]) for (const theme of ["light", "dark"]) {
     await expect(edit.getByLabel("Verified advisor", { exact: true })).toBeVisible();
     await edit.getByRole("checkbox", { name: /Sample connection/ }).check();
     await edit.getByRole("button", { name: "Continue", exact: true }).click();
+    await edit.getByRole("checkbox", { name: /^Allocation/i }).check();
+    await edit.getByRole("checkbox", { name: /^Performance/i }).check();
     await edit.getByRole("button", { name: "Continue", exact: true }).click();
     const accessEnds = edit.getByRole("combobox", { name: "Access ends" });
     await accessEnds.click();

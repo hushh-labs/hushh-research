@@ -23,7 +23,7 @@ import {
   resolveRegisteredTopShellTabValue,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
+import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import { KaiPreviewRouter } from "@/components/finance/views/finance-preview-router";
 import { KaiMarketHomeProvider } from "@/components/finance/shared/finance-market-home-context";
 import { scheduleFinanceWorkspaceWarmup } from "@/lib/finance/finance-workspace-warmup";
@@ -67,10 +67,21 @@ export function KaiMarketHubPage() {
   const searchParams = useSearchParams();
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const [initialized, setInitialized] = useState(false);
+  const rawRequestedTab = String(
+    searchParams.get(FINANCE_TAB_DEFINITION.queryParam) || "",
+  )
+    .trim()
+    .toLowerCase();
   const activeTab = resolveRegisteredTopShellTabValue(
     FINANCE_TAB_DEFINITION,
     searchParams.get(FINANCE_TAB_DEFINITION.queryParam),
   ) as PortfolioTab;
+
+  useEffect(() => {
+    if (rawRequestedTab === "advisors") {
+      router.replace(`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors`);
+    }
+  }, [rawRequestedTab, router]);
   const [flowState, setFlowState] = useState<FlowState>(
     activeTab === "portfolio" ? "checking" : "dashboard",
   );
