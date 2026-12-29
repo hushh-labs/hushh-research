@@ -1071,6 +1071,9 @@ async function openShareConfirmStep() {
       ),
     ),
   ).toBeNull();
+  expect(
+    screen.getByText(/^Ends .+\. You can stop anytime\.$/),
+  ).toBeVisible();
 }
 
 async function openAskFlow() {

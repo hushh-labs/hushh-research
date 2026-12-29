@@ -7459,6 +7459,13 @@ function ShareFlow({
     // Only claim the Circle while it is still whole. A partially deselected
     // roster is a hand-picked list of people, and this is the last surface that
     // may overstate who is included.
+    const shareEndsHint = shareEndsAtLabel(vm.shareDurationHours, nowMs);
+    const shareDurationHint =
+      vm.shareDurationHours === SHARE_DURATION_UNTIL_STOP_VALUE
+        ? shareEndsHint
+        : shareEndsHint
+          ? `${shareEndsHint}. You can stop anytime.`
+          : "You can stop anytime.";
     return (
       // The shared Location shell bounds both steps to the header's reading
       // measure. Individual duration controls keep their own compact geometry.
@@ -7522,7 +7529,7 @@ function ShareFlow({
               // Keep the stacked ladder full-width inside the vertical card.
               maxWidthClassName={null}
               label="How long"
-              hint={shareEndsAtLabel(vm.shareDurationHours, nowMs)}
+              hint={shareDurationHint}
               presentation="ladder"
               untilStopValue="until_stopped"
               compact
