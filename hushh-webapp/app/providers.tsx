@@ -327,9 +327,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
   const retainedDeckEnabled = retainedDeckAdmission.enabled;
 
-  // Frame-0 optimistic slot for peer switches inside the retained primary tab
-  // deck so the active <Activity> pane and bottom bar update immediately before
-  // Next.js processes the deferred History pushState/replaceState write.
+  // The dock follows the pending navigation immediately. Keep the pane
+  // optimistic until Next catches up with the matching History write.
   const [optimisticRetainedTab, setOptimisticRetainedTab] = useState<{
     slot: PrimaryRetainedTabSlot;
     pathname: string;
@@ -802,6 +801,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   // query entry all reset the one shared app scroll root consistently.
   useScrollReset(topShellScrollResetKey, {
     enabled: activeRetainedSlot === null,
+    afterLayout: retainedDeckEnabled,
     behavior: "auto",
   });
 
@@ -993,11 +993,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       }
       const replace = Boolean(customEvent.detail?.replace);
       const scroll = customEvent.detail?.scroll ?? false;
-      // Route programmatic navigations through the shared exit -> enter envelope
-      // so they crossfade exactly like /one -> /one/* link clicks instead of
-      // hard-cutting on exit. Peer switches between the 4 retained primary tabs
-      // commit synchronously via History pushState/replaceState on Frame 0 with
-      // zero server RSC round-trips while keeping drill-in router trees intact.
+      // Peer tabs keep the route tree. Let the pressed pill paint before
+      // revealing the next Activity and notifying History subscribers.
       beginRouteTransition(
         href,
         (markRetainedSwap) => {
@@ -1034,15 +1031,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               );
               if (targetSlot !== null) {
                 cancelDeferredRetainedHistory();
-                setOptimisticRetainedTab({
-                  slot: targetSlot,
-                  pathname: normalizedTargetPath,
-                });
                 const alreadyAtTarget =
                   normalizeStaticExportPathname(window.location.pathname || "/") ===
                     normalizedTargetPath &&
                   window.location.search === targetUrl.search;
-                if (!alreadyAtTarget) {
+                if (alreadyAtTarget) {
+                  setOptimisticRetainedTab(null);
+                } else {
+                  const reveal = () => setOptimisticRetainedTab({
+                    slot: targetSlot,
+                    pathname: normalizedTargetPath,
+                  });
                   const cancelSwap = markRetainedSwap?.();
                   const commitHistory = () => {
                     deferredHistoryFrameRef.current = null;
@@ -1057,9 +1056,22 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   };
                   if (typeof window.requestAnimationFrame === "function") {
                     cancelRetainedIntentRef.current = cancelSwap;
-                    deferredHistoryFrameRef.current =
-                      window.requestAnimationFrame(commitHistory);
+                    if (customEvent.detail?.source === "tap") {
+                      // rAF runs *before* paint. Keep this callback empty of
+                      // route work so a press can paint first, even on a slow
+                      // panel. Either frame remains cancellable on back/lock.
+                      deferredHistoryFrameRef.current = window.requestAnimationFrame(() => {
+                        deferredHistoryFrameRef.current = window.requestAnimationFrame(() => {
+                          reveal();
+                          commitHistory();
+                        });
+                      });
+                    } else {
+                      reveal();
+                      deferredHistoryFrameRef.current = window.requestAnimationFrame(commitHistory);
+                    }
                   } else {
+                    reveal();
                     commitHistory();
                   }
                 }

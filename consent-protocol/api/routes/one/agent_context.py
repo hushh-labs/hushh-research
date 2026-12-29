@@ -271,6 +271,8 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
             "persona": payload.get("persona") or persona.get("active"),
             "investor_persona": payload.get("investor_persona")
             or snapshot_map.get("investor_persona"),
+            "saved_stock_verdicts": payload.get("saved_stock_verdicts")
+            or snapshot_map.get("saved_stock_verdicts"),
             "voice_state": payload.get("voice_state") or voice.get("state"),
             "available_action_ids": payload.get("available_action_ids")
             or snapshot_map.get("available_action_ids"),
@@ -430,6 +432,13 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
             in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive", "mixed"}
             else {}
         ),
+        **(
+            {"saved_stock_verdicts": saved_verdicts}
+            if (
+                saved_verdicts := sanitize_saved_stock_verdicts(payload.get("saved_stock_verdicts"))
+            )
+            else {}
+        ),
         "voice_state": bounded_text(payload.get("voice_state"), 32),
         "available_action_ids": submitted_action_ids,
         # Everything this route may run, unbounded by the prompt budget. See
@@ -574,6 +583,46 @@ def sanitize_interaction_layer(
 
 _EMAIL_SHAPE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _DIGIT_RUN = re.compile(r"\d[\d\s().+-]{6,}")
+_SAVED_VERDICT_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
+_SAVED_VERDICTS_CAP = 32
+
+
+def sanitize_saved_stock_verdicts(value: Any) -> dict[str, dict[str, str]]:
+    """Bound owner-saved Finance analysis verdicts passed in screenContext.
+
+    Strict ticker regex, normalized Buy/Hold/Sell decisions, bounded non-PII
+    summaries, max 32 entries. Keeps One Chat prose aligned with the owner's
+    saved vault decisions without modifying public market tools.
+    """
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for raw_ticker, raw_entry in value.items():
+        if len(out) >= _SAVED_VERDICTS_CAP:
+            break
+        if not isinstance(raw_ticker, str) or not isinstance(raw_entry, dict):
+            continue
+        ticker = raw_ticker.strip().upper()
+        if not ticker or not _SAVED_VERDICT_TICKER_RE.fullmatch(ticker):
+            continue
+        raw_dec = bounded_text(raw_entry.get("decision") or raw_entry.get("stance"), 24).upper()
+        if raw_dec in {"BUY", "STRONG_BUY"}:
+            decision = "BUY"
+        elif raw_dec in {"HOLD", "WATCH"}:
+            decision = "HOLD"
+        elif raw_dec in {"SELL", "REDUCE", "AVOID", "STRONG_SELL"}:
+            decision = "SELL"
+        else:
+            continue
+        item: dict[str, str] = {"decision": decision}
+        summary = bounded_text(raw_entry.get("summary"), 220)
+        if summary and not _looks_like_personal_identifier(summary):
+            item["summary"] = summary
+        updated_at = bounded_text(raw_entry.get("updated_at") or raw_entry.get("timestamp"), 40)
+        if updated_at:
+            item["updated_at"] = updated_at
+        out[ticker] = item
+    return out
 
 
 def _looks_like_personal_identifier(text: str) -> bool:

@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { MaterialRipple } from "./material-ripple";
 import {
+  beginMotion,
   createPointerVelocityTracker,
   runCompositorTransformSpring,
   SPRING_PRESETS,
@@ -227,13 +228,47 @@ export const SegmentedPill = React.forwardRef<
       });
     }, [activeIndex, formatIndicatorTransform, liquidGlide, releaseId, writeIndicatorTransform]);
 
-    React.useLayoutEffect(() => () => {
-      springRef.current?.cancel();
+    const releasePress = React.useRef<(() => void) | null>(null);
+    React.useLayoutEffect(() => {
+      const indicator = indicatorRef.current;
+      let endGlide: (() => void) | undefined;
+      const transition = (event: TransitionEvent) => {
+        if (event.target !== indicator || event.propertyName !== "transform") return;
+        if (event.type === "transitionrun") {
+          endGlide ??= beginMotion();
+        } else {
+          endGlide?.();
+          endGlide = undefined;
+        }
+      };
+      const events = ["transitionrun", "transitionend", "transitioncancel"] as const;
+      for (const type of events) indicator?.addEventListener(type, transition);
+      return () => {
+        for (const type of events) indicator?.removeEventListener(type, transition);
+        releasePress.current?.();
+        endGlide?.();
+        springRef.current?.cancel();
+      };
     }, []);
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
       if (!liquidGlide || options.length < 2) return;
       if (event.isPrimary === false || event.button !== 0) return;
+      releasePress.current?.();
+      const end = beginMotion();
+      const pointerId = event.pointerId;
+      const release = (up?: Event) => {
+        if (up && "pointerId" in up && up.pointerId !== pointerId) return;
+        window.removeEventListener("pointerup", release);
+        window.removeEventListener("pointercancel", release);
+        window.removeEventListener("blur", release);
+        releasePress.current = null;
+        end();
+      };
+      releasePress.current = release;
+      window.addEventListener("pointerup", release);
+      window.addEventListener("pointercancel", release);
+      window.addEventListener("blur", release);
       suppressScrubClickRef.current = false;
       scrubStateRef.current = {
         pointerId: event.pointerId,
@@ -404,13 +439,7 @@ export const SegmentedPill = React.forwardRef<
             width: `calc((100% - 0.5rem) / ${resolvedSlotCount})`,
             transform: `translate3d(calc(${activeIndex * 100}% + var(--segment-drag-x, 0px)), 0, 0)`,
           }}
-        >
-          <span
-            key={value}
-            data-segment-active-pulse
-            className="absolute inset-0 rounded-full bg-transparent opacity-0"
-          />
-        </div>
+        />
         {options.map((option) => {
           const isActive = option.value === value;
           const isDisabled = !!option.disabled;

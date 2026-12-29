@@ -26,7 +26,7 @@
  * it, so a future edit cannot quietly restore any of the four.
  */
 
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -571,6 +571,24 @@ describe("Location tab transition — Reduce Motion", () => {
 });
 
 describe("Location tab strip", () => {
+  it("reveals the same segmented strip without forcing label layout", () => {
+    const strip = (mode: "hidden" | "visible") => (
+      <Activity mode={mode}><TopShellTabs tabSet={LOCATION_TAB_SET} /></Activity>
+    );
+    const view = render(strip("visible"));
+    const now = screen.getByRole("tab", { name: "Now" });
+    view.rerender(strip("hidden"));
+    const measure = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
+    try {
+      view.rerender(strip("visible"));
+      expect(measure).not.toHaveBeenCalled();
+      expect(screen.getByRole("tab", { name: "Now" })).toBe(now);
+      expect(now).toHaveAttribute("aria-selected", "true");
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it("hands controlled selection to the pager before changing local tab state", () => {
     function LocalWorkspace() {
       const [value, setValue] = useState("now");

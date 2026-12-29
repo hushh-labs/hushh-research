@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,6 +34,33 @@ function defineScrollGeometry(
 }
 
 describe("Infinity Display scroll-edge alpha mask engine", () => {
+  it("coalesces discovery through movement and cancels a deferred scan on disposal", () => {
+    vi.useFakeTimers();
+    const stop = createInfinityScrollEdgeEngine();
+    const full = vi.spyOn(document, "querySelectorAll");
+    const end = beginMotion();
+    try {
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      expect(full).not.toHaveBeenCalled();
+      requestInfinityScrollScan();
+      end();
+      vi.advanceTimersByTime(32);
+      expect(full).toHaveBeenCalledOnce();
+      const next = beginMotion();
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      stop();
+      next();
+      vi.advanceTimersByTime(200);
+      expect(full).toHaveBeenCalledOnce();
+    } finally {
+      end();
+      full.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("scans only requested panes and coalesces full scans without losing a null fallback", () => {
     vi.useFakeTimers();
     const panes = [0, 1, 2].map(() => {
@@ -107,6 +135,43 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
       dispose();
       vi.unstubAllGlobals();
       host.remove();
+    }
+  });
+
+  it("follows a pane's list when loaded rows replace its placeholder", () => {
+    vi.useFakeTimers();
+    let resize: (element: Element) => void = () => {};
+    const observe = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const scroller = document.createElement("div");
+    scroller.dataset.profilePaneScrollRoot = "true";
+    scroller.innerHTML = "<p></p>";
+    document.body.append(scroller);
+    defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 });
+    const dispose = createInfinityScrollEdgeEngine();
+    try {
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("0");
+      const placeholder = scroller.firstElementChild!;
+      const rows = document.createElement("div");
+      placeholder.replaceWith(rows);
+      defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 1800, clientHeight: 600 });
+      resize(placeholder);
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+      expect(observe).toHaveBeenCalledWith(rows);
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+      scroller.remove();
+      vi.useRealTimers();
     }
   });
 

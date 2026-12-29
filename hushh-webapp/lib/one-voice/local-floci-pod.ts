@@ -1,5 +1,6 @@
 "use client";
 
+import { isNative } from "@/lib/capacitor/platform";
 import { fetchLocalFlociPodReadiness } from "@/lib/services/local-floci-pod-transport";
 
 /**
@@ -41,6 +42,9 @@ const LOCAL_FLOCI_PROBE_TIMEOUT_MS = 5000;
 /** True strictly when running in a local browser on loopback. */
 export function isLocalLoopbackHost(): boolean {
   if (typeof window === "undefined") return false;
+  // Native shells serve the app from `localhost` too. There, loopback is the
+  // phone itself, where any installed app could answer as the pod.
+  if (isNative()) return false;
   const host = String(window.location?.hostname || "").trim().toLowerCase();
   return host === "localhost" || host === "127.0.0.1";
 }

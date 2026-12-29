@@ -968,7 +968,9 @@ export class AuthService {
         const result = await this.boundedAndroidGoogleSignIn();
         nativeAuthUser = result.user;
         idToken = result.idToken;
-        googleOAuthIdToken = result.idToken;
+        // HushhAuth answers with the Firebase ID token in `idToken` and the
+        // Google ID token in `accessToken`; only the second can sign in the JS SDK.
+        googleOAuthIdToken = result.accessToken;
         accessToken = result.accessToken;
         isNewUser = result.isNewUser;
       } else {
@@ -1015,7 +1017,7 @@ export class AuthService {
         // never a Firebase ID token from FirebaseAuthentication.getIdToken().
         const credential = GoogleAuthProvider.credential(
           googleOAuthIdToken,
-          accessToken,
+          accessToken === googleOAuthIdToken ? null : accessToken,
         );
 
         try {

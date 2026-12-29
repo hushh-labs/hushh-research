@@ -1184,6 +1184,8 @@ describe("AuthService native Google provider parity", () => {
     expect(FirebaseAuthentication.signInWithGoogle).not.toHaveBeenCalled();
     expect(result.user.uid).toBe("android-user");
     expect(result.idToken).toBeTruthy();
+    // The JS SDK takes the Google token, never the Firebase one beside it.
+    expect(GoogleAuthProvider.credential).toHaveBeenCalledWith("google-provider-token", null);
   });
 
   it("uses native sign-in metadata for Apple recovery even when JS holds a linked Google session", async () => {

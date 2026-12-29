@@ -343,10 +343,6 @@ const AMBIENT_MIN_SURFACE_WIDTH = 0.6;
 const AMBIENT_SCROLL_IDLE_RESAMPLE_MS = 120;
 /** After a route settle: past the enter fade, on a page that has painted. */
 const AMBIENT_ROUTE_SETTLE_SAMPLE_MS = 260;
-// Route content arrives after the shell; prime across a few frames so the
-// first tone decision is not taken from an empty scaffold.
-const AMBIENT_PRIME_FRAMES = 8;
-
 /**
  * Resolve one real surface at a probe point. The long-lived app scaffold is a
  * fallback, never the first answer: a full-height wrapper frequently paints a
@@ -607,15 +603,14 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   };
   bindScrollRoot();
 
-  let primeFrames = 0;
-  let primeFrame: number | null = null;
-  const prime = () => {
-    sample();
-    primeFrame = primeFrames++ < AMBIENT_PRIME_FRAMES
-      ? window.requestAnimationFrame(prime)
-      : null;
-  };
-  prime();
+  // Cold chrome needs contrast before first paint. A retained shell already
+  // has the theme fallback. In either case, sample late content once when
+  // the route settles, without eight consecutive rounds of hit testing.
+  const warmReveal =
+    root.dataset.ambientChromePrimed === "true" &&
+    document.querySelector("[data-retained-tab-pane]") &&
+    !document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`);
+  if (!warmReveal) sample();
 
   // Capture phase also observes the document scroll path on desktop and any
   // route that swaps its scroll root after the shell first mounts.
@@ -635,6 +630,14 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   // reads would land inside that frame. Wait out the enter beat instead and
   // sample the settled page.
   let routeSettleTimer: number | null = null;
+  const scheduleSettledSample = () => {
+    if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
+    routeSettleTimer = window.setTimeout(() => {
+      routeSettleTimer = null;
+      requestSample();
+    }, AMBIENT_ROUTE_SETTLE_SAMPLE_MS);
+  };
+  scheduleSettledSample();
   let hadFullBleed = false;
   engineRequestSample = () => {
     bindScrollRoot();
@@ -650,11 +653,7 @@ export function createAmbientChromeEngine(enabled = true): () => void {
       return;
     }
     hadFullBleed = hasFullBleed;
-    if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
-    routeSettleTimer = window.setTimeout(() => {
-      routeSettleTimer = null;
-      requestSample();
-    }, AMBIENT_ROUTE_SETTLE_SAMPLE_MS);
+    scheduleSettledSample();
   };
   return () => {
     engineRequestSample = null;
@@ -664,7 +663,6 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     window.removeEventListener("scroll", wakeFromScroll, { capture: true });
     window.removeEventListener("resize", requestSample);
     observer.disconnect();
-    if (primeFrame !== null) window.cancelAnimationFrame(primeFrame);
     if (frame) window.cancelAnimationFrame(frame);
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);

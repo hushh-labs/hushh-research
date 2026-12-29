@@ -22,12 +22,6 @@ export function lerpLatLng(
   };
 }
 
-/** Ease-in-out so the marker accelerates then settles. In/out in [0,1]. */
-export function easeInOutQuad(t: number): number {
-  const k = clamp01(t);
-  return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-}
-
 /** Great-circle distance in metres between two coordinates. */
 export function haversineMeters(a: LatLngLiteral, b: LatLngLiteral): number {
   const R = 6_371_000; // Earth radius (m)
