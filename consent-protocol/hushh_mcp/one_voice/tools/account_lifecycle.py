@@ -314,7 +314,7 @@ async def report_account_lifecycle(
             reason_code="no_vault_row",
         )
     stamped = evidence.get("setup_state_updated_at_ms")
-    reset_seen = evidence.get("setup_completed") is None and (
+    reset_seen = evidence.get("setup_completed") is not True and (
         isinstance(stamped, int) and stamped >= int(args.issued_at_ms)
     )
     if reset_seen:

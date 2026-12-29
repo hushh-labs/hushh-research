@@ -146,7 +146,9 @@ async def test_fixture_code_deletes_the_holder_once_and_the_requester_claims_the
         )
         == "full_account"
     )
-    # The admitted deletion releases the number to the requester's ordinary claim.
+    # The proof that authorized the deletion also moves the number: no second code.
+    assert await _holder(db) == REQUESTER
+    # An older client's own claim after the deletion stays an idempotent success.
     service = identity.ActorIdentityService()
     assert await service.can_claim_test_phone(user_id=REQUESTER, phone_number=PHONE)
     claimed = await service.claim_verified_phone(
@@ -377,6 +379,33 @@ async def test_an_unclaimable_phone_identity_is_refused_before_any_deletion(db, 
     sms.recovery.assert_awaited_once_with("phone-only", PHONE)
 
 
+async def test_sms_deletion_hands_the_number_over_and_a_failed_claim_keeps_the_receipt(
+    db, sms, monkeypatch
+):
+    sms.proofs["own"] = (PHONE, "phone-session", int(time.time()))
+    prepared = await linked.prepare(REQUESTER, PHONE)
+    claim = identity.ActorIdentityService.claim_verified_phone
+    failing = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(identity.ActorIdentityService, "claim_verified_phone", failing)
+    result = await _sms_confirm(prepared["operation_id"], "own", _deleting([]))
+    # The deletion is durable either way; only the hand-over needs a fresh code.
+    assert result == {"operation_id": prepared["operation_id"], "state": "admitted"}
+    failing.assert_awaited_once()
+    monkeypatch.setattr(identity.ActorIdentityService, "claim_verified_phone", claim)
+    await linked._claim_released_number(REQUESTER, PHONE, "sms")
+    assert await _holder(db) == REQUESTER
+
+
+async def test_a_deleted_accounts_leftover_sign_in_is_released_but_a_live_one_is_not(db):
+    from hushh_mcp.services.phone_holder_release import proof_identity_is_deleted
+
+    assert await proof_identity_is_deleted(HOLDER) is False
+    prepared = await linked.prepare(REQUESTER, PHONE)
+    await _confirm(prepared["operation_id"], _deleting([]))
+    assert await proof_identity_is_deleted(HOLDER) is True
+    assert await proof_identity_is_deleted(REQUESTER) is False
+
+
 BLANK_PHONE_DIGEST = "hmac-sha256:" + "0" * 64
 
 
@@ -418,6 +447,12 @@ async def test_holder_erasure_keeps_the_spent_sms_proof_single_use(db, sms):
     assert row["requester_user_id"] == REQUESTER and row["target_user_id"] is None
     assert row["phone_digest"] == BLANK_PHONE_DIGEST and row["proof_event_digest"]
     # A new holder of the number can never be deleted with the spent SMS event.
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE actor_identity_cache SET phone_number=NULL,phone_verified=FALSE
+            WHERE user_id=$1""",
+            REQUESTER,
+        )
     await identity.ActorIdentityService().claim_verified_phone(
         user_id=OWNERS["wrong"], phone_number=PHONE
     )

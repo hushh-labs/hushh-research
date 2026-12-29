@@ -75,6 +75,7 @@ from hushh_mcp.services.hushh_tech_uat_database_attestation import (
     is_attested_hushh_tech_uat_database,
     parse_connected_database_identity,
 )
+from hushh_mcp.services.vault_keys_service import FIRST_CHAT_ONBOARDING
 
 logger = logging.getLogger(__name__)
 
@@ -1980,13 +1981,15 @@ class AccountService:
 
                 # Reset setup progress so the user re-runs setup. Keeps the
                 # vault row (identity + unlock methods) intact; only clears the
-                # setup/tour flags carried on it.
+                # setup/tour flags carried on it. The row must look like a new
+                # account's: a NULL setup flag means "established before setup
+                # existed" and would skip setup instead of restarting it.
                 now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
                 conn.execute(
                     text(
                         """
                         UPDATE vault_keys
-                        SET setup_completed = NULL,
+                        SET setup_completed = FALSE,
                             setup_skipped = NULL,
                             setup_completed_at = NULL,
                             nav_setup_completed_at = NULL,
@@ -1994,7 +1997,7 @@ class AccountService:
                             setup_capability_ids = NULL,
                             setup_capability_declined_ids = NULL,
                             setup_capabilities_updated_at = NULL,
-                            one_chat_onboarding = NULL,
+                            one_chat_onboarding = :first_chat,
                             one_runtime_setup_choice = NULL,
                             onboarding_journey_version = NULL,
                             onboarding_phase = NULL,
@@ -2007,7 +2010,11 @@ class AccountService:
                         WHERE user_id = :user_id
                         """
                     ),
-                    {"user_id": user_id, "now_ms": now_ms},
+                    {
+                        "user_id": user_id,
+                        "now_ms": now_ms,
+                        "first_chat": FIRST_CHAT_ONBOARDING,
+                    },
                 )
                 if self._column_exists(
                     conn, "vault_keys", "one_hosting_choice"
