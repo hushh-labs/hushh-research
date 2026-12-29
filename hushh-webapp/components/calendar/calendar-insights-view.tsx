@@ -1,14 +1,14 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { CameraIcon, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
+import { CameraIcon, ChevronRight, FileText, Search } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
-import { firstName, hoursLabel, noun, upperMeridiem, type PastRow, type TaskPeriod, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
+import { firstName, noun, upperMeridiem, type PastRow, type TaskPeriod } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
@@ -64,10 +64,13 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
  * meetings. Presentation only: every figure and handler arrives from the data layer, so the same
  * page renders with Calendar alone and gains files and email context only where they already exist.
  */
+const FILTERS = ["All", "Notes", "Recordings", "Cancelled"] as const;
+export type PastFilter = typeof FILTERS[number];
+
 export function CalendarInsightsView({
-  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week, weekMinutes, weekChecking,
+  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, filter, onFilter, mailDisconnected,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
-  paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
+  paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenMeeting, banner,
   period, onPeriod, onOpenTasks,
   onLoadMore, onClearFilters,
 }: {
@@ -76,16 +79,14 @@ export function CalendarInsightsView({
   /** Of the open steps, those due today or already past due. The rest are due later or have no date. */
   dueToday: number;
   notesCount: number; recordingsCount: number; filesChecking: boolean;
-  week: WeekSummary;
-  /** Time in meetings this week, and whether this week's Calendar read is still on its way. */
-  weekMinutes: number; weekChecking: boolean;
+  filter: PastFilter; onFilter: (value: PastFilter) => void; mailDisconnected: boolean;
   groups: { label: string; rows: PastRow[] }[]; shown: number; total: number; query: string; expanded: boolean;
   historyChecking: boolean; canLoadEarlier: boolean; earlierBusy: boolean; emptyText: string;
   /** Set while the full list is open and holds more than one page. */
   paging: PastPaging | null; onPage: (page: number) => void;
   onQuery: (value: string) => void; onToggleAll: () => void; onLoadEarlier: () => void;
   onViewRequest: (id: string) => void; onMarkDone: (id: string) => void; onOpenFollowups: () => void;
-  onOpenNotes: () => void; onOpenRecordings: () => void; onOpenWeek: () => void; onOpenMeeting: (row: PastRow) => void;
+  onOpenNotes: () => void; onOpenRecordings: () => void; onOpenMeeting: (row: PastRow) => void;
   banner?: ReactNode;
   /** The span the banner counts over, and the list behind the count. */
   period: TaskPeriod; onPeriod: (value: TaskPeriod) => void; onOpenTasks: () => void;
@@ -97,17 +98,17 @@ export function CalendarInsightsView({
   // The list changes under the reader's thumb on every page: bring its top back into view.
   const turnPage = (next: number) => { onPage(next); pastTop.current?.scrollIntoView?.({ block: "start" }); };
   return <div className={`${palette.palette} ${styles.page} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
-    <CalendarHeroBanner kind="insights" trailing={<MorphyCombobox aria-label="Tasks period" variant="ghost" size="sm" align="end" value={period} options={PERIODS}
+    <CalendarHeroBanner kind="insights" trailing={mailDisconnected ? undefined : <MorphyCombobox aria-label="Tasks period" variant="ghost" size="sm" align="end" value={period} options={PERIODS}
       onValueChange={value => onPeriod(value as TaskPeriod)} />}>
       <CalendarBannerSummary busy={followupsChecking}
         headline={<button type="button" className={styles.bannerTasks} aria-haspopup="dialog" onClick={onOpenTasks}>
-          {followupsChecking && !openCount ? "Tasks for you" : `${noun(openCount, "task")} for you`}
+          {mailDisconnected ? "Mail follow-ups" : followupsChecking && !openCount ? "Tasks for you" : `${noun(openCount, "task")} for you`}
           <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
         </button>}
-        detail={!followupsChecking ? `${dueToday} due today` : openCount ? `${dueToday} due today · Checking for more…` : "Checking…"} />
+        detail={mailDisconnected ? "Connect Mail to see requests" : !followupsChecking ? `${dueToday} due today` : openCount ? `${dueToday} due today · Checking for more…` : "Checking…"} />
     </CalendarHeroBanner>
     {banner}
-    <section className={styles.fromOne} aria-labelledby="insights-from-one-label">
+    {!mailDisconnected ? <section className={styles.fromOne} aria-labelledby="insights-from-one-label">
       <div className={styles.request}>
         <div>
           <div className={styles.fromOneHead}><HushhMark aria-hidden="true" className="size-5" priority /><span id="insights-from-one-label">From One</span></div>
@@ -115,15 +116,15 @@ export function CalendarInsightsView({
           {next?.detail ? <p className={styles.fromOneDetail}>{next.detail}</p> : null}
         </div>
         {next ? <div className={styles.fromOneActions}>
-          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} disabled={nextBusy} onClick={() => onViewRequest(next.id)}>View request</MorphyButton>
           {!next.fromMail ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={nextBusy} onClick={() => onMarkDone(next.id)}>Mark done</MorphyButton> : null}
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} disabled={nextBusy} onClick={() => onViewRequest(next.id)}>View request</MorphyButton>
         </div> : null}
       </div>
       <div className={styles.followHead}>
         <button type="button" className={styles.openLink} onClick={onOpenFollowups} aria-label={`My actions, ${openCount} open`}>My actions</button>
         <button type="button" className={styles.openLink} onClick={onOpenWaiting}>Waiting on others ({waitingCount})</button>
       </div>
-    </section>
+    </section> : null}
       <div className={styles.tiles}>
         <button type="button" className={styles.tile} data-kind="notes" onClick={onOpenNotes} aria-label={`Notes, ${meetings(notesCount)}`}>
           <CalendarNotesIllustration />
@@ -136,16 +137,6 @@ export function CalendarInsightsView({
           <span className={styles.tileCount}>{meetings(recordingsCount)}</span>
         </button>
       </div>
-    <button type="button" className={styles.week} aria-haspopup="dialog" onClick={onOpenWeek}>
-      <TrendingUp aria-hidden size={18} strokeWidth={2} />
-      <span className={styles.weekCopy}>
-        <span className={styles.tileTitle}>This week</span>
-        <span className={styles.weekLine}>{weekChecking && !week.meetings.length ? "Checking…" : !week.meetings.length ? "No meetings"
-          : [noun(week.meetings.length, "meeting"), hoursLabel(weekMinutes), week.unanswered.length ? `${week.unanswered.length} with no reply` : ""].filter(Boolean).join(" · ")}</span>
-      </span>
-      <ChevronRight aria-hidden size={16} strokeWidth={2.25} />
-    </button>
-
     <section className={styles.past} aria-labelledby="insights-past-meetings" ref={pastTop}>
       <div className={styles.pastHead} data-all={canToggle || undefined}>
         <h2 id="insights-past-meetings">Past meetings</h2>
@@ -154,6 +145,10 @@ export function CalendarInsightsView({
           <Input type="search" aria-label="Search meetings" placeholder="Search meetings" maxLength={120} value={query} onChange={event => onQuery(event.target.value)} />
         </label>
         {canToggle ? <button type="button" className={styles.seeAll} aria-expanded={expanded} onClick={onToggleAll}>{expanded ? "Show less" : "See all"}</button> : null}
+      </div>
+      <div className={styles.filters} role="group" aria-label="Past meeting filters">
+        {FILTERS.map(value => <button type="button" key={value} aria-pressed={value === filter}
+          onClick={() => onFilter(value)}>{value}</button>)}
       </div>
       {historyChecking && !total ? <p className={styles.status} role="status">Checking past meetings…</p> : null}
       {!historyChecking && !total ? (

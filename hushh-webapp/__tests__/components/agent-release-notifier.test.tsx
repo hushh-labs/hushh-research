@@ -51,6 +51,7 @@ const receipt = {
   installedReleaseVerified: true,
   installedRelease: { version: "2026.10-dev.9", imageDigest: digest },
   completedUpdate: {
+    notes: { improvements: ["Faster sync"], fixes: [], security: [] },
     operationId: "operation-a", releaseId: "release-a", podIncarnation: "pod-a",
     imageDigest: digest, verifiedAt: "2026-10-07T00:00:00Z", version: "2026.10-dev.9",
   },
@@ -69,6 +70,26 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("Release notices", () => {
+  it("leaves an empty update unread until meaningful changes arrive", async () => {
+    // A verified version alone must never open or consume a notice.
+    const empty = { ...receipt, completedUpdate: { ...receipt.completedUpdate, notes: undefined } };
+    expect(completedPodNotice(empty)).toBeNull();
+    const notes = { improvements: [" ", "", "  "], fixes: [], security: [] as string[] };
+    const blank = { ...receipt, completedUpdate: { ...receipt.completedUpdate, notes } };
+    expect(completedPodNotice(blank)).toBeNull();
+    state.seen.add(`owner-a:${currentManagedAppRelease()!.id}`);
+    state.status.mockResolvedValue(empty);
+    render(<AgentReleaseNotifier />);
+    await waitFor(() => expect(state.status).toHaveBeenCalled());
+    await act(async () => publishPodUpdateObservation("owner-a", blank));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(state.seen.size).toBe(1);
+    notes.security.push("  Safer sign-in  ");
+    expect(completedPodNotice(blank)?.changes).toEqual(["Safer sign-in"]);
+    await act(async () => publishPodUpdateObservation("owner-a", blank));
+    await screen.findByRole("button", { name: "Agent One is updated" });
+  });
+
   it.each(["/one/consent", "/one/consent/", "/people/approved-person"])("defers announcements on %s without acknowledging unseen receipts", async (pathname) => {
     state.pathname = pathname;
     state.status.mockResolvedValue(receipt);

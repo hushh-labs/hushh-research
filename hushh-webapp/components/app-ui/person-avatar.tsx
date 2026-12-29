@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ComponentProps } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { avatarInitials, avatarSeed, cartoonTraits, type CartoonTraits } from "@/lib/avatar/cartoon-avatar";
@@ -71,11 +71,7 @@ export function CartoonAvatarArt({ traits }: { traits: CartoonTraits }) {
   );
 }
 
-/**
- * Renders a real photo when available. The caller chooses initials or a seeded illustration
- * as the fallback and supplies the avatar geometry through `className`.
- */
-export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fallback = "cartoon", fallbackClassName, decorative = false, className, ...rest }: {
+type PersonAvatarProps = {
   name: string;
   email?: string | null;
   /** The stable illustration seed when the caller already has one. */
@@ -88,8 +84,16 @@ export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fal
   fallbackClassName?: string;
   /** True where a labelled control already names the person. */
   decorative?: boolean;
-} & Omit<ComponentProps<typeof Avatar>, "children">) {
-  const seed = fallback === "initials" ? "" : given ?? avatarSeed(email, name);
+} & Omit<ComponentProps<typeof Avatar>, "children">;
+
+/** Keep the chosen placeholder while loading, then use initials if this photo fails. */
+export function PersonAvatar(props: PersonAvatarProps) {
+  return <PersonAvatarContent key={props.photoUrl} {...props} />;
+}
+
+function PersonAvatarContent({ name, email, seed: given, initials, photoUrl, fallback = "cartoon", fallbackClassName, decorative = false, className, ...rest }: PersonAvatarProps) {
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const seed = photoFailed || fallback === "initials" ? "" : given ?? avatarSeed(email, name);
   const traits = useMemo(() => {
     if (!seed) return null;
     try {
@@ -101,11 +105,20 @@ export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fal
   const label = name.trim() || (email ?? "").trim();
   const hidden = decorative || !label;
   return (
-    <Avatar className={className} role={hidden ? undefined : "img"} aria-label={hidden ? undefined : label} aria-hidden={hidden ? true : undefined} {...rest}>
-      {photoUrl ? <AvatarImage src={photoUrl} alt="" referrerPolicy="no-referrer" draggable={false} /> : null}
+    <Avatar key={photoFailed ? "failed" : "normal"} className={className} role={hidden ? undefined : "img"} aria-label={hidden ? undefined : label} aria-hidden={hidden ? true : undefined} {...rest}>
+      {photoUrl && !photoFailed ? (
+        <AvatarImage
+          src={photoUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onLoadingStatusChange={(status) => { if (status === "error") setPhotoFailed(true); }}
+          onError={() => setPhotoFailed(true)}
+        />
+      ) : null}
       <AvatarFallback
         data-person-avatar={traits ? "cartoon" : "initials"}
-        className={cn(fallback === "initials" ? "font-semibold" : "bg-transparent text-inherit", fallbackClassName)}
+        className={cn(!traits ? "font-semibold" : "bg-transparent text-inherit", fallbackClassName)}
       >
         {traits ? <CartoonAvatarArt traits={traits} /> : <span aria-hidden="true">{initials ?? avatarInitials(name, email)}</span>}
       </AvatarFallback>

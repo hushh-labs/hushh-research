@@ -59,9 +59,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("a repeating invitation on the Invitations tab", () => {
-  it("is one row that says how it repeats, and one tap declines every date without a reason or an email", async () => {
+  it("is one row without repetition counts, and one tap declines every date without a reason or an email", async () => {
     load(series(), { review: signed() });
-    expect(await screen.findByText("Weekdays · 12 upcoming")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Standup" });
+    expect(screen.queryByText(/upcoming/)).toBeNull();
     expect(screen.getAllByRole("heading", { name: "Standup" })).toHaveLength(1);
     const dialog = await open("Decline Standup");
     expect(within(dialog).getByRole("radio", { name: "Whole series" })).toBeChecked();

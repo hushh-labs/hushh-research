@@ -12,12 +12,19 @@ export function completedPodNotice(status: PersonalAgentStatus): ReleaseNotice |
       !/^sha256:[a-f0-9]{64}$/.test(receipt.imageDigest) ||
       receipt.imageDigest !== status.installedRelease?.imageDigest) return null;
   const notes = receipt.notes;
-  const changes = notes ? [...notes.improvements, ...notes.fixes, ...notes.security].slice(0, 3) : [];
+  if (!notes) return null;
+  const entries = [notes.improvements, notes.fixes, notes.security]
+    .flatMap((group) => Array.isArray(group) ? group : [])
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const changes = [...new Set(entries)].slice(0, 3);
+  if (!changes.length) return null;
   return {
     id: `pod:${receipt.podIncarnation}:${receipt.operationId}:${receipt.releaseId}:${receipt.imageDigest}`,
     title: "Agent One is updated",
     description: receipt.version ? `Installed version: ${releaseLabel(receipt.version, receipt.releasedAt)}` : "Your installed version is verified.",
-    changes: changes.length ? changes : ["The installed version has been verified."],
+    changes,
   };
 }
 

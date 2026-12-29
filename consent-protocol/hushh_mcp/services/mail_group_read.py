@@ -122,6 +122,7 @@ async def read_waiting(run: Any) -> AsyncIterator[None]:
         return
     if ledger.backfill:
         return  # Older mail is still being listed: nothing is asked until all of it is here.
+    ledger.queue_legacy_meetings(run.wall())
     record = await run.store.update_group(
         run.credential, run.subject, lambda held, others: (None, held)
     )

@@ -69,6 +69,7 @@ import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitat
 import { OneAuthGate } from "@/app/one/one-auth-gate";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { ROUTES } from "@/lib/navigation/routes";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CacheService } from "@/lib/services/cache-service";
 
 describe("Calendar Milestone 2 regressions", () => {
@@ -115,6 +116,26 @@ describe("Calendar Milestone 2 regressions", () => {
     const second = renderHook(() => useMeetingFileIndex(props));
     await waitFor(() => expect(second.result.current.state).toBe("ready"));
     expect(mocks.readPrivateMeetingLibrary).toHaveBeenCalledTimes(1);
+    second.unmount();
+  });
+
+  it.each([503, 403])("preserves verified pages only for a transient continuation failure (%i)", async status => {
+    mocks.readPrivateMeetingLibrary.mockResolvedValueOnce({
+      meetings: [{ id: "e1", ids: ["e1"], artifact_kinds: ["notes"] }],
+      complete: false, next_cursor: "more", meeting_file_access: "ready",
+    }).mockRejectedValueOnce(new GoogleCalendarError("Unavailable", null, status));
+    const props = { enabled: true, privateOwner: true, userId: "owner-1", accountIds: ["default"],
+      today: "2026-10-14", zone: "UTC", getIdToken: async () => "token" };
+    const first = renderHook(() => useMeetingFileIndex(props));
+    await waitFor(() => expect(mocks.readPrivateMeetingLibrary).toHaveBeenCalledTimes(2));
+    expect(first.result.current.files.size).toBe(status === 503 ? 1 : 0);
+    first.unmount();
+    mocks.readPrivateMeetingLibrary.mockResolvedValueOnce({
+      meetings: [], complete: true, next_cursor: null, meeting_file_access: "ready",
+    });
+    const second = renderHook(() => useMeetingFileIndex(props));
+    await waitFor(() => expect(second.result.current.state).toBe("ready"));
+    expect(mocks.readPrivateMeetingLibrary).toHaveBeenCalledTimes(3);
     second.unmount();
   });
 

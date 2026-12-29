@@ -6,7 +6,7 @@ import { fontSizes, routeInsights } from "./fixtures/calendar-insights-routes";
 registerCalendarConnectedFixture();
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [390, 820, 1200]) {
+  for (const width of [390, 820, 1200, 1280]) {
     test(`Calendar Insights page and sheets at ${width}px in ${scheme}`, async ({ page }) => {
       test.setTimeout(90_000);
       const fixture = await openFixture(page, width, false, "standard", false, true, { beforeOpen: () => routeInsights(page) });
@@ -14,7 +14,16 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("tab", { name: "Insights", exact: true }).click();
       const shot = (name: string) => page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-page-${scheme}-${width}-${name}.png`), fullPage: name === "page" });
 
-      await expect(page.getByRole("heading", { name: "0 tasks for you" })).toBeVisible();
+      // This fixture returns mail_connected=false. An unlinked mailbox cannot report a task count.
+      const followups = page.getByRole("button", { name: "Mail follow-ups" });
+      await expect(followups).toBeVisible();
+      await expect(page.getByRole("heading", { name: "0 tasks for you" })).toHaveCount(0);
+      await followups.click();
+      const connect = page.getByRole("dialog", { name: "Follow-ups" });
+      await expect(connect.getByText("Connect Mail to see your follow-ups.")).toBeVisible();
+      await expect(connect.getByRole("link", { name: "Connect Mail" })).toHaveCount(1);
+      await connect.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(connect).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Past meetings" })).toBeVisible();
       await expect(page.getByRole("button", { name: /^Weekly review, / })).toBeVisible();
       await expect(page.getByRole("button", { name: "Recordings, 2 meetings" })).toBeVisible();
@@ -39,17 +48,17 @@ for (const scheme of ["light", "dark"] as const) {
       expect(shell.width).toBeLessThanOrEqual(880);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 
-      // Both library tiles share one row below From One at every breakpoint.
-      const fromOne = (await page.getByRole("region", { name: "From One" }).boundingBox())!;
+      // Both library tiles share one row below the Mail banner at every breakpoint.
+      const banner = (await insights.locator('[data-calendar-hero-banner="insights"]').boundingBox())!;
       const notes = (await page.getByRole("button", { name: /^Notes, / }).boundingBox())!;
       const recordings = (await page.getByRole("button", { name: /^Recordings, / }).boundingBox())!;
       expect(Math.abs(notes.height - recordings.height)).toBeLessThanOrEqual(1);
-      expect(notes.y).toBeGreaterThan(fromOne.y + fromOne.height);
+      expect(notes.y).toBeGreaterThan(banner.y + banner.height);
       expect(recordings.x).toBeGreaterThan(notes.x + notes.width - 1);
       expect(Math.abs(recordings.y - notes.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(recordings.width - notes.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(notes.x - fromOne.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(recordings.x + recordings.width - fromOne.x - fromOne.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(notes.x - banner.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(recordings.x + recordings.width - banner.x - banner.width)).toBeLessThanOrEqual(1);
       // Three sizes only.
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("page");
@@ -89,14 +98,8 @@ for (const scheme of ["light", "dark"] as const) {
       await shot("recordings");
       await recordingsSheet.getByRole("button", { name: "Close", exact: true }).click();
 
-      // This week.
-      await page.getByRole("button", { name: /^This week ?\d/ }).click();
-      const week = page.getByRole("dialog", { name: "This week" });
-      await expect(week).toBeVisible();
-      await expect(week.getByRole("heading", { name: "By day" })).toBeVisible();
-      await expect(week.getByText("In meetings")).toBeVisible();
-      await shot("week");
-      await week.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(page.getByRole("group", { name: "Past meeting filters" }).getByRole("button")).toHaveCount(4);
+      await expect(page.getByRole("button", { name: /^This week ?[0-9]/ })).toHaveCount(0);
 
       // A meeting.
       await page.getByRole("button", { name: /^Weekly review, / }).click();

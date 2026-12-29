@@ -35,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import (
@@ -905,6 +906,89 @@ def _authored_text(body: str) -> str:
     return "\n".join(parts)
 
 
+def _quoted_clocks(quote: str, zone: str) -> list[str]:
+    # Verify the zone before splitting ranges. UTC-5 must never attest to UTC.
+    tokens = quote.translate(str.maketrans(dict.fromkeys("(),;", " "))).split()
+    positions = [i for i, token in enumerate(tokens) if token.rstrip(".") == zone]
+    if len(positions) != 1:
+        return []
+    after = tokens[positions[0] + 1 :]
+    if after and after[0].startswith(("+", "-", "−")):
+        return []
+    words = quote.translate(str.maketrans(dict.fromkeys("(),;–—-", " "))).split()
+    clocks = []
+    for i, word in enumerate(words):
+        if ":" not in word or not word[0].isdigit():
+            continue
+        clock = word.rstrip(".")
+        following = words[i + 1].rstrip(".") if i + 1 < len(words) else ""
+        for literal, pattern in (
+            (clock + following, "%I:%M%p"),
+            (clock, "%I:%M%p"),
+            (clock, "%H:%M"),
+        ):
+            try:
+                value = datetime.strptime(literal, pattern)
+            except ValueError:
+                continue
+            clocks.append((value.strftime("%H:%M"), pattern))
+            break
+        else:
+            return []
+    if len(clocks) != 2 or clocks[0][1] != clocks[1][1]:
+        return []
+    return [value for value, _ in clocks]
+
+
+def _verified_meeting_proposal(raw: dict, quote: str, anchor: date) -> dict | None:
+    """Validate the model's proposed slot against the same verbatim evidence as the ask."""
+    proposal = raw.get("meeting_proposal")
+    if (
+        not isinstance(proposal, dict)
+        or raw.get("request_type") != "meeting_request"
+        or raw.get("kind") != "reply"
+        or raw.get("reschedule_missed")
+    ):
+        return None
+    day = parse_stated_date(quote, anchor)
+    zone = proposal.get("time_zone")
+    if (
+        not day
+        or day < anchor
+        or proposal.get("date") != day.isoformat()
+        or not isinstance(zone, str)
+    ):
+        return None
+    # Validate structured values only. The Mail agent chooses the interval, never
+    # the host. Do not guess a zone from an ambiguous abbreviation or a deadline.
+    if len(zone) > 64 or ("/" not in zone and zone not in ("UTC", "GMT")):
+        return None
+    try:
+        tz = ZoneInfo(zone)
+        times = []
+        for key in ("start", "end"):
+            clock = proposal.get(key)
+            if not isinstance(clock, str) or len(clock) != 5:
+                return None
+            value = datetime.strptime(clock, "%H:%M")
+            if value.strftime("%H:%M") != clock:
+                return None
+            local = datetime.combine(day, value.time(), tz)
+            if local.utcoffset() != local.replace(fold=1).utcoffset():
+                return None
+            times.append(local)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    start, end = times
+    if not 300 <= (end - start).total_seconds() <= 10800:
+        return None
+    # Compare the two clock literals in order against the verified quotation.
+    # A second range or an unstated time zone leaves the fields editable and empty.
+    if _quoted_clocks(quote, zone) != [proposal["start"], proposal["end"]]:
+        return None
+    return {key: proposal[key] for key in ("date", "start", "end", "time_zone")}
+
+
 def _verify_obligation(
     raw: Any,
     packet: Packet,
@@ -1137,6 +1221,9 @@ def _verify_obligation(
         "reason": reason,
         "summary": summary,
         "auto_track": eligible,
+        "meeting_proposal": _verified_meeting_proposal(raw, first_quote, primary.at.date())
+        if status == "open" and not delegated
+        else None,
         "request_type": raw.get("request_type")
         if raw.get("request_type") in ("meeting_request", "document_or_information", "other")
         else None,
@@ -1190,6 +1277,7 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "reason": item["reason"],
         "summary": item["summary"],
         **({"auto_track": True} if item.get("auto_track") else {}),
+        **({"meeting_proposal": item["meeting_proposal"]} if item.get("meeting_proposal") else {}),
         **({"request_type": item["request_type"]} if item.get("request_type") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],

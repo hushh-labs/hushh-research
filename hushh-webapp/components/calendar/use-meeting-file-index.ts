@@ -6,6 +6,7 @@ import { fileKey, type FileKind } from "@/lib/calendar/calendar-insights-library
 import { coalescedInsightsRead, insightsResourceKey, insightsSnapshot, storeInsightsSnapshot } from "@/lib/calendar/calendar-insights-resource";
 import type { MeetingLibrary } from "@/lib/services/calendar-insights-service";
 import { readPrivateMeetingLibrary, type PrivateMeetingLibrary } from "@/lib/calendar/calendar-schedule-reads";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CacheService } from "@/lib/services/cache-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { readLibrary } from "./calendar-meeting-files";
@@ -38,11 +39,11 @@ function hydrateCached(cached: CachedFileIndex): FileIndex {
  * once and is re-checked after a minute; a failed read is never remembered. Never asks for a new
  * permission and never retries disabled doors in a loop.
  */
-export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, getIdToken, privateOwner = false, generation }: {
-  enabled: boolean; privateOwner?: boolean; generation?: string; userId: string; accountIds: readonly string[]; today: string; zone: string;
+export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, getIdToken, privateOwner = false, generation, days = FILE_INDEX_DAYS }: {
+  enabled: boolean; privateOwner?: boolean; generation?: string; days?: number; userId: string; accountIds: readonly string[]; today: string; zone: string;
   getIdToken: () => Promise<string>;
 }): FileIndex {
-  const identity = JSON.stringify([enabled, userId, accountIds, today, zone, privateOwner, generation]);
+  const identity = JSON.stringify([enabled, userId, accountIds, today, zone, privateOwner, generation, days]);
   const [read, setRead] = useState<{ identity: string; value: FileIndex }>({ identity: "", value: OFF });
   const token = useRef(getIdToken);
   const accounts = useRef(accountIds);
@@ -54,7 +55,7 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
     const owner = snapshotValidatedAuthSessionOwner();
     const epoch = snapshotVaultSessionEpoch();
     const cacheKey = insightsResourceKey(userId, [
-      "meeting-file-index", ids, today, zone, privateOwner, owner?.generation, epoch,
+      "meeting-file-index", ids, today, zone, days, generation, privateOwner, owner?.generation, epoch,
     ]);
     const fresh = Boolean(CacheService.getInstance().peek(cacheKey)?.isFresh);
     const kept = insightsSnapshot<CachedFileIndex>(cacheKey);
@@ -76,15 +77,36 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
       await Promise.all(ids.map(async accountId => {
         if (!current()) return;
         try {
-          // Both shapes share one read per account while it is in flight.
+          const privatePages = async () => {
+            const page = (cursor: string | null) => coalescedInsightsRead(
+              insightsResourceKey(userId, ["private-library", accountId, today, zone, days, generation, cursor]), controller.signal,
+              async signal => readPrivateMeetingLibrary({
+                date: today, timeZone: zone, accountId, days, cursor, firebaseIdToken: await token.current(), signal,
+              }));
+            let library = await page(null);
+            const seen = new Set<string>();
+            while (current() && library.meeting_file_access === "ready" && library.next_cursor
+              && seen.size < 10 && !seen.has(library.next_cursor)) {
+              seen.add(library.next_cursor);
+              try {
+                const next = await page(library.next_cursor);
+                library = { ...next, meetings: [...library.meetings, ...next.meetings] };
+              } catch (error) {
+                // A transient failure leaves earlier verified pages usable, but never cache
+                // the partial index or keep files across an account or grant rejection.
+                const transient = error instanceof GoogleCalendarError
+                  ? error.recovery === "retry" && (error.status >= 500 || [0, 408, 429].includes(error.status))
+                  : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
+                if (!transient || !current()) throw error;
+                break;
+              }
+            }
+            if (!library.complete || library.next_cursor) failed += 1;
+            return library;
+          };
           const library: PrivateMeetingLibrary | MeetingLibrary = privateOwner
-            ? await coalescedInsightsRead(
-                insightsResourceKey(userId, ["private-library", accountId, today, zone, FILE_INDEX_DAYS]), controller.signal,
-                async signal => readPrivateMeetingLibrary({
-                  date: today, timeZone: zone, accountId, days: FILE_INDEX_DAYS,
-                  firebaseIdToken: await token.current(), signal,
-                }))
-            : await readLibrary(userId, accountId, today, zone, () => token.current(), controller.signal, FILE_INDEX_DAYS);
+            ? await privatePages()
+            : await readLibrary(userId, accountId, today, zone, () => token.current(), controller.signal, days);
           if (!current()) return;
           if (library.meeting_file_access === "missing") {
             missing.add(accountId);
@@ -116,7 +138,7 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
       publish(finalState);
     })();
     return () => controller.abort();
-  }, [identity, enabled, userId, today, zone, privateOwner]);
+  }, [identity, enabled, userId, today, zone, privateOwner, generation, days]);
 
   return read.identity === identity ? read.value : OFF;
 }

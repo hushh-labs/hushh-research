@@ -90,7 +90,6 @@
 .workspace :global([data-testid="connect-my-connections-group"]) {
   margin-top: 0;
 }
-.workspace :global([data-testid="connect-search-row"] input),
 .rosterSearch input {
   min-height: 44px;
   height: 44px;
@@ -313,7 +312,6 @@
     column-gap: 11px;
     padding-block: 8px;
   }
-  .workspace :global([data-testid="connect-search-row"] input),
   .rosterSearch input {
     font-size: max(16px, var(--one-type-input-mobile-floor));
   }

@@ -217,7 +217,9 @@ def test_attendee_without_meet_link_checks_shared_files_on_the_selected_civil_da
         }
     )
     monkeypatch.setattr(artifacts_module.CalendarMeetingArtifacts, "detail", detail)
-    result = run(insights.library(user_id="owner", date="2026-10-14", time_zone="Asia/Kolkata"))
+    result = run(
+        insights.library(user_id="owner", date="2026-10-16", days=3, time_zone="Asia/Kolkata")
+    )
     assert result["meetings"][0]["artifact_kinds"] == ["recording"]
     assert detail.await_args.kwargs["date"] == "2026-10-14"
     assert detail.await_args.kwargs["time_zone"] == "Asia/Kolkata"
@@ -309,6 +311,15 @@ def test_cursor_is_bound_to_account_day_and_grant(monkeypatch):
         "next_cursor"
     ]
     assert cursor
+    range_cursor = run(
+        insights.library(user_id="owner", date="2026-10-14", days=14, time_zone="UTC")
+    )["next_cursor"]
+    with pytest.raises(GoogleConnectionError, match="Calendar or search changed"):
+        run(
+            insights.library(
+                user_id="owner", date="2026-10-14", time_zone="UTC", cursor=range_cursor
+            )
+        )
     with pytest.raises(GoogleConnectionError):
         run(insights.library(user_id="owner", date="2026-10-15", time_zone="UTC", cursor=cursor))
     insights.calendar.connections.read_calendar_grant_identity.return_value = CalendarGrantIdentity(
@@ -529,13 +540,13 @@ def test_every_calendar_is_read_together_rather_than_one_after_another():
     assert sorted(entered) == ["cal-0", "cal-1"]
 
 
-def _history(roles, *, pending_receipts=None, order=None):
+def _history(roles, *, pending_receipts=None, order=None, events=None):
     from hushh_mcp.services.calendar_meeting_history import calendar_history
 
     async def list_events(**kwargs):
         if order is not None:
             order.append("pages")
-        return {"events": [], "next_page_token": None}
+        return {"events": events or [], "next_page_token": None}
 
     schedule = SimpleNamespace(
         calendar=SimpleNamespace(list_events=list_events),
@@ -633,3 +644,19 @@ def test_past_meetings_leave_out_holidays_birthdays_and_status_entries():
         )
     )
     assert [meeting["id"] for meeting in result["meetings"]] == ["offsite"]
+
+
+def test_history_page_cap_is_not_a_provider_failure():
+    events = [
+        {
+            **GoogleCalendarService._event_summary(EVENT),
+            "id": str(i),
+            "calendar_id": "cal-0",
+            "attendees": [{"email": "guest@example.test"}],
+        }
+        for i in range(201)
+    ]
+    page = _history(["owner"], events=events)
+    assert len(page["meetings"]) == 200
+    assert page["page_limited"] and not page["complete"]
+    assert not _history(["owner", "none"], events=events).get("page_limited")

@@ -131,24 +131,9 @@
   background: var(--ins-card); color: var(--ins-blue); font: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer; justify-self: start;
 }
 
-/* This week */
-.weekMeta { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
+/* Meeting date and account */
+.meetingMeta { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
 .sectionTitle { margin-top: 4px; }
-.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 0; }
-.stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; min-width: 0; padding: 12px; border-radius: 16px; background: var(--ins-week); }
-.stats dt { font-size: 12px; line-height: 17px; color: var(--ins-week-sub); }
-.stats dd { margin: 0; font-size: 16px; line-height: 22px; font-weight: 700; color: var(--ins-week-title); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.weekDays { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.weekDays > li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 32px; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
-.weekDay { font-weight: 600; color: var(--ins-ink); }
-.weekDays > li[data-today] .weekDay { color: var(--ins-blue); }
-.weekBar { height: 6px; border-radius: 3px; background: var(--ins-soft); overflow: hidden; }
-.weekBar i { display: block; height: 100%; border-radius: inherit; background: var(--ins-blue); }
-.weekDayCount { min-width: 124px; text-align: end; font-variant-numeric: tabular-nums; }
-.timeList { display: grid; margin: 0; padding: 0; list-style: none; border-radius: 16px; background: var(--ins-canvas); overflow: hidden; }
-.timeList > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; font-size: 14px; line-height: 20px; font-weight: 600; }
-.timeList > li + li { border-top: 1px solid var(--ins-line); }
-.timeList small { display: block; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--ins-muted); }
 
 /* Pills and call-to-action buttons (Morphy button supplies the ripple; colours set here) */
 .frame .cta, .frame .pill {

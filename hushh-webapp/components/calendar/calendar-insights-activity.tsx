@@ -1,15 +1,16 @@
 "use client";
 
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle } from "@/components/icons";
+import { DialogTitle } from "@/components/ui/dialog";
+import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import { insightAttendees, insightKey, insightsWeek, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import { insightAttendees, insightKey, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  buildPastRows, dueWithin, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
+  buildPastRows, dueWithin, filterRows, groupByDay, meetingActions, rowsWith,
   type MeetingAction, type PastRow, type TaskPeriod,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { completeMailRequest, followupEmail, holdsMailbox, organiserEmail } from "@/lib/calendar/calendar-request-actions";
@@ -27,11 +28,11 @@ import { readCalendarActivity } from "@/lib/services/calendar-insights-activity-
 import { activityPageKey, readActivityPage, readActivityPair, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
-import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
-import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet, WeekSheet } from "./calendar-insights-sheets";
+import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastFilter, type PastPaging } from "./calendar-insights-view";
+import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog } from "./calendar-connector-required-dialog";
-import { notifyConnectDrive, openDriveConnector } from "./calendar-drive-notice";
+import { openDriveConnector } from "./calendar-drive-notice";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
@@ -52,17 +53,18 @@ const failedRead: ReadSlice = {
 };
 
 type Sheet =
-  | { kind: "notes" | "recordings" | "week" }
+  | { kind: "notes" | "recordings" }
   | { kind: "followups"; tab: FollowupTab }
   | { kind: "request"; id: string }
   | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | "followups" | null };
 
 const emptyState: State = {};
+const LIBRARY_LIMIT = 30;
 /** How long a partial first read waits before its quiet retries. */
 const QUIET_RETRY_DELAYS_MS = [350, 900] as const;
 /** One page of activity as the slice the Insights page keeps for an account and mode. */
 const sliceOf = (value: ActivityPage): ReadSlice => ({
-  events: value.events, complete: value.complete,
+  events: value.events, complete: value.complete || value.page_limited === true,
   next: value.next_offset, updateRequired: value.schedule_only === true,
 });
 const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
@@ -74,7 +76,7 @@ const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
   ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)) : "";
 
 /**
- * Insights: what needs you after meetings, your notes and recordings, this week, and past
+ * Insights: what needs you after meetings, your notes and recordings, and past
  * meetings. Everything is read from what the owner already has: Calendar on every connected
  * account, the follow-ups kept in their own To-do store, and notes or recordings only for
  * accounts that already allowed them. It never asks for a new permission and never opens a
@@ -82,14 +84,14 @@ const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
  */
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken,
-  privateRequests, mailChecking, mailIncomplete, onPrivateRequest,
+  privateRequests, mailDisconnected, mailChecking, mailIncomplete, onPrivateRequest,
   onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
   active = true,
 }: {
   userId: string; accounts: Account[]; scope: string; today: string; zone: string; now: number; revision?: number;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
-  privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
+  mailDisconnected?: boolean; privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
   onOpenMailRequest?: (accountId: string, requestId: string) => void;
   onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
   followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
@@ -276,7 +278,6 @@ export function CalendarInsightsActivity({
 
   const selected = useMemo(() => accountList.filter(account => scope === "all" || account.account_id === scope), [accountList, scope]);
   const connectedIds = useMemo(() => selected.filter(account => account.connected).map(account => account.account_id), [selected]);
-  const weekChecking = selected.some(account => account.connected && !data[account.account_id]?.activity);
   const historyLoading = selected.some(account => account.connected && !data[account.account_id]?.history);
   const failed = selected.flatMap(account => {
     const slices = data[account.account_id];
@@ -298,7 +299,12 @@ export function CalendarInsightsActivity({
     scope === "all" || action.series.startsWith(scope + "\u001f")), [followups, scope]);
   const [visibleCount, setVisibleCount] = useState(PAST_PREVIEW);
   const rows = useMemo(() => buildPastRows([...activityEvents, ...historyEvents], { now, zone, privateOwner, files: fileIndex.files, actions }), [activityEvents, historyEvents, now, zone, privateOwner, fileIndex.files, actions]);
-  const filtered = useMemo(() => filterRows(rows, query, zone), [rows, query, zone]);
+  const [filter, setFilter] = useState<PastFilter>("All");
+  const filtered = useMemo(() => {
+    const matches = filter === "All" ? rows : filter === "Cancelled" ? rows.filter(row => row.cancelled)
+      : rowsWith(rows, filter === "Notes" ? "notes" : "recording");
+    return filterRows(matches, query, zone);
+  }, [rows, filter, query, zone]);
   const showAll = expanded || query.trim() !== "";
   const visible = useMemo(() => filtered.slice(0, showAll ? Math.max(visibleCount, PAST_PREVIEW) : Math.min(visibleCount, PAST_PREVIEW)), [showAll, filtered, visibleCount]);
   const paging: PastPaging | null = null;
@@ -313,15 +319,39 @@ export function CalendarInsightsActivity({
   };
   const clearFilters = () => { setQuery(""); setVisibleCount(PAST_PREVIEW); };
   const groups = useMemo(() => groupByDay(visible, today), [visible, today]);
-  const notesEntries = rowsWith(rows, "notes");
-  const recordingEntries = rowsWith(rows, "recording");
-  const missingDrive = selected.filter(item => fileIndex.missing.has(item.account_id)).map(label);
-  const openLibrary = (kind: "notes" | "recordings", entries: PastRow[]) => {
-    if (!entries.length && !historyLoading && missingDrive.length && missingDrive.length === connectedIds.length) notifyConnectDrive();
-    else setSheet({ kind });
-  };
-  const week = useMemo(() => weekSummary(activityEvents, actions, today, zone), [activityEvents, actions, today, zone]);
-  const weekDays = useMemo(() => insightsWeek(activityEvents, today, zone).week.map(day => ({ date: day.date, meetings: day.meetings, minutes: day.meetingMinutes })), [activityEvents, today, zone]);
+  const notesEntries = rowsWith(rows, "notes").slice(0, LIBRARY_LIMIT);
+  const recordingEntries = rowsWith(rows, "recording").slice(0, LIBRARY_LIMIT);
+  const [picked, setPicked] = useState("");
+  const library = sheet?.kind === "notes" || sheet?.kind === "recordings"
+    || (sheet?.kind === "meeting" && (sheet.from === "notes" || sheet.from === "recordings"));
+  const day = library ? picked : "";
+  const [lookup, setLookup] = useState<{ key: string; day: string; events: InsightEvent[]; partial: boolean }>();
+  // Date searches use their own account-scoped read. Do not append earlier pages to the default list.
+  const datedIndex = useMeetingFileIndex({ enabled: Boolean(day), days: 1, generation: identity, privateOwner, userId, accountIds: connectedIds, today: day, zone, getIdToken });
+  useEffect(() => {
+    if (!day) return;
+    const lookupOwner = snapshotValidatedAuthSessionOwner();
+    const controller = new AbortController();
+    const accounts = inputs.current.accountList.filter(item => item.connected && (scope === "all" || item.account_id === scope));
+    void Promise.allSettled(accounts.map(account => readActivityPage({
+      key: activityPageKey({ userId, accountId: account.account_id, mode: "activity", today: day, zone,
+        ownerGeneration: lookupOwner?.generation, epoch, grant: [account.grant_generation, account.provider_subject_sha256] }),
+      accountId: account.account_id, accountEmail: account.google_email, today: day, zone, mode: "activity",
+      getIdToken: inputs.current.getIdToken, signal: controller.signal,
+    }))).then(results => {
+      if (controller.signal.aborted || identity !== current.current || !isVaultSessionEpochCurrent(epoch)
+        || (lookupOwner && !isValidatedAuthSessionOwnerCurrent(lookupOwner))) return;
+      setLookup({ key: identity, day, events: results.flatMap(r => r.status === "fulfilled" ? r.value.events : []),
+        partial: results.some(r => r.status === "rejected" || !r.value.complete) });
+    });
+    return () => controller.abort();
+  }, [identity, day, scope, userId, zone, epoch]);
+  const dated = day && lookup?.key === identity && lookup.day === day ? lookup : null;
+  const datedRows = useMemo(() => !day ? [] : buildPastRows([...(dated?.events ?? []), ...activityEvents, ...historyEvents],
+    { now, zone, privateOwner, files: new Map([...fileIndex.files, ...datedIndex.files]), actions }).filter(row => row.day === day),
+    [day, dated, activityEvents, historyEvents, now, zone, privateOwner, fileIndex.files, datedIndex.files, actions]);
+  const missingDrive = selected.filter(item => (day ? datedIndex : fileIndex).missing.has(item.account_id)).map(label);
+  const openLibrary = (kind: "notes" | "recordings") => { setPicked(""); setSheet({ kind }); };
 
   // Check Mail follow-ups across ALL selected connected accounts (including secondary accounts & All calendars).
   useEffect(() => CacheService.getInstance().subscribe(event => {
@@ -366,6 +396,8 @@ export function CalendarInsightsActivity({
   const byDue = (a: MeetingAction, b: MeetingAction) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate);
   // The banner, the card under it and the list behind the count all read the same span.
   const upcoming = allActions.filter(action => !action.done && dueWithin(action.due, period, today)).sort(byDue);
+  const needsMail = !checking && !allActions.some(action => !action.done) && (privateOwner ? Boolean(mailDisconnected)
+    : mailStateCurrent && connectedIds.length > 0 && !partialMail && !mailConnected);
   const waiting = upcoming.filter(action => action.mail?.waiting);
   const open = upcoming.filter(action => !action.mail?.waiting);
   const titles = useMemo(() => {
@@ -407,7 +439,7 @@ export function CalendarInsightsActivity({
             if (previous.key !== identity || !old?.history || old.history !== page) return previous;
             const merged = new Map([...old.history.events, ...value.events].map(event => [insightKey(event), event]));
             const history = { ...old.history, events: [...merged.values()], next: value.next_offset,
-              complete: old.history.complete && value.complete };
+              complete: old.history.complete && (value.complete || value.page_limited === true) };
             return { key: identity, data: { ...previous.data, [account.account_id]: { ...old, history } } };
           });
         }
@@ -501,7 +533,7 @@ export function CalendarInsightsActivity({
 
   if (showFiles && files) return <div className={`${palette.palette} ${styles.page}`}>{files(() => setShowFiles(null), showFiles === "followups")}</div>;
 
-  const sources = sheet?.kind === "meeting" ? rows.flatMap(row => [row, ...(row.copies ?? [])]) : [];
+  const sources = sheet?.kind === "meeting" ? (day ? datedRows : rows).flatMap(row => [row, ...(row.copies ?? [])]) : [];
   const meetingRow: PastRow | undefined = sheet?.kind === "meeting" ? sources.find(row => row.key === sheet.key) : undefined;
   const account = meetingRow ? accountList.find(item => item.account_id === meetingRow.event.account_id) : undefined;
   const quoteFor = (id: string) => followups.find(task => task.id === id)?.item.meetingFollowup?.quote?.trim() ?? "";
@@ -526,16 +558,10 @@ export function CalendarInsightsActivity({
   const requestedQuote = requested ? quoteFor(requested.id) : "";
   const banner = <>
     {failed.map(({ account: failure, slices, modes }) => {
-      const missing = [
-        slices?.activity && !slices.activity.complete ? "this week" : "",
-        needsRetry(slices?.history) ? "meeting history" : "",
-      ].filter(Boolean);
       const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
-      return <div key={failure.account_id} className={styles.banner} role="status">
-        <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-        <span>{label(failure)} {failure.connected
-          ? <>could only be checked in part. Limited coverage for {missing.join(", ")}.{updateRequired ? " More details need a private agent update." : ""}</>
-          : "needs you to sign in again."}</span>
+      return <div key={failure.account_id} className={styles.feedback} role="status">
+        <span>{!failure.connected ? label(failure) + " needs you to sign in again."
+          : updateRequired ? "Update your private agent to see more meetings." : "Some meetings may be missing."}</span>
         <CalendarCompactAction onClick={() => failure.connected
           ? retryRead.current?.(failure, modes, true) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
       </div>;
@@ -544,24 +570,32 @@ export function CalendarInsightsActivity({
   </>;
 
   return <>
-    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={checking} partialMail={partialMail} openCount={open.length} dueToday={dueToday}
+    <CalendarInsightsView mailDisconnected={needsMail} zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={checking} partialMail={partialMail} openCount={open.length} dueToday={dueToday}
       waitingCount={waiting.length} onOpenWaiting={() => openFollowups("waiting")}
       period={period} onPeriod={setPeriod} onOpenTasks={() => openFollowups("all")}
       notesCount={notesEntries.length} recordingsCount={recordingEntries.length} filesChecking={fileIndex.state === "loading"}
-      week={week} weekMinutes={weekDays.reduce((sum, day) => sum + day.minutes, 0)} weekChecking={weekChecking} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
+      filter={filter} onFilter={value => { setFilter(value); setVisibleCount(PAST_PREVIEW); }} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
-      emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
+      emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query || filter !== "All" ? "No meetings match that search." : "No past meetings in this window."}
       onQuery={setQuery} onToggleAll={() => { setExpanded(value => { const next = !value; if (next) setVisibleCount(Math.max(visibleCount, PAST_PREVIEW + PAST_PAGE)); else setVisibleCount(PAST_PREVIEW); return next; }); }} onLoadEarlier={() => void loadEarlier()}
       onLoadMore={handleLoadMore} onClearFilters={clearFilters}
       onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => openFollowups("you")}
-      onOpenNotes={() => openLibrary("notes", notesEntries)} onOpenRecordings={() => openLibrary("recordings", recordingEntries)} onOpenWeek={() => setSheet({ kind: "week" })}
+      onOpenNotes={() => openLibrary("notes")} onOpenRecordings={() => openLibrary("recordings")}
       onOpenMeeting={row => setSheet({ kind: "meeting", key: row.key, focus: null, from: null })} banner={banner} />
     {sheet?.kind === "notes" || sheet?.kind === "recordings" ? <LibrarySheet kind={sheet.kind}
-      rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
-      missingDrive={missingDrive} onConnect={() => { close(); openDriveConnector(); }} checking={fileIndex.state === "loading" || historyLoading}
+      day={day} setDay={value => { if (value !== picked) { setLookup(undefined); setPicked(value); } }} unavailable={Boolean(dated?.partial)}
+      rows={day ? rowsWith(datedRows, sheet.kind === "notes" ? "notes" : "recording").slice(0, LIBRARY_LIMIT)
+        : sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
+      missingDrive={missingDrive} onConnect={() => { close(); openDriveConnector(); }}
+      checking={day ? !dated || datedIndex.state === "loading" : fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
-    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} today={today} checking={weekChecking} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
-    {sheet?.kind === "followups" ? <FollowupsDialog key={sheet.tab} initialTab={sheet.tab} entries={entries} checking={checking} busy={busy} failed={message}
+    {sheet?.kind === "followups" && needsMail ? <InsightsFrame title="Follow-ups" onClose={close} plain canvas="card">
+      <DialogTitle className="sr-only">Follow-ups</DialogTitle>
+      <p>Connect Mail to see your follow-ups.</p>
+      <div className="flex justify-end"><ProfileConnectorsLink connectorId="gmail" className={sheetStyles.cta + " " + sheetStyles.primary + " inline-flex items-center justify-center font-semibold"} onClick={close}>
+        Connect Mail
+      </ProfileConnectorsLink></div>
+    </InsightsFrame> : sheet?.kind === "followups" ? <FollowupsDialog key={sheet.tab} initialTab={sheet.tab} entries={entries} checking={checking} busy={busy} failed={message}
       onMarkDone={id => void markDone(id)} emailLink={mailConnected && files ? () => { close(); setShowFiles("followups"); } : undefined} onClose={close} /> : null}
     {requested ? <InsightsFrame title={requested.title} onClose={close} plain canvas="card">
       <RequestDetail title={requested.title} failed={message} quote={requestedQuote}
@@ -569,8 +603,8 @@ export function CalendarInsightsActivity({
         sendBy={requested.due ? `Send by ${shortDay(requested.due)}` : ""}
         links={requestedRow ? [{ label: requestedRow.files.includes("notes") ? "View meeting notes" : "View meeting", run: () => setSheet({ kind: "meeting", key: requestedRow.key, focus: "notes", from: null }) }] : []}
         actions={<>
-          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.primary}`} disabled={busy === requested.id} onClick={() => draftFollowup(requested.id, requested.title)}>{requestedQuote ? "Draft reply" : "Draft mail"}</MorphyButton>
           <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving…" : "Mark done"}</MorphyButton>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.primary}`} disabled={busy === requested.id} onClick={() => draftFollowup(requested.id, requested.title)}>{requestedQuote ? "Draft reply" : "Draft mail"}</MorphyButton>
         </>} />
     </InsightsFrame> : null}
     {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow} zone={zone} userId={userId} account={account}

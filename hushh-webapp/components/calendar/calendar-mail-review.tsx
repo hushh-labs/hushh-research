@@ -7,12 +7,15 @@ import { Input } from "@/components/ui/input";
 import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
 import { MailEmailDialog } from "@/components/gmail/mail-email-dialog";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
+import { zoneAbbreviation, upperMeridiem } from "@/lib/calendar/calendar-insights-library-model";
+import { rangeLabel } from "@/lib/calendar/calendar-schedule-model";
+import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
 import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
-import { MeetingTimeFields } from "./calendar-followup-meeting-review";
+import { MeetingTimeFields, type ReadMeetingDay } from "./calendar-followup-meeting-review";
 import { RequestDetail } from "./calendar-followups-dialog";
 import { InsightsFrame } from "./calendar-insights-sheets";
 import sheet from "./calendar-insights-sheets.module.css";
@@ -34,9 +37,20 @@ export function FindDocuments({ busy }: { busy: boolean }) {
 const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
   ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)) : "";
 
+function proposedTime(proposal: MailRequest["proposal"]) {
+  if (!proposal) return "";
+  try {
+    const { date, start, end, timeZone } = proposal;
+    const a = Date.parse(bookingInstant(date, start, timeZone));
+    const b = Date.parse(bookingInstant(date, end, timeZone));
+    return [shortDay(date), upperMeridiem(rangeLabel(a, b, timeZone)) + " " + zoneAbbreviation(timeZone, a),
+      String((b - a) / 60000) + " min"].join(" · ");
+  } catch { return ""; }
+}
+
 /** One request from email, answered from Calendar: the email, a reply, a time or done. */
-export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
-  request: MailRequest; zone: string; busy: boolean; onClose: () => void;
+export function CalendarMailReview({ readDay, request, zone, busy, onClose, onReview }: {
+  readDay?: ReadMeetingDay; request: MailRequest; zone: string; busy: boolean; onClose: () => void;
   onReview: (start: string, end: string, timeZone: string) => void;
 }) {
   // Read without requiring either provider: only saving needs an unlocked session, and it says so.
@@ -53,8 +67,9 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
   useEffect(() => { lanes.current = mail?.readableLanes; }, [mail?.readableLanes]);
   const { box, source, action } = request;
   const waiting = Boolean(action.mail?.waiting);
+  const proposed = proposedTime(request.proposal);
   const due = action.due ? shortDay(action.due) : "";
-  const from = [`${waiting ? "Waiting on" : "From"} ${request.person || "Mail"}`, shortDay(request.askedOn)].filter(Boolean).join(" · ");
+  const from = [`${waiting ? "Waiting on" : "From"} ${request.person || "Mail"}`, proposed ? "" : shortDay(request.askedOn)].filter(Boolean).join(" · ");
 
   /** A reply goes to the message the owner chose. Only the one that asked carries the ask with it. */
   const draft = (target = source) => {
@@ -83,21 +98,21 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
   };
 
   const answers = <>
-    {source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
-      disabled={busy || saving} onClick={() => draft()}>{waiting ? "Draft reminder" : "Draft reply"}</MorphyButton> : null}
     <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${sheet.soft}`}
       disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving…" : "Mark done"}</MorphyButton>
+    {source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
+      disabled={busy || saving} onClick={() => waiting ? setView("email") : draft()}>{waiting ? "View mail" : "Draft reply"}</MorphyButton> : null}
   </>;
 
   return <>
     {reply ? <MailComposer request={reply} boxes={[box]} onClose={() => setReply(null)} mobilePresentation="dialog" showSender />
       : view === "email" && source ? <MailEmailDialog box={box} source={source} sender={request.person} onReply={draft} onClose={() => setView("detail")} />
       : <InsightsFrame title={action.title} onClose={onClose} plain canvas="card">
-        <RequestDetail title={action.title} from={from} quote={request.quote} note={request.detail} failed={failed}
+        <RequestDetail title={action.title} from={from} quote={proposed ? undefined : request.quote} note={proposed || request.detail} failed={failed}
           sendBy={due ? `${waiting ? "Expected by" : request.meeting ? "Reply by" : request.documents ? "Send by" : "Due"} ${due}` : ""}
-          links={source ? [{ label: "View email", run: () => setView("email") }] : []}
+          links={source && !waiting ? [{ label: "View email", run: () => setView("email") }] : []}
           actions={request.meeting ? null : answers}>
-          {request.meeting ? <MeetingTimeFields zone={zone} busy={busy || saving} onReview={onReview}
+          {request.meeting ? <MeetingTimeFields key={JSON.stringify(request.proposal)} readDay={readDay} proposal={request.proposal} zone={zone} busy={busy || saving} onReview={onReview}
             buttonClassName={`${sheet.pill} ${sheet.primary}`} trailing={answers} /> : null}
           {request.documents && !waiting ? <FindDocuments busy={busy || saving} /> : null}
         </RequestDetail>

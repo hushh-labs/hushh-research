@@ -18,7 +18,7 @@ describe("PublicProfileDiscoveryService", () => {
 
     const input: DiscoveryStartInput = {
       consent: true,
-      consentVersion: "public_profile_discovery_v2",
+      consentVersion: "public_profile_discovery_v3",
       externalPhoneConsent: false,
     };
     await expect(PublicProfileDiscoveryService.start("firebase-token", input)).rejects.toThrow(
