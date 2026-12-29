@@ -4,17 +4,16 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle } from "@/components/icons";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
-  compactRange, dayLabel, intervalOf, openingLabel, organizerFirstName,
+  compactRange, dayLabel, intervalOf, openingLabel,
   type InvitationDayOpenings, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 import {
-  accountProblem, availabilityLine, dayBlocks, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts, wholeDayProblem,
+  accountProblem, availabilityLine, dayBlocks, instantAt, overlaps, peopleRead, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts, wholeDayProblem,
   type InvitationDayView, type NamedMeeting, type Proposal,
 } from "@/lib/calendar/calendar-invitation-day";
 import { availabilityFor } from "@/lib/calendar/calendar-invitation-availability";
 import { dayBounds, shiftDate, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarGuestAvatar } from "./calendar-guest-avatar";
-import { CopyMessage } from "./calendar-copy-message";
 import { Sheet } from "./calendar-invitation-sheets";
 import { ProposalTimeline, type TimelineColumn } from "./calendar-proposal-timeline";
 import boardStyles from "./calendar-invitations-board.module.css";
@@ -75,10 +74,9 @@ type Status = { tone: "ok" | "warn" | "error" | "info"; text: string; retry?: bo
  * not be read is named in the list, never drawn as a column and never shown as free. A meeting is named
  * where one of the owner's own accounts may see it, and reads "Busy" where it may not.
  *
- * Sending stays two steps (review the email, then decline, hold and email): the email is the owner's,
- * so they see it before it goes.
+ * The owner reviews the email before sending. A proposal leaves Calendar unchanged.
  */
-export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, photoFor, onReconnect, onAddAccount, revision = 0, busy, notice, mailBlocked = false, onSend, onClose }: {
+export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, photoFor, onReconnect, onAddAccount, revision = 0, busy, notice, onSend, onClose }: {
   event: CalendarInvitation; organizer: string; zone: string; today: string; now: number;
   /** The time it opens on: the card's suggestion, or what the owner had chosen before reviewing the email. */
   initial?: Proposed;
@@ -92,8 +90,6 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
   /** Changes when the owner's connected accounts do, so availability is read again. */
   revision?: number;
   busy: boolean; notice: string | null;
-  /** Mail could not send the proposal: the message can still be copied and sent another way. */
-  mailBlocked?: boolean;
   onSend: (proposed: Proposed) => void; onClose: () => void;
 }) {
   const field = useId();
@@ -205,7 +201,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
     if (!proposal || !canSend) return;
     setChecking(true); setLate(null);
     try {
-      // The day is read again just before anything is held: a time taken since is found here, on every account.
+      // The day is read again before the email review: a time taken since is found here, on every account.
       const fresh = await loadDayView(date);
       if (!fresh.you.complete || overlaps(proposal, fresh.you.busy)) {
         setLate("That time is no longer free on every calendar. Choose another time. Nothing was sent.");
@@ -219,10 +215,6 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
 
   const bounds = dayBounds(date, zone);
   const when = original ? `${dayLabel(original.start, zone)} · ${compactRange(original, zone)}` : "All day";
-  const copyText = proposal ? proposalMessage({
-    first: organizerFirstName(event.organizer), title: event.title, requested: original ? `${dayLabel(original.start, zone)}, ${compactRange(original, zone)}` : "",
-    proposed: `${dayLabel(proposal.start, zone)}, ${compactRange(proposal, zone)}`, note: "",
-  }) : "";
   const retry = <> <button type="button" className={boardStyles.inlineLink} disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></>;
   return <Sheet title="Offer another time" wide onClose={onClose} busy={busyNow}
     footer={<button type="submit" form={`${field}-form`} className={`${boardStyles.primary} ${styles.review}`} disabled={!canSend}>
@@ -274,9 +266,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
             </li>; })}
             <li><button type="button" disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></li>
           </ul> : null}
-          <p className={boardStyles.hint}>Holds this time until they reply.</p>
           {notice ? <p role="alert" className={boardStyles.notice}>{notice}</p> : null}
-          {mailBlocked ? <CopyMessage text={copyText} disabled={busyNow} /> : null}
         </div>
         <div className={styles.dayArea}>
           <div className={styles.timeline}>
@@ -301,10 +291,10 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
  * day must be clear on every calendar of the owner's, because it is held until the organizer replies.
  * What other people have that day only warns. The same two steps follow: review the email, then send.
  */
-export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDayView, onReconnect, revision = 0, busy, notice, mailBlocked = false, onSend, onClose }: {
+export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDayView, onReconnect, revision = 0, busy, notice, onSend, onClose }: {
   event: CalendarInvitation; organizer: string; zone: string; today: string; initial?: Proposed;
   loadDayView: (date: string) => Promise<InvitationDayView>; onReconnect?: (accountId: string) => void; revision?: number;
-  busy: boolean; notice: string | null; mailBlocked?: boolean;
+  busy: boolean; notice: string | null;
   onSend: (proposed: Proposed) => void; onClose: () => void;
 }) {
   const field = useId();
@@ -380,9 +370,7 @@ export function ProposeDaySheet({ event, organizer, zone, today, initial, loadDa
           {fix.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Reconnect</button> : null}
         </li>; })}
       </ul> : null}
-      <p className={boardStyles.hint}>Holds this day until they reply.</p>
       {notice ? <p role="alert" className={boardStyles.notice}>{notice}</p> : null}
-      {mailBlocked && whole ? <CopyMessage text={proposalMessage({ first: organizerFirstName(event.organizer), title: event.title, requested: requested ? `${words(requested)}, all day` : "", proposed: `${words(date)}, all day`, note: "" })} disabled={busyNow} /> : null}
     </form>
   </Sheet>;
 }

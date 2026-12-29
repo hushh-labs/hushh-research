@@ -71,6 +71,8 @@ export type MailComposerRequest =
       kind: "reply"; box: FollowupMailbox; source: string; subject: string; to: string | null;
       /** Starts with the others on the email in Cc, as the Reply all box does. */
       replyAll?: boolean;
+      /** Editable local text only. The original message still determines the thread and recipient. */
+      initialBody?: string;
       /** The owner asked for this reply to be written, so writing starts at once. Otherwise it opens empty. */
       ask?: { expectation: string; obligations?: DraftObligation[]; writing?: DraftWriting };
       card?: MailReplyCard;
@@ -185,7 +187,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [words, setWords] = useState<Words>(card?.draft ? { subject: card.draft.subject, body: card.draft.body }
     : prefill ? { subject: prefill.subject, body: prefill.body }
     : held ? { subject: held.kept.subject, body: held.kept.body }
-    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: "" });
+    : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: reply?.initialBody ?? "" });
   const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : held ? { cc: list(held.kept.cc), bcc: list(held.kept.bcc), attachments: held.draft.attachments } : prefill ? { attachments: prefill.attachments } : {});
   /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
   const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
