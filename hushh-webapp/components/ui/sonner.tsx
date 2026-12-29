@@ -36,7 +36,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   const holdWebNotices = customNativePresentationEnabled() && (nativeWorkspaceActive || nativeShellAvailable)
 
   return (
-    <div ref={keepDialogsOpen} className="contents">
+    <div ref={keepDialogsOpen} data-notice-frame="" className="contents">
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
