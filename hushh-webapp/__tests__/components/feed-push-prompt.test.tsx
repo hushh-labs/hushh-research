@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -225,6 +226,43 @@ describe("FeedPushPrompt", () => {
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["inline", "banner"])("fades a dismissed %s prompt without retaining input or crossing owners", kind => {
+    setPermission("default");
+    const tree = () => kind === "inline"
+      ? <FeedPushPrompt context="chat" dismissible />
+      : <OneAppNotificationBanner pathname="/one/feed" />;
+    const view = render(tree());
+    const root = () => screen.getByTestId(kind === "inline" ? "feed-push-prompt" : "one-app-notification-banner");
+    for (const end of ["finish", "lock", "owner"]) {
+      const current = root();
+      const exit = { cancel: vi.fn(), currentTime: 20, onfinish: () => {} };
+      const animate = vi.fn(() => exit);
+      Object.defineProperty(current, "animate", { value: animate });
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification prompt" }));
+      expect(animate).toHaveBeenCalledOnce();
+      expect(current).toHaveAttribute("inert");
+      expect(screen.getByTestId("feed-push-prompt")).toHaveClass("pointer-events-none");
+      if (end !== "finish") {
+        if (end === "lock") {
+          state.isVaultUnlocked = false;
+          act(() => advanceVaultSessionEpoch());
+        } else state.userId = "other-owner";
+        view.rerender(tree());
+        expect(current).not.toBeInTheDocument();
+        expect(exit.cancel).toHaveBeenCalledOnce();
+      }
+      act(() => exit.onfinish());
+      expect(current).not.toBeInTheDocument();
+      if (end === "owner") expect(root()).not.toHaveAttribute("inert");
+      else {
+        state.isVaultUnlocked = true;
+        state.userId = "next-" + end;
+        view.rerender(tree());
+      }
+    }
+    expect(state.retry).not.toHaveBeenCalled();
+  });
 
   it("allows dismissing chat push prompts and persists dismissal for the user", async () => {
     setPermission("granted");

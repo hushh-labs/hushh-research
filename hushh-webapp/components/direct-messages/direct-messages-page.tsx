@@ -674,7 +674,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const forwardFeedbackCleanup = useRef<() => void>(() => {});
   useEffect(() => () => forwardFeedbackCleanup.current(), []);
-  const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
+  const forwardVisit = useRef(0);
+  const [forwardRequest, setForwardRequest] = useState<{ visit: number; closing?: boolean; message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -1014,6 +1015,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return Boolean(latest && !latest.deletedForEveryoneAt && latest.content === request.message.content &&
       latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
   }, []);
+  const forwardAdmitted = Boolean(forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent());
+  useLayoutEffect(() => {
+    if (forwardRequest && !forwardAdmitted) {
+      forwardBusy.current = false;
+      setForwardRequest(null);
+    }
+  }, [forwardAdmitted, forwardRequest]);
   useEffect(() => subscribeAuthSessionGeneration(() => {
     forwardFeedbackCleanup.current();
     forwardFocus.current = null;
@@ -2292,8 +2300,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(false);
     return true;
   });
-  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest ? 3 : 0, () => {
-    if (!forwardBusy.current) setForwardRequest(null);
+  const closeForward = useCallback(() => {
+    setForwardRequest(request => request && !request.closing ? { ...request, closing: true } : request);
+  }, []);
+  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest && !forwardRequest.closing ? 3 : 0, () => {
+    if (!forwardBusy.current) closeForward();
     return true;
   });
 
@@ -4062,7 +4073,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         event.preventDefault();
                                         if (request.ownerId === ownerRef.current && request.selection === selectionRef.current &&
                                             isValidatedAuthSessionOwnerCurrent(request.principal) && opening.generation === operationGeneration.current) {
-                                          setForwardRequest({ message: request.message, ownerId: request.ownerId,
+                                          setForwardRequest({ visit: ++forwardVisit.current, message: request.message, ownerId: request.ownerId,
                                             selection: request.selection, generation: opening.generation, principal: request.principal });
                                         }
                                         return;
@@ -4729,13 +4740,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           if (!latest || latest.deletedForEveryoneAt || latest.content !== message.content || latest.editedAt !== message.editedAt
             || JSON.stringify(latest.attachment ?? null) !== JSON.stringify(message.attachment ?? null)) return;
           setMediaGalleryOpen(false);
-          setForwardRequest({ message: latest, ownerId: userId, selection: routeSelection,
+          setForwardRequest({ visit: ++forwardVisit.current, message: latest, ownerId: userId, selection: routeSelection,
             generation: galleryGeneration, principal: galleryPrincipal });
         }}
       />
-      {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
-        <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
-          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
+      {forwardRequest && user && forwardAdmitted ? (
+        <DirectMessageForwardDialog key={forwardRequest.visit} open={!forwardRequest.closing}
+          vaultUnlocked={vault?.isVaultUnlocked}
+          onExited={() => {
+            if (forwardRequestRef.current !== forwardRequest) return;
+            forwardBusy.current = false;
+            setForwardRequest(null);
+          }}
+          onRestoreFocus={() => {
+            if (forwardRequestRef.current !== forwardRequest || !forwardIsCurrent()) return;
+            const trigger = messageArticleNodesRef.current.get(forwardRequest.message.id)
+              ?.querySelector<HTMLElement>('button[aria-label="Message options"]')
+              ?? pageRef.current?.querySelector<HTMLElement>('button[aria-label="Media, links, and docs"]');
+            trigger?.focus({ preventScroll: true });
+          }}
+          message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
+          isCurrent={forwardIsCurrent} onClose={closeForward} onBusyChange={busy => {
             if (forwardRequestRef.current === forwardRequest) forwardBusy.current = busy;
           }} onSent={result => {
             if (!forwardIsCurrent()) return;

@@ -25,12 +25,14 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@hushh/morphy/ui/button";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeBreadcrumbPathname } from "@/lib/navigation/back-navigation-graph";
 import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 type BrowserPermission = NotificationPermission | "unsupported";
 export type FeedPushPromptContext = "app" | "settings" | "chat" | "location";
@@ -350,7 +352,21 @@ export function FeedPushPrompt({
   context?: FeedPushPromptContext;
   dismissible?: boolean;
 } = {}) {
-  const { userId } = useAuth();
+  const { userId, isAuthenticated, loading, sessionVerificationRequired } = useAuth();
+  if (!dismissible) return <StandardPushPrompt context={context} />;
+  if (!userId || !isAuthenticated || loading || sessionVerificationRequired) return null;
+  return <DismissiblePushPrompt key={userId} userId={userId} context={context} />;
+}
+
+function StandardPushPrompt({ context }: { context: FeedPushPromptContext }) {
+  const model = useFeedPushPrompt(context);
+  return <FeedPushPromptView model={model} />;
+}
+
+function DismissiblePushPrompt({ context, userId }: { context: FeedPushPromptContext; userId: string }) {
+  // The Circle pane owns vault admission. Its inline prompt can also run
+  // outside VaultProvider, so use the unlock generation to retire exits.
+  const generation = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, () => 0);
   const model = useFeedPushPrompt(context);
   const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
   const dismissed = useSyncExternalStore(
@@ -358,11 +374,16 @@ export function FeedPushPrompt({
     () => isBannerDismissed(dismissKey),
     () => false,
   );
-  if (dismissible && dismissed) return null;
+  const presence = useExitPresence(model && !dismissed ? true : null, {
+    scope: model ? `${context}:${generation}` : null,
+    preset: "fade",
+  });
+  if (presence.target === null) return null;
   return (
     <FeedPushPromptView
       model={model}
-      onDismiss={dismissible ? () => dismissBanner(dismissKey) : undefined}
+      presence={presence}
+      onDismiss={() => dismissBanner(dismissKey)}
     />
   );
 }
@@ -370,12 +391,14 @@ export function FeedPushPrompt({
 export function FeedPushPromptView({
   model,
   variant = "inline",
+  presence,
   onDismiss,
   voiceControlId,
   className,
 }: {
   model: ReturnType<typeof useFeedPushPrompt>;
   variant?: "inline" | "banner";
+  presence?: Pick<ReturnType<typeof useExitPresence>, "rootRef" | "closing">;
   onDismiss?: () => void;
   voiceControlId?: string;
   className?: string;
@@ -447,12 +470,16 @@ export function FeedPushPromptView({
 
   return (
     <div
+      ref={presence?.rootRef}
+      inert={presence?.closing}
+      aria-hidden={presence?.closing || undefined}
       role="status"
       data-testid="feed-push-prompt"
       data-notification-prompt-variant={variant}
       data-notification-prompt-busy={isBusy ? "true" : undefined}
       className={cn(
         "relative flex items-center gap-2",
+        presence?.closing && "pointer-events-none",
         isFloatingBanner
           ? cn(
               "max-w-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)]",
@@ -633,10 +660,14 @@ export function OneAppNotificationBanner({
   maxWidthClassName?: string;
   className?: string;
 }) {
+  const { userId, isAuthenticated, loading, sessionVerificationRequired } = useAuth();
   const bannerAllowed = enabled && !isOneNotificationBannerSuppressedRoute(pathname);
   if (!bannerAllowed && !dialogEnabled) return null;
+  if (!userId || !isAuthenticated || loading || sessionVerificationRequired) return null;
   return (
     <OneAppNotificationBannerContent
+      key={userId}
+      userId={userId}
       bannerAllowed={bannerAllowed}
       dialogEnabled={dialogEnabled}
       pathname={pathname}
@@ -647,19 +678,20 @@ export function OneAppNotificationBanner({
 }
 
 function OneAppNotificationBannerContent({
+  userId,
   bannerAllowed,
   dialogEnabled,
   pathname,
   maxWidthClassName,
   className,
 }: {
+  userId: string;
   bannerAllowed: boolean;
   dialogEnabled: boolean;
   pathname?: string | null;
   maxWidthClassName: string;
   className?: string;
 }) {
-  const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
   const { isVaultUnlocked } = useVault();
   const model = useFeedPushPrompt("app");
 
@@ -680,11 +712,8 @@ function OneAppNotificationBannerContent({
   const isNativeTestHarness =
     typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true;
 
-  const isSessionReady =
-    isAuthenticated && !authLoading && !sessionVerificationRequired && isVaultUnlocked;
-
   const shouldOfferPermissionDialog =
-    isSessionReady &&
+    isVaultUnlocked &&
     dialogEnabled &&
     !isNativeTestHarness &&
     !hasSeenPrompt &&
@@ -758,19 +787,18 @@ function OneAppNotificationBannerContent({
 
   // Keep the banner mounted in place during retries so tapping Retry updates
   // inline instead of unmounting and bouncing the entire page layout up/down.
-  const showCompactBanner =
-    isSessionReady &&
-    Boolean(model) &&
-    bannerAllowed &&
-    !dismissed &&
-    !dialogOpen &&
-    !shouldOfferPermissionDialog;
+  const eligible = isVaultUnlocked && model && bannerAllowed &&
+    !dialogOpen && !shouldOfferPermissionDialog;
+  const { target, closing, rootRef } = useExitPresence(eligible && !dismissed ? true : null, {
+    scope: eligible ? normalizedPath : null,
+    preset: "fade",
+  });
 
-  const topClearancePx = useTopChromeClearancePx(showCompactBanner, {
+  const topClearancePx = useTopChromeClearancePx(target !== null, {
     refreshKey: normalizedPath,
   });
 
-  if (!isSessionReady) {
+  if (!isVaultUnlocked) {
     return null;
   }
   if (!model) {
@@ -843,9 +871,12 @@ function OneAppNotificationBannerContent({
           </AlertDialogContent>
         </AlertDialog>
       ) : null}
-      {showCompactBanner && typeof document !== "undefined"
+      {target !== null && typeof document !== "undefined"
         ? createPortal(
             <div
+              ref={rootRef}
+              inert={closing}
+              aria-hidden={closing || undefined}
               data-testid="one-app-notification-banner"
               style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
               className={cn(
@@ -860,7 +891,7 @@ function OneAppNotificationBannerContent({
                 variant="banner"
                 voiceControlId={isLocationRoute ? "one-location-notification-recovery" : undefined}
                 onDismiss={() => dismissBanner(dismissKey)}
-                className="pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
+                className={closing ? "pointer-events-none" : "pointer-events-auto"}
               />
             </div>,
             document.body,

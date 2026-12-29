@@ -92,6 +92,7 @@ import type { FinanceShareContext } from "@/lib/services/finance-sharing-service
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
@@ -709,11 +710,33 @@ export const AgentBubble = memo(function AgentBubble({
   const hasAttachedTurnCards = Boolean(
     followUpsSection || hasTurnCard || turnPanelOpportunities || hasStructuredListExport,
   );
-  const [longPressTarget, setLongPressTarget] = useState<LongPressTarget | null>(null);
+  const [longPressTarget, setLongPressTarget] = useState<(LongPressTarget & {
+    authGeneration: number | null;
+    unlockGeneration: number;
+    hadVaultKey: boolean;
+    conversationId?: string | null;
+    messageId: string;
+  }) | null>(null);
+  // Remove the entire presence owner on revocation, even during an exit.
+  // Silent token renewal alone does not end the current unlock.
+  if (longPressTarget && (
+    longPressTarget.authGeneration !== authSessionGeneration ||
+    longPressTarget.unlockGeneration !== snapshotVaultUnlockGeneration() ||
+    (longPressTarget.hadVaultKey && !vaultKey) ||
+    longPressTarget.conversationId !== conversationId ||
+    longPressTarget.messageId !== message.id ||
+    message.receiptRedacted || message.consentAccessEnded
+  )) setLongPressTarget(null);
+  const openLongPress = (text: string, trigger: HTMLElement) => {
+    if (!isVaultSessionEpochCurrent(vaultSessionEpoch) || authSessionGeneration !== getAuthSessionGeneration()) return;
+    setLongPressTarget({
+      text, trigger, role: message.role, messageId: message.id, conversationId,
+      authGeneration: authSessionGeneration, unlockGeneration: snapshotVaultUnlockGeneration(),
+      hadVaultKey: Boolean(vaultKey),
+    });
+  };
   const userTouchHoldProps = useTouchLongPress(
-    isUser && userMessageText
-      ? () => setLongPressTarget({ text: userMessageText, role: "user" })
-      : undefined,
+    isUser && userMessageText ? trigger => openLongPress(userMessageText, trigger) : undefined,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const userActionButtons = showUserActions ? (
@@ -1262,7 +1285,7 @@ export const AgentBubble = memo(function AgentBubble({
                       onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
                       onTouchHold={
                         !isStreaming && !isError
-                          ? (text) => setLongPressTarget({ text, role: "assistant" })
+                          ? openLongPress
                           : undefined
                       }
                       footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
@@ -1309,7 +1332,7 @@ export const AgentBubble = memo(function AgentBubble({
                   onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
                   onTouchHold={
                     !isStreaming && !isError
-                      ? (text) => setLongPressTarget({ text, role: "assistant" })
+                      ? openLongPress
                       : undefined
                   }
                   footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
@@ -1582,7 +1605,7 @@ export const AgentBubble = memo(function AgentBubble({
         {longPressTarget ? (
           <MessageLongPressSheet
             target={longPressTarget}
-            onClose={() => setLongPressTarget(null)}
+            onExitComplete={() => setLongPressTarget(current => current === longPressTarget ? null : current)}
             onReply={(text) => {
               const detail: OneChatReplyMessageDetail = {
                 messageId: message.id,
