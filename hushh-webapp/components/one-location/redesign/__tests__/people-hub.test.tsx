@@ -451,4 +451,32 @@ describe("PeopleHub requests sent manage surface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
     expect(onWithdrawRequest).toHaveBeenCalledWith("request_pending");
   });
+
+  it("shows a Timed Pause banner with Resume on People when updates are paused", () => {
+    const onResumeLocationUpdates = vi.fn();
+    renderPeopleHub({
+      viewModel: vm({
+        locationPausedUntil: "2026-12-29T10:30:00.000Z",
+        onResumeLocationUpdates,
+      }),
+    });
+
+    const banner = screen.getByTestId("one-location-people-paused-banner");
+    expect(banner.textContent).toContain("Updates paused until");
+    expect(banner.textContent).toContain("SMS alerts (Save My Soul) stay ready.");
+    const resumeBtn = within(banner).getByRole("button", { name: "Resume" });
+    expect(resumeBtn.className).toContain("min-h-11");
+    fireEvent.click(resumeBtn);
+    expect(onResumeLocationUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show the Timed Pause banner on People when updates are not timed-paused", () => {
+    renderPeopleHub({
+      viewModel: vm({
+        locationPausedUntil: null,
+      }),
+    });
+
+    expect(screen.queryByTestId("one-location-people-paused-banner")).toBeNull();
+  });
 });
