@@ -52,7 +52,14 @@ export function startPageMarks(marks: Record<string, string>): void {
   const names = Object.keys(marks);
   const any = names.map((name) => marks[name]).join(",");
   const attributes = Array.from(new Set((any.match(/\[[\w-]+/g) || []).map((part) => part.slice(1))));
+  // Elements a mark asks about from below: "inside a hidden tab", "in an open dock".
+  const around = "[data-retained-tab-pane],[data-messages-dock],.profile-pane-sheet,.profile-pane-scroll-root";
   let written: string[] = [];
+  let carriers: Element[] = [];
+  // An attribute counts only on an element that carries a mark, did, or surrounds
+  // one. Names like data-testid and data-state change all over the page.
+  const counts = (node: Node) =>
+    node instanceof Element && (carriers.includes(node) || node.matches(any) || node.matches(around));
   const holds = (node: Node) =>
     node instanceof Element && (node.matches(any) || node.querySelector(any) !== null);
   const write = () => {
@@ -66,12 +73,13 @@ export function startPageMarks(marks: Record<string, string>): void {
       }
     }
     written = value;
+    carriers = found;
   };
   // The observer runs before the next frame, so a screen never paints without its mark.
   // One observer for the whole page is allowed here only: about 0.01 ms for each streamed
   // word on a processor slowed four times, in place of 50 ms or more for each drawer.
   new MutationObserver((records) => {
-    const changed = records.some((record) => record.type === "attributes" ||
+    const changed = records.some((record) => (record.type === "attributes" && counts(record.target)) ||
       Array.from(record.addedNodes).some((node) => node === document.body || holds(node)) ||
       (written.length > 0 && Array.from(record.removedNodes).some(holds)));
     if (changed) write();

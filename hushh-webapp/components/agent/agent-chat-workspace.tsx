@@ -174,6 +174,7 @@ import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { useExchangeDeleteReview } from "./workspace/use-exchange-delete-review";
 import { createPuppyModelMenu, puppyConnectionLabel } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
+import { ClosedPaneLater } from "@/components/app-ui/closed-pane-later";
 import {
   recordAgentActionRun,
   type AgentActionIconKey,
@@ -18352,6 +18353,7 @@ export function AgentChatWorkspace({
   const hasCurrentHistory = historyOwner !== null &&
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
   const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
+  const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
@@ -19493,6 +19495,7 @@ export function AgentChatWorkspace({
           "overflow-hidden",
         )}
       >
+        <ClosedPaneLater open={isHistoryDrawerOpen} scope={closedPaneScope}>
         <AgentChatHistoryDrawer
           history={nativeHistoryPort}
           searchAccess={{ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch,
@@ -19520,6 +19523,7 @@ export function AgentChatWorkspace({
           )}
           connections={null}
         />
+        </ClosedPaneLater>
         {customNativePresentationEnabled() && isCanonicalChatRoute && hasChatAccess && !isPuppySurface ? <DriveRecentSharing
           active={isHistoryDrawerOpen || driveActivityPageOpen} onNeedsReviewChange={onDriveNeedsReviewChange}
           page={{ open: driveActivityPageOpen,
@@ -19674,6 +19678,7 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
+          <ClosedPaneLater open={isOneProfileOpen} scope={closedPaneScope}>
           <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={
@@ -19699,6 +19704,7 @@ export function AgentChatWorkspace({
               />
             }
           />
+          </ClosedPaneLater>
 
           {modelSwitch.message ? (
             <AgentDockExtrasPortal enabled={isCanonicalChatRoute} routeActive={isCanonicalChatActive} visible={!showVoiceBar || isPuppySurface}>

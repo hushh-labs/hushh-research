@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PAGE_MARKS, PAGE_MARKS_SCRIPT } from "@/lib/ui/page-marks";
 
@@ -34,6 +34,26 @@ describe("page marks", () => {
     document.querySelector(".profile-pane-sheet")!.remove();
     await settle();
     expect(marks()).toEqual(["top-bar"]);
+  });
+
+  // Guards speed: a button that changes its test name made the phone search every element, 7 ms on Send.
+  it("searches the page only for a change that can move a mark", async () => {
+    document.body.innerHTML = '<div data-messages-dock><b></b></div><button data-testid="send" data-state="closed"></button>';
+    new Function(PAGE_MARKS_SCRIPT)();
+    await settle();
+    const search = vi.spyOn(document, "querySelectorAll");
+    const button = document.querySelector("button")!;
+    button.setAttribute("data-testid", "stop");
+    button.setAttribute("data-state", "open");
+    await settle();
+    expect(search).not.toHaveBeenCalled();
+    document.querySelector("b")!.setAttribute("data-command-active", "true");
+    await settle();
+    expect(marks()).toEqual(["messages-command"]);
+    document.querySelector("b")!.removeAttribute("data-command-active");
+    await settle();
+    expect(marks()).toEqual([]);
+    search.mockRestore();
   });
 
   // Guards speed: one page-wide :has() makes every change re-check the whole document.
