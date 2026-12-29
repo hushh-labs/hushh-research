@@ -22,6 +22,7 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const KEY = "goals_view_owner-a";
 const cache = () => CacheService.getInstance();
+const copies = () => [...disk.keys()].filter((key) => key.includes("last-copy.v1/"));
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** The app closed: memory is gone, the device keeps what was sealed. */
 const restart = () => { stopLastCopies(); cache().clear(); };
@@ -34,6 +35,9 @@ describe("last copies", () => {
     await startLastCopies("owner-a", "key-a");
     cache().set(KEY, { goals: 3 });
     await flush();
+    // Record names are stored unsealed, so a name must not say what the copy is.
+    expect(copies()).toHaveLength(1);
+    expect(copies()[0]).not.toContain(KEY);
     restart();
     await startLastCopies("owner-a", "key-a");
     expect(cache().peek(KEY)).toMatchObject({ data: { goals: 3 }, isStale: true });
@@ -55,11 +59,11 @@ describe("last copies", () => {
     await flush();
     cache().invalidate(KEY);
     await flush();
-    expect([...disk.keys()].some((key) => key.includes(KEY))).toBe(false);
+    expect(copies()).toEqual([]);
     advanceVaultSessionEpoch();
     cache().set(KEY, { goals: 4 });
     await flush();
-    expect([...disk.keys()].some((key) => key.includes(KEY))).toBe(false);
+    expect(copies()).toEqual([]);
   });
 
   it("does not seal sessions, tokens or data it cannot give back unchanged", async () => {
@@ -67,6 +71,6 @@ describe("last copies", () => {
     cache().set("vault_status_owner-a", { unlocked: true });
     cache().set(KEY, { when: new Date() });
     await flush();
-    expect([...disk.keys()].filter((key) => key.includes("last-copy.v1/"))).toEqual([]);
+    expect(copies()).toEqual([]);
   });
 });

@@ -10,6 +10,10 @@
  * freshness check still wait for the server. A restored copy paints a screen.
  * It never answers a question about permission, identity or money movement.
  *
+ * Cache keys can name people, places or searches, and the device stores record
+ * names unsealed. So each copy gets a random name, and only the sealed index
+ * knows which key it belongs to.
+ *
  * To cover a new screen, keep its data in CacheService as plain JSON under a
  * key that starts with one of SCREEN_PREFIXES (cache-service.ts) and holds the owner id.
  */
@@ -24,7 +28,7 @@ const INDEX = "last-copy-index.v1";
 /** Enough for every main screen and its recent detail pages. */
 const MAX_COPIES = 96;
 
-type Session = { ownerId: string; vaultKey: string; generation: number; keys: Set<string>; stop: () => void };
+type Session = { ownerId: string; vaultKey: string; generation: number; names: Map<string, string>; stop: () => void };
 let session: Session | null = null;
 
 /** Only data JSON gives back unchanged. A Date or Map would return as something else. */
@@ -44,27 +48,29 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     isVaultUnlockGenerationCurrent(session.generation)) return Promise.resolve();
   session?.stop();
   const cache = CacheService.getInstance();
-  const own: Session = { ownerId, vaultKey, generation: snapshotVaultUnlockGeneration(), keys: new Set(), stop: () => undefined };
+  const own: Session = { ownerId, vaultKey, generation: snapshotVaultUnlockGeneration(), names: new Map(), stop: () => undefined };
   const live = () => session === own && isVaultUnlockGenerationCurrent(own.generation);
   const restored = new Set<string>();
 
   const saveIndex = () => {
-    void writeEncryptedOwnerUiRecord({ ownerId, vaultKey, namespace: INDEX, buildValue: () => (live() ? [...own.keys] : null) });
+    void writeEncryptedOwnerUiRecord({ ownerId, vaultKey, namespace: INDEX, buildValue: () => (live() ? [...own.names] : null) });
   };
   const unsubscribe = cache.subscribe((event) => {
     // A lock clears memory with the same events. Only a live session may touch the device.
     if (!live()) return;
     if (event.type === "set") {
       if (!isScreenCopy(event.key, ownerId) || restored.delete(event.key)) return;
-      const known = own.keys.delete(event.key);
-      own.keys.add(event.key);
-      if (own.keys.size > MAX_COPIES) {
-        const [oldest] = own.keys;
-        own.keys.delete(oldest!);
-        void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + oldest);
+      const known = own.names.get(event.key);
+      const name = known ?? crypto.randomUUID();
+      own.names.delete(event.key);
+      own.names.set(event.key, name);
+      if (own.names.size > MAX_COPIES) {
+        const [oldest, oldestName] = own.names.entries().next().value!;
+        own.names.delete(oldest);
+        void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + oldestName);
       }
       void writeEncryptedOwnerUiRecord({
-        ownerId, vaultKey, namespace: NAMESPACE + event.key,
+        ownerId, vaultKey, namespace: NAMESPACE + name,
         buildValue: () => {
           const copy = live() ? cache.peek<unknown>(event.key) : null;
           return copy && isPlainJson(copy.data) ? { at: copy.timestamp, data: copy.data } : null;
@@ -75,8 +81,12 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     }
     if (event.type !== "invalidate") return;
     // The data changed or access ended. The old copy must not come back.
-    const gone = event.keys.filter((key) => own.keys.delete(key));
-    for (const key of gone) void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + key);
+    const gone = event.keys.flatMap((key) => {
+      const name = own.names.get(key);
+      own.names.delete(key);
+      return name ? [name] : [];
+    });
+    for (const name of gone) void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + name);
     if (gone.length) saveIndex();
   });
   own.stop = () => {
@@ -87,13 +97,13 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
   markVisit();
 
   return (async () => {
-    const index = await readEncryptedOwnerUiRecord<string[]>({ ownerId, vaultKey, namespace: INDEX });
+    const index = await readEncryptedOwnerUiRecord<[string, string][]>({ ownerId, vaultKey, namespace: INDEX });
     if (!live() || !Array.isArray(index?.value)) return;
-    const keys = index.value.filter((key) => typeof key === "string" && isScreenCopy(key, ownerId)).slice(-MAX_COPIES);
-    await Promise.all(keys.map(async (key) => {
-      const copy = await readEncryptedOwnerUiRecord<{ at: number; data: unknown }>({ ownerId, vaultKey, namespace: NAMESPACE + key });
+    const saved = index.value.filter((row) => Array.isArray(row) && isScreenCopy(String(row[0]), ownerId)).slice(-MAX_COPIES);
+    await Promise.all(saved.map(async ([key, name]) => {
+      const copy = await readEncryptedOwnerUiRecord<{ at: number; data: unknown }>({ ownerId, vaultKey, namespace: NAMESPACE + name });
       if (!copy || !live()) return;
-      own.keys.add(key);
+      if (!own.names.has(key)) own.names.set(key, name);
       // Something newer may have loaded while this one was being opened.
       if (cache.peek(key)) return;
       const data = key.startsWith("wallet_presentations_") ? reviveWalletPresentations(ownerId, copy.value.data) : copy.value.data;
