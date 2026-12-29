@@ -128,6 +128,7 @@ import {
 } from "@/lib/navigation/routes";
 import {
   CONNECT_CONNECTION_VIEW_PARAM,
+  CONNECT_CONNECTIONS_LIST_HREF,
   CONNECT_DIRECTORY_PARAM,
   CONNECT_MUTUALS_PARAM,
   connectDirectoryReturnHref,
@@ -640,7 +641,7 @@ function readRosterPreview(key: string | null) {
 
 type SavedConnectionActions = {
   preview: boolean;
-  connectReturnHref: string;
+  savedProfileHref: (personRef: string) => string;
   blockingConnection: boolean;
   onRemove: (connection: ConnectionSummaryEntry) => void;
   handleBlockConnection: (connection: ConnectionSummaryEntry) => Promise<void>;
@@ -659,7 +660,7 @@ const SavedConnections = memo(function SavedConnections({
 // Summary entries contain scalar fields. Compare the values through React.memo
 // so a fresh page object does not invalidate every unchanged row.
 const SavedConnectionRow = memo(function SavedConnectionRow({
-  preview, connectReturnHref, blockingConnection, onRemove, handleBlockConnection, ...connection
+  preview, savedProfileHref, blockingConnection, onRemove, handleBlockConnection, ...connection
 }: SavedConnectionActions & ConnectionSummaryEntry) {
   const router = useRouter();
   const connectionName = connectPersonName(connection);
@@ -691,13 +692,7 @@ const SavedConnectionRow = memo(function SavedConnectionRow({
       openLabel={`Open ${connectionName}'s profile`}
       onOpen={
         !preview && connection.publicPersonRef
-          ? () =>
-              router.push(
-                buildPersonProfileRoute(
-                  connection.publicPersonRef!,
-                  { from: connectReturnHref },
-                ),
-              )
+          ? () => router.push(savedProfileHref(connection.publicPersonRef!))
           : undefined
       }
       trailing={
@@ -737,14 +732,7 @@ const SavedConnectionRow = memo(function SavedConnectionRow({
               {connection.publicPersonRef ? (
                 <DropdownMenuItem
                   className="min-h-11 px-3"
-                  onSelect={() =>
-                    router.push(
-                      buildPersonProfileRoute(
-                        connection.publicPersonRef!,
-                        { from: connectReturnHref },
-                      ),
-                    )
-                  }
+                  onSelect={() => router.push(savedProfileHref(connection.publicPersonRef!))}
                 >
                   View profile
                 </DropdownMenuItem>
@@ -2907,12 +2895,18 @@ export default function ConnectPageClient() {
     setConnectionView(value === "discover" ? "discover" : "connections");
     setSurface("all");
   }, []);
-  // Profile Back returns to the authored local view, directory and search.
-  const connectReturnParams = new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all",
-    [CONNECT_CONNECTION_VIEW_PARAM]: connectionView, [CONNECT_DIRECTORY_PARAM]: tab });
-  const returnQuery = connectionView === "connections" ? connectionsQuery : query;
-  if (returnQuery.trim()) connectReturnParams.set(CONNECT_SEARCH_QUERY_PARAM, returnQuery.trim());
-  const connectReturnHref = `${ROUTES.CONNECT}?${connectReturnParams.toString()}`;
+
+  const rosterOrigin = useRef({ tab, connectionsQuery });
+  useLayoutEffect(() => {
+    rosterOrigin.current = { tab, connectionsQuery };
+  }, [tab, connectionsQuery]);
+  const savedProfileHref = useCallback((personRef: string) => {
+    const { tab, connectionsQuery } = rosterOrigin.current;
+    const params = new URLSearchParams({ [CONNECT_DIRECTORY_PARAM]: tab });
+    const search = connectionsQuery.trim();
+    if (search) params.set(CONNECT_SEARCH_QUERY_PARAM, search);
+    return buildPersonProfileRoute(personRef, { from: `${CONNECT_CONNECTIONS_LIST_HREF}&${params}` });
+  }, []);
 
   // Voice surface for Connect. Until this existed the route derived the
   // generic "app" screen, so One knew a person was somewhere in the app and
@@ -4529,7 +4523,7 @@ export default function ConnectPageClient() {
                           <SavedConnections
                             preview={rosterPreview}
                             sortedConnections={sortedConnections}
-                            connectReturnHref={connectReturnHref}
+                            savedProfileHref={savedProfileHref}
                             blockingConnection={blockingConnection}
                             onRemove={requestRemoval}
                             handleBlockConnection={handleBlockConnection}
@@ -5384,7 +5378,7 @@ export default function ConnectPageClient() {
   const nativePeople: NativeConnectPerson[] = roster ? sortedConnections.map(connection => ({
     key: `connection:${connection.connectionId}`, label: connectPersonName(connection),
     photoUrl: connection.photoUrl, verified: connection.isRia,
-    ...(!rosterPreview && connection.publicPersonRef ? { primary: { key: `profile:${connection.connectionId}`, label: "Open profile", run: () => router.push(buildPersonProfileRoute(connection.publicPersonRef!, { from: connectReturnHref })) } } : {}),
+    ...(!rosterPreview && connection.publicPersonRef ? { primary: { key: `profile:${connection.connectionId}`, label: "Open profile", run: () => router.push(savedProfileHref(connection.publicPersonRef!)) } } : {}),
     detail: [connection.createdAt && !Number.isNaN(Date.parse(connection.createdAt)) ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}` : "Connected", connection.isRia ? "Verified RIA" : null, connection.connectedFromContacts ? "From contacts" : null].filter(Boolean).join(" · "),
     actions: rosterPreview ? [] : [
       ...(connection.publicPersonRef ? [
