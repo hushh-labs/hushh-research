@@ -93,6 +93,7 @@ import {
   dispatchAuthSessionVerificationRequired,
 } from "@/lib/auth/session-owner";
 import { ACCOUNT_SESSION_STATUS_REQUEST_TIMEOUT_MS } from "@/lib/auth/account-session-policy";
+import { base64ToBytes } from "@/lib/vault/base64";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { streamDirectPuppyTurn, fetchDirectPuppyStream, type PuppyPodTurnInput } from "./puppy-pod-stream";
@@ -1106,7 +1107,7 @@ async function performApiFetch(
         });
         // Both native adapters parse JSON error bodies before responseType.
         const responseBody = responseType === "arraybuffer" && typeof nativeResponse.data === "string" && !responseHeaders.get("content-type")?.includes("json")
-          ? Uint8Array.from(atob(nativeResponse.data), char => char.charCodeAt(0))
+          ? base64ToBytes(nativeResponse.data)
           : typeof nativeResponse.data === "string" ? nativeResponse.data : JSON.stringify(nativeResponse.data ?? null);
         return new Response(responseBody, {
           status: nativeResponse.status,

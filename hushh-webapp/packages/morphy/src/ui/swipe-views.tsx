@@ -17,6 +17,7 @@ import {
   subscribeTopShellTabSelection,
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { createPointerVelocityTracker } from "../physics/closed-form-spring";
 import { afterMotion, isMotionActive } from "../physics/motion-activity";
@@ -515,6 +516,8 @@ export function SwipeViews({
   holdHeightDuringTransition = true,
   className,
 }: SwipeViewsProps) {
+  const mobile = useIsMobile();
+  const keepControlActivation = mobile || preserveControlActivationAfterSwipe;
   const disabledRef = useRef(disabled);
   const dragClickPending = useRef(false);
   const suppressDraggedControlClickUntilRef = useRef(0);
@@ -561,7 +564,14 @@ export function SwipeViews({
   const selectedIndex = options.findIndex((option) => option.value === activeValue);
   const activeIndex = Math.max(0, selectedIndex);
   const activeIndexRef = useRef(activeIndex);
-  useLayoutEffect(() => { activeIndexRef.current = activeIndex; }, [activeIndex]);
+  useLayoutEffect(() => {
+    activeIndexRef.current = activeIndex;
+    if (!mobile) return;
+    const track = viewportRef.current?.firstElementChild;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && track?.contains(focused) &&
+        !track.children[activeIndex]?.contains(focused)) focused.blur();
+  }, [activeIndex, mobile, slides]);
 
   // Activity disconnects layout and passive effects, but leaves insertion
   // effects installed until the slides change or this owner is deleted.
@@ -597,6 +607,8 @@ export function SwipeViews({
         duration: 16,
         dragThreshold: DRAG_THRESHOLD,
         watchDrag,
+        // A Tab focus must not let Embla jump to an offscreen panel.
+        watchFocus: false,
         // React owns the slide list, and the guarded width observer below
         // is the only resize path allowed to measure the engine.
         watchSlides: false,
@@ -1049,8 +1061,8 @@ export function SwipeViews({
       lastReportedValueRef.current = newValue;
       onSelectionChange?.(newValue);
     }
+    selectionValueRef.current = newValue;
     if (newValue !== gestureStartValueRef.current) {
-      selectionValueRef.current = newValue;
       onSelectionCommit?.(newValue);
     }
   }, [onSelectionChange, onSelectionCommit, options]);
@@ -1308,7 +1320,7 @@ export function SwipeViews({
       // real horizontal move. A tap or vertical intent has no settle motion,
       // so it can return to route-driven state immediately.
       if (hasMovedSincePointerDownRef.current) {
-        dragClickPending.current = preserveControlActivationAfterSwipe;
+        dragClickPending.current = keepControlActivation;
         suppressDraggedControlClickUntilRef.current =
           (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
         syncTabIndicator(true);
@@ -1338,7 +1350,7 @@ export function SwipeViews({
   }, [
     emblaApi,
     options.length,
-    preserveControlActivationAfterSwipe,
+    keepControlActivation,
     velocityTracker,
     releaseHeightFloor,
     syncTabIndicator,
@@ -1511,10 +1523,10 @@ export function SwipeViews({
       onPointerDownCapture={(event) => {
         if (event.isPrimary && event.button === 0) {
           suppressDraggedControlClickUntilRef.current = 0;
-          if (preserveControlActivationAfterSwipe) releaseDragClick(event);
+          if (keepControlActivation) releaseDragClick(event);
         }
       }}
-      onKeyDownCapture={preserveControlActivationAfterSwipe ? (event) => {
+      onKeyDownCapture={keepControlActivation ? (event) => {
         if (event.key === "Enter" || event.key === " ") releaseDragClick(event);
       } : undefined}
       data-swipe-views-height-mode={heightMode}
@@ -1566,15 +1578,17 @@ export function SwipeViews({
               role="tabpanel"
               aria-labelledby={`top-shell-${tabSetId}-tab-${safeValue}`}
               aria-hidden={!isActive}
-              // `aria-hidden` alone hid these panes from a screen reader while
-              // leaving every button and link inside them in the tab order.
-              // Measured: tabbing off the Location strip walked into the People
-              // and Links buttons while both panes sat off-screen. That is both
-              // the WCAG "no focusable content inside aria-hidden" rule and the
-              // reason a pane the person cannot see could still take a press.
-              // `inert` is what makes the DOM agree with what was already
-              // being announced.
-              inert={!isActive}
+              inert={!mobile && !isActive}
+              onFocusCapture={mobile ? (event) => {
+                if (option.value === selectionValueRef.current || !event.currentTarget.contains(event.target)) return;
+                event.stopPropagation();
+                event.target.blur();
+              } : undefined}
+              onClickCapture={mobile ? (event) => {
+                if (option.value === selectionValueRef.current || !event.currentTarget.contains(event.target as Node)) return;
+                event.preventDefault();
+                event.stopPropagation();
+              } : undefined}
               tabIndex={isActive ? 0 : -1}
               data-swipe-panel-inset={panelInset}
               className={cn(

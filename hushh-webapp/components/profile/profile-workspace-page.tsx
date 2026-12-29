@@ -25,11 +25,13 @@ import {
   memo,
   use,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
@@ -546,7 +548,8 @@ const ProfilePageContent = memo(function ProfilePageContent({
   nativeControlsEligible = true,
   nativeMenuOpen = false,
   onNativeMenuClose,
-}: ProfilePageProps & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
+  closed,
+}: ProfilePageProps & { closed: boolean } & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
   const [retainedConnectors, setRetainedConnectors] = useState<ConnectorsPanelPresentation>();
   const isPanePresentation = presentation !== "route";
   const [canShowPkmAgentLab, setCanShowPkmAgentLab] = useState(false);
@@ -5357,7 +5360,7 @@ const ProfilePageContent = memo(function ProfilePageContent({
       </AlertDialog>
     </AppPageShell>
   );
-  if (presentation !== "native-page") return page;
+  if (presentation !== "native-page") return <CatchUpLater closed={closed}>{page}</CatchUpLater>;
   const legalParent = profileLegalParentForPresentation(panePresentation?.history);
   const nativeLegal = projectNativeProfileLegal(activeDetail === "privacy" || activeDetail === "terms" ? activeDetail : null,
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
@@ -5766,6 +5769,15 @@ function ChatSendPreference() {
 
 const closedQuery = new URLSearchParams();
 
+/**
+ * A closed pane catches up in the background, so a status that changes while
+ * another tab opens never costs that tab a frame. Open, it is always live.
+ */
+export function CatchUpLater({ closed, children }: { closed: boolean; children: ReactNode }) {
+  const later = useDeferredValue(children);
+  return closed ? later : children;
+}
+
 export function ProfilePage(props: ProfilePageProps) {
   const active = useVoiceSurfaceActive();
   const closed = props.presentation === "pane"
@@ -5782,6 +5794,7 @@ export function ProfilePage(props: ProfilePageProps) {
             <SearchParamsContext.Provider value={closed ? closedQuery : use(SearchParamsContext)}>
               <ProfilePageContent
                 {...props}
+                closed={closed}
                 panePresentation={closed ? undefined : props.panePresentation}
                 onNativeMenuClose={closed ? undefined : props.onNativeMenuClose}
                 registerSteps={registerSteps}

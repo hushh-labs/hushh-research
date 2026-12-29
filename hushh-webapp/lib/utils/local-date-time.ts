@@ -22,6 +22,27 @@ function toValidDate(value: LocalDateTimeInput): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+let formatters = new Map<string, Intl.DateTimeFormat>();
+let formattersFrom = 0;
+
+/**
+ * One formatter per format. Building one is the slow part, and a list builds
+ * hundreds. Kept for a minute, so a new time zone shows without a restart.
+ */
+export function localDateTimeFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const now = Date.now();
+  if (Math.abs(now - formattersFrom) > 60_000) {
+    formatters = new Map();
+    formattersFrom = now;
+  }
+  const key = JSON.stringify(options);
+  const known = formatters.get(key);
+  if (known) return known;
+  const made = new Intl.DateTimeFormat(undefined, options);
+  formatters.set(key, made);
+  return made;
+}
+
 export function formatLocalDateTime(
   value: LocalDateTimeInput,
   options: LocalDateTimeOptions = {
@@ -33,5 +54,5 @@ export function formatLocalDateTime(
 ): string | null {
   const date = toValidDate(value);
   if (!date) return null;
-  return new Intl.DateTimeFormat(undefined, options).format(date);
+  return localDateTimeFormatter(options).format(date);
 }
