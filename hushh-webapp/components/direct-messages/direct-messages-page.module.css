@@ -1650,24 +1650,25 @@ article[data-message-role="peer"] .messageCluster {
    message actions. */
 .page[data-theme="light"] {
   --chat-accent: var(--chat-ios-accent);
-  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 48%, #000000);
+  --chat-accent-ink: #007aff;
   --chat-surface: #ffffff;
   --chat-surface-2: #f2f2f7;
-  --chat-surface-3: #e5e5ea;
-  --chat-text: #1d1d1f;
-  --chat-muted: #6e6e73;
+  --chat-surface-3: #e7e7ec;
+  --chat-text: #17181c;
+  --chat-muted: #7a7d88;
   --chat-faint: #969ba5;
-  --chat-line: #e5e5ea;
-  --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 14%, #ffffff);
+  --chat-line: #e7e7ec;
+  --chat-blue-tint: rgba(0, 122, 255, 0.09);
   --chat-incoming: #f2f2f7;
-  --chat-outgoing: #eaf4ff;
-  --chat-outgoing-pressed: #d7ebff;
-  --chat-outgoing-text: #1d1d1f;
-  --chat-outgoing-meta: #6e6e73;
+  --chat-outgoing: linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8);
+  --chat-outgoing-pressed: linear-gradient(180deg, #0d7cf5, #006ee8 58%, #0062d1);
+  --chat-outgoing-text: #ffffff;
+  --chat-outgoing-meta: rgba(255, 255, 255, 0.84);
   --chat-glass: rgba(255, 255, 255, .66);
   --chat-glass-strong: rgba(255, 255, 255, .84);
   --chat-glass-edge: rgba(255, 255, 255, .72);
-  --chat-row-active: color-mix(in srgb, var(--chat-accent) 16%, #ffffff);
+  --chat-row-active: rgba(0, 122, 255, 0.09);
+  background: #ffffff;
   --foreground: var(--chat-text);
   --muted-foreground: var(--chat-muted);
   --app-accent: var(--chat-accent);
@@ -1690,10 +1691,11 @@ article[data-message-role="peer"] .messageCluster {
   --chat-faint: #777d88;
   --chat-line: #282c33;
   --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 22%, #14161b);
-  --chat-incoming: #14161b;
-  --chat-outgoing: #17324d;
-  --chat-outgoing-text: #e8f4ff;
-  --chat-outgoing-meta: #a9c7df;
+  --chat-incoming: #1e2128;
+  --chat-outgoing: linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8);
+  --chat-outgoing-pressed: linear-gradient(180deg, #0d7cf5, #006ee8 58%, #0062d1);
+  --chat-outgoing-text: #ffffff;
+  --chat-outgoing-meta: rgba(255, 255, 255, 0.84);
   --chat-glass: rgba(20, 22, 27, .64);
   --chat-glass-strong: rgba(20, 22, 27, .84);
   --chat-glass-edge: rgba(255, 255, 255, .09);
@@ -1963,7 +1965,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem + .conversationItem {
-  border-top: 1px solid color-mix(in oklab, var(--chat-line) 55%, transparent);
+  border-top: 0;
 }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
