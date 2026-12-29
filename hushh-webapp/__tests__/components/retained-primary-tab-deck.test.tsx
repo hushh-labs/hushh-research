@@ -242,6 +242,13 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       // React hides it again after its background pass.
       sheet.style.setProperty("display", "none", "important");
       await waitFor(() => expect(sheet.style.display).toBe(""));
+      // A hardware keyboard: closed to Tab before the browser moves focus.
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+      expect(chat).toHaveAttribute("inert");
+      view.rerender(deck("chat"));
+      expect(chat).not.toHaveAttribute("inert");
+      view.rerender(deck("feed"));
+      await waitFor(() => expect(chat).toHaveAttribute("inert"));
       view.rerender(deck(null));
       expect(sheet.style.display).toBe("none");
       expect(sheet.style.getPropertyPriority("display")).toBe("important");
