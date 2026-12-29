@@ -85,6 +85,11 @@ type ProviderRecovery = {
   message: string;
   actionProvider?: AuthProviderId;
 };
+// A native sign-in always answers within its own limit (45 seconds on Android),
+// so a returning person never needs the quick retry a lost web popup does. A
+// retry offered sooner lets a second tap discard the sign-in that is finishing.
+const NATIVE_ATTENTION_DELAY_MS = 60_000;
+
 type ProviderAttemptPhase =
   | "launching"
   | "provider_open"
@@ -334,6 +339,7 @@ export function AuthStep({
 
   useEffect(() => {
     let attentionTimer: number | null = null;
+    const attentionDelayMs = isWeb() ? 750 : NATIVE_ATTENTION_DELAY_MS;
     const scheduleAttentionRecovery = () => {
       const current = providerAttemptRef.current;
       if (
@@ -361,7 +367,7 @@ export function AuthStep({
           summary: `${PROVIDER_NAMES[active.provider]} sign-in still needs attention. You can retry securely.`,
         });
         attentionResolversRef.current.delete(active.id);
-      }, 750);
+      }, attentionDelayMs);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") scheduleAttentionRecovery();
