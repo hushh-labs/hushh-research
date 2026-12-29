@@ -61,6 +61,8 @@ export function startPageMarks(marks: Record<string, string>): void {
     written = value;
   };
   // The observer runs before the next frame, so a screen never paints without its mark.
+  // One observer for the whole page is allowed here only: about 0.01 ms for each streamed
+  // word on a processor slowed four times, in place of 50 ms or more for each drawer.
   new MutationObserver((records) => {
     const changed = records.some((record) => record.type === "attributes" ||
       Array.from(record.addedNodes).some((node) => node === document.body || holds(node)) ||

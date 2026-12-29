@@ -1,6 +1,9 @@
 {
   "schema_version": 1,
   "rules": {
+    "body-subtree-mutation-observer": {
+      "lib/ui/page-marks.ts": 1
+    },
     "root-custom-property-write": {
       "components/app-ui/app-bottom-shell.tsx": 6,
       "components/keyboard-inset-manager.tsx": 1,
