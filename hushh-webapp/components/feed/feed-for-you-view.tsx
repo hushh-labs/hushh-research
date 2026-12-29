@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { ArrowUp, ArrowUpRight, Calendar, CalendarClock, Check, Inbox, Lightbulb, MessageCircle, Newspaper, Sparkle, X } from "@/components/icons";
+import { ArrowUp, ArrowUpRight, Calendar, CalendarClock, Check, Inbox, Lightbulb, MessageCircle, Newspaper, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
   canJoinNow,
@@ -188,7 +188,7 @@ function FocusPrompt({ empty, onAsk }: { empty: boolean; onAsk: (prompt: string)
       data-testid="feed-for-you-prompt"
     >
       <div className="flex items-center gap-2 px-0.5">
-        <Sparkle aria-hidden="true" className="size-[18px] shrink-0 text-[color:var(--app-accent)]" />
+        <Lightbulb aria-hidden="true" className="size-[18px] shrink-0 text-[color:var(--app-accent)]" />
         <label id={`${id}-label`} htmlFor={`${id}-input`} className="text-[15px] font-semibold text-[color:var(--app-label)]">
           {empty ? "Or tell One what you want to see" : "What should your feed focus on?"}
         </label>
