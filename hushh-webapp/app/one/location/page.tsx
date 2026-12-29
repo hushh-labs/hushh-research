@@ -14538,10 +14538,48 @@ export function OneLocationAgentPageContent({
     [auth.userId, vaultOwnerToken],
   );
 
+  const restorePreviewAfterTimedPauseRef = useRef<boolean | null>(null);
+
+  const readTimedPauseRestorePreview = useCallback((userId: string): boolean | null => {
+    if (restorePreviewAfterTimedPauseRef.current !== null) {
+      return restorePreviewAfterTimedPauseRef.current;
+    }
+    if (typeof window === "undefined") return null;
+    try {
+      const stored = window.sessionStorage.getItem(
+        `one_location_timed_pause_restore_preview_v1:${userId}`,
+      );
+      if (stored === "1") return true;
+      if (stored === "0") return false;
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const writeTimedPauseRestorePreview = useCallback(
+    (userId: string, restore: boolean | null) => {
+      restorePreviewAfterTimedPauseRef.current = restore;
+      if (typeof window === "undefined") return;
+      try {
+        const key = `one_location_timed_pause_restore_preview_v1:${userId}`;
+        if (restore === null) {
+          window.sessionStorage.removeItem(key);
+        } else {
+          window.sessionStorage.setItem(key, restore ? "1" : "0");
+        }
+      } catch {
+        // Session storage unavailable; in-memory ref still tracks this session.
+      }
+    },
+    [],
+  );
+
   const handleTimedPauseLocationUpdates = useCallback(
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
       const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      const wasLocationActive = locationEnabled || locationControl.selfPreviewEnabled;
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, {
           ...previousSettings,
@@ -14553,6 +14591,7 @@ export function OneLocationAgentPageContent({
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
         LocationAccountSettingsResource.write(auth.userId, updated);
+        writeTimedPauseRestorePreview(auth.userId, wasLocationActive);
         updateOneLocationControlState(auth.userId, (current) => ({
           ...current,
           paused: true,
@@ -14572,7 +14611,13 @@ export function OneLocationAgentPageContent({
         setAccountSettingsBusy(false);
       }
     },
-    [auth.userId, vaultOwnerToken],
+    [
+      auth.userId,
+      locationControl.selfPreviewEnabled,
+      locationEnabled,
+      vaultOwnerToken,
+      writeTimedPauseRestorePreview,
+    ],
   );
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
@@ -14589,10 +14634,34 @@ export function OneLocationAgentPageContent({
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
       LocationAccountSettingsResource.write(auth.userId, updated);
-      updateOneLocationControlState(auth.userId, (current) => ({
-        ...current,
-        paused: false,
-      }));
+      const priorActive = readTimedPauseRestorePreview(auth.userId);
+      writeTimedPauseRestorePreview(auth.userId, null);
+      const shouldRestorePreview =
+        priorActive === true ||
+        (priorActive === null && permission?.state === "granted");
+      const canRestorePreview =
+        shouldRestorePreview && !locationBlockReason(permission);
+      if (canRestorePreview) {
+        automaticPrivatePublishingAllowedRef.current = true;
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+          selfPreviewEnabled: true,
+        }));
+        if (permission?.state === "granted") {
+          void ensureForegroundLocationReady({
+            capturePoint: true,
+            autoOpenSettings: false,
+            announce: false,
+            fastNetworkFallback: true,
+          }).catch(() => undefined);
+        }
+      } else {
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+        }));
+      }
       toast.success("Location updates resumed.");
     } catch (error) {
       if (previousSettings) {
@@ -14604,7 +14673,14 @@ export function OneLocationAgentPageContent({
     } finally {
       setAccountSettingsBusy(false);
     }
-  }, [auth.userId, vaultOwnerToken]);
+  }, [
+    auth.userId,
+    ensureForegroundLocationReady,
+    permission,
+    readTimedPauseRestorePreview,
+    vaultOwnerToken,
+    writeTimedPauseRestorePreview,
+  ]);
 
   useEffect(() => {
     if (isWeb()) return;
