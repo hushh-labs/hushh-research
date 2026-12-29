@@ -3186,3 +3186,23 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
     transition: none;
   }
 }
+
+.inboxNewChatButton {
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 999px;
+  background: var(--chat-outgoing, linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8)) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.28);
+}
+.inboxNewChatButton:hover,
+.inboxNewChatButton:focus-visible {
+  background: var(--chat-outgoing-pressed, linear-gradient(180deg, #0d7cf5, #006ee8 58%, #0062d1)) !important;
+  color: #ffffff !important;
+}
+.headerActionActive {
+  background: var(--chat-blue-tint) !important;
+  color: var(--chat-accent) !important;
+}

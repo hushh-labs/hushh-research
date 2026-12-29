@@ -3180,7 +3180,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <h1>Messages</h1>
             </div>
             <div className={styles.inboxHeaderActions}>
-              <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="button" className={cn(styles.refreshButton, styles.inboxNewChatButton)} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button type="button" className={cn(styles.refreshButton, styles.inboxOverflowTrigger)} aria-label="More options" title="More options">
@@ -3738,6 +3738,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <Search className="h-5 w-5" aria-hidden="true" />
                       </button>
                     ) : null}
+                    <button
+                      type="button"
+                      className={cn(styles.headerAction, contactInfoOpen && styles.headerActionActive)}
+                      aria-label="Contact info"
+                      aria-pressed={contactInfoOpen}
+                      title="Contact info"
+                      disabled={pendingSelection}
+                      onClick={() => setContactInfoOpen((value) => !value)}
+                    >
+                      <Info className="h-5 w-5" aria-hidden="true" />
+                    </button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
