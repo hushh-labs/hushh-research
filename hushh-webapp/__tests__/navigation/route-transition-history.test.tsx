@@ -1,3 +1,4 @@
+import { isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -99,6 +100,7 @@ describe("route transition History compatibility observer & commit-synced spring
       view.rerender(<RouteTransitionHarness />);
       expect(document.documentElement.dataset.routeTransition).toBe("entering");
 
+      expect(isMotionActive()).toBe(true);
       const finish = (target: Element, animationName: string) => {
         const event = new Event("animationend", { bubbles: true });
         Object.assign(event, { animationName });
@@ -115,6 +117,7 @@ describe("route transition History compatibility observer & commit-synced spring
       expect(document.documentElement.dataset.routeTransition).toBe("entering");
 
       finish(shell, "app-route-push-in");
+      expect(isMotionActive()).toBe(false);
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
     } finally {
       view.unmount();

@@ -244,19 +244,28 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   }, []);
 
   useLayoutEffect(() => {
+    const root = scrollRef.current;
+    const top = savedScrollTopRef.current;
+    if (!active || wasActiveRef.current || scrollMode !== "standard" || !root || top <= 0) return;
+    // Activity reconnects the header before the first paint. An earlier
+    // write can force layout and scroll anchoring then adds the header twice.
+    if (typeof ResizeObserver === "undefined") {
+      root.scrollTop = top;
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      if (wasActiveRef.current && root === scrollRef.current) root.scrollTop = top;
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [active, scrollMode]);
+
+  useLayoutEffect(() => {
     const firstMount = !hasMountedRef.current;
     hasMountedRef.current = true;
     const becameActive = !wasActiveRef.current && active;
     wasActiveRef.current = active;
-    if (
-      becameActive &&
-      scrollMode === "standard" &&
-      savedScrollTopRef.current > 0 &&
-      scrollRef.current
-    ) {
-      scrollRef.current.scrollTop = savedScrollTopRef.current;
-    }
-
     const content = contentRef.current;
     if (!content) return;
     if (!active || document.documentElement.classList.contains("native-android")) {
