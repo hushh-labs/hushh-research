@@ -122,6 +122,7 @@ import {
   ArrowBendUpLeft,
   ArrowLeft,
   BellOff,
+  CheckCheck,
   Info,
   Copy,
   Loader2,
@@ -3117,6 +3118,71 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(true);
   };
 
+  const markAllInboxRead = async () => {
+    if (!user || !userId) return;
+    const unread = inboxItems.filter((item) => item.unreadCount > 0 && item.latestMessage && !item.archivedAt);
+    if (unread.length === 0) {
+      morphyToast.success("All chats are already read.");
+      return;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const succeeded = new Map<string, string>();
+      let failedCount = 0;
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < unread.length; i += BATCH_SIZE) {
+        const batch = unread.slice(i, i + BATCH_SIZE);
+        const settled = await Promise.allSettled(
+          batch.map((item) =>
+            DirectMessagesService.markConversationRead({
+              idToken,
+              ownerUserId: userId,
+              conversationId: item.id,
+              throughMessageId: item.latestMessage!.id,
+              throughCreatedAt: item.latestMessage!.createdAt,
+            }),
+          ),
+        );
+        settled.forEach((result, idx) => {
+          const item = batch[idx]!;
+          if (result.status === "fulfilled") {
+            succeeded.set(item.id, item.latestMessage!.id);
+          } else {
+            failedCount += 1;
+          }
+        });
+      }
+      if (succeeded.size > 0) {
+        setInbox((current) =>
+          current?.ownerId === userId
+            ? {
+                ...current,
+                items: current.items.map((item) => {
+                  const markedMessageId = succeeded.get(item.id);
+                  if (markedMessageId && item.latestMessage?.id === markedMessageId) {
+                    return { ...item, unreadCount: 0 };
+                  }
+                  return item;
+                }),
+              }
+            : current,
+        );
+        dispatchDirectMessagesUpdated({ userId, conversationId: null, messageId: null, source: "read" });
+      }
+      if (failedCount === 0) {
+        morphyToast.success("Marked all chats as read.");
+      } else {
+        morphyToast.error(
+          failedCount === 1
+            ? "Couldn’t mark 1 chat as read."
+            : `Couldn’t mark ${failedCount} chats as read.`,
+        );
+      }
+    } catch {
+      morphyToast.error("Couldn’t mark all chats as read.");
+    }
+  };
+
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
       <DirectMessageSharedLedgerProvider>
@@ -3143,8 +3209,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <button type="button" className={styles.refreshButton} aria-label="New chat" title="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" className={styles.refreshButton} aria-label="More options" title="More options">
+                  <button type="button" className={cn(styles.refreshButton, styles.inboxOverflowTrigger)} aria-label="More options" title="More options">
                     <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                    {inboxFilter !== "all" ? <span className={styles.inboxOverflowDot} aria-hidden="true" /> : null}
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -3171,6 +3238,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <DropdownMenuItem onSelect={() => chooseLane("circles")}>
                     <UsersRound className="h-4 w-4" aria-hidden="true" />
                     <span className="flex-1">Circles</span>
+                  </DropdownMenuItem>
+                  {lane === "people" && hasRouteSelection ? (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setMediaGalleryDirectItem(null);
+                        setMediaGalleryTab("starred");
+                        setMediaGalleryOpen(true);
+                      }}
+                    >
+                      <Star className="h-4 w-4" aria-hidden="true" />
+                      <span className="flex-1">Starred messages</span>
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuItem onSelect={() => void markAllInboxRead()}>
+                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Mark all as read</span>
                   </DropdownMenuItem>
                   {archivedChatCount > 0 || showArchivedChats ? (
                     <DropdownMenuItem onSelect={() => { setFilterChoice({ ownerId: userId, value: "all" }); setShowArchivedChats((value) => !value); }}>
@@ -3222,12 +3305,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 styles.inboxFilterChip,
                 "border transition-colors active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2",
                 inboxFilter === value
-                  ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                  ? value === "all"
+                    ? "border-[color:var(--chat-accent)]/35 bg-[color:var(--chat-blue-tint)] text-[color:var(--chat-accent-ink,var(--chat-accent))]"
+                    : "border-transparent bg-[color:var(--chat-accent)] text-white"
                   : "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
             </button>)}
+            {inboxFilter !== "all" ? (
+              <button
+                type="button"
+                className={styles.inboxFilterShowAll}
+                onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}
+              >
+                Show all
+              </button>
+            ) : null}
           </div> : null}
           <nav className={styles.conversationList} aria-label="Conversation list">
             {!normalizedInboxSearch && !isFilteredInbox && (archivedChatCount > 0 || showArchivedChats) ? (

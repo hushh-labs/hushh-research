@@ -3804,4 +3804,61 @@ describe("DirectMessagesPage", () => {
     }
   });
 
+  it("keeps the unread badge and shows an error when Mark all as read fails for one of two chats", async () => {
+    mocks.search = "";
+    const okChat = {
+      ...mocks.conversation,
+      id: "chat-ok",
+      peerPersonRef: "person-ok",
+      peerDisplayName: "Asha Rao",
+      unreadCount: 2,
+      latestMessage: {
+        ...visibleMessage,
+        id: "msg-ok",
+        conversationId: "chat-ok",
+        content: "Unread one",
+        createdAt: "2026-10-06T10:00:00Z",
+      },
+      lastMessageAt: "2026-10-06T10:00:00Z",
+    };
+    const failChat = {
+      ...mocks.conversation,
+      id: "chat-fail",
+      peerPersonRef: "person-fail",
+      peerDisplayName: "Vikram Sen",
+      unreadCount: 3,
+      latestMessage: {
+        ...visibleMessage,
+        id: "msg-fail",
+        conversationId: "chat-fail",
+        content: "Unread two",
+        createdAt: "2026-10-06T10:01:00Z",
+      },
+      lastMessageAt: "2026-10-06T10:01:00Z",
+    };
+    mocks.listConversations.mockResolvedValue({ items: [okChat, failChat], unreadCount: 5 });
+    mocks.markConversationRead.mockImplementation(async (params: { conversationId: string }) => {
+      if (params.conversationId === "chat-fail") {
+        throw new Error("Offline");
+      }
+      return { readCount: 2, readAt: "2026-10-06T10:05:00Z" };
+    });
+
+    render(<DirectMessagesPage />);
+    const okGroup = await screen.findByRole("group", { name: "Asha Rao chat" });
+    const failGroup = await screen.findByRole("group", { name: "Vikram Sen chat" });
+    expect(within(okGroup).getByText("2")).toBeVisible();
+    expect(within(failGroup).getByText("3")).toBeVisible();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mark all as read" }));
+
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Couldn’t mark 1 chat as read.");
+    });
+    expect(mocks.morphyToast.success).not.toHaveBeenCalled();
+    expect(within(okGroup).queryByText("2")).not.toBeInTheDocument();
+    expect(within(failGroup).getByText("3")).toBeVisible();
+  });
+
 });
