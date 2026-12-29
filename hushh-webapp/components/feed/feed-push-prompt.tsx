@@ -4,10 +4,6 @@ import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
-import {
-  TOP_CHROME_FALLBACK_TOP_CLASS,
-  useTopChromeClearancePx,
-} from "@/components/app-ui/use-top-chrome-clearance";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
@@ -455,7 +451,7 @@ export function FeedPushPromptView({
         "relative flex items-center gap-2",
         isFloatingBanner
           ? cn(
-              "max-w-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)]",
+              "max-w-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] ring-1 ring-inset ring-black/[0.04] shadow-[0_12px_32px_-10px_rgba(15,23,42,0.22),0_2px_8px_-1px_rgba(15,23,42,0.08)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:ring-white/[0.08] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)]",
               isMultiLineDenied
                 ? "w-full max-w-md flex-wrap rounded-2xl px-3.5 py-2 sm:flex-nowrap"
                 : "h-[42px] w-fit flex-nowrap rounded-full pl-2 pr-1.5",
@@ -601,6 +597,8 @@ export function isOneNotificationBannerSuppressedRoute(
 
 const AGENT_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-agent)]";
 const READING_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-reading)]";
+const TOP_VIEWPORT_BANNER_TOP_CLASS =
+  "top-[calc(var(--top-inset,env(safe-area-inset-top,0px))+8px)] sm:top-[calc(var(--top-inset,env(safe-area-inset-top,0px))+12px)]";
 
 /**
  * The recovery strip sits in the same column as the page under it. Pages in the
@@ -766,10 +764,6 @@ function OneAppNotificationBannerContent({
     !dialogOpen &&
     !shouldOfferPermissionDialog;
 
-  const topClearancePx = useTopChromeClearancePx(showCompactBanner, {
-    refreshKey: normalizedPath,
-  });
-
   if (!isSessionReady) {
     return null;
   }
@@ -847,10 +841,9 @@ function OneAppNotificationBannerContent({
         ? createPortal(
             <div
               data-testid="one-app-notification-banner"
-              style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
               className={cn(
                 "one-app-notification-banner pointer-events-none fixed inset-x-0 z-[60] mx-auto flex w-full justify-center px-[var(--page-inline-gutter-standard)]",
-                TOP_CHROME_FALLBACK_TOP_CLASS,
+                TOP_VIEWPORT_BANNER_TOP_CLASS,
                 maxWidthClassName,
                 className,
               )}

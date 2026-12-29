@@ -483,7 +483,7 @@ describe("OneAppNotificationBanner", () => {
     expect(pill.className).toContain("h-[42px]");
   });
 
-  it("floats 8px below the top shell plus Feed route-extension tab strip with zero overlap", async () => {
+  it("stays pinned at the top of the viewport above the top shell and Feed tabs/search chrome", async () => {
     setPermission("default");
     const topShell = document.createElement("div");
     topShell.setAttribute("data-testid", "app-top-shell-layout");
@@ -506,9 +506,9 @@ describe("OneAppNotificationBanner", () => {
         top: 64,
         left: 240,
         right: 1040,
-        bottom: 100,
+        bottom: 185,
         width: 800,
-        height: 36,
+        height: 121,
         x: 240,
         y: 64,
         toJSON: () => ({}),
@@ -519,7 +519,11 @@ describe("OneAppNotificationBanner", () => {
     try {
       render(<OneAppNotificationBanner pathname="/one/feed" />);
       const overlay = await screen.findByTestId("one-app-notification-banner");
-      expect(overlay.style.top).toBe("108px");
+      expect(overlay.style.top).toBe("");
+      expect(overlay.className).toContain(
+        "top-[calc(var(--top-inset,env(safe-area-inset-top,0px))+8px)]",
+      );
+      expect(overlay.className).toContain("z-[60]");
     } finally {
       topShell.remove();
     }
