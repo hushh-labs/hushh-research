@@ -2307,6 +2307,62 @@ function describeStopAllSharesScope(params: {
 /* NOW HUB                                                              */
 /* =================================================================== */
 
+function LocationUpdatesPausedBanner({
+  pausedUntil,
+  busy,
+  onResume,
+  testId,
+}: {
+  pausedUntil: string;
+  busy?: boolean;
+  onResume?: () => void;
+  testId: string;
+}) {
+  const pausedUntilMs = parseTimestamp(pausedUntil);
+  const heading =
+    pausedUntilMs !== null
+      ? `Updates paused until ${formatShareEndsAt(pausedUntilMs)}`
+      : "Location updates are paused";
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-amber-900 dark:text-amber-100"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+          />
+          <p
+            data-location-type-role="status"
+            className="text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em] text-amber-800 dark:text-amber-200"
+          >
+            {heading}
+          </p>
+        </div>
+        <p className="text-[13px] leading-[18px] text-amber-900/85 dark:text-amber-100/85">
+          SMS alerts (Save My Soul) stay ready.
+        </p>
+      </div>
+      {onResume ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="min-h-9 shrink-0 rounded-full"
+          disabled={busy}
+          onClick={onResume}
+          data-testid={`${testId}-resume`}
+        >
+          Resume
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function NowHub({
   vm,
   onEditLiveShareDurationStart,
@@ -2530,6 +2586,14 @@ function NowHub({
   return (
     <NativeLocationLayer tab="now" title="Location" sections={nativeSections} confirmation={nowNativeConfirmation}>
     <div className="min-w-0 w-full space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)] pt-4" data-testid="one-location-now-hub">
+      {vm.locationPausedUntil && !vm.liveShare ? (
+        <LocationUpdatesPausedBanner
+          pausedUntil={vm.locationPausedUntil}
+          busy={vm.accountSettingsBusy}
+          onResume={resumeLocationUpdatesAction}
+          testId="one-location-now-paused-banner"
+        />
+      ) : null}
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
       {vm.liveShare ? (
@@ -5880,6 +5944,14 @@ export function PeopleHub({
       {/* Full-bleed body: same measure as the hub root (Now | People | Links
           tabs), so it is never a narrower shrinked column on desktop. */}
       <div className="w-full space-y-4 sm:space-y-5">
+        {vm.locationPausedUntil ? (
+          <LocationUpdatesPausedBanner
+            pausedUntil={vm.locationPausedUntil}
+            busy={vm.accountSettingsBusy}
+            onResume={vm.onResumeLocationUpdates}
+            testId="one-location-people-paused-banner"
+          />
+        ) : null}
         {!hasSearch ? (
           <CircleSummaryGroup
             circles={vm.circles}

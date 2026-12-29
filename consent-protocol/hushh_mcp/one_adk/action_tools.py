@@ -2049,11 +2049,38 @@ async def list_my_location_circles(
                 "query": query_text,
             }
 
+        def _circle_member_summary(row: dict[str, Any]) -> tuple[int, str]:
+            total = max(0, int(row.get("memberCount") or 0))
+            other_count = max(0, total - 1)
+            system_kind = str(row.get("systemKind") or "").strip().lower()
+            if system_kind == "sms":
+                if other_count == 0:
+                    return 0, "No emergency contacts yet"
+                noun = "emergency contact" if other_count == 1 else "emergency contacts"
+                return other_count, f"{other_count} {noun}"
+            if total <= 1:
+                return 0, "Only you"
+            return other_count, f"{total} people"
+
+        enriched_circles: list[dict[str, Any]] = []
+        for row in result.get("circles") or []:
+            if isinstance(row, dict) and "memberCount" in row:
+                other_count, summary = _circle_member_summary(row)
+                enriched_circles.append(
+                    {
+                        **row,
+                        "otherMemberCount": other_count,
+                        "memberSummary": summary,
+                    }
+                )
+            else:
+                enriched_circles.append(row)
+        result = {**result, "circles": enriched_circles}
+
         def _circle_detail(row: dict[str, Any]) -> str:
-            count = int(row.get("memberCount") or 0)
-            noun = "member" if count == 1 else "members"
+            _, summary = _circle_member_summary(row)
             role = str(row.get("role") or "member").capitalize()
-            return f"{count} {noun} · {role}"
+            return f"{summary} · {role}"
 
         items = _trace_list_rows(
             result.get("circles") or [], id_key="id", name_key="name", detail_fn=_circle_detail
