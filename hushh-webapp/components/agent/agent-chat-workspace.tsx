@@ -166,7 +166,7 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
-import { useComposerExpansion, useComposerFieldSize } from "@/components/agent/composer-layout";
+import { useComposerExpansion, useComposerFieldSize, useComposerMotion } from "@/components/agent/composer-layout";
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { formatNonDefaultHeaderModelLabel } from "@/components/agent/one-model-connection";
@@ -174,6 +174,7 @@ import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { useExchangeDeleteReview } from "./workspace/use-exchange-delete-review";
 import { createPuppyModelMenu, puppyConnectionLabel } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
+import { ClosedPaneLater } from "@/components/app-ui/closed-pane-later";
 import {
   recordAgentActionRun,
   type AgentActionIconKey,
@@ -302,7 +303,6 @@ import {
   User,
   X,
   Zap,
-  AudioLines,
 } from "@/components/icons";
 import {
   ONE_CHAT_REPLY_MESSAGE_EVENT,
@@ -379,10 +379,13 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
 import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
+import { useRefreshLine } from "@/lib/agent/use-refresh-line";
+import { AgentVoiceIcon } from "@/components/icons/agent-bar-icons";
 import {
   AGENT_FAULT_TEXT,
   resolveAgentEdgeState,
   resolveAgentFault,
+  useAgentRimState,
 } from "@/lib/agent/agent-edge-state";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
@@ -764,7 +767,7 @@ import { wakeLiveAccessWatch, watchLiveAccess } from "@/lib/consent/live-access-
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { useRootChatDeferredReady } from "@/lib/navigation/use-root-chat-deferred-ready";
-import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
+import { useAppRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
 import {
   useOneConversationSession,
   useOneComposerDraft,
@@ -1577,9 +1580,11 @@ export function syncHeaderScrollCompaction(
 }
 
 function AgentChatSplitSection({
+  nativeCompact,
   children,
   surface = "one",
 }: {
+  nativeCompact: boolean;
   children: ReactNode;
   surface?: "one" | "puppy";
 }) {
@@ -1590,6 +1595,7 @@ function AgentChatSplitSection({
     <section
       ref={sectionRef}
       data-one-chat-split-section="true"
+      data-chat-header-layout={nativeCompact ? "compact" : "portrait"}
       data-workspace-split-open={splitOpen ? "true" : undefined}
       data-agent-surface-mode={surface}
       className={cn(
@@ -2114,7 +2120,7 @@ export function AgentChatWorkspace({
   // Shared single source of truth for the agent runtime snapshot. The chat
   // workspace consumes this base and overlays only the fields it uniquely owns
   // (background-task tracking and its local voice state) below.
-  const sharedRuntime = useAgentRuntimeStateOptional();
+  const sharedRuntime = useAppRuntimeStateOptional();
   // Which agent is on screen. Local to the workspace and deliberately not
   // persisted: the cloud agent is the default every time this opens, so a
   // forgotten mode can never make One's answers look like they were generated
@@ -3345,7 +3351,6 @@ export function AgentChatWorkspace({
   const activeActionRun = useActiveActionRun();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
   const historyDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileTriggerPointerDownAtRef = useRef(0);
   const historyChromeRef = useRef<NativeChatChromeHandle | null>(null);
@@ -4035,7 +4040,7 @@ export function AgentChatWorkspace({
     // Base snapshot from the shared provider (auth/vault/route/persona). When
     // the provider is unavailable (e.g. isolated test mounts) we fall back to
     // computing the same shape locally.
-    const base: AppRuntimeState = sharedRuntime?.appRuntimeState ?? {
+    const base: AppRuntimeState = sharedRuntime ?? {
       auth: {
         signed_in: Boolean(applicationOwnerId),
         user_id: applicationOwnerId ?? null,
@@ -4325,6 +4330,7 @@ export function AgentChatWorkspace({
   const wakeStatus = useRotatingWakeLine(
     isConfirmedStart || (!isPuppySurface && hasChatAccess && !agentFault && chatWake.livePresence === "unknown"),
   );
+  const refreshLine = useRefreshLine(isCanonicalChatActive && !isPuppySurface && !isStreaming);
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
@@ -4407,7 +4413,7 @@ export function AgentChatWorkspace({
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening || chatWake.livePresence === "unknown") return wakeStatus;
-    return "Ready";
+    return refreshLine ?? "Ready";
   }, [
     authLoading,
     activeActionRun,
@@ -4434,6 +4440,7 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
+    refreshLine,
     wakeStatus,
     slowNoticeState,
     tokenIsFresh,
@@ -4456,20 +4463,25 @@ export function AgentChatWorkspace({
     statusText: null,
   }) : null;
 
-  // The pill's border is the only status mark beside the name; the subtitle
-  // says the same thing in words. See `resolveAgentEdgeState`.
   const agentHeaderStatusId = useId();
-  const agentEdgeState = resolveAgentEdgeState({
-    isPuppySurface,
-    hasAgentAccess: !authLoading && Boolean(applicationOwnerId) && isVaultUnlocked &&
-      Boolean(vaultOwnerToken) && tokenIsFresh,
-    isConfirmedStart,
-    isPendingWake: chatWake.isChecking || isQueueWarmingWait || isTurnWaking ||
-      chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking",
-    fault: agentFault,
-    livePresence: chatWake.livePresence,
-    isStreaming,
-    isBusy: isChatLoading || isToolWorking || isVisiblePkmMemoryWorking || activeToolCalls.length > 0,
+  const nativeCompact = customNativePresentationEnabled();
+  const agentBusy = isChatLoading || isToolWorking || isVisiblePkmMemoryWorking ||
+    activeToolCalls.length > 0 || voiceState === "thinking";
+  const agentEdgeState = useAgentRimState({
+    enabled: runtimeEnabled && !isPuppySurface,
+    includeRefresh: true,
+    active: isStreaming || agentBusy,
+    connection: resolveAgentEdgeState({
+      isPuppySurface,
+      hasAgentAccess: hasChatAccess,
+      isConfirmedStart,
+      isPendingWake: chatWake.isChecking || isQueueWarmingWait || isTurnWaking ||
+        chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking",
+      fault: agentFault,
+      livePresence: chatWake.livePresence,
+      isStreaming,
+      isBusy: agentBusy,
+    }),
   });
 
   useEffect(() => {
@@ -4765,51 +4777,7 @@ export function AgentChatWorkspace({
     Boolean(nativeDockPorts?.owned),
     pendingMediaAttachments.length > 0 || longPromptAttachment !== null || Boolean(activeDriveSearchSelection || replyTarget));
 
-  useLayoutEffect(() => {
-    const surface = composerSurfaceRef.current;
-    if (!surface || !editorVisible || typeof ResizeObserver === "undefined") return;
-    // Animate the painted frame, including the retained shell that clips its
-    // contents. Layout is already final. No per-keystroke geometry reads.
-    // Coming back to Chat, the shell still reads "voice" when this runs.
-    const frame = surface.parentElement?.closest<HTMLElement>("[data-agent-dock-surface]") ?? surface;
-    let previous = 0;
-    let motion: Animation | undefined;
-    let held: Animation[] = [];
-    const observer = new ResizeObserver(([entry]) => {
-      const next = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
-      const before = previous;
-      previous = next;
-      if (!before || !next || before === next || !frame.animate ||
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const from = motion?.playState === "running" ? frame.getBoundingClientRect().height : before;
-      motion?.cancel();
-      held.forEach(animation => animation.cancel());
-      held = [];
-      const spring = getComputedStyle(frame).getPropertyValue("--morphy-spring-default-ease").trim();
-      if (!spring) return;
-      const grow = frame.animate([
-        { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${from / next})` },
-        { transformOrigin: "center bottom", transform: "translateZ(0) scaleY(1)" },
-      ], { duration: 200, easing: spring });
-      motion = grow;
-      // Only the frame stretches. The microphone and actions undo it, so they
-      // hold their shape and seat while the bar grows above them.
-      const undo = Array.from({ length: 21 }, (_, step) => {
-        // Never seek to the end: that would finish the animation being sampled.
-        if (step < 20) grow.currentTime = step * 10;
-        const progress = step < 20 ? grow.effect?.getComputedTiming().progress ?? 1 : 1;
-        const scale = from / next + (1 - from / next) * progress;
-        return { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${1 / scale})` };
-      });
-      held = Array.from(surface.querySelectorAll(".agent-chat-composer-actions"), controls =>
-        controls.animate(undo, { duration: 200 }));
-      // One start time keeps both halves on the same frame.
-      const started = document.timeline.currentTime;
-      [grow, ...held].forEach(animation => { animation.startTime = started; });
-    });
-    observer.observe(frame);
-    return () => { observer.disconnect(); motion?.cancel(); held.forEach(animation => animation.cancel()); };
-  }, [agentDockHost, editorVisible]);
+  useComposerMotion(composerTextareaRef, agentDockHost, editorVisible, composerDraft.context, Boolean(nativeDockPorts?.owned));
 
   useEffect(() => {
     return () => {
@@ -18385,6 +18353,7 @@ export function AgentChatWorkspace({
   const hasCurrentHistory = historyOwner !== null &&
     isValidatedAuthSessionOwnerCurrent(historyOwner.auth) && isVaultSessionEpochCurrent(historyOwner.epoch);
   const displayHistory = isPuppySurface ? puppyConversations : hasCurrentHistory ? conversations : [];
+  const closedPaneScope = `${renderedWorkspaceOwnerId}:${vaultSessionEpoch}:${agentSurface}`;
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
@@ -18403,7 +18372,9 @@ export function AgentChatWorkspace({
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
       loading={sidebarHistoryLoading}
-      disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
+      // A closed drawer is inert. Switching every hidden row off and on again
+      // would restyle the whole list at the moment a message is sent.
+      disabled={isPuppySurface || (mode === "mobile" && !isHistoryDrawerOpen) ? false : (!hasChatAccess || historyInteractionDisabled)}
       createNewDisabled={isPuppySurface ? puppyReadOnly : createNewChatDisabled}
       readOnly={isPuppySurface && puppyReadOnly}
       actionPendingId={historyActionPendingId}
@@ -18764,7 +18735,7 @@ export function AgentChatWorkspace({
         aria-description={micDescription}
         title={micTitle}
       >
-        <AudioLines className="size-4" />
+        <AgentVoiceIcon className="size-4" />
       </ShellActionSurface>
     </div>
   ) : null;
@@ -19524,6 +19495,7 @@ export function AgentChatWorkspace({
           "overflow-hidden",
         )}
       >
+        <ClosedPaneLater open={isHistoryDrawerOpen} scope={closedPaneScope}>
         <AgentChatHistoryDrawer
           history={nativeHistoryPort}
           searchAccess={{ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch,
@@ -19551,6 +19523,7 @@ export function AgentChatWorkspace({
           )}
           connections={null}
         />
+        </ClosedPaneLater>
         {customNativePresentationEnabled() && isCanonicalChatRoute && hasChatAccess && !isPuppySurface ? <DriveRecentSharing
           active={isHistoryDrawerOpen || driveActivityPageOpen} onNeedsReviewChange={onDriveNeedsReviewChange}
           page={{ open: driveActivityPageOpen,
@@ -19562,10 +19535,10 @@ export function AgentChatWorkspace({
               handleHistoryDrawerOpenChange(true);
             } }} /> : null}
 
-        <AgentChatSplitSection surface={agentSurface}>
+        <AgentChatSplitSection surface={agentSurface} nativeCompact={nativeCompact}>
           <div
-            data-one-centered-header={!customNativePresentationEnabled() ? "true" : undefined}
-            data-agent-header-layout={customNativePresentationEnabled() ? "compact" : "portrait"}
+            data-one-centered-header={!nativeCompact ? "true" : undefined}
+            data-agent-header-layout={nativeCompact ? "compact" : "portrait"}
             className={cn(
               "agent-chat-header relative z-[540] flex shrink-0 touch-pan-y items-center justify-between gap-3 bg-transparent px-[var(--agent-chat-header-inline-gutter)] pt-[var(--agent-chat-header-safe-top)]",
               "h-[var(--agent-chat-header-height)]",
@@ -19633,7 +19606,7 @@ export function AgentChatWorkspace({
                 }}
                 className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
-              <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
+              <div data-profile-role="label" data-agent-chat-name="" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
                 </div>
                 {isPuppySurface ? (
@@ -19705,6 +19678,7 @@ export function AgentChatWorkspace({
             </div>
           </div>
 
+          <ClosedPaneLater open={isOneProfileOpen} scope={closedPaneScope}>
           <OneAgentProfileSheet presenceState={displayedPresence} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={changeOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={
@@ -19730,6 +19704,7 @@ export function AgentChatWorkspace({
               />
             }
           />
+          </ClosedPaneLater>
 
           {modelSwitch.message ? (
             <AgentDockExtrasPortal enabled={isCanonicalChatRoute} routeActive={isCanonicalChatActive} visible={!showVoiceBar || isPuppySurface}>
@@ -22176,7 +22151,6 @@ export function AgentChatWorkspace({
                    * corner control and the labels change. */}
                   <AgentBarSurface
                     embedded={isCanonicalChatRoute}
-                    ref={composerSurfaceRef}
                     data-testid={composerExpanded ? "agent-chat-composer-expanded" : "agent-chat-composer"}
                     onClick={(event) => {
                       const target = event.target;

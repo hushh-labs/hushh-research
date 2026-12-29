@@ -1,3 +1,4 @@
+import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -24,10 +25,10 @@ vi.mock("@/lib/services/public-stock-quote", async (original) => ({
 vi.mock("@/lib/cache/request-audit-log", () => ({ logRequestAudit: vi.fn() }));
 
 import { bumpPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
-import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
+import { KaiFinancialResourceService, useKaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 import { applyConnectionLink, applySnapshot } from "@/lib/finance/plaid-vault/projection";
 import { activePortfolioChatView, readPortfolioContext, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
-import { CacheService } from "@/lib/services/cache-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { firstPlatypusSnapshot, FIRST_PLATYPUS, NOW } from "../lib/plaid-vault/fixtures";
 
@@ -50,6 +51,22 @@ describe("a Kai finance read that races a write", () => {
   beforeEach(() => {
     CacheService.getInstance().clear();
     vi.clearAllMocks();
+  });
+
+  it.each(["offline", "refused"])("reports %s to the hook while it shows the last copy", async (reason) => {
+    const cached = { userId: PARAMS.userId, financialDomain: BEFORE };
+    CacheService.getInstance().set(CACHE_KEYS.KAI_FINANCIAL_RESOURCE(PARAMS.userId), cached, -1);
+    const refresh = vi.spyOn(KaiFinancialResourceService, "refresh").mockRejectedValueOnce(new Error(reason));
+    const view = renderHook(() => useKaiFinancialResource(PARAMS));
+    try {
+      expect(view.result.current.data).toBe(cached);
+      await waitFor(() => expect(view.result.current.error).toBe(reason));
+      expect(view.result.current.data).toBe(cached);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      refresh.mockRestore();
+    }
   });
 
   it("does not cache a result read before a write that landed meanwhile", async () => {

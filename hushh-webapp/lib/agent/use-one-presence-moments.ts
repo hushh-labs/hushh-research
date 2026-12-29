@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 
-/** Length of `connecting.mp4`: the label and the clip end together. */
+/** Length of the `connecting` alpha clip: the label and the clip end together. */
 export const ONE_APP_OPENING_MS = 3000;
 /** How long the Answering pose stays after a reply finishes. */
 export const ONE_DONE_HOLD_MS = 2200;
@@ -66,7 +66,7 @@ export function useCompletionHold(
 }
 
 /**
- * `milestone.mp4` is 2 seconds and plays once, untrimmed and at its own speed.
+ * The `milestone` alpha clip is 2 seconds and plays once, untrimmed and at its own speed.
  * The moment lasts the clip plus a cold start, so a slow first load is not cut.
  */
 export const ONE_MILESTONE_HOLD_MS = 2600;

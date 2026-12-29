@@ -38,7 +38,7 @@ const EXCLUDED_SYMBOLS = new Set([
   "DEPOSIT",
 ]);
 
-function toSymbolsKey(symbols: string[]): string {
+export function toMarketHomeSymbolsKey(symbols: string[]): string {
   const symbolPart =
     !Array.isArray(symbols) || symbols.length === 0
       ? "default"
@@ -483,7 +483,7 @@ export class KaiMarketHomeResourceService {
   }): Promise<KaiHomeInsightsV2 | null> {
     const pickSource = params.pickSource ?? "default";
     const daysBack = params.daysBack ?? 7;
-    const symbolsKey = toSymbolsKey(params.symbols || []);
+    const symbolsKey = toMarketHomeSymbolsKey(params.symbols || []);
     const cacheKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, symbolsKey, daysBack, pickSource);
     const cache = CacheService.getInstance();
     const memory = cache.peek<KaiHomeInsightsV2>(cacheKey);
@@ -602,7 +602,7 @@ export class KaiMarketHomeResourceService {
     const pickSource = params.pickSource ?? "default";
     const daysBack = params.daysBack ?? 7;
     const symbols = Array.isArray(params.symbols) ? params.symbols : [];
-    const symbolsKey = toSymbolsKey(symbols);
+    const symbolsKey = toMarketHomeSymbolsKey(symbols);
     const cacheKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, symbolsKey, daysBack, pickSource);
     const inflightKey = `${params.userId}:${pickSource}:${daysBack}:${symbolsKey}`;
     const cache = CacheService.getInstance();
@@ -701,7 +701,7 @@ export class KaiMarketHomeResourceService {
             pickSource,
           });
           const stabilized = withStablePayloadFromCache(fallback, stabilityBaseline);
-          const fallbackKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, "default", daysBack, pickSource);
+          const fallbackKey = CACHE_KEYS.KAI_MARKET_HOME(params.userId, toMarketHomeSymbolsKey([]), daysBack, pickSource);
           cache.set(cacheKey, stabilized, CACHE_TTL.MEDIUM);
           cache.set(fallbackKey, stabilized, CACHE_TTL.MEDIUM);
           await DeviceResourceCacheService.write({
@@ -719,7 +719,7 @@ export class KaiMarketHomeResourceService {
             resourceKey: toStoredPersonalizedRecordKey({
               pickSource,
               daysBack,
-              symbolsKey: "default",
+              symbolsKey: toMarketHomeSymbolsKey([]),
             }),
             value: stabilized,
             ttlMs: DEVICE_TTL_MS,

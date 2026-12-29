@@ -7,6 +7,8 @@ import { useVault } from "@/lib/vault/vault-context";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { OneLocationService } from "@/lib/one-location/service";
+import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import type { OneLocationState } from "@/lib/one-location/types";
 import {
   isLocationRequestPending,
   locationRequestExpiryMs,
@@ -29,6 +31,48 @@ type LocationNotificationState = {
 };
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function isDerivedNotificationState(
+  value: unknown,
+): value is LocationNotificationState {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      Array.isArray((value as LocationNotificationState).receivedGrantIds) &&
+      typeof (value as LocationNotificationState).pendingIncomingRequests ===
+        "number",
+  );
+}
+
+function deriveLocationNotificationState(
+  state: OneLocationState | LocationNotificationState | null | undefined,
+  uid: string | null,
+  nowMs: number,
+): LocationNotificationState | null {
+  if (!state || !uid) return null;
+  if (isDerivedNotificationState(state)) return state;
+  const receivedGrantIds = (state.receivedGrants ?? [])
+    .filter((grant) => grant.status === "active")
+    .map((grant) => grant.id);
+  const pendingIncoming = (state.requests ?? []).filter(
+    (request) =>
+      request.ownerUserId === uid &&
+      isLocationRequestPending(request, nowMs),
+  );
+  const nextPendingRequestExpiryAtMs = pendingIncoming.reduce<number | null>(
+    (nearest, request) => {
+      const expiresAt = locationRequestExpiryMs(request);
+      if (expiresAt === null || expiresAt <= nowMs) return nearest;
+      return nearest === null ? expiresAt : Math.min(nearest, expiresAt);
+    },
+    null,
+  );
+  return {
+    receivedGrantIds,
+    pendingIncomingRequests: pendingIncoming.length,
+    nextPendingRequestExpiryAtMs,
+  };
+}
 
 /**
  * App-wide count of location notifications needing your attention, powering the
@@ -55,43 +99,44 @@ export function useUnseenLocationShareCount(): number {
   const uid = userId;
   const enabled = Boolean(uid && isVaultUnlocked);
   const cacheKey = uid
-    ? `one_location_received_active:${uid}`
-    : "one_location_received_active:guest";
+    ? OneLocationStateResource.key(uid)
+    : "one_location_state_guest";
 
-  const resource = useStaleResource<LocationNotificationState>({
+  const resource = useStaleResource<
+    OneLocationState | LocationNotificationState
+  >({
     cacheKey,
     refreshKey: `${uid ?? "guest"}:${isVaultUnlocked ? "unlocked" : "locked"}:${tick}`,
     enabled,
     load: async () => {
       const token = getVaultOwnerToken();
-      if (!token) throw new Error("LOCATION_STATE_VAULT_LOCKED");
-      const state = await OneLocationService.getState(token);
-      const receivedGrantIds = (state.receivedGrants ?? [])
-        .filter((grant) => grant.status === "active")
-        .map((grant) => grant.id);
-      const requestNowMs = Date.now();
-      const pendingIncoming = (state.requests ?? []).filter(
-        (request) =>
-          request.ownerUserId === uid &&
-          isLocationRequestPending(request, requestNowMs),
+      if (!token || !uid) throw new Error("LOCATION_STATE_VAULT_LOCKED");
+      const cached = OneLocationStateResource.peek(uid);
+      if (cached?.data && cached.isFresh) return cached.data;
+      return OneLocationStateResource.load(uid, () =>
+        OneLocationService.getState(token),
       );
-      const nextPendingRequestExpiryAtMs = pendingIncoming.reduce<
-        number | null
-      >((nearest, request) => {
-        const expiresAt = locationRequestExpiryMs(request);
-        if (expiresAt === null || expiresAt <= requestNowMs) return nearest;
-        return nearest === null ? expiresAt : Math.min(nearest, expiresAt);
-      }, null);
-      return {
-        receivedGrantIds,
-        pendingIncomingRequests: pendingIncoming.length,
-        nextPendingRequestExpiryAtMs,
-      };
     },
   });
 
+  const stateSnapshot =
+    resource.data ??
+    (enabled && uid ? OneLocationStateResource.readPresentation(uid) : null);
+
+  const notificationState = useMemo(
+    () =>
+      deriveLocationNotificationState(
+        stateSnapshot,
+        enabled ? uid : null,
+        Date.now(),
+      ),
+    // `tick` re-evaluates pending request deadlines after expiry timers fire.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stateSnapshot, enabled, uid, tick],
+  );
+
   const nextPendingRequestExpiryAtMs =
-    resource.data?.nextPendingRequestExpiryAtMs ?? null;
+    notificationState?.nextPendingRequestExpiryAtMs ?? null;
   useEffect(() => {
     if (nextPendingRequestExpiryAtMs === null) return;
     // One millisecond beyond the inclusive deadline avoids a timer callback
@@ -137,18 +182,18 @@ export function useUnseenLocationShareCount(): number {
   }, [uid]);
 
   const activeGrantIds = useMemo(
-    () => resource.data?.receivedGrantIds ?? [],
-    [resource.data],
+    () => notificationState?.receivedGrantIds ?? [],
+    [notificationState],
   );
-  const pendingIncomingRequests = resource.data?.pendingIncomingRequests ?? 0;
+  const pendingIncomingRequests = notificationState?.pendingIncomingRequests ?? 0;
 
   return useMemo(() => {
-    if (!uid) return 0;
+    if (!uid || !enabled) return 0;
     const unopenedShares = activeGrantIds.filter(
       (id) => !isOneLocationGrantOpened(uid, id),
     ).length;
     return unopenedShares + pendingIncomingRequests;
     // `tick` re-runs the filter after an open event (localStorage changed).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeGrantIds, pendingIncomingRequests, uid, tick]);
+  }, [activeGrantIds, enabled, pendingIncomingRequests, uid, tick]);
 }

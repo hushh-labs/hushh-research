@@ -75,8 +75,8 @@ function LinkedDeletionReview(props: Props) {
   const review = props.deletionReview;
   const needsCode = review?.transport === "configured_test";
   const ready = acknowledged && (!needsCode || /^\d{6}$/.test(code)) && !props.busy && !props.submissionBlocked;
-  return <div className={cn("space-y-4", props.className)} style={props.style}>
-    <h2 className={kaiAppCardTitleClassName}>Delete the account linked to {review?.phone_hint ?? "this number"}?</h2>
+  return <div data-phone-conflict="delete" className={cn("space-y-4", props.className)} style={props.style}>
+    <h2 data-phone-conflict-title className={kaiAppCardTitleClassName}>Delete the account linked to {review?.phone_hint ?? "this number"}?</h2>
     <p className="text-sm text-muted-foreground">That account and its vault are deleted permanently. You can’t undo this.</p>
     {props.operationError ? <p role="alert" className="text-sm text-destructive">{props.operationError}</p> : null}
     {props.deletionNeedsFreshProof ? <Button type="button" className="w-full" disabled={props.busy} data-voice-control-id="phone-flow-delete-verify-again" onClick={props.restartVerification}>Verify this number again</Button> : <>

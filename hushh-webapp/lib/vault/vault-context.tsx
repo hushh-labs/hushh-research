@@ -60,6 +60,7 @@ import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitiv
 import { lockKeptEmailDrafts } from "@/lib/chat/kept-email-draft";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { startLastCopies, stopLastCopies } from "@/lib/cache/last-copy-store";
 import { HushhConsent } from "@/lib/capacitor";
 import { trackGrowthFunnelStepCompleted } from "@/lib/observability/growth";
 import { AuthService } from "@/lib/services/auth-service";
@@ -75,7 +76,7 @@ import { renewMarkdownMemorySession } from "@/lib/pkm/markdown-memory";
 import { clearLiveActivity, renewLiveActivitySession } from "@/lib/pkm/live-activity/live-activity-journal";
 import { clearAgentActionLog, renewAgentActionLogSession } from "@/lib/agent/agent-action-log-store";
 import { dispatchAuthSessionVerificationRequired, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
+import { CacheService, CACHE_KEYS, isScreenCopy } from "@/lib/services/cache-service";
 import {
   AUTH_SESSION_INVALIDATED_EVENT,
   authSessionInvalidationCodeFromFirebaseError,
@@ -352,6 +353,8 @@ export function VaultProvider({ children }: VaultProviderProps) {
       cache.invalidate(CACHE_KEYS.PORTFOLIO_DATA(lockedUserId));
       cache.invalidate(CACHE_KEYS.ANALYSIS_HISTORY(lockedUserId));
       CacheSyncService.onVaultStateChanged(lockedUserId);
+      // What screens showed leaves memory with the key. The sealed copies stay for the next unlock.
+      cache.invalidateMany(cache.getStats().keys.filter((key) => isScreenCopy(key, lockedUserId)));
       void import("@/lib/finance/finance-financial-resource")
         .then(({ KaiFinancialResourceService }) => {
           KaiFinancialResourceService.invalidate(lockedUserId, {
@@ -782,6 +785,13 @@ export function VaultProvider({ children }: VaultProviderProps) {
       window.removeEventListener("pkm-domain-stored", handleDomainStored);
     };
   }, [applicationOwnerId, vaultKey, vaultOwnerToken]);
+
+  // The last copy of every screen comes back before anything is requested.
+  useEffect(() => {
+    if (!applicationOwnerId || !vaultKey) return;
+    void startLastCopies(applicationOwnerId, vaultKey);
+    return stopLastCopies;
+  }, [applicationOwnerId, vaultKey]);
 
   // One optional warm queue per unlocked key. Renewing authority changes the
   // token used by pending work, without replaying work that already started.

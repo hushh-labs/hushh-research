@@ -1,5 +1,12 @@
 import Link from 'next/link';
-import { Fragment, useId, type MouseEventHandler, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useId,
+  type MouseEventHandler,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import type { Device } from '../../device';
 import { f1, fixed } from '../../lib/num';
 import { useFit } from '../../lib/useFit';
@@ -47,7 +54,7 @@ export function Keyboard({ device, kind, main, others, othersLabel, children }: 
   const id = useId();
   const keyboard = buildKeyboard(kind, device);
   const { isBeyondDesign } = useFit(device);
-  const used: KeySlot[] = ['main', ...others.map(({ slot }) => slot)];
+  const used = ['main', ...others.map(({ slot }) => slot)].join(' ');
 
   return (
     <section className={styles.keyboard}>
@@ -80,7 +87,8 @@ export function Keyboard({ device, kind, main, others, othersLabel, children }: 
 /** How far the bed goes on below and beside the drawing, on screens of another shape. */
 const BLEED = 200;
 
-function KeyBed({
+/** The largest drawing on the screen. It stays as it is while the words around it change. */
+const KeyBed = memo(function KeyBed({
   id,
   keyboard,
   used,
@@ -88,7 +96,8 @@ function KeyBed({
 }: {
   id: string;
   keyboard: BuiltKeyboard;
-  used: readonly KeySlot[];
+  /** The slots of the keys with words, with a space between them. */
+  used: string;
   bleed: number;
 }) {
   const { layout, bowl, rows } = keyboard;
@@ -137,7 +146,7 @@ function KeyBed({
           strokeOpacity=".6"
         />
         {rows.map(({ spec }, row) => {
-          const keys = plainKeys(keyboard, row, used);
+          const keys = plainKeys(keyboard, row, used.split(' ') as KeySlot[]);
           const shadow = { ...spec, taper: spec.taper + 1, depth: spec.depth + 5 };
           const all = (draw: (key: (typeof keys)[number]) => string) => keys.map(draw).join('');
           return (
@@ -180,7 +189,7 @@ function KeyBed({
       />
     </>
   );
-}
+});
 
 /** Light and shade that follow one row: the face, the hollow, the bright edge and the side. */
 function RowGradients({
@@ -262,6 +271,23 @@ function placed(keyboard: BuiltKeyboard, slot: KeySlot): PlacedKey {
   const key = keyboard.slots[slot];
   if (!key) throw new Error(`This keyboard has no "${slot}" key`);
   return key;
+}
+
+/**
+ * The key goes down with the finger. `:active` is no help there: a phone sets it a tenth of a
+ * second later, or only when the finger is up again.
+ */
+const PRESS = {
+  onPointerDown: ({ currentTarget, button }: PointerEvent<HTMLElement>) => {
+    if (button === 0) currentTarget.setAttribute('data-pressed', '');
+  },
+  onPointerUp: release,
+  onPointerCancel: release,
+  onPointerLeave: release,
+};
+
+function release({ currentTarget }: PointerEvent<HTMLElement>) {
+  currentTarget.removeAttribute('data-pressed');
 }
 
 function KeyButton({
@@ -357,6 +383,7 @@ function KeyButton({
         aria-label={name}
         data-voice-control-id={voiceControlId}
         style={style}
+        {...PRESS}
       >
         {body}
       </Link>
@@ -372,6 +399,7 @@ function KeyButton({
       aria-current={look === 'current' ? 'step' : undefined}
       data-voice-control-id={voiceControlId}
       style={style}
+      {...PRESS}
     >
       {body}
     </button>

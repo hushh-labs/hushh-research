@@ -104,6 +104,7 @@ const SCOPED_DOMAIN_SCANNERS = new Map([
   ["__tests__/components/mail-send-label.contract.test.ts", /^components\/gmail\//],
   ["__tests__/devex-config.test.ts", /^(?:eslint\.config\.mjs|package\.json|tsconfig[^/]*\.json)$/],
   ["__tests__/lib/connector-artwork.test.tsx", /^(?:public\/icons\/connectors\/|lib\/profile\/connector-artwork|components\/agent\/connector-brand-mark)/],
+  ["__tests__/lib/ui/page-marks.test.ts", /(?:\.css$|^lib\/ui\/page-marks\.ts$)/],
   ["__tests__/lib/vault-copy.test.ts", /^(?:components\/(?:vault|onboarding|auth|profile|agent)\/|lib\/vault\/|app\/(?:login|one\/vault)\/)/],
   ["__tests__/native/css-modules-pure.contract.test.ts", /(?:\.module\.s?css$|^app\/globals\.css$)/],
   ["__tests__/navigation/fullscreen-flow-top-clearance.contract.test.ts", /^(?:app\/|components\/app-ui\/|lib\/navigation\/app-route-layout)/],

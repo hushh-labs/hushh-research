@@ -25,6 +25,7 @@ import {
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
+import { planningDisplay, accessEnded } from "@/lib/goals/planning-display";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
@@ -478,7 +479,9 @@ function OwnerGoalsWorkspace({
   useInterfaceRevision();
   const router = useRouter();
   const frame = useRef<HTMLDivElement>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const display = useMemo(() => planningDisplay(credentials.userId, "goals"), [credentials.userId]);
+  const [workspace, setWorkspace] = useState<Workspace | null>(() => display.peek());
+  const [confirmed, setConfirmed] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -513,39 +516,46 @@ function OwnerGoalsWorkspace({
       alive.current && version === readVersion.current && isVaultSessionEpochCurrent(epoch);
     const startedAt = performance.now();
     setLoadError(false);
+    const painted = display.peek() !== null;
     try {
       const result = await GoalsPkmService.loadWorkspace(credentials);
       if (current()) {
+        display.publish(result);
         setWorkspace(result);
+        setConfirmed(true);
         trackRouteReadinessCompleted({
           routeId: "one_goals",
           result: "success",
-          renderPath: "cold_loader",
+          renderPath: painted ? "background_refresh" : "cold_loader",
           cacheTier: "secure_device",
           resourceClass: "pkm_projection",
           durationMs: Math.max(0, performance.now() - startedAt),
-          blockingLoaderShown: false,
-          staleRendered: false,
+          blockingLoaderShown: !painted,
+          staleRendered: painted,
         });
         return result;
       }
-    } catch {
+    } catch (cause) {
       if (current()) {
+        if (accessEnded(cause)) {
+          display.forget();
+          setWorkspace(null);
+        }
         setLoadError(true);
         trackRouteReadinessCompleted({
           routeId: "one_goals",
           result: "error",
-          renderPath: "cold_loader",
+          renderPath: painted ? "background_refresh" : "cold_loader",
           cacheTier: "secure_device",
           resourceClass: "pkm_projection",
           durationMs: Math.max(0, performance.now() - startedAt),
-          blockingLoaderShown: false,
-          staleRendered: false,
+          blockingLoaderShown: !painted,
+          staleRendered: painted,
         });
       }
     }
     return null;
-  }, [credentials]);
+  }, [credentials, display]);
 
   useEffect(() => {
     void reload();
@@ -613,6 +623,7 @@ function OwnerGoalsWorkspace({
   });
 
   function openEditor(goal: Goal | null, starter?: GoalStarterTemplate) {
+    if (!confirmed || loadError) return;
     setError(null);
     setEditorDirty(false);
     setDiscardConfirmOpen(false);
@@ -660,6 +671,8 @@ function OwnerGoalsWorkspace({
     const refreshed = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
     if (!current() || pendingReadback.current !== pending) return false;
     readVersion.current += 1;
+    display.publish(refreshed);
+    setConfirmed(true);
     setWorkspace(refreshed);
     setLoadError(false);
     if (pending.finish(refreshed) === false) return false;
@@ -700,7 +713,7 @@ function OwnerGoalsWorkspace({
     operation: (isCurrent: () => boolean) => Promise<boolean>,
     onSaved: (workspace: Workspace) => boolean | void,
   ) {
-    if (inFlight.current || pendingReadback.current) return false;
+    if (!confirmed || loadError || inFlight.current || pendingReadback.current) return false;
     inFlight.current = true;
     const epoch = snapshotVaultSessionEpoch();
     const current = () => alive.current && isVaultSessionEpochCurrent(epoch);
@@ -711,6 +724,7 @@ function OwnerGoalsWorkspace({
       committed = await operation(current);
       if (committed) {
         if (current()) {
+          display.forget();
           pendingReadback.current = { epoch, finish: onSaved };
           readVersion.current += 1;
           setReadbackPending(true);
@@ -958,7 +972,7 @@ function OwnerGoalsWorkspace({
     () => (selected?.status === "active" ? selected.taskIds.flatMap((id) => tasksById.get(id) ?? []) : []),
     [selected, tasksById],
   );
-  const endedFocus = useEndedFocusSteps(selectedSteps, !loadError);
+  const endedFocus = useEndedFocusSteps(selectedSteps, confirmed && !loadError);
   const prompted = useRef(new Set<string>());
   useEffect(() => {
     for (const id of endedFocus) {
@@ -1028,6 +1042,7 @@ function OwnerGoalsWorkspace({
           credentials={credentials}
           goals={goals}
           tasks={tasks}
+          readOnly={!confirmed || loadError}
           onReload={reload}
         />
       ) : (
@@ -1143,7 +1158,7 @@ function OwnerGoalsWorkspace({
                   <ActionButton
                     type="button"
                     size="prominent"
-                    disabled={saving || loadError || readbackPending}
+                    disabled={saving || !confirmed || loadError || readbackPending}
                     onClick={() => {
                       setError(null);
                       setUpdateGoalId(selected.id);
@@ -1156,7 +1171,7 @@ function OwnerGoalsWorkspace({
                   <ActionButton
                     type="button"
                     size="prominent"
-                    disabled={saving || loadError || readbackPending}
+                    disabled={saving || !confirmed || loadError || readbackPending}
                     onClick={() => setStatus(selected, "active")}
                     className="flex-1 justify-center"
                   >
@@ -1167,7 +1182,7 @@ function OwnerGoalsWorkspace({
                   type="button"
                   variant="secondary"
                   size="standard"
-                  disabled={saving || loadError || readbackPending}
+                  disabled={saving || !confirmed || loadError || readbackPending}
                   onClick={() => openEditor(selected)}
                   className="shrink-0 bg-[color:var(--app-accent-tint)] px-5 text-[color:var(--app-accent-deep)] hover:bg-[color:var(--app-accent-tint)]/80 dark:text-[color:var(--app-accent)]"
                 >
@@ -1182,7 +1197,7 @@ function OwnerGoalsWorkspace({
             goal={selected}
             tasks={tasksById}
             showSummary={false}
-            saving={saving || loadError || readbackPending}
+            saving={saving || !confirmed || loadError || readbackPending}
             endedFocus={endedFocus}
             onConfirmEnded={confirmEndedStep}
             onEditPlan={() => openEditor(selected)}
@@ -1201,7 +1216,7 @@ function OwnerGoalsWorkspace({
             key={selected.id}
             goal={selected}
             tasksById={tasksById}
-            saving={saving || loadError || readbackPending}
+            saving={saving || !confirmed || loadError || readbackPending}
             onLogEntry={(entry) => logGoalEntry(selected, entry)}
           />
 
@@ -1251,7 +1266,7 @@ function OwnerGoalsWorkspace({
           <SurfaceCard className="divide-y divide-border/70 !overflow-hidden p-0">
             <button
               type="button"
-              disabled={saving || loadError || readbackPending}
+              disabled={saving || !confirmed || loadError || readbackPending}
               onClick={() => setStatus(selected, selected.status === "archived" ? "active" : "archived")}
               className="flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-foreground transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-[color:var(--app-neutral-fill)]/45 disabled:opacity-50 sm:px-5"
             >
@@ -1269,7 +1284,7 @@ function OwnerGoalsWorkspace({
             {selected.status !== "archived" ? (
               <button
                 type="button"
-                disabled={saving || loadError || readbackPending}
+                disabled={saving || !confirmed || loadError || readbackPending}
                 onClick={() =>
                   selected.status === "active"
                     ? setConfirm("complete")
@@ -1287,7 +1302,7 @@ function OwnerGoalsWorkspace({
 
             <button
               type="button"
-              disabled={saving || loadError || readbackPending}
+              disabled={saving || !confirmed || loadError || readbackPending}
               onClick={() => {
                 setDeleteLinkedTasks(false);
                 setConfirm("delete");
@@ -1325,7 +1340,7 @@ function OwnerGoalsWorkspace({
             <ActionButton
               type="button"
               size="compact"
-              disabled={!workspace || loadError}
+              disabled={!workspace || !confirmed || loadError}
               onClick={() => openEditor(null)}
             >
               New goal
@@ -1441,7 +1456,7 @@ function OwnerGoalsWorkspace({
                                   role="checkbox"
                                   aria-label={`Complete ${nextStep.title}`}
                                   aria-checked={false}
-                                  disabled={saving || loadError}
+                                  disabled={saving || !confirmed || loadError}
                                   onClick={() => void changeStep(nextStep)}
                                   className="group/step-check size-7 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
                                 >
@@ -1459,7 +1474,7 @@ function OwnerGoalsWorkspace({
                             )}
                             <button
                               type="button"
-                              disabled={saving || loadError}
+                              disabled={saving || !confirmed || loadError}
                               onClick={() => {
                                 setError(null);
                                 setUpdateGoalId(goal.id);
@@ -1595,6 +1610,7 @@ function OwnerGoalsWorkspace({
                   <button
                     key={template.id}
                     type="button"
+                    disabled={!confirmed || loadError}
                     onClick={() => openEditor(null, template)}
                     className="inline-flex min-h-9 items-center rounded-full border border-border/80 bg-[color:var(--app-neutral-fill)]/55 px-4 text-sm font-medium text-foreground transition-colors hover:bg-[color:var(--app-neutral-fill)]"
                   >
@@ -1798,7 +1814,7 @@ function OwnerGoalsWorkspace({
       key: "actions",
       rows: [
         { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
-        { key: "new", label: "New goal", web: true, enabled: !saving, run: () => openEditor(null) },
+        { key: "new", label: "New goal", web: true, enabled: confirmed && !loadError && !saving, run: () => openEditor(null) },
       ],
     },
   ];

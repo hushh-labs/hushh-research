@@ -60,7 +60,7 @@ import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
-import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
+import { OneNotificationPermissionDialog } from "@/components/feed/feed-push-prompt";
 import { GlobalVoiceActionHandlers } from "@/components/agent/global-voice-action-handlers";
 import { ProfileIdentityVoiceRefresh } from "@/components/profile/profile-identity-voice-refresh";
 import { GlobalConsentActionHandlers } from "@/components/agent/global-consent-action-handlers";
@@ -73,6 +73,7 @@ import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { AppTopShell } from "@/components/app-ui/top-app-bar";
 import { NativeWorkspaceSeat } from "@/components/app-ui/native-workspace-seat";
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";
+import { PreviousPageKeeper } from "@/components/app-ui/previous-page-keeper";
 import { AppProfileEdgeGesture } from "@/components/app-ui/app-profile-edge-gesture";
 import { ProfilePane } from "@/components/app-ui/profile-pane";
 import { PersonProfilePreview } from "@/components/connections/person-profile-preview";
@@ -96,6 +97,7 @@ import {
 import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
+import { TopBarExtensionScope } from "@/components/app-ui/top-bar-route-extension";
 import { Toaster } from "@/components/ui/sonner";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
@@ -564,12 +566,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       isOneInvitation: isRootOneInvitation,
     },
   );
-  const isChatSurfaceRoute =
-    isCanonicalChatRoute ||
-    normalizedShellPathname === ROUTES.HOME ||
-    normalizedShellPathname === ROUTES.AGENT ||
-    normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
-  const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
   const isConsentSurfaceRoute =
     normalizedShellPathname === ROUTES.CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
@@ -577,11 +573,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname.startsWith("/one/consents/") ||
     normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
-  const isConnectSurfaceRoute =
-    normalizedShellPathname === ROUTES.CONNECT ||
-    normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
-    normalizedShellPathname === "/connect" ||
-    normalizedShellPathname.startsWith("/connect/");
   const isProfileSurfaceRoute =
     normalizedShellPathname === ROUTES.PROFILE ||
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
@@ -599,24 +590,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isConsentSurfaceRoute &&
-    !isProfileSurfaceRoute &&
-    !focusedLocationMap &&
-    !focusedLocationChromeFlow &&
-    !focusedConnectCircleChromeFlow &&
-    !profilePaneOpen;
-  const showShellNotificationBanner =
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    !hideGlobalChrome &&
-    !shouldLockFullscreenRoot &&
-    !isChatSurfaceRoute &&
-    !isOneHomeSurfaceRoute &&
-    !isConsentSurfaceRoute &&
-    !isConnectSurfaceRoute &&
-    !chromeState.useOnboardingChrome &&
-    !isPublicRoute(normalizedShellPathname) &&
-    !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -1177,6 +1150,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
           overlays, so position is unaffected. */}
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
+      <PreviousPageKeeper
+        pathname={normalizedShellPathname}
+        search={searchParams?.toString() ?? ""}
+        owner={retainedDeckEnabled ? (userId ?? null) : null}
+      />
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
       <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
@@ -1291,7 +1269,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         ? (searchParams?.get("return_to") ?? null)
                         : null
                     }
-                    showFeedNotificationBanner={showShellNotificationBanner}
                     showNotificationPermissionDialog={showNotificationPermissionDialog}
                   />
                   {activeRetainedSlot === null ? (
@@ -1299,6 +1276,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     /* infinity-scroll-edge stamps active/edge attributes imperatively
                        from AmbientChromeController before suspended routes finish hydrating. */
                     <div
+                      data-app-route-stage=""
                       className="flex flex-col flex-1 min-h-0"
                       suppressHydrationWarning
                       data-infinity-scroll-stage={
@@ -1348,9 +1326,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         >
                           <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
                             <OnboardingJourneyGuard>
-                              <OneAppNotificationBanner
-                                enabled={showShellNotificationBanner}
-                                dialogEnabled={showNotificationPermissionDialog}
+                              <OneNotificationPermissionDialog
+                                enabled={showNotificationPermissionDialog}
                                 pathname={normalizedShellPathname}
                               />
                               <MemoizedRouteContent>{children}</MemoizedRouteContent>
@@ -1362,6 +1339,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   ) : null}
                 </ConsentSheetProvider>
             </Suspense>
+            <div data-top-bar-travel="" className="contents" />
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
@@ -1419,7 +1397,9 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </PersonaProvider>
           </CacheProvider>
         </AuthProvider>
-        <Toaster visibleToasts={1} closeButton />
+        <TopBarExtensionScope>
+          <Toaster visibleToasts={1} closeButton />
+        </TopBarExtensionScope>
       </StepProgressProvider>
     </>
   );

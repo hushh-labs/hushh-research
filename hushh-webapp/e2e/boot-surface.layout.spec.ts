@@ -1,12 +1,11 @@
 import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { verifyRecoveryWheelAccess } from "./fixtures/vault-recovery-wheel";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
-import { HUSHH_MARK_PATH } from "../lib/brand/hushh-mark";
 
 /**
  * The boot surface, measured in a real browser.
@@ -43,7 +42,7 @@ const LEGACY_LABELS: Record<(typeof STAGES)[number], string> = {
 };
 // The native asset is the continuity reference, independently of runtime CSS.
 async function inkBounds(png: Buffer) {
-  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(png).flatten({ background: "#ffffff" }).raw().toBuffer({ resolveWithObject: true });
   const bg = [data[0], data[1], data[2]];
   let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
   for (let y = 0; y < info.height; y++)
@@ -64,7 +63,7 @@ const SHOT_DIR = process.env.BOOT_SURFACE_SHOT_DIR;
 test.beforeAll(async () => {
   const root = process.cwd();
   SPLASH = await inkBounds(fs.readFileSync(path.join(root,
-    "ios/App/App/Assets.xcassets/Splash.imageset/Default@3x~universal~anyany.png")));
+    "ios/App/App/Assets.xcassets/SplashMark.imageset/splash-mark@3x.png")));
   const { build } = await import("vite");
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
@@ -110,7 +109,8 @@ test.beforeAll(async () => {
       },
     },
   );
-  css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle();
+  css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle()
+    + fs.readFileSync(path.join(root, "app/boot-mark.css"), "utf8");
 });
 
 type OpenOptions = {
@@ -130,19 +130,10 @@ async function open(page: Page, options: OpenOptions) {
     contentType: "text/html",
     body: `<!doctype html><html class="${[dark ? "dark" : "", native ? "native-ios" : ""].join(" ")}"><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
-  const mark = fs.readFileSync(path.join(process.cwd(), "public/brand/hushh-mark.png"));
-  const markUrl = new URL(HUSHH_MARK_PATH, "http://localhost");
-  await page.route((url) => url.pathname === markUrl.pathname, (route) => route.fulfill({ contentType: "image/png", body: mark }));
-  await page.route("**/_next/image?**", (route) => new URL(new URL(route.request().url()).searchParams.get("url") ?? "/", "http://localhost").pathname === markUrl.pathname
-    ? route.fulfill({ contentType: "image/png", body: mark }) : route.continue());
   await page.goto(`http://localhost/boot-surface${stage ? `#stage=${stage}` : ""}`);
   await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await page.locator("[data-boot-surface]").waitFor({ state: "attached" });
-  await expect.poll(() => page.locator("[data-hushh-mark] img").evaluate((node) => {
-    const image = node as HTMLImageElement;
-    return image.complete && image.naturalWidth > 0;
-  })).toBe(true);
 }
 
 async function settleIdle(page: Page) {
@@ -242,15 +233,15 @@ async function measure(page: Page): Promise<Geometry> {
 const centreX = (b: Box) => b.left + b.width / 2;
 const centreY = (b: Box) => b.top + b.height / 2;
 
-function assertGrid(g: Geometry, label: string, native = false) {
+function assertGrid(g: Geometry, label: string) {
   expect.soft(g.surfaceCount, `${label}: one surface`).toBe(1);
   expect.soft(g.scrollWidth, `${label}: horizontal scroll`).toBeLessThanOrEqual(g.viewport.width);
 
-  // The mark: centred on the viewport to half a pixel, 96 pt on the web
-  // grid, the splash's 403/2732 of the screen height on a phone shell.
+  // The mark: centred on the viewport to half a pixel, 96 pt
+  // everywhere, the same size as the phone's launch screen.
   expect.soft(Math.abs(centreX(g.mark) - g.viewport.width / 2), `${label}: mark centre x`).toBeLessThanOrEqual(HALF_PX);
   expect.soft(Math.abs(centreY(g.mark) - g.viewport.height / 2), `${label}: mark centre y`).toBeLessThanOrEqual(HALF_PX);
-  const markSize = native ? (g.viewport.height * SPLASH.height) / SPLASH.size : 96;
+  const markSize = 96;
   expect.soft(Math.abs(g.mark.width - markSize), `${label}: mark width`).toBeLessThanOrEqual(HALF_PX);
   expect.soft(Math.abs(g.mark.height - markSize), `${label}: mark height`).toBeLessThanOrEqual(HALF_PX);
 
@@ -618,17 +609,16 @@ for (const dark of [false, true])
       dark ? "rgb(17, 17, 17)" : "rgb(255, 255, 255)",
     );
     const g = await measure(page);
-    assertGrid(g, `ios launch ${dark ? "dark" : "light"}`, true);
+    assertGrid(g, `ios launch ${dark ? "dark" : "light"}`);
     await shot(page, `ios-launch-session-393-${dark ? "dark" : "light"}`);
 
     // The canonical brand image continues the native splash on every engine.
-    const splash = dark ? await inkBounds(fs.readFileSync(path.join(process.cwd(),
-      "ios/App/App/Assets.xcassets/Splash.imageset/Default@3x~universal~anyany-dark.png"))) : SPLASH;
-    const scale = g.viewport.height / splash.size; // aspect-fill of a square on a tall screen
-    const offsetX = (g.viewport.width - g.viewport.height) / 2;
+    const splash = SPLASH;
+    const scale = 96 / splash.size; // drawn at 96 pt in the middle of any screen
+    const offsetX = (g.viewport.width - 96) / 2;
     const expected = {
       left: offsetX + splash.left * scale,
-      top: splash.top * scale,
+      top: (g.viewport.height - 96) / 2 + splash.top * scale,
       width: splash.width * scale,
       height: splash.height * scale,
     };

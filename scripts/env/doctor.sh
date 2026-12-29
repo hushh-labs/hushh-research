@@ -18,6 +18,7 @@ Description:
   - effective backend/frontend targets
   - missing tools/secrets/placeholders
   - hosted/local drift risks
+  - optional test accounts and surfaces
 USAGE
 }
 
@@ -613,13 +614,15 @@ elif [ "$ACTIVE_PROFILE_MATCH" != "true" ]; then
   APP_READY="false"
 fi
 
+account_doctor="$REPO_ROOT/hushh-webapp/scripts/testing/test-accounts-doctor.mjs"
 if [ "$JSON_OUTPUT" = "true" ]; then
-  python3 - "$PROFILE" "$STATUS_TEXT" "$SOURCE_STATUS" "$ACTIVATION_STATUS" "$APP_READY" "$EXPECTED_BACKEND_MODE" "$EXPECTED_FRONTEND_MODE" "$REPORT_FILE" <<'PY'
+  accounts="$(node "$account_doctor" "$PROFILE" --json 2>/dev/null || echo '{"warning":"Test account check unavailable."}')"
+  python3 - "$PROFILE" "$STATUS_TEXT" "$SOURCE_STATUS" "$ACTIVATION_STATUS" "$APP_READY" "$EXPECTED_BACKEND_MODE" "$EXPECTED_FRONTEND_MODE" "$REPORT_FILE" "$accounts" <<'PY'
 import json
 import pathlib
 import sys
 
-profile, status_text, source_status, activation_status, app_ready, backend_mode, frontend_mode, report_path = sys.argv[1:]
+profile, status_text, source_status, activation_status, app_ready, backend_mode, frontend_mode, report_path, accounts = sys.argv[1:]
 checks = []
 for line in pathlib.Path(report_path).read_text(encoding="utf-8").splitlines():
     key, status, detail = line.split("|", 2)
@@ -634,6 +637,7 @@ payload = {
     "backend_mode": backend_mode,
     "frontend_mode": frontend_mode,
     "checks": checks,
+    "test_accounts": json.loads(accounts),
 }
 print(json.dumps(payload, indent=2))
 PY
@@ -659,6 +663,9 @@ while IFS='|' read -r key status detail; do
   esac
   printf '  %-28s %-5s %s\n' "$key" "$icon" "$detail"
 done <"$REPORT_FILE"
+
+echo ""
+node "$account_doctor" "$PROFILE" 2>/dev/null || echo "Test accounts: check unavailable."
 
 if [ "$SOURCE_READY" != "true" ]; then
   exit 1
