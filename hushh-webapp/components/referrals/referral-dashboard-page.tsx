@@ -297,7 +297,7 @@ export function useReferralDashboardModel() {
     if (!link || !isCurrent()) return;
     try {
       const delivery = await shareLink({ title: "Join me on Hushh One", text: "Join me on Hushh One", dialogTitle: "Share your invite", url: link }, isCurrent);
-      if (isCurrent() && delivery === "copied") morphyToast.success("Invite link copied");
+      if (isCurrent() && delivery === "copied") morphyToast.success("Link copied.");
     } catch (cause) {
       if (isCurrent() && !isShareCancellationError(cause)) morphyToast.error("Could not share your invite. Please try again.");
     }

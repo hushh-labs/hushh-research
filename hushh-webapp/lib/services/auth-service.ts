@@ -829,7 +829,7 @@ export class AuthService {
         const user =
           firebaseUser ||
           this.createUserFromNative(result.user, idToken, "password");
-        toast.success("Signed in successfully", { id: toastId });
+        toast.dismiss(toastId);
 
         return {
           user,
@@ -1049,7 +1049,7 @@ export class AuthService {
       const user =
         firebaseUser || this.createUserFromNative(nativeAuthUser, idToken);
 
-      toast.success("Signed in successfully", { id: toastId });
+      toast.dismiss(toastId);
 
       // Contacts authorization is separate from a successful Firebase login.
       // Android's legacy accessToken alias is deliberately never used here.
@@ -1389,7 +1389,7 @@ export class AuthService {
         matchingFirebaseUser ||
         this.createUserFromNativeApple(nativeAuthUser, idToken);
 
-      toast.success("Signed in successfully", { id: toastId });
+      toast.dismiss(toastId);
 
       return {
         user,

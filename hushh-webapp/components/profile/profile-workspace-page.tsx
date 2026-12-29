@@ -3339,11 +3339,6 @@ function ProfilePageContent({
       }));
       await Promise.all([refreshConsentCenter(true), refreshPkmMetadata(true)]);
       if (!operation.current()) return;
-      morphyToast.success(
-        nextPosture === "private"
-          ? "This section is private."
-          : "One will ask before sharing this section.",
-      );
     } catch (error) {
       if (!operation.current()) return;
       const message =
@@ -5210,7 +5205,6 @@ function ProfilePageContent({
               setTimeout(() => {
                 vaultUnlockCompletingRef.current = false;
               }, 0);
-              morphyToast.success("Vault unlocked.");
               return;
             }
             if (pendingProfileTarget) {
@@ -5226,7 +5220,6 @@ function ProfilePageContent({
             setTimeout(() => {
               vaultUnlockCompletingRef.current = false;
             }, 0);
-            morphyToast.success("Vault unlocked.");
           }}
         />
       )}

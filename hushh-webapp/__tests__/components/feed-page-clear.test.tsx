@@ -257,7 +257,7 @@ describe("Feed history interactions", () => {
     view.rerender(<FeedPage />);
     expect(mocks.feedRowRender).toHaveBeenCalledWith("5", keep);
     keep();
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Kept in Feed");
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
   describe("automatic history pagination", () => {

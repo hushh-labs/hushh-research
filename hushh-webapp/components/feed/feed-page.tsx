@@ -159,7 +159,7 @@ const FEED_VOICE_ACTIONS = listKaiActionsForSurface({ screen: "one_feed" })
   }));
 
 function notifyItemKept() {
-  toast.success("Kept in Feed");
+  // Keeping a swiped item snaps the row back into Feed without extra toast noise.
 }
 
 export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
