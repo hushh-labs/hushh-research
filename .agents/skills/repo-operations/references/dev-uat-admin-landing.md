@@ -14,6 +14,8 @@ paths so mixed protected PRs never attach a second approval group. Run
 to route ordinary PRs to `allowed-maintainers-to-approve` or protected and
 semantic-protected changes to `pipeline-editors` only.
 The ordinary maintainer Team cannot override protected approval.
+An urgent UAT hotfix branch (`hotfix/uat-`, `uat-hotfix/` or `fix/uat-hotfix-`) is
+not ordinary work: the queue admits it only when a live pipeline editor queues it.
 
 Use this bounded preflight before requesting the queue:
 
@@ -42,8 +44,9 @@ Use this bounded preflight before requesting the queue:
 
 Main-owned queue admission reads current GitHub Team membership, rechecks
 authorization before clearance and requires pipeline-editor approval for protected
-changes. A direct `--admin` command is a separate bypass;
-do not use it as a substitute for combined-result evidence.
+changes. Never use a direct `--admin` command. When a check is failed or stuck and
+the change cannot wait, an organization admin uses the
+[emergency merge](admin-release-sop.md#3d-emergency-merge-past-a-failed-or-stuck-check).
 
 `./bin/hushh agents admin-merge` is the bounded **pipeline-editor author exception**
 for Main, Dev and UAT. An eligible live pipeline-editor may explicitly approve
