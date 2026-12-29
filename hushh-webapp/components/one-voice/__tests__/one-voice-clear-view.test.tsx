@@ -125,8 +125,7 @@ describe("Clear chat view", () => {
     expect(ctrl.sendText).not.toHaveBeenCalled();
     expect(ctrl.setMuted).not.toHaveBeenCalled();
     expect(ctrl.start).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledOnce();
-    expect(toast.success).toHaveBeenCalledWith("Chat view cleared");
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("keeps a compact conversation panel after the history is gone", () => {

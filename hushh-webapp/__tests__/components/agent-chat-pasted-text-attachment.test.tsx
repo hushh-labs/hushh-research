@@ -195,7 +195,7 @@ describe("text attachment viewer", () => {
       fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     });
     expect(copy).toHaveBeenCalledWith(PASTE);
-    expect(success).toHaveBeenCalledWith("Copied the whole text.");
+    expect(success).toHaveBeenCalledWith("Copied.");
   });
 
   it("renders a 50k-character paste in bounded chunks and finds past them", async () => {

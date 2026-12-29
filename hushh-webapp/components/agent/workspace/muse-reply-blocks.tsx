@@ -163,7 +163,7 @@ export function MuseBlockActionMenu({
     setOpen(false);
     try {
       await copyTextToClipboard(text);
-      morphyToast.success("Copied");
+      morphyToast.success("Copied.");
     } catch {
       morphyToast.error(role === "user" ? "Could not copy message." : "Could not copy response.");
     }
@@ -615,7 +615,7 @@ export function MessageLongPressSheet({
   const handleCopy = async (text: string) => {
     try {
       await copyTextToClipboard(text);
-      morphyToast.success("Copied");
+      morphyToast.success("Copied.");
       onClose();
     } catch {
       morphyToast.error("Could not copy.");
@@ -632,7 +632,7 @@ export function MessageLongPressSheet({
     }
     try {
       await copyTextToClipboard(selected);
-      morphyToast.success("Copied");
+      morphyToast.success("Copied.");
       onClose();
     } catch {
       setSelectionError("Could not copy. Use your device's Copy command.");

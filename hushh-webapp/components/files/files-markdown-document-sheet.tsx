@@ -320,7 +320,7 @@ export function FilesMarkdownDocumentSheet({
     const copiedOk = await copyToClipboard(content);
     if (copiedOk) {
       setCopied(true);
-      morphyToast.success("Copied to clipboard");
+      morphyToast.success("Copied.");
       setTimeout(() => setCopied(false), 1800);
     }
   }, [target, fullMarkdownForPreview, draftBody]);

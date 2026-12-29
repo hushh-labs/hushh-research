@@ -75,7 +75,7 @@ export function useWalletReferralOwner({
   const copyLink = async () => {
     if (!summary) return;
     const copied = await copyWalletCardLink(summary.link);
-    if (visitRef.current === visit) notify(() => copied ? morphyToast.success("Link copied") : morphyToast.error("Could not copy"));
+    if (visitRef.current === visit) notify(() => copied ? morphyToast.success("Link copied.") : morphyToast.error("Could not copy"));
   };
   return { busy, confirmRevoke, setConfirmRevoke, addToWallet, revokeAccess, copyLink };
 }

@@ -14,7 +14,6 @@ import { proposalBody } from "@/lib/calendar/calendar-proposal-mail";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
 import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
-import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { MeetingTimeFields, type ReadMeetingDay } from "./calendar-followup-meeting-review";
@@ -94,7 +93,6 @@ export function CalendarMailReview({ readDay, request, zone, busy, onClose, onRe
     setFailed("");
     try {
       await completeMailRequest({ userId, vaultKey, vaultOwnerToken }, request, controller.signal, () => holdsMailbox(lanes.current, request.box));
-      toast("Marked done.");
       onClose();
     } catch (error) {
       if (!controller.signal.aborted) setFailed(error instanceof Error ? error.message : "This could not be saved. Try again.");

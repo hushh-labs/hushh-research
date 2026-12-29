@@ -417,7 +417,6 @@ function SecretsListBody({
         patch,
       );
       if (ok) {
-        morphyToast.info("Access policy updated.");
         await model.refresh();
       } else {
         morphyToast.error("Could not update access policy.");

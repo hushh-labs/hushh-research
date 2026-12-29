@@ -1233,9 +1233,8 @@ describe("AuthService native Google provider parity", () => {
     await AuthService.signInWithGoogle();
 
     expect(toast.loading).toHaveBeenCalledWith("Signing in with Google...");
-    expect(toast.success).toHaveBeenCalledWith("Signed in successfully", {
-      id: "toast-id",
-    });
+    expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("recognizes the iOS Google SDK cancellation and preserves provider failures", async () => {

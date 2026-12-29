@@ -1408,7 +1408,6 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           onSuccess={() => {
             setVaultUnlockOpen(false);
             setHasVault(true);
-            toast.success("Vault unlocked.");
           }}
         />
       ) : null}

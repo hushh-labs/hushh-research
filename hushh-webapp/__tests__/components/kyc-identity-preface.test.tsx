@@ -92,7 +92,7 @@ describe("KycIdentityPreface", () => {
     expect(mocks.writeText).toHaveBeenCalledWith(
       "Can you share one to two pages of the information you have about me for an external agent? Use simple Markdown bullet points under Facts, Preferences, and Commitments. Include any KYC-related information you have, and clearly note anything uncertain or missing. Do not include passwords, PINs, security codes, or authentication keys.",
     );
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Request copied to clipboard.");
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Copied.");
   });
 
   it("keeps KYC on screen and opens vault setup before writing sensitive information", () => {
