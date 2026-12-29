@@ -4071,4 +4071,58 @@ describe("optional Circle description metadata", () => {
     expect(within(list).getByText("Kushal Trivedi")).toBeInTheDocument();
     expect(within(list).getByText("Neelesh Meena")).toBeInTheDocument();
   });
+
+  it("spans PersonProfileLink across the mobile avatar and copy columns so labels do not collapse to 40px", async () => {
+    const trustedCircle: OneLocationCircleDetail = {
+      ...circle("trusted-1", "Trusted"),
+      systemKind: "trusted",
+      memberCount: 3,
+      members: [
+        {
+          userId: "owner-1",
+          displayName: "Girisangar J",
+          role: "owner",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "self",
+        },
+        {
+          userId: "member-connected",
+          displayName: "Jhumma Kumari",
+          publicPersonRef: "11111111-1111-4111-8111-111111111111",
+          role: "member",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "connected",
+        },
+        {
+          userId: "member-unconnected",
+          displayName: "New Member",
+          publicPersonRef: "22222222-2222-4222-8222-222222222222",
+          role: "member",
+          canReceiveLocation: true,
+          phoneVerified: true,
+          relationship: "none",
+        },
+      ],
+    };
+    render(
+      <CircleDetailFlow
+        circleId="trusted-1"
+        {...detailProps(vi.fn(async () => trustedCircle))}
+        currentUserId="owner-1"
+      />,
+    );
+
+    const connectedLink = await screen.findByRole("link", {
+      name: "View Jhumma Kumari profile",
+    });
+    expect(connectedLink).toHaveClass("col-span-2", "sm:col-span-1");
+    expect(connectedLink).not.toHaveClass("col-span-3");
+
+    const unconnectedLink = screen.getByRole("link", {
+      name: "View New Member profile",
+    });
+    expect(unconnectedLink).toHaveClass("col-span-3", "sm:col-span-1");
+  });
 });

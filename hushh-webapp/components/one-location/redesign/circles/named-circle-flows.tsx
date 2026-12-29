@@ -1520,7 +1520,7 @@ function CircleMemberRow({
       <div
         className={cn(
           "min-w-0 flex-1",
-          hasRelationshipControl && CIRCLE_MEMBER_ACTION_COPY_CLASSNAME,
+          hasRelationshipControl && !memberProfileHref && CIRCLE_MEMBER_ACTION_COPY_CLASSNAME,
         )}
       >
         <p data-profile-role="name" className={cn(CIRCLE_MEMBER_NAME_ROW_CLASSNAME, "flex items-center gap-1.5")}>
@@ -1556,7 +1556,10 @@ function CircleMemberRow({
         <PersonProfileLink
           href={memberProfileHref}
           aria-label={`View ${memberName} profile`}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+            hasRelationshipControl ? "col-span-3 sm:col-span-1" : "col-span-2 sm:col-span-1",
+          )}
         >
           {memberIdentity}
         </PersonProfileLink>
