@@ -322,7 +322,9 @@ import {
 import {
   deriveLocationEnabled,
   readOneLocationControlState,
+  readTimedPauseRestorePreviewPreference,
   updateOneLocationControlState,
+  writeTimedPauseRestorePreviewPreference,
   type AutoApproveScope,
 } from "@/lib/one-location/location-control-state";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -12174,6 +12176,7 @@ export function OneLocationAgentPageContent({
           };
         }
         if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          writeTimedPauseRestorePreviewPreference(auth.userId, null);
           void resumeLocationUpdates(vaultOwnerToken)
             .then((updated) => {
               if (auth.userId) {
@@ -12253,6 +12256,7 @@ export function OneLocationAgentPageContent({
       setBusy((current) => (current === "selfLocation" ? null : current));
 
       automaticPrivatePublishingAllowedRef.current = false;
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
       updateOneLocationControlState(auth.userId, (current) => ({
         ...current,
         paused: true,
@@ -14542,6 +14546,7 @@ export function OneLocationAgentPageContent({
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
       const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      const wasLocationActive = locationEnabled || locationControl.selfPreviewEnabled;
       if (previousSettings) {
         LocationAccountSettingsResource.write(auth.userId, {
           ...previousSettings,
@@ -14553,6 +14558,7 @@ export function OneLocationAgentPageContent({
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
         LocationAccountSettingsResource.write(auth.userId, updated);
+        writeTimedPauseRestorePreviewPreference(auth.userId, wasLocationActive);
         updateOneLocationControlState(auth.userId, (current) => ({
           ...current,
           paused: true,
@@ -14572,7 +14578,12 @@ export function OneLocationAgentPageContent({
         setAccountSettingsBusy(false);
       }
     },
-    [auth.userId, vaultOwnerToken],
+    [
+      auth.userId,
+      locationControl.selfPreviewEnabled,
+      locationEnabled,
+      vaultOwnerToken,
+    ],
   );
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
@@ -14589,10 +14600,31 @@ export function OneLocationAgentPageContent({
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
       LocationAccountSettingsResource.write(auth.userId, updated);
-      updateOneLocationControlState(auth.userId, (current) => ({
-        ...current,
-        paused: false,
-      }));
+      const priorActive = readTimedPauseRestorePreviewPreference(auth.userId);
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
+      const canRestorePreview =
+        priorActive === true && !locationBlockReason(permission);
+      if (canRestorePreview) {
+        automaticPrivatePublishingAllowedRef.current = true;
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+          selfPreviewEnabled: true,
+        }));
+        if (permission?.state === "granted") {
+          void ensureForegroundLocationReady({
+            capturePoint: true,
+            autoOpenSettings: false,
+            announce: false,
+            fastNetworkFallback: true,
+          }).catch(() => undefined);
+        }
+      } else {
+        updateOneLocationControlState(auth.userId, (current) => ({
+          ...current,
+          paused: false,
+        }));
+      }
       toast.success("Location updates resumed.");
     } catch (error) {
       if (previousSettings) {
@@ -14604,7 +14636,12 @@ export function OneLocationAgentPageContent({
     } finally {
       setAccountSettingsBusy(false);
     }
-  }, [auth.userId, vaultOwnerToken]);
+  }, [
+    auth.userId,
+    ensureForegroundLocationReady,
+    permission,
+    vaultOwnerToken,
+  ]);
 
   useEffect(() => {
     if (isWeb()) return;

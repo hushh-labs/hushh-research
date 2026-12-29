@@ -1065,4 +1065,15 @@ describe("SavedLocationsSection", () => {
       await screen.findByText("Kasturba Road, Bengaluru"),
     ).toBeInTheDocument();
   });
+
+  it("shows Home, Work, and Custom place quick presets without the Palace typo", async () => {
+    mocks.loadSavedLocations.mockResolvedValue([]);
+    render(<SavedLocationsSection />);
+
+    const presets = await screen.findByTestId("saved-locations-quick-presets");
+    expect(presets.textContent).toContain("+ Home");
+    expect(presets.textContent).toContain("+ Work");
+    expect(presets.textContent).toContain("+ Custom place");
+    expect(presets.textContent).not.toContain("Palace");
+  });
 });
