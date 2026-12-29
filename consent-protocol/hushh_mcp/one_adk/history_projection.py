@@ -821,9 +821,9 @@ def project_conversation_history(
                 if any(
                     checked_shopping_result(part.function_response)
                     for source in turn_events.get(turn, [])
-                    if source.author == "one" and not source.partial
+                    if source.author == "one" and not getattr(source, "partial", True)
                     for part in getattr(source.content, "parts", None) or []
-                    if part.function_response and not part.thought
+                    if part.function_response and not getattr(part, "thought", True)
                 ):
                     metadata = {**(metadata or {}), "shoppingChecked": True}
                 if any(offers_file(result) for result in results):
