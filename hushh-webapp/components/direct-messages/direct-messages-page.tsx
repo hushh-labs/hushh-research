@@ -4797,7 +4797,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       type="button"
                       className={styles.contactInfoItem}
                       onClick={() => {
-                        if (contactInfoTab === "media" && msg.attachment?.type?.startsWith("image/")) {
+                        if (contactInfoTab === "media" && msg.attachment?.kind === "photo") {
                           setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
                           setMediaGalleryTab("media");
                           setMediaGalleryOpen(true);
