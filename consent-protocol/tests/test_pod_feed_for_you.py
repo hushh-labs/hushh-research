@@ -204,6 +204,14 @@ def test_morning_run_follows_the_owner_day():
     assert not feed.due_this_morning({"day": "2026-12-27"}, NOW)
 
 
+def test_a_failed_run_waits_before_the_next_try():
+    at = datetime(2026, 12, 28, 2, 0, tzinfo=UTC)
+    failed = {"timezone": "Asia/Kolkata", "day": "2026-12-27", "status": "failed"}
+    assert not feed.due_this_morning({**failed, "attempted_at": at.isoformat()}, at.replace(hour=4))
+    assert feed.due_this_morning({**failed, "attempted_at": at.isoformat()}, at.replace(hour=5))
+    assert feed.due_this_morning({**failed, "attempted_at": "garbled"}, at)
+
+
 @pytest.mark.asyncio
 async def test_another_owner_reads_nothing(log):
     await _memory(log, CORE + "\n" + FEED_PAGE)
@@ -374,6 +382,29 @@ async def test_background_off_stops_the_chain(log, offers):
         log, **OWNER, timezone=None, now=NOW, generator=_cards("B")
     )
     assert status == "background_off" and sent == []
+
+
+@pytest.mark.asyncio
+async def test_the_morning_wake_books_nothing_when_background_work_is_off(log, offers):
+    sent, _ = offers
+    await _memory(log, CORE + "\n" + FEED_PAGE)
+    await feed.generate_for_you(log, **OWNER, timezone="UTC", now=NOW, generator=_cards("A"))
+    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": False})
+    tomorrow = datetime(2026, 12, 29, 7, 45, tzinfo=UTC)
+    generator = _cards("B")
+    assert (
+        await feed.wake_for_you(log, **OWNER, now=tomorrow, generator=generator) == "background_off"
+    )
+    assert sent == [] and generator.calls == []
+    assert "wake_due_at" not in await feed.read_for_you(log, **OWNER)
+
+
+@pytest.mark.asyncio
+async def test_the_morning_wake_books_nothing_without_memory(log, offers):
+    sent, _ = offers
+    generator = _cards("B")
+    assert await feed.wake_for_you(log, **OWNER, now=NOW, generator=generator) == "no_memory"
+    assert sent == [] and generator.calls == []
 
 
 def test_hub_builds_one_signed_task_to_the_owners_wake(monkeypatch):

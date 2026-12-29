@@ -594,6 +594,8 @@ async def generate_for_you(
 
 # --- Refresh and the daily run ----------------------------------------------------------
 
+#: After a failed run, the hourly check waits this long before trying again.
+_RETRY_AFTER_FAILURE = timedelta(hours=3)
 _running: asyncio.Task[Status] | None = None
 #: Fire-and-forget bookings, held so they are not collected mid-flight.
 _booking: set[asyncio.Task[Any]] = set()
@@ -779,11 +781,21 @@ async def wake_for_you(
     now: datetime | None = None,
     generator: Generator | None = None,
 ) -> str:
-    """The signed morning wake: book tomorrow first, then make today's cards and wait.
+    """The signed morning wake: check the owner allows background work, book tomorrow,
+    then make today's cards and wait.
 
-    Booking first keeps the chain alive when today's run fails. Waiting keeps the
-    request, and so the sandbox, open until the cards are stored.
+    Lockdown, background work off or no memory ends the chain here: nothing is booked
+    until the app opens again. Booking before the run keeps the chain alive when today's
+    run fails. Waiting keeps the request, and so the sandbox, open until the cards are stored.
     """
+    from hushh_mcp.services.pod_memory_document import read_memory_document
+
+    document = await read_memory_document(
+        log, hushh_id=hushh_id, owner_user_id=owner_user_id, background=True
+    )
+    if document is None or not document.markdown:
+        logger.info("pod_feed_for_you.wake outcome=stopped")
+        return "no_memory" if document is None else "background_off"
     await _book_quietly(log, hushh_id=hushh_id, owner_user_id=owner_user_id, now=now)
     state = await refresh_for_you(
         log,
@@ -809,7 +821,22 @@ def due_this_morning(record: dict[str, Any] | None, now: datetime) -> bool:
         # Until the app has opened once, the owner's day is unknown.
         return False
     local = now.astimezone(_zone(record.get("timezone")))
-    return local.hour >= MORNING_HOUR and record.get("day") != local.date().isoformat()
+    if local.hour < MORNING_HOUR or record.get("day") == local.date().isoformat():
+        return False
+    # After a failed run, wait before asking the owner's AI account again.
+    return not _failed_recently(record, now)
+
+
+def _failed_recently(record: dict[str, Any], now: datetime) -> bool:
+    if record.get("status") != "failed":
+        return False
+    try:
+        attempted = datetime.fromisoformat(str(record.get("attempted_at")))
+    except ValueError:
+        return False
+    if attempted.tzinfo is None:
+        attempted = attempted.replace(tzinfo=UTC)
+    return now - attempted < _RETRY_AFTER_FAILURE
 
 
 async def run_daily_for_you() -> None:
