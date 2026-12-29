@@ -33,6 +33,7 @@ import {
   AppPageContentRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
+import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import { NearbyDirectories } from "@/components/connect/nearby-directories";
 import { MutualConnectionsList } from "@/components/connect/mutual-connections-list";
 import { openPersonProfilePreview, PERSON_PROFILE_PREVIEW_EVENT } from "@/lib/connections/person-profile-preview";
@@ -1101,7 +1102,9 @@ export default function ConnectPageClient() {
   const [directoryRefused, setDirectoryRefused] = useState(false);
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const tabActive = useRetainedTabActive();
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
+  if (!tabActive && pendingRemoveTarget) setPendingRemoveTarget(null);
   const requestRemoval = useCallback((connection: ConnectionSummaryEntry) => {
     setPendingRemoveTarget(userId
       ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection }
@@ -1641,8 +1644,8 @@ export default function ConnectPageClient() {
     };
   }, [reconcileConnectionSurfaces, userId]);
 
-  useEffect(() => {
-    if (!userId || surface === "circles") return;
+  useLayoutEffect(() => {
+    if (!tabActive || !userId || surface === "circles") return;
     // A remote graph push is the immediate path. Keep a bounded repair read
     // while Connect remains visible, since FCM and SSE are best-effort.
     const timer = window.setInterval(() => {
@@ -1657,7 +1660,7 @@ export default function ConnectPageClient() {
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [reconcileConnectionSurfaces, surface, userId]);
+  }, [reconcileConnectionSurfaces, surface, tabActive, userId]);
 
   // Push is the primary "your request was accepted" signal, but native has no
   // SSE fallback. While a sent request is pending and this screen is visible,
