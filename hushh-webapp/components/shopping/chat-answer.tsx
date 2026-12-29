@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, ChevronDown, Headphones, RefreshCw } from "lucide-react";
+import { ArrowUpRight, AudioLines, ChevronDown, RefreshCw } from "@/components/icons";
 import { rewardCents } from "./card-offers";
 import type { Comparison } from "./comparison";
 import "./chat-answer.css";
@@ -58,7 +58,7 @@ export function ShoppingAnswer({
         </div>
         <div className="sc-identity">
           <span>
-            <Headphones size={14} /> Open-back headphones
+            <AudioLines size={14} /> Open-back headphones
           </span>
           <h3>
             Sennheiser
