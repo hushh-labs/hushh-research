@@ -247,7 +247,6 @@ export function LocationPeople({
             requestId: request.id,
           });
           OneLocationStateResource.mergeRequestStatus(workspace.userId, denied);
-          morphyToast.success("Request declined.");
         } else {
           const withdrawn = await OneLocationService.withdrawRequest({
             vaultOwnerToken: workspace.vaultOwnerToken,
@@ -257,7 +256,6 @@ export function LocationPeople({
             workspace.userId,
             withdrawn,
           );
-          morphyToast.success("Request withdrawn.");
         }
         await workspace.refresh({ invalidate: true });
       } catch (error) {
