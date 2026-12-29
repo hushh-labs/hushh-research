@@ -8,8 +8,8 @@ export * from "@playwright/test";
 
 /** Fixtures that load the app's styles also need the page marks its <head> writes. */
 export const test = base.extend({
-  context: async ({ context }, use) => {
+  context: async ({ context }, provide) => {
     await context.addInitScript(PAGE_MARKS_SCRIPT);
-    await use(context);
+    await provide(context);
   },
 });

@@ -159,7 +159,9 @@ describe("Goals workspace", () => {
     mocks.setStatus.mockImplementation(async () => afterWrite());
     render(<GoalsWorkspace />);
     if (kind === "create") {
-      fireEvent.click(await screen.findByRole("button", { name: "New goal" }));
+      const create = await screen.findByRole("button", { name: "New goal" });
+      await waitFor(() => expect(create).toBeEnabled());
+      fireEvent.click(create);
       fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
       fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     } else {

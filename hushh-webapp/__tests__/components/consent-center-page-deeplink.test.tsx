@@ -933,9 +933,13 @@ describe("ConsentCenterPage requestId deep links", () => {
     await waitFor(() => expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(1));
     const end = beginMotion();
     try {
-      mocks.scheduleIdleSteps.mock.calls[0]![0][0]!();
-      expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(2);
-      const cancel = mocks.scheduleIdleSteps.mock.results[1]!.value;
+      // A late list refresh cancels the first turn, so ask the newest one.
+      await waitFor(() => {
+        const turns = mocks.scheduleIdleSteps.mock.calls.length;
+        mocks.scheduleIdleSteps.mock.lastCall![0][0]!();
+        expect(mocks.scheduleIdleSteps).toHaveBeenCalledTimes(turns + 1);
+      });
+      const cancel = mocks.scheduleIdleSteps.mock.results.at(-1)!.value;
       const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
       try {
         fireEvent(document, new Event("visibilitychange"));
