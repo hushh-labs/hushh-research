@@ -10,6 +10,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
 import "./surface-tokens.css";
+import "./boot-mark.css";
 import { RootLayoutClient } from "./layout-client";
 import {
   resolveAnalyticsMeasurementId,

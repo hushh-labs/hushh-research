@@ -29,7 +29,6 @@ import {
   startBootSurface,
   useBootSurfaceState,
 } from "@/lib/boot/boot-surface-store";
-import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 
 /**
  * The one boot surface.
@@ -180,7 +179,8 @@ export function BootScene({
       <div className="boot-mark" data-boot-mark="" aria-hidden="true">
         <span className="boot-mark-ring" />
         <span className="boot-mark-ring boot-mark-ring-late" />
-        <HushhMark className="boot-mark-glyph" priority />
+        {/* Drawn by app/boot-mark.css, so it paints in the same frame as the rings. */}
+        <span className="boot-mark-glyph" />
       </div>
       <div className="boot-copy" data-boot-copy="">
         <div

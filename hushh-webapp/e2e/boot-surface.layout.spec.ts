@@ -6,7 +6,6 @@ import path from "node:path";
 import sharp from "sharp";
 import { verifyRecoveryWheelAccess } from "./fixtures/vault-recovery-wheel";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
-import { HUSHH_MARK_PATH } from "../lib/brand/hushh-mark";
 
 /**
  * The boot surface, measured in a real browser.
@@ -110,7 +109,8 @@ test.beforeAll(async () => {
       },
     },
   );
-  css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle();
+  css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle()
+    + fs.readFileSync(path.join(root, "app/boot-mark.css"), "utf8");
 });
 
 type OpenOptions = {
@@ -130,19 +130,10 @@ async function open(page: Page, options: OpenOptions) {
     contentType: "text/html",
     body: `<!doctype html><html class="${[dark ? "dark" : "", native ? "native-ios" : ""].join(" ")}"><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
-  const mark = fs.readFileSync(path.join(process.cwd(), "public/brand/hushh-mark.png"));
-  const markUrl = new URL(HUSHH_MARK_PATH, "http://localhost");
-  await page.route((url) => url.pathname === markUrl.pathname, (route) => route.fulfill({ contentType: "image/png", body: mark }));
-  await page.route("**/_next/image?**", (route) => new URL(new URL(route.request().url()).searchParams.get("url") ?? "/", "http://localhost").pathname === markUrl.pathname
-    ? route.fulfill({ contentType: "image/png", body: mark }) : route.continue());
   await page.goto(`http://localhost/boot-surface${stage ? `#stage=${stage}` : ""}`);
   await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await page.locator("[data-boot-surface]").waitFor({ state: "attached" });
-  await expect.poll(() => page.locator("[data-hushh-mark] img").evaluate((node) => {
-    const image = node as HTMLImageElement;
-    return image.complete && image.naturalWidth > 0;
-  })).toBe(true);
 }
 
 async function settleIdle(page: Page) {

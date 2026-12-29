@@ -26,7 +26,9 @@ This contract keeps shadcn as the vendor primitive layer, makes Morphy UX the st
 The shushing brand mark is authored in
 `hushh-webapp/assets/brand/hushh-mark-source.svg`. Run `npm run build:brand-assets`
 in `hushh-webapp` to regenerate the shared raster mark, browser icons, native
-launcher and splash assets, and Wallet artwork. The historical source PNG is a
+launcher and splash assets, and Wallet artwork. It also writes
+`app/boot-mark.css`, which draws the mark on the loading screen from the
+stylesheet, so it paints in the same frame as the rings. The historical source PNG is a
 generated compatibility projection. Welcome artwork uses `HushhMark` in both
 themes; never render the brand as an operating-system emoji.
 
