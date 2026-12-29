@@ -896,6 +896,10 @@ html.native-keyboard-inset.kb-open
    * no-op there. Fixed/bottom-anchored surfaces subtract/pad by this so inputs
    * sit above the keyboard. See mobile-bug-log B21. */
   --kb-height: 0px;
+  /* `--kb-live-height` and `--kb-live-list-offset` stay unset on `:root` so
+   * resting CSS falls back to `--kb-height`. During Android API 30+ IME motion,
+   * KeyboardInsetManager sets them strictly on the active One chat / Messages
+   * typing bar and list leaf (`[data-kb-live="open"]`), then clears them at END. */
   /* How the on-screen keyboard moves on iOS: 0.25 s on the curve UIKit
    * reports for it (its reverse-engineered control points). A surface that
    * rides the keyboard's edge transitions on these, so it neither leads nor
@@ -4315,6 +4319,61 @@ html.native-keyboard-inset
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
 
+/* Leaf-scoped live override: while Android API 30+ WindowInsetsAnimationCompat
+ * drives per-VSync GPU motion on the One chat or Messages typing bar and list,
+ * disable CSS transitions on that lifted leaf only; iOS stays untouched.
+ * Register the three live vars with `inherits: false` so per-frame updates on
+ * the typing bar or list container never inherit into child buttons or
+ * transcript messages. Because `@property` with `initial-value: 0px` never
+ * falls back inside `var(--kb-live-height, ...)`, the settled rules read
+ * `--kb-height` directly and only `[data-kb-live="open"]` reads `--kb-live-*`. */
+@property --kb-live-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --kb-live-list-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --kb-live-list-clip-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+html.native-keyboard-inset
+  .agent-chat-workspace[data-agent-chat-route="root"]
+  [data-agent-chat-composer-form="root"][data-kb-live="open"] {
+  --agent-chat-composer-lift: max(
+    0px,
+    calc(var(--kb-live-height) - var(--app-bottom-shell-height, 4.5rem))
+  );
+}
+
+[data-kb-live="open"] {
+  transition: none !important;
+  will-change: translate;
+}
+
+/* Live GPU glide for the active conversation list behind the typing bar
+ * (One chat inner column and Messages thread list). Nothing changes size or
+ * leaves layout mid-flight; cleared synchronously when `--kb-height` settles. */
+html.native-android.native-keyboard-inset
+  .agent-chat-workspace[data-agent-chat-route="root"]
+  [role="region"][aria-label="Agent conversation history"]
+  > [data-kb-live="open"] {
+  translate: 0 var(--kb-live-list-offset, 0px);
+}
+
+html.native-android.native-keyboard-inset
+  [data-direct-message-page="true"][data-chat-open="true"]
+  [data-testid="direct-message-list"][data-kb-live="open"] {
+  translate: 0 var(--kb-live-list-offset, 0px);
+  clip-path: inset(var(--kb-live-list-clip-top, 0px) 0px 0px 0px);
+}
+
 /* The web composer lifts 4 px more while focused. On native that 4 px landed
  * as a step at the first frame of every keyboard rise and fall, on top of the
  * lift; the keyboard trace read it. One resting value here. */
@@ -4337,6 +4396,15 @@ html.native-keyboard-inset
   transition: padding-bottom var(--kb-motion-duration) var(--kb-motion-curve);
 }
 
+/* Native Android commits settled `--kb-height` once at END after the 1:1 live
+ * glide, so skip a second post-settle `padding-bottom` layout transition. iOS
+ * retains the smooth transcript transition above untouched. */
+html.native-android.native-keyboard-inset
+  .agent-chat-workspace[data-agent-chat-route="root"]
+  [role="region"][aria-label="Agent conversation history"] {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html.native-keyboard-inset
     .agent-chat-workspace[data-agent-chat-route="root"]
@@ -4349,7 +4417,10 @@ html.native-keyboard-inset
  * must not ride its scroll travel down over the keyboard. */
 html.native-keyboard-inset.kb-open
   .agent-chat-workspace[data-agent-chat-route="root"]
-  [data-agent-chat-composer-form="root"] {
+  [data-agent-chat-composer-form="root"],
+html.native-keyboard-inset
+  .agent-chat-workspace[data-agent-chat-route="root"]
+  [data-agent-chat-composer-form="root"][data-kb-live="open"] {
   transform: none;
 }
 
@@ -8763,8 +8834,11 @@ html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-me
   translate: 0 0;
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
-html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
+html.native-keyboard-inset.kb-open:not(.kb-resizes):not([data-page-marks~="voice-typing"]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"]) {
   translate: 0 calc(max(0px, var(--kb-height, 0px) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
+}
+html.native-keyboard-inset:not(.kb-resizes):not([data-page-marks~="voice-typing"]) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) :is([data-bottom-shell-agent-slot], [data-testid="bottom-app-shell-mask-frame"])[data-kb-live="open"] {
+  translate: 0 calc(max(0px, var(--kb-live-height) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
 }
 /* Mobile web collapses bottom navigation out of flow while typing (matching
  * native parity across Android Chrome, Samsung Internet, and iOS Safari) and
