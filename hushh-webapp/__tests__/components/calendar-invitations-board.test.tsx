@@ -469,6 +469,31 @@ describe("One's suggested time on a clashing invitation", () => {
 });
 
 describe("Email, offered times and holds, for either hosting", () => {
+  it("keeps a reason and an edited draft through unrelated refreshes but closes them if the time changes", async () => {
+    mock.draftEmail.mockResolvedValue(plan());
+    load("private", [invite()]);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
+    const reason = "I have another commitment.";
+    fireEvent.change(screen.getByLabelText("One-line reason for Maya Desai (optional)"), { target: { value: reason } });
+    const refresh = async (event: CalendarInvitation, reads: number) => {
+      load("private", [event]);
+      act(() => { notifyCalendarChanged("owner"); });
+      await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(reads));
+    };
+    await refresh(invite(), 2);
+    expect(screen.getByLabelText("One-line reason for Maya Desai (optional)")).toHaveValue(reason);
+    fireEvent.click(screen.getByRole("button", { name: "Draft email" }));
+    const message = "Can we meet next week?";
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: message } });
+    await refresh(invite(), 3);
+    expect(screen.getByLabelText("Message")).toHaveValue(message);
+    await refresh(invite({ end: { dateTime: at("11:00") } }), 4);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+    expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
+  });
+
   it("turns one line into an editable email and sends exactly what the owner left", async () => {
     mock.draftEmail.mockResolvedValue(plan());
     mock.sendEmailReply.mockResolvedValue({ calendar: "declined", email: "sent", calendar_error: null, email_error: null });

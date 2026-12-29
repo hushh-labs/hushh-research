@@ -33,7 +33,7 @@ declare global {
 const pill =
   "inline-flex min-h-11 items-center justify-center rounded-full border px-4 py-2 text-[14px] font-medium leading-5 hover:bg-muted disabled:opacity-40";
 const primary =
-  "flex w-fit ml-auto min-h-[50px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-white px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
+  "flex w-fit ml-auto min-h-[50px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
 const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1 text-[16px] leading-6";
 const title = "text-[16px] font-semibold leading-6";
 /** Saturday, 19 December 2026 · 7:30–8:15 PM, in the guest's own zone. */
@@ -472,7 +472,7 @@ export function CalendarBooker() {
                             ? { gridColumnStart: first.getDay() + 1 }
                             : undefined
                         }
-                        className="h-10 rounded-full text-[14px] font-medium leading-5 enabled:bg-muted disabled:opacity-30 aria-pressed:enabled:bg-[color:var(--app-accent)] aria-pressed:text-white"
+                        className="h-10 rounded-full text-[14px] font-medium leading-5 enabled:bg-muted disabled:opacity-30 aria-pressed:enabled:bg-[color:var(--app-accent)] aria-pressed:text-[color:var(--app-accent-fg)]"
                         aria-label={date}
                         aria-pressed={day === date}
                         onClick={() => {
@@ -535,7 +535,7 @@ export function CalendarBooker() {
                       <button
                         className={
                           pill +
-                          " whitespace-nowrap aria-pressed:bg-[color:var(--app-accent)] aria-pressed:text-white"
+                          " whitespace-nowrap aria-pressed:bg-[color:var(--app-accent)] aria-pressed:text-[color:var(--app-accent-fg)]"
                         }
                         disabled={busy || confirmationPending}
                         key={s.start_at}

@@ -84,6 +84,15 @@ type Sheet =
   | { kind: "mail_connector"; event: CalendarInvitation; reason: string }
   | { kind: "email"; meeting: EmailMeeting };
 
+function needsFreshReview(sheet: Sheet | null): boolean {
+  return sheet?.kind === "accept" || sheet?.kind === "series";
+}
+
+function sameInvitationTime(a: CalendarInvitation, b: CalendarInvitation): boolean {
+  return (["start", "end"] as const).every(key =>
+    a[key]?.dateTime === b[key]?.dateTime && a[key]?.date === b[key]?.date && a[key]?.timeZone === b[key]?.timeZone);
+}
+
 type Offers = InvitationOffers;
 type Snapshot = InvitationSnapshot;
 const CHECKS_AT_ONCE = 3;
@@ -155,6 +164,8 @@ export function CalendarInvitationsBoard(props: Props) {
         if (current()) { setEmail(found); setEmailFailed(false); }
       })().catch(() => { if (current()) { setEmail([]); setEmailFailed(true); } });
     };
+    // Confirmations expire on refresh. Keep unfinished edits while the invitation is unchanged.
+    setSheet(previous => needsFreshReview(previous) ? null : previous);
     const cached = CacheService.getInstance().peek<Snapshot>(resourceKey);
     if (!force && cached?.isFresh) {
       setData(cached.data.data);
@@ -165,8 +176,6 @@ export function CalendarInvitationsBoard(props: Props) {
       setLoading(false);
       return;
     }
-    // A confirmation applies only to the event snapshot the owner reviewed.
-    setSheet(previous => previous?.kind === "email" ? previous : null);
     setLoading(true);
     try {
       // A background warm-up of this very read is already on its way: wait for it rather than ask twice.
@@ -503,12 +512,17 @@ export function CalendarInvitationsBoard(props: Props) {
     <ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;
 
   const sheetEvent = sheet && "event" in sheet ? sheet.event : null;
-  const guestEvent = useInvitationGuests({ event: sheet?.kind === "detail" || sheet?.kind === "suggest" ? sheet.event : null,
+  const active = sheetEvent ? rows.find(({ key, event }) =>
+    needsFreshReview(sheet) ? event === sheetEvent :
+    key === invitationKey(sheetEvent.calendar_id, sheetEvent.id!) && sameInvitationTime(event, sheetEvent)
+    && event.organizer?.email === sheetEvent.organizer?.email && event.can_respond === sheetEvent.can_respond
+    && event.response_status === sheetEvent.response_status) : undefined;
+  const guestEvent = useInvitationGuests({ event: sheet?.kind === "detail" || sheet?.kind === "suggest" ? active?.event ?? null : null,
     enabled: data?.custody === "private", zone, accountId, getIdToken });
-  const active = sheetEvent ? rows.find(row => row.event === sheetEvent) ?? rows.find(row => invitationKey(row.event.calendar_id, row.event.id!) === invitationKey(sheetEvent.calendar_id, sheetEvent.id!)) : undefined;
-  const sheetView = !sheet || (sheetEvent && !data?.events.includes(sheetEvent)) ? null : sheet.kind === "email" ? <EmailMeetingSheet meeting={sheet.meeting} zone={zone} busy={working} notice={null}
-    onAdd={minutes => addEmailMeeting(sheet.meeting, minutes)} onDismiss={() => void dismissEmail(sheet.meeting)} onClose={() => { if (!working) setSheet(null); }} /> : (() => {
-    const event = sheet.event, first = organizerFirstName(event.organizer), name = organizerName(event.organizer), span = intervalOf(event.start, event.end);
+  useEffect(() => { if (sheetEvent && !active) setSheet(null); }, [sheetEvent, active]);
+  const sheetView = !sheet ? null : sheet.kind === "email" ? <EmailMeetingSheet meeting={sheet.meeting} zone={zone} busy={working} notice={null}
+    onAdd={minutes => addEmailMeeting(sheet.meeting, minutes)} onDismiss={() => void dismissEmail(sheet.meeting)} onClose={() => { if (!working) setSheet(null); }} /> : !active ? null : (() => {
+    const event = active.event, first = organizerFirstName(event.organizer), name = organizerName(event.organizer), span = intervalOf(event.start, event.end);
     const when = span ? `${dayLabel(span.start, zone)} · ${compactRange(span, zone)}` : "";
     const close = () => { if (!working) setSheet(null); };
     switch (sheet.kind) {
