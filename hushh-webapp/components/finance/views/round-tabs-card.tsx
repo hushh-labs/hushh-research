@@ -34,7 +34,7 @@ export function RoundTabsCard({ roundNumber, title, description, isCollapsed, on
           if (open) onTabChange?.(agent.id);
         }}>
           <CollapsibleTrigger asChild>
-            <button type="button" className="flex min-h-14 w-full items-center gap-3 py-2 text-left" aria-label={agent.name + " · round " + roundNumber}>
+            <button type="button" className="flex min-h-14 w-full items-center gap-3 py-2 text-left" aria-label={`${agent.name} · ${roundNumber === 1 ? "first pass" : "cross-check"}`}>
               <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{agent.name}</span><span className="block text-xs text-muted-foreground">{agent.description}</span></span>
               <span className="text-xs text-muted-foreground">{state.stage === "complete" ? "Complete" : state.stage === "active" ? "Analyzing" : state.stage === "error" ? "Unavailable" : "Waiting"}</span>
               {expanded[agent.id] ? <ChevronUp className="size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}

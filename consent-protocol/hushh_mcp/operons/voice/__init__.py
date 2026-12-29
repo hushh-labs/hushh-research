@@ -10,6 +10,7 @@ from hushh_mcp.operons.voice.live_plugins import (
     LiveActionSettlementPlugin,
     LiveCaMeLTaintPlugin,
     LiveConsentBoundaryPlugin,
+    LiveOwnerFinanceStatePlugin,
     LiveTelemetryPlugin,
     LiveTelemetrySnapshot,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "LiveActionSettlementPlugin",
     "LiveCaMeLTaintPlugin",
     "LiveConsentBoundaryPlugin",
+    "LiveOwnerFinanceStatePlugin",
     "LiveRunConfigOptions",
     "LiveTelemetryPlugin",
     "LiveTelemetrySnapshot",
