@@ -54,11 +54,11 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .one-product-search button {
-    transition: transform 0.12s;
+    transition: box-shadow 0.12s ease;
   }
-  .one-product-search button:active {
-    transform: translateY(1px);
-  }
+}
+.one-product-search button:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.16);
 }
 
 .one-product-search .catalog-options {

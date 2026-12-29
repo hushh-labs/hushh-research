@@ -144,7 +144,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: transform var(--morphy-spring-default-duration, 150ms) var(--morphy-spring-default-ease, ease-out);
+  transition: box-shadow var(--morphy-spring-default-duration, 150ms) var(--morphy-spring-default-ease, ease-out);
 }
 .sc-tabs button {
   padding: 6px 11px;
@@ -215,7 +215,7 @@
 }
 .sc-actions button:active,
 .sc-tabs button:active {
-  transform: translateY(1px);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.16);
 }
 .sc-answer :focus-visible {
   outline: 2px solid #775aac;
