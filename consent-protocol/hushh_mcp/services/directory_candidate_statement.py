@@ -301,6 +301,7 @@ AND (
 DIRECTORY_CANDIDATE_SQL = """
             SELECT
               a.user_id, a.display_name, a.email, a.phone_number, a.phone_verified,
+              a.contact_listed,
               a.public_person_ref, a.photo_url, a.role_label,
               k.key_id, k.public_key_jwk, k.algorithm, k.created_at AS key_created_at,
               a.has_direct_relationship, a.social_mutual_count

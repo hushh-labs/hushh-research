@@ -854,10 +854,12 @@ def calendar_participants(monkeypatch):
     """Replace the model calls that read the owner's words with synthetic readers."""
     from hushh_mcp.agents.calendar import participant_intake
     from hushh_mcp.one_adk import choice_answer
-    from tests.agents.calendar_participants import Reader
+    from tests.agents.calendar_participants import Reader, agrees
     from tests.helpers.choice_reader import ChoiceReader
 
     reader = Reader()
     monkeypatch.setattr(participant_intake, "_ask", reader)
+    # The stand-in only sets aside words that are no guest, so a right second look agrees.
+    monkeypatch.setattr(participant_intake, "_look_again", agrees)
     monkeypatch.setattr(choice_answer, "_ask", ChoiceReader())
     return reader

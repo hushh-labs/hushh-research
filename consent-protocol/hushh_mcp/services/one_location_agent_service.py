@@ -5385,7 +5385,9 @@ class OneLocationAgentService:
         candidate_user_ids: list[str] | None = None,
         audience: str = "all",
         name_only: bool = False,
+        mail_only: bool = False,
         typed_search: bool = False,
+        allow_phone_search: bool = True,
         verified_email_lookup: list[str] | None = None,
         mutual_target_user_id: str | None = None,
         network_user_ids: list[str] | None = None,
@@ -5498,7 +5500,11 @@ class OneLocationAgentService:
         # it reaches LIKE as a space and cannot act as a wildcard either.
         raw_query = (query or "").strip().lower()
         contact_params = directory_contact_match_params(
-            raw_query, name_only=name_only, typed_search=typed_search
+            raw_query,
+            name_only=name_only,
+            mail_only=mail_only,
+            typed_search=typed_search,
+            allow_phone_search=allow_phone_search,
         )
         needle = " ".join(raw_query.translate(_DIRECTORY_SEPARATOR_FOLD).split())
         typed_name_sql = None
@@ -5512,14 +5518,18 @@ class OneLocationAgentService:
                 typed_name_params["typed_name_separators"] = TYPED_DIRECTORY_IGNORED_CHARS
 
         def match_rank(row: dict[str, Any]) -> int | None:
+            # A recovered display name does not grant contact discoverability.
+            contact_listed = bool(row.get("contact_listed"))
             return directory_search_rank(
                 str(row.get("display_name") or ""),
                 raw_query,
-                email=row.get("email"),
-                phone_number=row.get("phone_number"),
+                email=row.get("email") if contact_listed else None,
+                phone_number=row.get("phone_number") if contact_listed else None,
                 phone_verified=bool(row.get("phone_verified")),
                 name_only=name_only,
+                mail_only=mail_only,
                 typed_search=typed_search,
+                allow_phone_search=allow_phone_search,
             )
 
         target = (candidate_user_id or "").strip() or None

@@ -214,6 +214,7 @@ def connections_directory(
     # caller that predates the advisor split keeps the list it already had.
     audience: str = Query(default="all", pattern="^(all|people|ria)$"),
     name_only: bool = Query(default=False),
+    mail_only: bool = Query(default=False),
     # The interactive Find people field uses the typed matching contract.
     typed_search: bool = Query(default=False),
     exclude_connected: bool = Query(default=False),
@@ -221,6 +222,8 @@ def connections_directory(
     chat: str = Query(default="", pattern="^([a-f0-9]{64})?$"),
 ):
     review = request is not None and request.query_params.get("review") == "1"
+    if name_only and mail_only:
+        raise HTTPException(status_code=400, detail="Choose one directory search filter.")
     if review and not (
         chat
         and query.strip()
@@ -234,6 +237,8 @@ def connections_directory(
         raise HTTPException(status_code=400, detail="Start a new review.")
     try:
         kwargs: dict[str, Any] = {"exclude_connected": True} if exclude_connected else {}
+        if mail_only:
+            kwargs["mail_only"] = True
         if review:
             kwargs["require_unique_identity"] = True
         result = _admitted(firebase_uid, chat, write=False).search_directory(

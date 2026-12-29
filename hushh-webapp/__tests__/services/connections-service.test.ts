@@ -314,11 +314,14 @@ describe("ConnectionsService", () => {
     });
   });
 
-  it("restricts person resolution to names before the server paginates", async () => {
+  it.each([
+    ["Priya", { nameOnly: true }, "name_only"],
+    ["priya@example.test", { mailOnly: true }, "mail_only"],
+  ] as const)("sends the directory filter for %s before pagination", async (query, filter, key) => {
     mockApiFetch.mockResolvedValue(jsonResponse({ items: [], page: 1, hasMore: false }));
-    await ConnectionsService.searchDirectory({ idToken: "tok", query: "Priya", nameOnly: true });
+    await ConnectionsService.searchDirectory({ idToken: "tok", query, ...filter });
     const [path] = mockApiFetch.mock.calls[0];
-    expect(new URL(path, "https://example.test").searchParams.get("name_only")).toBe("true");
+    expect(new URL(path, "https://example.test").searchParams.get(key)).toBe("true");
   });
 
   it("sends the typed search mode with the original directory query", async () => {

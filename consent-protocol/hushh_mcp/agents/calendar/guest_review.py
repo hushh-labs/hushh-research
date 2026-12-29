@@ -1322,7 +1322,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     )
     searched = {normalize_spoken_name(name) for name in limits["directory_names"]}
     unsure = (
-        left_unsure(
+        await left_unsure(
+            context,
             intake,
             messages,
             known=known,
