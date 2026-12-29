@@ -2177,9 +2177,6 @@ article[data-message-role] .messageActions .messageActionButton {
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }
-  .contactInfoHeader {
-    padding-top: calc(var(--messages-top-clearance, var(--app-safe-area-top-effective, 0px)) + 12px);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .contactInfoDrawer,
@@ -2195,6 +2192,11 @@ article[data-message-role] .messageActions .messageActionButton {
   min-height: var(--messages-header-size);
   padding: 12px 18px;
   border-bottom: 1px solid var(--chat-line);
+}
+@media (max-width: 1023px) {
+  .contactInfoHeader {
+    padding-top: calc(var(--messages-top-clearance, var(--app-safe-area-top-effective, 0px)) + 12px);
+  }
 }
 .contactInfoHeader h2 {
   margin: 0;

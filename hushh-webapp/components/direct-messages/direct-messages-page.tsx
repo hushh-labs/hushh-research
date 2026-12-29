@@ -4796,7 +4796,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       key={msg.id}
                       type="button"
                       className={styles.contactInfoItem}
-                      onClick={() => void jumpToOriginal(msg.id)}
+                      onClick={() => {
+                        if (contactInfoTab === "media" && msg.attachment?.type?.startsWith("image/")) {
+                          setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
+                          setMediaGalleryTab("media");
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(msg.id);
+                      }}
                     >
                       <span className={styles.contactInfoItemLabel}>
                         {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
