@@ -785,6 +785,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
   const [contactInfoOpen, setContactInfoOpen] = useState(false);
+  const [sidebarStarredOpen, setSidebarStarredOpen] = useState(false);
   const [contactInfoPresent, setContactInfoPresent] = useState(false);
   const [contactInfoVisible, setContactInfoVisible] = useState(false);
   const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
@@ -2301,6 +2302,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setLane(nextLane);
   }, [lane, onClearSelection, onSelect, router, selection, userId]);
 
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && sidebarStarredOpen ? 2 : 0, () => {
+    setSidebarStarredOpen(false);
+    return true;
+  });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
     setMessageSearchQuery("");
@@ -3174,6 +3179,59 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         data-native-route="native-route-direct-messages"
       >
         <aside className={styles.inbox} aria-label="Conversations">
+          {lane === "people" && sidebarStarredOpen ? (
+            <>
+              <header className={styles.inboxHeader}>
+                <div className={styles.inboxHeading}>
+                  <button
+                    type="button"
+                    className={styles.refreshButton}
+                    aria-label="Back to chats"
+                    title="Back to chats"
+                    onClick={() => setSidebarStarredOpen(false)}
+                  >
+                    <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <h1>Starred messages</h1>
+                </div>
+              </header>
+              <div className={styles.sidebarStarredList} role="region" aria-label="Starred messages">
+                {(() => {
+                  const starredItems = hasRouteSelection
+                    ? admittedMessages.filter((msg) => !msg.deletedForEveryoneAt && starredMessageSet.has(msg.id))
+                    : [];
+                  if (starredItems.length === 0) {
+                    return (
+                      <div className={styles.sidebarStarredEmpty}>
+                        <Star className="h-7 w-7" aria-hidden="true" />
+                        <p>{hasRouteSelection ? "No starred messages yet" : "Open a chat to view its starred messages"}</p>
+                      </div>
+                    );
+                  }
+                  return starredItems.map((msg) => (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      className={styles.sidebarStarredRow}
+                      onClick={() => {
+                        setSidebarStarredOpen(false);
+                        void jumpToOriginal(msg.id);
+                      }}
+                    >
+                      <div className={styles.sidebarStarredMeta}>
+                        <span>{msg.senderIsViewer ? "You" : selectedLabel} · {selectedLabel}</span>
+                        <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                      </div>
+                      <p className={styles.sidebarStarredPreview}>
+                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                      </p>
+                    </button>
+                  ));
+                })()}
+              </div>
+            </>
+          ) : (
+          <>
           <header className={styles.inboxHeader}>
             <div className={styles.inboxHeading}>
               <MessagesBackButton owner={userId} active={lane === "people"} />
@@ -3213,18 +3271,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <UsersRound className="h-4 w-4" aria-hidden="true" />
                     <span className="flex-1">Circles</span>
                   </DropdownMenuItem>
-                  {lane === "people" && hasRouteSelection ? (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setMediaGalleryDirectItem(null);
-                        setMediaGalleryTab("starred");
-                        setMediaGalleryOpen(true);
-                      }}
-                    >
-                      <Star className="h-4 w-4" aria-hidden="true" />
-                      <span className="flex-1">Starred messages</span>
-                    </DropdownMenuItem>
-                  ) : null}
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setShowArchivedChats(false);
+                      setSidebarStarredOpen(true);
+                    }}
+                  >
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    <span className="flex-1">Starred messages</span>
+                    {bookmarks.starredMessageIds.length > 0 ? (
+                      <span className={styles.inboxOverflowBadge}>{bookmarks.starredMessageIds.length}</span>
+                    ) : null}
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void markAllInboxRead()}>
                     <CheckCheck className="h-4 w-4" aria-hidden="true" />
                     <span className="flex-1">Mark all as read</span>
@@ -3287,6 +3345,46 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
             </button>)}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={styles.inboxFilterMoreButton}
+                  aria-label="More lists"
+                  title="More lists"
+                >
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className={styles.inboxOverflowMenu}
+                data-one-type-scale="16-14-12"
+                data-messages-type-scale
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFilterChoice({ ownerId: userId, value: "all" });
+                    setShowArchivedChats((value) => !value);
+                  }}
+                >
+                  <Archive className="h-4 w-4" aria-hidden="true" />
+                  <span className="flex-1">{showArchivedChats ? "Active chats" : "Archived"}</span>
+                  <span className={styles.inboxOverflowBadge}>{archivedChatCount}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setShowArchivedChats(false);
+                    setSidebarStarredOpen(true);
+                  }}
+                >
+                  <Star className="h-4 w-4" aria-hidden="true" />
+                  <span className="flex-1">Starred</span>
+                  <span className={styles.inboxOverflowBadge}>{bookmarks.starredMessageIds.length}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             {inboxFilter !== "all" ? (
               <button
                 type="button"
@@ -3522,6 +3620,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </Button>
             </div> : null}
           </nav>
+          </>
+          )}
         </aside>
         <section className={styles.thread} aria-label="Conversation" aria-live="polite">
           {!hasRouteSelection ? (
