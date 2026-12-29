@@ -208,8 +208,18 @@ describe("Privacy Policy and Terms of Use pages", () => {
 
   it("are reachable from sign-in as plain links, never an in-app popup", () => {
     const auth = read("components/onboarding/AuthStep.tsx");
-    expect(auth).toContain("href={ROUTES.TERMS}");
-    expect(auth).toContain("href={ROUTES.PRIVACY}");
+    const loginPhone = read(
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx",
+    );
+    const loginDesktop = read(
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx",
+    );
+    expect(auth).toContain("termsHref={ROUTES.TERMS}");
+    expect(auth).toContain("privacyHref={ROUTES.PRIVACY}");
+    for (const screenSource of [loginPhone, loginDesktop]) {
+      expect(screenSource).toContain("href={termsHref}");
+      expect(screenSource).toContain("href={privacyHref}");
+    }
     // The inline sign-in sheet is gone; the pages are the only presentation.
     expect(existsSync(path.join(REPO, "components/onboarding/AuthLegalDialog.tsx"))).toBe(false);
   });

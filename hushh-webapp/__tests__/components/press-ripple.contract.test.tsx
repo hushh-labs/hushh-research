@@ -408,22 +408,39 @@ describe("reduced motion", () => {
 describe("named buttons from the founder report", () => {
   it("keeps bespoke onboarding keyboard keys flat without press scale or bounce", () => {
     render(<IntroStep onLogin={vi.fn()} />);
-    const welcome = screen.getByRole("button", { name: "Create your One", exact: true });
-    // Explicit handoff exception: the Confident Light onboarding flow renders bespoke
+    const welcome = screen.getByRole("link", { name: "Create your One", exact: true });
+    // Explicit handoff exception: the Ink & Gold onboarding flow renders bespoke
     // 3D curved SVG keycaps (flat translate press, no scale/bounce, no rectangular Material ripple).
     expect(welcome.className).not.toMatch(/press-scale|scale-/);
     fireEvent.click(welcome);
-    expect(screen.getByRole("button", { name: "Skip", exact: true }).className).not.toMatch(/press-scale|scale-/);
-    fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4" }));
-    const cta = screen.getByRole("button", { name: "Get started", exact: true });
+    expect(screen.getByRole("link", { name: "Skip", exact: true }).className).not.toMatch(/press-scale|scale-/);
+    fireEvent.click(screen.getByRole("link", { name: "Screen 4 of 4" }));
+    const cta = screen.getByRole("link", { name: "Get started", exact: true });
     expect(cta.className).not.toMatch(/press-scale|scale-/);
   });
 
-  it("renders the Apple and Google buttons through the primitive, flat and rippled", () => {
+  it("renders Ink & Gold sign-in controls flat and keeps AuthProviderButton rippled", () => {
     const authStep = read("components/onboarding/AuthStep.tsx");
-    // Apple and Google are rendered by AuthProviderButton, not a local button.
-    expect(authStep).toMatch(/authOptions\.map\(\(option\) => \(\s*<AuthProviderButton/);
+    const loginPhone = read(
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx",
+    );
+    const loginDesktop = read(
+      "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx",
+    );
+    const loginPhoneCss = read(
+      "components/one-ui/screens/onboarding/Flow1Login/phone.css",
+    );
+    const loginDesktopCss = read(
+      "components/one-ui/screens/onboarding/Flow1Login/desktop.css",
+    );
+    // Explicit Ink & Gold handoff exception: Flow1Login renders tactile keycaps
+    // without press scale or bounce; reviewer/secondary callers stay on AuthProviderButton.
+    expect(authStep).toContain('name="Flow1Login"');
     expect(findBounceClasses(authStep)).toEqual([]);
+    expect(findBounceClasses(loginPhone)).toEqual([]);
+    expect(findBounceClasses(loginDesktop)).toEqual([]);
+    expect(loginPhoneCss).not.toMatch(/press-scale|scale\(/);
+    expect(loginDesktopCss).not.toMatch(/press-scale|scale\(/);
     expect(read("components/onboarding/AuthProviderButton.tsx")).toContain(
       'from "@hushh/morphy/ui/button"',
     );
