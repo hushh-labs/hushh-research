@@ -21,7 +21,7 @@ is a job name, not a video: the video is the broad state and the label says
 what the job is. The header carries the one label. The transcript shows only
 three dots while a turn loads, so the same words never appear in both places.
 
-Each broad state is one pre-rendered MP4 on a white background (`video/<name>.mp4`) plus an Apple-native HEVC-with-Alpha companion (`video/alpha/<name>.mov`) encoded with matching BT.709 colorimetry via VideoToolbox (`swift scripts/design/build-one-presence-alpha-ios.swift`). iOS WKWebView and Safari composite hardware-decoded `<video>` planes outside the CSS SVG filter pipeline, so Apple WebKit engines play the native HEVC-with-Alpha `.mov` directly with `bg-transparent` and zero SVG filter, while Chromium/Android/Firefox play the H.264 `.mp4` through the SVG white-key filter. The first frame of each clip (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet) is pre-keyed to true transparent RGBA PNG so every browser and reduced-motion view floats with zero white box even before video hydration. After replacing any clip, run
+Each broad state is one pre-rendered MP4 on a white background (`video/<name>.mp4`) plus an Apple-native HEVC-with-Alpha companion (`video/alpha/<name>.mov`) encoded with matching BT.709 colorimetry via VideoToolbox (`swift scripts/design/build-one-presence-alpha-ios.swift`). iOS WKWebView and Safari composite hardware-decoded `<video>` planes outside the CSS SVG filter pipeline, so Apple WebKit engines play the native HEVC-with-Alpha `.mov` directly with `bg-transparent` and zero SVG filter, while Chromium/Android/Firefox play the H.264 `.mp4` through the SVG white-key filter. The first frame of each clip (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet) is pre-keyed to true transparent RGBA PNG so every browser and reduced-motion view floats with zero white box even before video hydration. The small resting still is also written into the bundle (`lib/motion/one-presence-resting-still.ts`). After replacing any clip, run
 `node scripts/design/build-one-presence-posters.mjs` and `swift scripts/design/build-one-presence-alpha-ios.swift`.
 
 An open editor, completed draft, queued proposal or pending confirmation is
@@ -43,8 +43,12 @@ unmounted, swapped or re-keyed when the state changes; that is the contract
 PR #10590 established, because replacing a video element flashes a blank frame.
 A change of state is a crossfade between layers that are already playing: the
 incoming layer fades in on top (180 ms) over layers that stay opaque until it
-covers them, and a layer is only shown after it has presented a real frame, so
-a cold file never shows black or white.
+covers them. One still picture lies over the layers until the shown clip has
+presented a real frame, so a cold file never shows black or white, and then it
+fades out over the moving clip. The still opens on the resting pose that the
+bundle carries, so the mascot is in the first painted frame with no request.
+While a later pose is late the still stands in for it: the resting pose first,
+then that pose's own still if its file arrives before the clip does.
 
 Each layer is `muted`, `playsInline`, `preload="auto"` and has no controls. The
 thinking, working, answering and waiting layers loop natively. The opening clip
@@ -124,7 +128,7 @@ working or waiting, and never on an error.
 
 Files are requested one at a time in idle time, starting with the visible pose,
 so opening the app never waits on seven downloads. A pose that is not ready yet
-waits at most 150 ms for its poster while the outgoing pose keeps moving. The
+waits at most 150 ms while the outgoing pose keeps moving. The
 latest state always wins, and a pose stays at least 320 ms once shown so quick
 back-and-forth activity never flickers. Nothing is requested until the
 reduced-motion preference has been read, and reduced motion never requests a

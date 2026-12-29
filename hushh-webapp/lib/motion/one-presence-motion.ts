@@ -6,6 +6,8 @@
  * video only follows the broad state, so a label change never restarts it.
  */
 
+import { ONE_PRESENCE_RESTING_STILL } from "./one-presence-resting-still";
+
 export const ONE_PRESENCE_STATES = [
   "connected",
   "connecting",
@@ -59,11 +61,13 @@ export const ONE_PRESENCE_ONE_SHOT: readonly OnePresenceState[] = ["connecting",
 
 /**
  * First frame of each clip, rendered once from the clip itself. It is what the
- * layer shows until its video has a frame, so it is the same artwork as the
+ * avatar shows until the video has a frame, so it is the same artwork as the
  * video and never an older picture of the mascot. The header gets a small one
  * and the profile sheet a large one, so neither downloads more than it shows.
+ * The small resting one is what chat opens on, so the bundle carries it.
  */
 export function onePresencePosterSrc(state: OnePresenceState, presentation: "compact" | "profile" = "compact"): string {
+  if (state === "connected" && presentation === "compact") return ONE_PRESENCE_RESTING_STILL;
   return `${ONE_PRESENCE_POSTER_BASE}/${presentation === "compact" ? "compact/" : ""}${state}.png`;
 }
 

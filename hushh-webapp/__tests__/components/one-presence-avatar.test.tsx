@@ -31,6 +31,8 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
 type ViewportCallback = (entries: Array<{ isIntersecting: boolean }>) => void;
 const viewport = new Set<ViewportCallback>();
 let media: EventTarget & { matches: boolean };
+/** Every still file asked for, each loaded by hand. */
+const requested: Array<{ url: string; load: () => void }> = [];
 const play = vi.fn();
 const pause = vi.fn();
 const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs } = ONE_PRESENCE_MOTION;
@@ -40,6 +42,11 @@ beforeEach(() => {
   lifecycle.state = "active";
   lifecycle.listeners.clear();
   viewport.clear();
+  requested.length = 0;
+  vi.stubGlobal("Image", class {
+    onload: (() => void) | null = null;
+    set src(url: string) { requested.push({ url, load: () => act(() => this.onload?.()) }); }
+  });
   media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal("matchMedia", () => media);
   vi.stubGlobal("IntersectionObserver", class {
@@ -77,6 +84,7 @@ function mount(initial: OnePresenceState = "connected") {
     video,
     videos: () => [...view.container.querySelectorAll<HTMLVideoElement>("video")],
     pose: (state: OnePresenceState) => view.rerender(element(state)),
+    still: () => view.container.querySelector<HTMLImageElement>("img[data-one-presence-still]")!,
     current: () => view.container.querySelector<HTMLElement>('[data-one-presence-layer="current"]')!.dataset.onePresenceArtwork,
   };
 }
@@ -157,21 +165,40 @@ describe("One mascot video", () => {
     expect(ONE_PRESENCE_VIDEO.milestone).toEqual({ file: "milestone.mp4", loop: false, startSec: 0 });
   });
 
-  it("shows the clip's own first frame until it plays, and never an older picture of the mascot", async () => {
+  it("opens on the still the bundle carries, and shows a clip only once it has a frame", async () => {
+    const view = mount();
+    // Before any effect, preference or file: the picture is already there.
+    expect(view.still().getAttribute("src")).toMatch(/^data:image\/webp;base64,/);
+    expect(view.still().getAttribute("src")).toBe(onePresencePosterSrc("connected"));
+    expect(view.still().style.opacity).toBe("1");
+    setViewport(true);
+    await advance(1000);
+    // No frame yet, however long it takes: the still stays over the empty clip.
+    expect(view.still().style.opacity).toBe("1");
+    expect(Number(view.still().style.zIndex)).toBeGreaterThan(Number(view.video("connected").style.zIndex));
+    present(view.video("connected"));
+    expect(view.still().style.opacity).toBe("0");
+    expect(view.still().style.transition).toContain(`${fadeMs}ms`);
+    // The clip was opaque all along, so the two never thin out together.
+    expect(view.video("connected").style.opacity).toBe("1");
+    expect(requested).toEqual([]);
+  });
+
+  it("holds a still over a pose whose clip is late, and swaps it only for a file that has loaded", async () => {
     const view = mount();
     setViewport(true);
-    await advance();
-    // The showing pose carries its own poster; the parked ones download nothing.
-    expect(view.video("connected").getAttribute("poster")).toBe(onePresencePosterSrc("connected"));
-    expect(onePresencePosterSrc("connected")).toBe("/one-presence/poster/compact/connected.png");
-    expect(view.videos().filter(video => video.hasAttribute("poster"))).toHaveLength(1);
-    // A pose about to show gets its poster as it becomes the target.
+    present(view.video("connected"));
+    await advance(minDwellMs);
     view.pose("thinking");
-    await advance(1);
-    expect(view.video("thinking").getAttribute("poster")).toBe("/one-presence/poster/compact/thinking.png");
-    for (const video of view.videos()) {
-      expect(video.getAttribute("poster") ?? "").not.toMatch(/\/one-presence\/(?:compact|hd)\/|-hd\.|still\.webp|\.webp|answering-poster/);
-    }
+    await advance(posterWaitMs);
+    expect(view.current()).toBe("thinking");
+    expect(view.still().style.opacity).toBe("1");
+    expect(view.still().getAttribute("src")).toBe(onePresencePosterSrc("connected"));
+    expect(requested.map(({ url }) => url)).toEqual(["/one-presence/poster/compact/thinking.png"]);
+    requested[0]!.load();
+    expect(view.still().getAttribute("src")).toBe("/one-presence/poster/compact/thinking.png");
+    present(view.video("thinking"));
+    expect(view.still().style.opacity).toBe("0");
   });
 
   it("requests the visible pose first and warms the others one at a time in idle time", async () => {
@@ -219,6 +246,7 @@ describe("One mascot video", () => {
   it("plays connecting once over the resting pose, then hands back to it when the clip ends", async () => {
     const view = mount("connecting");
     setViewport(true);
+    present(view.video("connected"));
     await advance(10);
     expect(view.video("connecting").loop).toBe(false);
     // The blank lead-in never shows: the resting pose is what is visible first.
@@ -233,19 +261,18 @@ describe("One mascot video", () => {
     expect(view.video("connected").style.opacity).toBe("1");
   });
 
-  it("gives the profile sheet the large poster and the header the small one", async () => {
-    const compact = mount();
-    await advance();
-    expect(compact.video("connected").getAttribute("poster")).toBe("/one-presence/poster/compact/connected.png");
-    cleanup();
+  it("gives the profile sheet the large still and the header the small one", async () => {
     const profile = render(<OnePresenceAvatar state="working" presentation="profile" />);
     await advance();
-    expect(profile.container.querySelector('video[data-one-presence-artwork="working"]')!.getAttribute("poster")).toBe("/one-presence/poster/working.png");
+    expect(requested.map(({ url }) => url)).toEqual(["/one-presence/poster/working.png"]);
+    requested[0]!.load();
+    expect(profile.container.querySelector("img")!.getAttribute("src")).toBe("/one-presence/poster/working.png");
   });
 
   it("plays milestone once over whatever is showing, then hands back to the resting pose", async () => {
     const view = mount("answering");
     setViewport(true);
+    present(view.video("answering"));
     await advance(minDwellMs);
     view.pose("milestone");
     await advance(1);
@@ -344,20 +371,26 @@ describe("One mascot video", () => {
     await advance();
     expect(view.videos()).toHaveLength(0);
     // The still is the first frame of the pose's own clip, pre-keyed to RGBA transparency.
-    const still = () => view.container.querySelector("img")?.getAttribute("src") ?? "";
-    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/thinking.png");
+    const still = () => view.still().getAttribute("src");
+    const load = () => requested.at(-1)!.load();
+    // The resting pose stands in until the pose's own file has loaded.
+    expect(still()).toBe(onePresencePosterSrc("connected"));
+    load();
+    expect(still()).toBe("/one-presence/poster/compact/thinking.png");
     expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("");
     view.pose("working");
     await advance();
     expect(view.current()).toBe("working");
-    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/working.png");
+    load();
+    expect(still()).toBe("/one-presence/poster/compact/working.png");
     // Milestone has no still of its own; waiting and connecting share the resting pose.
     view.pose("milestone");
     await advance();
-    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/answering.png");
+    load();
+    expect(still()).toBe("/one-presence/poster/compact/answering.png");
     view.pose("waiting");
     await advance();
-    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/connected.png");
+    expect(still()).toBe(onePresencePosterSrc("connected"));
     expect(view.videos()).toHaveLength(0);
     expect(play).not.toHaveBeenCalled();
   });

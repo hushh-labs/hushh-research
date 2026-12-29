@@ -51,8 +51,8 @@ export function resolveOnePresenceState({
   return connecting ? "connecting" : "connected";
 }
 
-// Reduced motion shows the first frame of the pose's own clip as a still, so
-// there is one artwork everywhere and never an older picture of the mascot.
+// The still is the first frame of the pose's own clip, so there is one artwork
+// everywhere and never an older picture of the mascot.
 // `connecting` and `waiting` share the resting pose, and `milestone` the
 // answering one, because their first frames are not a pose worth holding.
 const stillPose = (state: OnePresenceState): OnePresenceState =>
@@ -198,6 +198,36 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
   return mode;
 }
 
+// Carried by the bundle, so it is there without a request.
+const RESTING_STILL = onePresencePosterSrc("connected", "compact");
+
+/**
+ * The picture that is always there first. It opens on the resting pose, so it is
+ * in the first painted frame; another pose replaces it only once its own file
+ * has loaded, so there is never a blank surface in between.
+ */
+function PresenceStill({ pose, presentation, style }: {
+  pose: OnePresenceState;
+  presentation: Presentation;
+  style?: React.CSSProperties;
+}) {
+  const poster = onePresencePosterSrc(pose, presentation);
+  const wanted = style?.opacity !== 0;
+  const [loaded, setLoaded] = useState(RESTING_STILL);
+  useEffect(() => {
+    if (!wanted || poster === RESTING_STILL) return;
+    const image = new Image();
+    image.onload = () => setLoaded(poster);
+    image.src = poster;
+    return () => { image.onload = null; };
+  }, [poster, wanted]);
+  return (
+    <NextImage src={loaded === poster ? poster : RESTING_STILL} alt="" width={256} height={256}
+      unoptimized loading="eager" decoding="sync" draggable={false} data-one-presence-still=""
+      className="absolute inset-0 size-full object-contain" style={style} />
+  );
+}
+
 /**
  * Every pose is its own long-lived video layer, mounted for the life of the
  * avatar. `shown` is the opaque layer on top, `trail` the layers still visible
@@ -306,6 +336,9 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     return whenIdle(() => setScene(scene => scene.loaded.includes(next) ? scene : { ...scene, loaded: [...scene.loaded, next] }));
   }, [active, loaded, reduced, scene.warm]);
 
+  // Until the shown clip has presented a frame it is an empty box, so the still
+  // lies over it, and then fades out over the moving clip.
+  const presented = scene.ready.includes(shown);
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
   const useSvgWhiteKey = known && !nativeAlpha && !reduced;
   const keyed = useSvgWhiteKey ? { filter: `url(#${WHITE_KEY_ID})` } : undefined;
@@ -315,9 +348,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     return (
       <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
         <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
-          <NextImage src={onePresencePosterSrc(stillPose(target), presentation)} alt="" width={presentation === "compact" ? 256 : 720}
-            height={presentation === "compact" ? 256 : 720} unoptimized
-            loading="eager" decoding="async" className="absolute inset-0 size-full object-contain" />
+          <PresenceStill pose={stillPose(target)} presentation={presentation} />
         </span>
       </span>
     );
@@ -335,27 +366,29 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
           : undefined;
         return (
           <PresenceVideoLayer key={pose} pose={pose} src={videoSrc}
-            poster={isShown || pose === target ? onePresencePosterSrc(pose, presentation) : undefined} play={running}
+            play={running}
             useWhiteKeyBackdrop={useSvgWhiteKey}
             layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
             style={{
               opacity: isShown || underneath ? 1 : 0,
               zIndex: isShown ? 2 : underneath ? 1 : 0,
               // Only the layer arriving on top fades; the ones under it stay
-              // opaque until it covers them.
-              transition: isShown ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
+              // opaque until it covers them. Over the still nothing fades in: the
+              // still fades out instead, so the two never thin out together.
+              transition: isShown && trail.some(pose => scene.ready.includes(pose)) ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
             }}
             onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} onUnavailable={markUnavailable} />
         );
       })}
+      <PresenceStill pose={stillPose(shown)} presentation={presentation}
+        style={{ zIndex: 3, opacity: presented ? 0 : 1, transition: `opacity ${presented ? retireMs : fadeMs}ms ${easing}` }} />
     </span>
   );
 }
 
-function PresenceVideoLayer({ pose, src, poster, play, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
+function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
   pose: OnePresenceState;
   src: string | undefined;
-  poster: string | undefined;
   play: boolean;
   useWhiteKeyBackdrop: boolean;
   layer: "current" | "incoming" | "parked";
@@ -435,7 +468,7 @@ function PresenceVideoLayer({ pose, src, poster, play, useWhiteKeyBackdrop, laye
   }, [play, pose, rate, restSec, startSec]);
 
   return (
-    <video ref={videoRef} src={src} poster={poster} muted loop={loop} playsInline preload="auto"
+    <video ref={videoRef} src={src} muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
       data-one-presence-artwork={pose} data-one-presence-layer={layer}
       className={`absolute inset-0 size-full ${useWhiteKeyBackdrop ? "bg-white" : "bg-transparent"} object-contain`} style={style}
