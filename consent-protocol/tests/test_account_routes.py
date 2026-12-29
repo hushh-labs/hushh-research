@@ -1040,6 +1040,45 @@ def test_claim_account_phone_rejects_different_firebase_uid(monkeypatch, cleanup
         delete.assert_not_awaited()
 
 
+@pytest.mark.parametrize("live_holder", [False, True])
+def test_claim_account_phone_releases_a_deleted_accounts_leftover_sign_in(monkeypatch, live_holder):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import phone_holder_release, phone_transfer_authority
+
+    verify = AsyncMock(return_value=("+16505550101", "deleted-account-firebase"))
+    monkeypatch.setattr(account, "_verify_phone_claim_id_token", verify)
+    monkeypatch.setattr(
+        phone_holder_release, "proof_identity_is_deleted", AsyncMock(return_value=True)
+    )
+    real_sms = []
+    monkeypatch.setattr(
+        phone_transfer_authority, "assert_real_sms_provider", lambda *args: real_sms.append(args)
+    )
+    monkeypatch.setattr(account, "get_firebase_auth_app", lambda: object())
+    cleanup = AsyncMock()
+    monkeypatch.setattr(account, "_prepare_safe_phone_session_cleanup_intent", cleanup)
+    claim = AsyncMock(
+        return_value={"phone_verified": True, "phone_number": "+16505550101"},
+        side_effect=account.ActorIdentityPhoneClaimConflictError() if live_holder else None,
+    )
+    monkeypatch.setattr(ActorIdentityService, "claim_verified_phone", claim)
+    app = _build_app()
+    app.dependency_overrides[require_firebase_auth] = lambda: "firebase_uid_123"
+
+    response = TestClient(app).post(
+        "/api/account/phone/claim", json={"phone_id_token": "phone-claim-sample"}
+    )
+
+    assert response.status_code == (409 if live_holder else 200)
+    if live_holder:
+        assert response.json()["detail"]["code"] == "PHONE_TRANSFER_CONFIRMATION_REQUIRED"
+    claim.assert_awaited_once_with(user_id="firebase_uid_123", phone_number="+16505550101")
+    # Fresh real SMS is required, and no sign-in is ever deleted on this path.
+    assert verify.await_args.kwargs == {"transfer": True} and len(real_sms) == 1
+    cleanup.assert_not_awaited()
+
+
 def test_claim_account_phone_fails_closed_when_cleanup_intent_cannot_persist(monkeypatch):
     claim_called = False
 
