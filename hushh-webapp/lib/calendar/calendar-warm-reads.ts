@@ -121,7 +121,7 @@ export async function readActivityPage(params: {
   }));
   // Only a whole answer is remembered: a partial one would put its warning on screen again the next time Insights
   // opens, before the fresh read can replace it.
-  if (page.complete !== false && page.memory_complete !== false) storeInsightsSnapshot(params.key, page);
+  if ((page.complete !== false || (params.mode === "history" && page.page_limited)) && page.memory_complete !== false) storeInsightsSnapshot(params.key, page);
   return page;
 }
 
@@ -151,7 +151,7 @@ export async function readActivityPair(params: {
       if (pair.activity.complete !== false && pair.activity.memory_complete !== false) {
         storeInsightsSnapshot(params.activityKey, pair.activity);
       }
-      if (pair.history.complete !== false && pair.history.memory_complete !== false) {
+      if ((pair.history.complete !== false || pair.history.page_limited) && pair.history.memory_complete !== false) {
         storeInsightsSnapshot(params.historyKey, pair.history);
       }
       return pair;

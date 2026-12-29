@@ -1552,6 +1552,39 @@ def _normalize_raw_holding_row(row: dict[str, Any], idx: int) -> dict[str, Any]:
         merged_sector = merged_sector or "Cash & Cash Equivalents"
         merged_industry = merged_industry or "Cash Management"
 
+    resolved_name = raw_name
+    if (
+        not resolved_name or resolved_name.strip().upper() == normalized_symbol
+    ) and normalized_symbol:
+        ticker_meta = symbol_master.get_ticker_metadata(normalized_symbol)
+        if isinstance(ticker_meta, dict):
+            meta_name = _normalize_optional_text(
+                ticker_meta.get("company_name")
+                or ticker_meta.get("name")
+                or ticker_meta.get("title")
+            )
+            if meta_name:
+                resolved_name = meta_name
+        if not resolved_name or resolved_name.strip().upper() == normalized_symbol:
+            _WELL_KNOWN_TICKER_NAMES = {
+                "AAPL": "Apple Inc.",
+                "MSFT": "Microsoft Corporation",
+                "NVDA": "NVIDIA Corporation",
+                "AMZN": "Amazon.com, Inc.",
+                "GOOGL": "Alphabet Inc.",
+                "GOOG": "Alphabet Inc.",
+                "META": "Meta Platforms, Inc.",
+                "TSLA": "Tesla, Inc.",
+                "SPY": "SPDR S&P 500 ETF Trust",
+                "VOO": "Vanguard S&P 500 ETF",
+                "VTI": "Vanguard Total Stock Market ETF",
+                "QQQ": "Invesco QQQ Trust",
+                "JPM": "JPMorgan Chase & Co.",
+                "BRK.B": "Berkshire Hathaway Inc.",
+                "V": "Visa Inc.",
+            }
+            resolved_name = _WELL_KNOWN_TICKER_NAMES.get(normalized_symbol, resolved_name)
+
     normalized, reconciliation = _reconcile_holding_numeric_fields(
         {
             "symbol": normalized_symbol,
@@ -1572,7 +1605,7 @@ def _normalize_raw_holding_row(row: dict[str, Any], idx: int) -> dict[str, Any]:
             "symbol_kind": symbol_kind,
             "security_listing_status": security_listing_status,
             "is_sec_common_equity_ticker": is_sec_common_equity_ticker,
-            "name": raw_name or normalized_symbol or "Unnamed security",
+            "name": resolved_name or normalized_symbol or "Unnamed security",
             "quantity": _first_present(row, "quantity", "shares", "units", "qty"),
             "price": _first_present(
                 row,
@@ -3033,6 +3066,18 @@ async def _portfolio_import_stream_generator(
                 }
                 if len(holding_currencies) == 1:
                     statement_currency = next(iter(holding_currencies))
+                elif not holding_currencies:
+                    non_cash_rows = [
+                        row
+                        for row in holdings
+                        if isinstance(row, dict) and not row.get("is_cash_equivalent")
+                    ]
+                    if non_cash_rows and all(
+                        bool(row.get("is_sec_common_equity_ticker"))
+                        or str(row.get("symbol_kind") or "") == "us_common_equity_ticker"
+                        for row in non_cash_rows
+                    ):
+                        statement_currency = "USD"
             if statement_currency:
                 statement_currency = statement_currency.upper()
                 for row in holdings:

@@ -220,7 +220,7 @@ function dedupeAdvisorPool(
 }
 
 export type InvestorContextSignals = {
-  personaRisk: "aggressive" | "balanced" | "conservative";
+  personaRisk: "aggressive" | "balanced" | "conservative" | "mixed";
   portfolioRisk: "aggressive" | "moderate" | "conservative" | "unknown";
   hasLosers: boolean;
   isConcentrated: boolean;
@@ -360,7 +360,11 @@ export function scoreAdvisorPersonalFit(
       /\b(balanced|holistic|comprehensive|diversif|financial planning|cfp|retirement|tax)\b/.test(text);
     if (balancedFit) {
       score += 20;
-      reasons.push("Fits your balanced investing persona");
+      reasons.push(
+        signals.personaRisk === "mixed"
+          ? "Fits your mixed investing preferences"
+          : "Fits your balanced investing persona",
+      );
     }
     if (servicesLower.length >= 2) {
       score += 8;
@@ -394,7 +398,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
   const [enabled, setEnabled] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [service, setService] = useState<AdvisorService | null>(null);
-  const [personaRisk, setPersonaRisk] = useState<"aggressive" | "balanced" | "conservative">("balanced");
+  const [personaRisk, setPersonaRisk] = useState<"aggressive" | "balanced" | "conservative" | "mixed">("balanced");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [matches, setMatches] = useState<EnrichedAdvisorMatch[]>([]);
@@ -554,14 +558,22 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
       requireFinanceSession(context);
       if (ticket !== sequence.current) return;
       const stated = getInvestingPersona(profile.preferences);
-      const hasExplicitPersona =
-        stated.kind !== "exploring" || Boolean(profile.preferences.risk_profile_selected_at);
-      const rawRisk = hasExplicitPersona
-        ? String(profile.preferences.risk_profile || "balanced").trim().toLowerCase()
-        : "balanced";
-      setPersonaRisk(
-        rawRisk === "aggressive" || rawRisk === "conservative" ? rawRisk : "balanced",
-      );
+      if (stated.kind === "mixed") {
+        setPersonaRisk("mixed");
+      } else if (stated.kind === "careful") {
+        setPersonaRisk("conservative");
+      } else if (stated.kind === "growth") {
+        setPersonaRisk("aggressive");
+      } else {
+        const hasExplicitPersona =
+          stated.kind !== "exploring" || Boolean(profile.preferences.risk_profile_selected_at);
+        const rawRisk = hasExplicitPersona
+          ? String(profile.preferences.risk_profile || "balanced").trim().toLowerCase()
+          : "balanced";
+        setPersonaRisk(
+          rawRisk === "aggressive" || rawRisk === "conservative" ? rawRisk : "balanced",
+        );
+      }
       const selected = normalizeAdvisorService(profile.preferences.advisor_service);
       setService(selected);
       setChoosing(!selected);

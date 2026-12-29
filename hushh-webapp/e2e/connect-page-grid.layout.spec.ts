@@ -81,10 +81,11 @@ test.beforeAll(async () => {
       copyPublicDir: false,
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/connect-page.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
@@ -145,7 +146,7 @@ async function open(
   await page.goto(url);
   await awaitProductFont(page);
   if (beforeScript) await page.evaluate(beforeScript);
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ content: script, type: "module" });
 }
 
 async function settle(page: Page, _width: number) {
@@ -699,9 +700,11 @@ for (const width of [320, 393, 1440]) {
   });
 }
 
-for (const width of [393, 1440]) {
+for (const width of [390, 1280]) {
   for (const dark of [false, true]) {
-    test(`Connect search has a neutral hairline and visible accent focus at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
+    test(`Connect search has a neutral hairline and visible accent focus at ${width}px ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
       await open(page, width, dark);
       await settle(page, width);
       const { color, accent, ring } = await page.locator("[data-connect-page]").evaluate(node => {
@@ -736,14 +739,35 @@ for (const width of [393, 1440]) {
         await field.blur();
         await expect(field).toHaveCSS("box-shadow", "none");
         await expect(field).toHaveCSS("border-top-color", color);
+        return field.evaluate((input) => {
+          const { x, y, width, height } = input.getBoundingClientRect();
+          const { backgroundColor, borderRadius, borderColor, fontSize } = getComputedStyle(input);
+          return { x, y, width, height, backgroundColor, borderRadius, borderColor, fontSize };
+        });
       };
       await showConnectTab(page, "Find people");
-      await check(page.getByRole("textbox", { name: "Search people", exact: true }));
+      const findPeople = page.getByRole("textbox", { name: "Search people", exact: true });
+      await expect(findPeople).toHaveAttribute("placeholder", "Search by name or mail");
+      const filters = page.getByRole("group", { name: "Filter people search" });
+      await expect(filters.getByRole("button")).toHaveText(["All", "Name", "Mail"]);
+      await filters.getByRole("button", { name: "Mail" }).click();
+      await expect(findPeople).toHaveAttribute("placeholder", "Search by mail");
+      await filters.getByRole("button", { name: "All" }).click();
+      const discovery = await check(findPeople);
+      await page.screenshot({ path: testInfo.outputPath("find-people.png") });
       await showConnectTab(page, "Connections");
-      await check(page.getByRole("searchbox", { name: "Search my connections by name, email or phone" }));
-      await page.evaluate(() => { document.documentElement.dataset.realCircles = "1"; });
+      expect(await check(page.getByRole("searchbox", { name: "Search my connections by name or mail" }))).toEqual(discovery);
+      await page.screenshot({ path: testInfo.outputPath("connections.png") });
+      await page.evaluate(() => {
+        document.documentElement.dataset.realCircles = "1";
+        document.documentElement.dataset.circleSearchPortal = "1";
+      });
       await showConnectTab(page, "Circles");
-      await check(page.getByRole("searchbox", { name: "Search your and joined circles" }));
+      const circleSearch = page.getByTestId("connect-sticky-header").getByRole("searchbox", { name: "Search your and joined circles" });
+      expect(await check(circleSearch)).toEqual(discovery);
+      await page.screenshot({ path: testInfo.outputPath("circles.png") });
+      await expect(page.locator("select")).toHaveCount(0);
+      expect(pageErrors).toEqual([]);
     });
   }
 }

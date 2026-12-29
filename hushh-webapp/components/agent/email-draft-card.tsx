@@ -33,6 +33,7 @@ import {
 } from "@/lib/auth/session-owner";
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
+import { namedGreeting } from "@/lib/mail/mail-greeting";
 import { deliveryFailure, recipientProblem, scheduleMissing, scheduleRefused } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
@@ -222,6 +223,9 @@ function EmailDraftCardView({
   const editedFieldsRef = useRef(new Set<keyof EmailDraft>());
   const [missingDetails, setMissingDetails] = useState<string[]>([]);
   const [connections, setConnections] = useState<ConnectionSummaryEntry[]>([]);
+  // Read when a draft arrives: the connections may load while One is still writing.
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
   const [activeDropdownField, setActiveDropdownField] = useState<"to" | "cc" | "bcc" | null>(null);
   const dropdownContainerRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<"draft" | "attachment" | "save" | "schedule" | "cancel_schedule" | null>(null);
@@ -462,14 +466,24 @@ function EmailDraftCardView({
         envelope.to || envelope.cc || envelope.bcc ||
         ["to", "cc", "bcc"].some((field) => editedFieldsRef.current.has(field as keyof EmailDraft)),
       );
-      const nextDraft = {
+      const people = {
         to: hasRecipients ? envelope!.to : next.to,
         cc: hasRecipients ? envelope!.cc : next.cc,
         bcc: hasRecipients ? envelope!.bcc : next.bcc,
+      };
+      // An empty greeting gets the name of the one connection this goes to, or goes.
+      const [address, ...more] = [people.to, people.cc, people.bcc].join(",").split(",").map((part) => part.trim()).filter(Boolean);
+      const known = address && !more.length
+        ? connectionsRef.current.find((conn) => conn.email?.trim().toLowerCase() === address.toLowerCase()) : undefined;
+      const body = normalizeRichEmailText(
+        namedGreeting(next.body, known?.displayName ? { name: known.displayName, address: address! } : undefined),
+      );
+      const nextDraft = {
+        ...people,
         subject: envelope && (envelope.subject || editedFieldsRef.current.has("subject"))
           ? envelope.subject : next.subject,
-        body: normalizeRichEmailText(next.body),
-        htmlBody: richEmailHtmlFromMarkdown(normalizeRichEmailText(next.body)),
+        body,
+        htmlBody: richEmailHtmlFromMarkdown(body),
         driveFileId: draft.driveFileId,
         ...(draft.proposalId ? { proposalId: draft.proposalId } : {}),
       };

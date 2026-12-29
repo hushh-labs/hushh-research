@@ -1461,8 +1461,8 @@ async def test_a_question_event_is_delivered_as_an_opaque_alert(store):
     assert kwargs["data"]["type"] == "document_share_question"
     assert kwargs["data"]["request_id"] == created["requestId"]
     assert (kwargs["title"], kwargs["body"]) == (
-        "Drive question",
-        "Someone asked about your Drive. Open One to review.",
+        "Question about your files",
+        "Someone asked about a file you own. Tap to review.",
     )
     # The alert carries no question text, name or file detail.
     serialized = json.dumps(kwargs)

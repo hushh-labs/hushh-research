@@ -143,6 +143,7 @@ class InvitationReply(InvitationRef):
     response_status: Literal["accepted", "declined", "tentative"]
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
+    allow_change: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
 
 
@@ -670,6 +671,7 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
             time_zone=reply.time_zone,
             reason=reply.reason,
             accept_conflicts=reply.accept_conflicts,
+            allow_change=reply.allow_change,
             expected_account_email=reply.expected_account_email,
         )
         await _admit_act(door)

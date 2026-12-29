@@ -123,7 +123,7 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
   test(`Keep asks first and free time starts with weekday hours at ${width}px ${theme}`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
     if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
-    const keep = page.locator("[data-calendar-clash]").getByRole("button", { name: /^Keep / }).first();
+    const keep = page.locator("[data-calendar-clash] li").getByRole("button", { name: /^Keep / }).first();
     await keep.click();
     const question = page.getByRole("alertdialog");
     await expect(question).toContainText(/will be (declined|cancelled)/);
@@ -140,7 +140,8 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await expect(page.locator('[data-date="2026-10-17"]').first()).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Find free time" }).click();
     const free = page.getByRole("region", { name: "Free time" });
-    const all = free.getByRole("button", { name: "Show all hours" });
+    await free.getByRole("button", { name: "Weekday hours" }).click();
+    const all = free.getByRole("button", { name: "All hours" });
     await expect(free.getByText("No openings in weekday hours, 9 am to 6 pm.")).toBeVisible();
     await expect(free.locator("[data-opening]")).toHaveCount(0);
     await all.scrollIntoViewIfNeeded();
@@ -148,7 +149,7 @@ for (const { width, theme } of [{ width: 390, theme: "light" }, { width: 390, th
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`free-weekday-${width}-${theme}.png`) });
     await all.click();
     await expect(free.locator("[data-opening]")).toHaveCount(2);
-    await expect(free.getByRole("button", { name: "Show weekday hours" })).toBeVisible();
+    await expect(free.getByRole("button", { name: "Weekday hours" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(unexpectedRequests).toEqual([]);
     expect(errors).toEqual([]);
@@ -300,7 +301,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByRole("heading", { name: "6 available slots today", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Next day", exact: true }).click();
     await expect(page.getByLabel("Selected date")).toHaveValue("2026-10-15");
-    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/day/2026/10/15?authuser=qa-owner%40example.com");
+    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
     failAvailability();
@@ -365,7 +366,7 @@ for (const width of [320, 390, 1440]) {
     const empty = await openFixture(page, width, false, "empty");
     await expect(page.getByText("No events today.", { exact: true })).toBeVisible();
     await expect(page.locator("[data-calendar-event]")).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/day/2026/10/14?authuser=qa-owner%40example.com");
+    await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveCount(0);
     await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
     const emptyChrome = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
     const emptyDisconnect = (await disconnectCalendarButton(page).boundingBox())!;

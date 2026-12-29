@@ -3,9 +3,8 @@
 import presentationStyles from "./calendar-presentation.module.css";
 import { useRef, type MouseEvent } from "react";
 import Image from "next/image";
-import { CalendarDays, ChevronRight, MapPin, MoreHorizontal } from "@/components/icons";
+import { CalendarDays, MapPin, MoreHorizontal } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
@@ -69,12 +68,6 @@ export function occasionDateLabel(event: CalendarEventSummary, fallback: string,
 /** Drops the provider's observance boilerplate; the rest of the description is shown as written. */
 export function occasionNote(text: string) {
   return text.split("\n").map(line => line.trim()).filter(line => line && !/^observance$/i.test(line) && !/^to hide observances\b/i.test(line)).join("\n");
-}
-export function calendarProviderDayUrl(date: string, email?: string | null) {
-  const [year, month, day] = date.split("-").map(Number);
-  const url = new URL(`https://calendar.google.com/calendar/u/0/r/day/${year}/${month}/${day}`);
-  if (email) url.searchParams.set("authuser", email);
-  return url.href;
 }
 export function timeLabel(value: string, zone: string) {
   return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
@@ -170,16 +163,8 @@ export function CalendarTimelineRow({ event, accountEmail, zone, active, ongoing
       {join && !ended ? <CalendarJoinLink label={`Join meeting: ${event.title}`} url={join} accountEmail={accountEmail} /> : null}
       <DropdownMenu><DropdownMenuTrigger asChild><button type="button" className={styles.overflowButton} aria-label={`More options: ${event.title}`}><MoreHorizontal aria-hidden /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className={presentationStyles.scope} data-one-type-scale="16-14-12" data-connect-type-scale="page">
         <DropdownMenuItem onSelect={() => { if (detailsTrigger.current) onOpen(event, detailsTrigger.current); }}>View details</DropdownMenuItem>
-        {safeMeetingUrl(event.html_link) ? <DropdownMenuItem asChild><a href={safeMeetingUrl(event.html_link)!} target="_blank" rel="noopener noreferrer">Open in Google Calendar</a></DropdownMenuItem> : null}
+
       </DropdownMenuContent></DropdownMenu>
     </div>
   </li>;
-}
-
-export function CalendarProviderShortcut({ date, email, availability = false }: { date: string; email?: string | null; availability?: boolean }) {
-  return <SurfaceCard className={styles.providerCard}><a className={[styles.providerShortcut, availability && styles.providerShortcutFree].filter(Boolean).join(" ")} href={calendarProviderDayUrl(date, email)} target="_blank" rel="noopener noreferrer">
-    <span aria-hidden className={styles.providerIconTile}><CalendarProviderIcon /></span>
-    <span className={styles.providerCopy}><span className={styles.providerTitle}>{availability ? "View full availability" : "View more events"}</span><span className={styles.providerSubtitle}>{availability ? "See more slots in Google Calendar" : "See your full day in Google Calendar"}</span></span>
-    <ChevronRight aria-hidden className={styles.providerChevron} />
-  </a></SurfaceCard>;
 }

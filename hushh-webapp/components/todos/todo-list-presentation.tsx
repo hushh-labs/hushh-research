@@ -135,7 +135,7 @@ function CircularCheckbox({
         hapticTick();
         onChange();
       }}
-      className="group/todo-check h-10 w-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-wait"
+      className="group/todo-check h-11 w-11 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-wait"
     >
       {checked ? (
         <span
@@ -333,7 +333,7 @@ export function TodoRow({
             </HelperText>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+        <div className="flex shrink-0 items-center">
           <CircularCheckbox
             checked={task.status === "done"}
             disabled={saving || readOnly}
@@ -341,7 +341,7 @@ export function TodoRow({
             onChange={() => onToggle(task, task.status !== "done")}
           />
           <ShellActionSurface
-            className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+            className="h-11 w-11 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
             aria-label={`Delete ${task.title}`}
             onClick={(event) => onDelete(task, event.currentTarget)}
             disabled={saving || readOnly}

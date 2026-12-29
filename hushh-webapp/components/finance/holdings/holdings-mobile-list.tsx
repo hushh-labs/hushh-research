@@ -11,6 +11,10 @@ import {
 } from "@/components/finance/holdings/holding-mobile-card";
 import { HoldingDetailsDrawer } from "@/components/finance/holdings/holding-details-drawer";
 import { holdingsTotalForWeights, toHoldingViewModel, type HoldingsListItem } from "@/components/finance/holdings/holding-view-model";
+import {
+  savedDecisionForSymbol,
+  type SavedStockDecisions,
+} from "@/lib/finance/use-saved-stock-decisions";
 import { cn } from "@/lib/utils";
 
 type HoldingsFilter = "all" | "winners" | "losers" | "cash";
@@ -18,6 +22,7 @@ type HoldingsFilter = "all" | "winners" | "losers" | "cash";
 interface HoldingsMobileListProps {
   holdings: HoldingsListItem[];
   canManageHoldings?: boolean;
+  savedDecisions?: SavedStockDecisions;
   onEditHolding: (holdingId: string) => void;
   onToggleDeleteHolding: (holdingId: string) => void;
 }
@@ -45,6 +50,7 @@ const ESTIMATED_CARD_HEIGHT = 72;
 export function HoldingsMobileList({
   holdings,
   canManageHoldings = true,
+  savedDecisions,
   onEditHolding,
   onToggleDeleteHolding,
 }: HoldingsMobileListProps) {
@@ -231,6 +237,11 @@ export function HoldingsMobileList({
       <HoldingDetailsDrawer
         open={Boolean(selectedHolding)}
         holding={selectedHolding}
+        savedDecision={
+          savedDecisions
+            ? savedDecisionForSymbol(savedDecisions, selectedHolding?.symbol)
+            : null
+        }
         canManageHoldings={canManageHoldings}
         onOpenChange={(open) => {
           if (!open) setSelectedHoldingId(null);

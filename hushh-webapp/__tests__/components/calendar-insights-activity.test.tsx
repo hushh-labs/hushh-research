@@ -115,7 +115,7 @@ describe("Calendar Insights page", () => {
     expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^This week ?\d+ meetings? · / })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^This week ?\d/ })).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search meetings" })).toBeVisible();
     const fromOne = screen.getByRole("region", { name: "From One" });
     const brandMark = fromOne.querySelector("[data-hushh-mark] img");
@@ -145,7 +145,7 @@ describe("Calendar Insights page", () => {
     });
     workspace();
     expect(await screen.findByText("Planning")).toBeVisible();
-    expect(await screen.findByText(/second@example.com could only be checked in part/, {}, { timeout: 3000 })).toBeVisible();
+    expect(await screen.findByText(/Some meetings may be missing/, {}, { timeout: 3000 })).toBeVisible();
     expect(screen.queryByText("Release review")).toBeNull();
   });
 
@@ -268,16 +268,52 @@ describe("Calendar Insights page", () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it("opens This week with the week's meetings by day and what was closed", async () => {
-    workspace({ followups: [{ ...followup(true), item: { date: today, completedAt: "2026-10-14T07:00:00Z", meetingFollowup: { series: "s", occurrenceRef: "", date: "2026-10-13" } } } as unknown as FollowupTask] });
-    fireEvent.click(await screen.findByRole("button", { name: /^This week ?\d/ }));
-    const dialog = await screen.findByRole("dialog", { name: "This week" });
-    expect(within(dialog).getByText("In meetings")).toBeVisible();
-    expect(within(dialog).getByRole("heading", { name: "By day" })).toBeVisible();
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(8);
-    expect(within(dialog).getByRole("heading", { name: "Follow-ups done" })).toBeVisible();
-    // No guesses about attendance or time saved.
-    expect(within(dialog).queryByText(/missed|saved|unknown/i)).toBeNull();
+  it("filters past meetings without exposing attendee names as filters", async () => {
+    workspace();
+    await screen.findByText("Weekly review");
+    const filters = within(screen.getByRole("group", { name: "Past meeting filters" }));
+    expect(filters.getAllByRole("button").map(b => b.textContent)).toEqual(["All", "Notes", "Recordings", "Cancelled"]);
+    fireEvent.click(filters.getByText("Cancelled"));
+    expect(screen.queryByText("Weekly review")).toBeNull();
+    fireEvent.click(filters.getByText("All"));
+    expect(screen.getByText("Weekly review")).toBeVisible();
+  });
+
+  it("keeps a capped archive out of the retry path and shows the latest 30 per library", async () => {
+    const events = Array.from({ length: 35 }, (_, i) => {
+      const start = now - (i + 1) * 86400000;
+      return meeting(String(i), "Session " + i, "default", new Date(start).toISOString(), new Date(start + 1800000).toISOString(),
+        { attachments: [{ kind: "notes", file_url: "https://docs.google.com/document/d/n" + i + "/edit" },
+          { kind: "recording", file_url: "https://drive.google.com/file/d/r" + i + "/view" }] });
+    });
+    mocks.read.mockImplementation(async ({ mode }) => ({ complete: mode === "activity", page_limited: mode === "history",
+      events: mode === "history" ? events : [], next_offset: 1, memory_complete: true }));
+    workspace({ scope: "default", accounts: [accounts[0]] });
+    fireEvent.click(await screen.findByRole("button", { name: "Notes, 30 meetings" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Notes" }));
+    expect(dialog.getAllByRole("listitem")).toHaveLength(30);
+    expect(dialog.getByText("Session 0")).toBeVisible();
+    expect(dialog.queryByText("Session 30")).toBeNull();
+    expect(screen.queryByText(/Some meetings may be missing/)).toBeNull();
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+    fireEvent.click(dialog.getByRole("button", { name: "Choose date" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Previous month, September/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Tuesday, 1 September 2026/ }));
+    await waitFor(() => expect(mocks.read).toHaveBeenLastCalledWith(expect.objectContaining({
+      today: "2026-09-01", accountId: "default", mode: "activity",
+    })));
+    expect(dialog.queryByText("Session 0")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Latest 30" }));
+    expect(dialog.getAllByRole("listitem")).toHaveLength(30);
+  });
+
+  it("offers a single connector link when Mail is disconnected", async () => {
+    workspace({ scope: "default", followupsAvailable: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Mail follow-ups" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Follow-ups" }));
+    expect(dialog.getByText("Connect Mail to see your follow-ups.")).toBeVisible();
+    expect(dialog.getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", expect.stringContaining("gmail"));
+    expect(dialog.queryByText(/Nothing open/)).toBeNull();
   });
 
   it("counts recordings and notes only from accounts that already allowed them", async () => {
@@ -341,13 +377,10 @@ describe("Calendar Insights page", () => {
     // Opening Insights says nothing on its own.
     expect(mocks.info).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Recordings, No meetings yet" }));
-    const notice = ["Please connect your Drive connector.", expect.objectContaining({ action: expect.objectContaining({ label: "Connect" }) })];
-    expect(mocks.info.mock.calls).toEqual([notice]);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    // A second tap answers again, by replacing the first notice.
-    fireEvent.click(screen.getByRole("button", { name: "Notes, No meetings yet" }));
-    expect(mocks.info.mock.calls).toEqual([notice, notice]);
-    expect(mocks.dismiss).toHaveBeenCalledWith("notice-1");
+    const dialog = within(await screen.findByRole("dialog", { name: "Recordings" }));
+    expect(dialog.getByRole("button", { name: "Connect Google Drive" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Choose date" })).toBeVisible();
+    expect(mocks.info).not.toHaveBeenCalled();
     expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
   });
 

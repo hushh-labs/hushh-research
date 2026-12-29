@@ -21,7 +21,7 @@ describe("Finance detailed analysis", () => {
     render(<DebateStreamView ticker="TEST" userId="snapshot-owner" riskProfile="balanced" vaultKey="" vaultOwnerToken="fixture-token" onClose={() => {}} showHeader={false} />);
     await waitFor(() => expect(streamMocks.listener).toBeTypeOf("function"));
     act(() => streamMocks.listener!({ seq: 1, event: "start", payload: { message: "Research started" } }));
-    expect(screen.getByRole("status")).toHaveTextContent("Round 1");
+    expect(screen.getByRole("status")).toHaveTextContent(/Starting company health|Checking company health/i);
     expect(screen.queryByText("Analysis stopped.")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Stock analysis progress" })).toBeVisible();
   });

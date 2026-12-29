@@ -424,6 +424,7 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
             "time_zone": "UTC",
             "reason": "I have another commitment.",
             "accept_conflicts": False,
+            "allow_change": False,
             "expected_account_email": None,
         }
     ]
@@ -438,6 +439,13 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
         await doors.run_invitation_reply(unknown)
     assert refused.value.status_code == 404 and len(schedule.replies) == 1
 
+    change = doors.InvitationReply(
+        **WINDOW, id=_digest(), response_status="accepted", allow_change=True
+    )
+    await doors.run_invitation_reply(change)
+    assert schedule.replies[-1]["allow_change"]
+    assert not schedule.replies[-1]["accept_conflicts"]
+
 
 def test_a_reply_cannot_carry_anything_but_an_answer_a_reason_and_a_clash_acknowledgement():
     for bad in (
@@ -445,6 +453,7 @@ def test_a_reply_cannot_carry_anything_but_an_answer_a_reason_and_a_clash_acknow
         {"response_status": "accepted", "send_email": True},
         {"response_status": "accepted", "reason": "x" * 501},
         {"response_status": "accepted", "accept_conflicts": "yes"},
+        {"response_status": "accepted", "allow_change": "yes"},
     ):
         with pytest.raises(ValidationError):
             doors.InvitationReply(**WINDOW, id=_digest(), **bad)

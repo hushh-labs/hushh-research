@@ -578,6 +578,12 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "term": _NS,
                     "delegated_event": _NS,
                     "reschedule_missed": {"type": "BOOLEAN"},
+                    "meeting_proposal": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {"date": _S, "start": _S, "end": _S, "time_zone": _S},
+                        "required": ["date", "start", "end", "time_zone"],
+                    },
                     "request_type": {
                         "type": "STRING",
                         "enum": ["meeting_request", "document_or_information", "other"],
@@ -608,6 +614,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "delegated_event",
                     "reschedule_missed",
                     "request_type",
+                    "meeting_proposal",
                     "requester",
                     "summary",
                     "draft",

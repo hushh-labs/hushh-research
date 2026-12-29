@@ -799,21 +799,28 @@ def record_recent_committee_verdict(
     decision: str,
     summary: str = "",
     price: float | None = None,
+    confidence: float | None = None,
 ) -> None:
-    """Cache the latest completed Finance committee verdict so Finance and Chat stay aligned."""
+    """Cache the latest completed Finance committee verdict in-process for same-worker parity.
+
+    Never writes personal verdicts into any shared/public cache; durable cross-worker
+    alignment is served from the owner's encrypted saved decisions on the client.
+    """
     clean_owner = str(owner_id or "").strip()
     clean_ticker = str(ticker or "").strip().upper()
     stance = _canonical_plain_stance(decision)
     if not clean_owner or not clean_ticker or not stance:
         return
     now = time.monotonic()
+    recorded_epoch = int(time.time())
     payload = {
         "ticker": clean_ticker,
         "stance": stance,
         "raw_decision": str(decision or "").strip().upper(),
         "summary": str(summary or "").strip()[:320],
         "price": _finite_float(price),
-        "recorded_at_epoch": int(time.time()),
+        "confidence": _finite_float(confidence),
+        "recorded_at_epoch": recorded_epoch,
     }
     with _RECENT_COMMITTEE_VERDICTS_LOCK:
         if len(_RECENT_COMMITTEE_VERDICTS) >= 512:

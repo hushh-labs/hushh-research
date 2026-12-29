@@ -15,7 +15,7 @@ from hushh_mcp.one_adk import choice_answer, email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
-from tests.agents.calendar_participants import Reader, ones_question, spoken
+from tests.agents.calendar_participants import Reader, agrees, ones_question, spoken
 from tests.helpers.choice_reader import ChoiceReader
 
 PENDING = "hussh:pending_calendar_proposal"
@@ -38,6 +38,7 @@ class Chat:
         self.rows = rows
         self.reader = Reader()
         monkeypatch.setattr(participant_intake, "_ask", self.reader)
+        monkeypatch.setattr(participant_intake, "_look_again", agrees)
         self.answers = ChoiceReader()
         monkeypatch.setattr(choice_answer, "_ask", self.answers)
         self.events: list = []

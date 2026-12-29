@@ -38,8 +38,14 @@ _CURATED_GICS_SECTORS: dict[str, str] = {
     "VXUS": "International Equity ETF",
     "VEA": "International Equity ETF",
     "VWO": "Emerging Markets ETF",
+    "EWZ": "International Equity ETF",
+    "EFA": "International Equity ETF",
+    "EEM": "Emerging Markets ETF",
     "VUG": "Growth Equity ETF",
     "VTV": "Value Equity ETF",
+    "CAMYX": "Broad Market ETF",
+    "MIPTX": "Broad Market ETF",
+    "NHX105509": "Broad Market ETF",
     # Bond ETFs
     "BND": "Fixed Income",
     "AGG": "Fixed Income",
@@ -166,6 +172,7 @@ _CURATED_GICS_SECTORS: dict[str, str] = {
     "COF": "Financials",
     "SPGI": "Financials",
     "PYPL": "Financials",
+    "SBSI": "Financials",
     "HDFCBANK": "Financials",
     "ICICIBANK": "Financials",
     "SBIN": "Financials",
@@ -264,9 +271,29 @@ def resolve_canonical_gics_sector(
     cleaned_reported = str(reported_sector or "").strip()
     if cleaned_reported and cleaned_reported.lower() not in _GENERIC_SECTORS:
         return cleaned_reported
+    if raw_sym:
+        try:
+            from hushh_mcp.services.symbol_master_service import get_symbol_master_service
+
+            enriched_sector, _, _, _ = get_symbol_master_service().enrich_holding(
+                symbol=raw_sym,
+                sector=None,
+                industry=None,
+            )
+            cleaned_enriched = str(enriched_sector or "").strip()
+            if cleaned_enriched and cleaned_enriched.lower() not in _GENERIC_SECTORS:
+                return cleaned_enriched
+        except Exception:  # noqa: BLE001
+            pass
     hint = str(name or "").strip().lower()
-    if any(tok in hint for tok in ("s&p 500", "sp 500", "total stock market")):
+    if any(tok in hint for tok in ("s&p 500", "sp 500", "total stock market", "index 500")):
         return "Broad Market ETF"
+    if any(
+        tok in hint for tok in ("brazil", "international", "emerging", "global", "eafe", "msci")
+    ):
+        return "International Equity ETF"
+    if any(tok in hint for tok in ("bancshares", "bank", "financial", "insurance", "capital")):
+        return "Financials"
     if "dividend" in hint and "etf" in hint:
         return "Dividend Equity ETF"
     return "Other Equity"

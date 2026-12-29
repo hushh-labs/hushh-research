@@ -45,6 +45,10 @@ export type OneVoicePanelProps = {
   controller: VoiceSessionController;
   /** Optimistic user text shown immediately while a typed turn connects. */
   pendingUserText?: string | null;
+  /** Shown after a slow tool turn exceeds the gentle status threshold without auto-resending. */
+  stillWorkingPrompt?: string | null;
+  /** Explicit user-triggered handoff to One Chat when a slow turn is still running. */
+  onMoveToChat?: () => void;
   /** Collapses the conversation sheet without ending the session. */
   onCollapse?: () => void;
   /** Closes the conversation sheet and stops the active session cleanly. */
@@ -200,6 +204,8 @@ export function OneVoicePanel({
   state,
   controller,
   pendingUserText,
+  stillWorkingPrompt,
+  onMoveToChat,
   onCollapse,
   onClose,
   onOpenSettings,
@@ -500,6 +506,36 @@ export function OneVoicePanel({
                 <span className="text-[13px] font-medium text-[color:var(--app-label)]">
                   Sending your position…
                 </span>
+              </div>
+            ) : null}
+
+            {stillWorkingPrompt && !error ? (
+              <div
+                data-testid="one-voice-still-working"
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--app-card-radius-standard,24px)] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5"
+              >
+                <span className="inline-flex items-center gap-2 text-[13px] font-medium text-[color:var(--app-label)]">
+                  <Loader2
+                    className={cn(
+                      "h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none",
+                      roleClasses("action").glyph,
+                    )}
+                    aria-hidden
+                  />
+                  Still working…
+                </span>
+                {onMoveToChat ? (
+                  <button
+                    type="button"
+                    data-testid="one-voice-move-to-chat"
+                    onClick={onMoveToChat}
+                    className="min-h-11 rounded-full border border-[color:var(--app-separator)] px-3.5 text-[12.5px] font-semibold text-[color:var(--app-label)] transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  >
+                    Continue in Chat
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

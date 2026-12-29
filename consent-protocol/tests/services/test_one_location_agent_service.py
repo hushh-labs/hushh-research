@@ -2596,25 +2596,24 @@ class FourUserMemoryService(OneLocationAgentService):
                     )
                     is not None
                 )
-                if not network_connected and not name_matches:
-                    if marketplace.get("is_discoverable") is False:
-                        continue
-                    preference = self.contact_preferences.get(user_id) or {}
-                    rule_version = int(preference.get("rule_version") or 0)
-                    default = (
-                        rule_version == 0
-                        and preference.get("enabled_at") is None
-                        and preference.get("contract_version") is None
-                    )
-                    enabled = (
-                        preference.get("contact_discoverable") is True
-                        and preference.get("enabled_at") is not None
-                        and rule_version > 0
-                        and preference.get("contract_version")
-                        == CONTACT_SYNC_CONSENT_CONTRACT_VERSION
-                    )
-                    if not (default or enabled):
-                        continue
+                preference = self.contact_preferences.get(user_id) or {}
+                rule_version = int(preference.get("rule_version") or 0)
+                default = (
+                    rule_version == 0
+                    and preference.get("enabled_at") is None
+                    and preference.get("contract_version") is None
+                )
+                enabled = (
+                    preference.get("contact_discoverable") is True
+                    and preference.get("enabled_at") is not None
+                    and rule_version > 0
+                    and preference.get("contract_version") == CONTACT_SYNC_CONSENT_CONTRACT_VERSION
+                )
+                contact_listed = network_connected or (
+                    marketplace.get("is_discoverable") is not False and (default or enabled)
+                )
+                if not contact_listed and not name_matches:
+                    continue
                 key = self._active_key(user_id)
                 rows.append(
                     {
@@ -2626,6 +2625,7 @@ class FourUserMemoryService(OneLocationAgentService):
                             identity.get("phone_number") if identity.get("phone_verified") else None
                         ),
                         "phone_verified": bool(identity.get("phone_verified")),
+                        "contact_listed": contact_listed,
                         "key_id": key["key_id"] if key else None,
                         "public_key_jwk": key["public_key_jwk"] if key else None,
                         "algorithm": key["algorithm"] if key else None,
@@ -4404,11 +4404,14 @@ def test_directory_candidates_query_targets_actor_identity_cache() -> None:
         "FROM trusted_connections edge WHERE edge.status = 'active'",
     ):
         assert vault_at < sql.index(relationship) < sql.index("LIMIT :fetch_limit OFFSET :offset")
-    # The marketplace and contact-sync opt-out is a column that only the email
-    # and phone branch reads. The name branch must not depend on it.
-    assert sql.count("a.contact_listed") == 1
-    contact_branch = sql[sql.index("a.contact_listed") :]
-    assert contact_branch.index("email_contains") < contact_branch.index(":name_search = TRUE")
+    # The opt-out must gate the contact branch, including the ranker for
+    # recovered names, while leaving the SQL name branch independent.
+    assert "a.contact_listed," in sql[: sql.index("FROM (")]
+    contact_guard = "AND a.contact_listed AND ("
+    assert sql.count(contact_guard) == 1
+    contact_branch, name_branch = sql.split(contact_guard, 1)[1].split(":name_search = TRUE", 1)
+    assert "email_contains" in contact_branch and "phone_contains" in contact_branch
+    assert "a.contact_listed" not in name_branch
     assert "profile.contact_sync_consent_rule_version" in service.sql
     assert service.params["contact_sync_contract_version"] == CONTACT_SYNC_CONSENT_CONTRACT_VERSION
 
@@ -4498,12 +4501,14 @@ def test_directory_phone_search_returns_only_first_and_last_two_digits(query: st
                 "user_id": "verified",
                 "display_name": "Synthetic Person",
                 "phone_number": "+91 98765-43210",
+                "contact_listed": True,
                 "phone_verified": True,
             },
             {
                 "user_id": "unverified",
                 "display_name": "Another Person",
                 "phone_number": "+91 98765-43210",
+                "contact_listed": True,
                 "phone_verified": False,
             },
         ],

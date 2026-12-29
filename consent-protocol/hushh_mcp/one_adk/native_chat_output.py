@@ -842,7 +842,6 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             if (
                 tool_name == "read_plaid_financial_posture"
                 and status == "not_connected"
-                and isinstance(payload.get("first_step"), dict)
                 and payload.get("explicit_connect_prompt") is False
             ):
                 return []

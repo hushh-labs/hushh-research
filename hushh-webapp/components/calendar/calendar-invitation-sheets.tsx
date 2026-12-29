@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
@@ -9,11 +9,11 @@ import {
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, formatList, intervalOf, splitClashes, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, intervalOf, splitClashes, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
-import { seriesSummary } from "@/lib/calendar/invitation-series";
+
 import type { Scope } from "@/lib/calendar/invitation-review";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { SeriesScope } from "./calendar-series-scope";
@@ -52,41 +52,25 @@ export function OverlapSheet({ title, when, clashes, zone, onClose }: { title: s
   </Sheet>;
 }
 
-/** How long **Check again** rests after a check, so tapping it cannot flood Google or the owner's agent. */
-export const RECHECK_REST_MS = 10_000;
-
-/**
- * What accepting would run into, before it is sent: the meetings at that time, anything lasting the whole
- * day, and exactly which calendars could not be read. **Check again** reads them once more and never replies.
- */
-export function AcceptSheet({ clashes, unchecked, uncheckedNames = [], zone, busy, onConfirm, onRecheck, onClose }: {
-  clashes: InvitationClash[]; unchecked: boolean; uncheckedNames?: string[]; zone: string; busy: boolean;
-  onConfirm: () => void; onRecheck?: () => Promise<void>; onClose: () => void;
+/** Unknown availability always requires an explicit decision. */
+export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose }: {
+  clashes: InvitationClash[]; unchecked: boolean; zone: string; busy: boolean;
+  onConfirm: () => void; onClose: () => void;
 }) {
-  const [step, setStep] = useState<"idle" | "checking" | "resting">("idle");
-  const rest = useRef<number | null>(null);
-  useEffect(() => () => { if (rest.current !== null) window.clearTimeout(rest.current); }, []);
-  const recheck = async () => {
-    if (!onRecheck || step !== "idle" || busy) return;
-    setStep("checking");
-    await onRecheck();
-    setStep("resting");
-    rest.current = window.setTimeout(() => setStep("idle"), RECHECK_REST_MS);
-  };
   const { timed, allDay } = splitClashes(clashes);
   const clear = !clashes.length && !unchecked;
-  const checking = step === "checking";
   return <Sheet title="Accept this invitation?" onClose={onClose} busy={busy}
-    footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy && !checking ? "Accepting…" : clear ? "Accept" : "Accept anyway"}</button>
-      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
+    footer={<div className={styles.replyFooter}>
+      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
+      <button type="button" className={styles.primary} disabled={busy} onClick={onConfirm}>{busy ? "Accepting…" : clear ? "Accept" : "Accept anyway"}</button>
+    </div>}>
     {timed.length
       ? <><p className={styles.sheetCopy}>{`You already have ${timed.length === 1 ? "this meeting" : "these meetings"} at that time.`}</p><ClashList clashes={timed} zone={zone} /></>
       : null}
     {allDay.length
       ? <><p className={styles.sheetCopy}>{`${allDay.length === 1 ? "This lasts" : "These last"} all day.`}</p><ClashList clashes={allDay} zone={zone} /></>
       : null}
-    {unchecked ? <p className={styles.sheetCopy} role="status">{uncheckedNames.length ? `Couldn’t check ${formatList(uncheckedNames)}, so this time may already be booked.` : "Some calendars couldn’t be checked, so this time may already be booked."}</p> : null}
-    {unchecked && onRecheck ? <div><button type="button" className={styles.link} disabled={busy || step !== "idle"} onClick={() => void recheck()}>{checking ? "Checking…" : "Check again"}</button></div> : null}
+    {unchecked ? <p className={styles.sheetCopy} role="status">I couldn’t confirm you’re free.</p> : null}
     {clear ? <p className={styles.sheetCopy} role="status">All your calendars were checked. This time is free.</p> : null}
   </Sheet>;
 }
@@ -101,11 +85,14 @@ export function SeriesReplySheet({ event, response, incomplete, started, busy, o
   const [scope, setScope] = useState<Scope>(blocked && !started ? "instance" : "series");
   const verb = accepting ? "Accept" : "Maybe for";
   return <Sheet title={accepting ? "Accept invitation" : "Reply Maybe"} onClose={onClose} busy={busy}
-    footer={<><button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending…" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button></>}>
-    <p className={styles.sheetCopy}><strong>{event.title}</strong><br />{seriesSummary(event)}</p>
+    footer={<div className={styles.replyFooter}>
+      <button type="button" className={styles.link} disabled={busy} onClick={onClose}>Cancel</button>
+      <button type="button" className={styles.primary} disabled={busy || (scope === "series" && blocked)} onClick={() => onConfirm(scope)}>{busy ? "Sending…" : scope === "series" ? `${verb} whole series` : `${verb} this date`}</button>
+    </div>}>
+    <p className={styles.sheetCopy}><strong>{event.title}</strong></p>
     <SeriesScope event={event} scope={scope} started={started} seriesDisabled={blocked} busy={busy} onScope={setScope} />
-    {accepting && event.conflicts.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
-    {blocked ? <p className={styles.sheetCopy}>Some calendars couldn’t be checked, so the whole series can’t be accepted right now.</p> : null}
+    {accepting && event.conflicts?.length ? <p className={styles.sheetCopy}>{event.conflict_summary}</p> : null}
+    {blocked ? <p className={styles.sheetCopy}>I couldn’t confirm every date in this series.</p> : null}
   </Sheet>;
 }
 

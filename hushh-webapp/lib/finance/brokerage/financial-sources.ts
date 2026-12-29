@@ -2,6 +2,7 @@
 
 import { normalizeStatementPortfolio } from "./statement-portfolio";
 import type { PortfolioData } from "@/components/finance/types/portfolio";
+import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
 import { normalizeStoredPortfolio } from "@/lib/utils/portfolio-normalize";
 import { toPortfolioData as toVaultPortfolioData } from "@/lib/finance/plaid-vault/projection";
 
@@ -445,15 +446,18 @@ function computeAllocationPct(holdings: HoldingLike[]): {
       continue;
     }
 
-    const assetType = String(h.asset_type || h.asset_class || "").toLowerCase();
-    if (
-      assetType.includes("bond") ||
-      assetType.includes("fixed income") ||
-      assetType.includes("treasury") ||
-      assetType.includes("debt")
-    ) {
+    const bucket = classifyHoldingAssetBucket({
+      symbol: h.symbol,
+      name: h.name,
+      asset_type: h.asset_type,
+      asset_class: h.asset_class,
+      is_cash_equivalent: h.is_cash_equivalent,
+    });
+    if (bucket === "cash_equivalent") {
+      cashValue += mv;
+    } else if (bucket === "fixed_income") {
       bondsValue += mv;
-    } else {
+    } else if (bucket === "equities") {
       equitiesValue += mv;
     }
   }

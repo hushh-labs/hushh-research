@@ -69,8 +69,12 @@ export type MailOrigin = { account: string; connection: string; address: string 
 export type AttentionKind = "reply" | "follow_up";
 export type DueRole = "promised" | "needed_by" | "due";
 
-/** One independent request or promise inside a conversation. A card holds all of its conversation's. */
+/** The verified meeting interval in the sender’s stated time zone. */
+export type MeetingProposal = { date: string; start: string; end: string; timeZone: string };
+
+/** One independent request or promise inside a conversation. */
 export type Obligation = {
+  meetingProposal?: MeetingProposal;
   autoTrack?: boolean;
   rescheduleMissed?: boolean;
   requestType?: "meeting_request" | "document_or_information" | "other";
@@ -320,6 +324,20 @@ function revisedFromOf(due: Record<string, unknown>): { revisedFrom?: string } {
   return typeof due.revised_from === "string" && DAY.test(due.revised_from) ? { revisedFrom: due.revised_from } : {};
 }
 
+function proposalOf(value: unknown): { meetingProposal?: MeetingProposal } {
+  const slot = record(value);
+  if (!slot) return {};
+  const { date, start, end, time_zone: timeZone } = slot;
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (typeof date !== "string" || !DAY.test(date) || typeof timeZone !== "string"
+    || typeof start !== "string" || !clock.test(start) || typeof end !== "string" || !clock.test(end) || end <= start) return {};
+  try {
+    if (new Date(date).toISOString().slice(0, 10) !== date) return {};
+    new Intl.DateTimeFormat("en", { timeZone });
+    return { meetingProposal: { date, start, end, timeZone } };
+  } catch { return {}; }
+}
+
 function parseObligation(value: unknown): Obligation {
   const item = record(value);
   const id = text(item?.id, 64);
@@ -352,6 +370,7 @@ function parseObligation(value: unknown): Obligation {
     ...(item.auto_track === true && item.status === "open" && { autoTrack: true }),
     ...(item.request_type === "meeting_request" || item.request_type === "document_or_information" || item.request_type === "other"
       ? { requestType: item.request_type } : {}),
+    ...(item.request_type === "meeting_request" && item.reschedule_missed !== true ? proposalOf(item.meeting_proposal) : {}),
     ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,

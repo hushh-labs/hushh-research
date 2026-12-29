@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { verbatimEmailHtmlFromText } from "@/components/agent/email-rich-text";
 import { OneVoiceMailDraftBridge } from "@/components/one-voice/one-voice-mail-draft-bridge";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import type { MailDraftChange } from "@/lib/one-voice/protocol";
 import { ConnectionsService } from "@/lib/services/connections-service";
@@ -22,7 +23,7 @@ const harness = vi.hoisted(() => ({
   sendFailure: null as { message: string; code: string | null } | null,
   reviewedBody: null as string | null,
   realCard: false,
-  voice: null as { reportMailDelivery: (deliveryRef: string, actionId: string) => void; reportMailDraftChange: (change: MailDraftChange) => boolean } | null,
+  voice: null as { reportMailDelivery: (deliveryRef: string, actionId: string) => void; reportMailDraftChange: (change: MailDraftChange) => boolean; stop?: (reason?: string) => void } | null,
 }));
 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: harness.user, userId: harness.user?.uid ?? null }) }));
@@ -39,6 +40,8 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({ open }: { open: boolean }) => open ? <div data-testid="mail-vault-dialog" /> : null,
 }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/navigation/agent-navigation", () => ({ navigateToAgentChat: navigate }));
 vi.mock("@/lib/services/email-delivery-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/email-delivery-service")>()),
   EmailDeliveryService: {
@@ -819,5 +822,26 @@ describe("OneVoiceMailDraftBridge", () => {
     harness.user = { uid: "owner", getIdToken: vi.fn(async () => "firebase-token") };
     view.rerender(<OneVoiceMailDraftBridge />);
     expect(screen.queryByTestId("one-email-draft-card")).toBeNull();
+  });
+
+  it("takes a draft asked for in Mail's bar to its card in chat, with the way back", () => {
+    navigate.mockClear();
+    useOneConversationSession.getState().clearSession();
+    window.history.replaceState(null, "", "/one/gmail");
+    const stop = vi.fn();
+    harness.voice = { reportMailDelivery: vi.fn(), reportMailDraftChange: vi.fn(() => true), stop };
+    render(<OneVoiceMailDraftBridge />);
+    const ask = (stepId: string, request: string) => {
+      const report = vi.fn();
+      act(() => { useVoiceSessionStore.getState().emitClientStep({ stepId, kind: "continue_mail_draft_in_chat", payload: { request }, timeoutS: 30 }, report); });
+      return report;
+    };
+    expect(ask("empty", " ")).toHaveBeenCalledWith("failed", { reason: "draft_not_opened" });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(ask("draft", "Draft an email about lunch")).toHaveBeenCalledWith("ok");
+    expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({ emailDraftInstruction: "Draft an email about lunch", fromMail: true });
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    window.history.replaceState(null, "", "/");
   });
 });
