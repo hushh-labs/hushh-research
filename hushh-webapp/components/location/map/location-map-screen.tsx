@@ -322,11 +322,6 @@ export function LocationMapScreen() {
       if (!mountedRef.current) return;
       if (userId) publishOneLocationMapPreferences(userId, next);
       setPreferences(next);
-      morphyToast.success(
-        next.presenceMode === "ghost"
-          ? "You're hidden from the map."
-          : "You're visible to people you share with.",
-      );
     } catch (caught) {
       morphyToast.error(
         caught instanceof Error && caught.message

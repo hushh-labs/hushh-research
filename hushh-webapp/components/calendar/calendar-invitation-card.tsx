@@ -20,7 +20,7 @@ export type InvitationCardProps = {
   event: CalendarInvitation; zone: string; accountEmail?: string | null;
   /** `null` while the whole-interval check is still on its way. */
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
-  /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
+  /** An offer opens Mail review. Existing holds are handled separately. */
   canOffer: boolean; busy: boolean;
   /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;

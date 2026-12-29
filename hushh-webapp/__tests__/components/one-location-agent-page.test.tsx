@@ -5981,7 +5981,7 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss saved places reminder" }));
     expect(screen.queryByTestId("saved-places-banner")).toBeNull();
-    expect(toast.info).toHaveBeenCalledWith("You can save places anytime in Location settings.");
+    expect(toast.info).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("one_location_places_banner_dismissed_v1:user_a")).toBe("1");
     view.unmount();
     render(<OneLocationAgentPage />);

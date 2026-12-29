@@ -272,7 +272,6 @@ export function CircleInvitePeopleSheet({
     setCancellingInviteId(inviteId);
     try {
       await onCancelMemberInvite(inviteId);
-      toast.success("Circle invitation cancelled.", { className: connectTypography.toast });
       await load();
     } catch (error) {
       toast.error(growErrorMessage(error, "Could not cancel the invitation."), { className: connectTypography.toast });
