@@ -308,4 +308,15 @@ export default [
       "no-restricted-globals": "off",
     },
   },
+  // Override: imported Ink & Gold design pack (uses sessionStorage strictly for
+  // intro animation state, raw <img> for parity assets, and <a> for static links).
+  // Keep no-restricted-syntax (BYOK vault_key / fetch bans) active.
+  {
+    files: ["components/one-ui/**/*.{js,jsx}"],
+    rules: {
+      "no-restricted-globals": "off",
+      "@next/next/no-img-element": "off",
+      "@next/next/no-html-link-for-pages": "off",
+    },
+  },
 ];

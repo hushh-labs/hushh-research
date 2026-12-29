@@ -12,6 +12,7 @@ import { PAGE_MARKS_SCRIPT } from "@/lib/ui/page-marks";
 import "./globals.css";
 import "./surface-tokens.css";
 import "./boot-mark.css";
+import "@/components/one-ui/styles-base.css";
 import { RootLayoutClient } from "./layout-client";
 import {
   resolveAnalyticsMeasurementId,
