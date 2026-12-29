@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { loadChatSosReview, sendChatSos, type ChatSosReview } from "@/lib/one-location/chat-sos";
 import { OneLocationService } from "@/lib/one-location/service";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { LocationChatSafety } from "../location-chat-safety";
 
 vi.mock("@/lib/one-location/chat-sos", () => ({
@@ -14,6 +15,9 @@ vi.mock("@/lib/one-location/service", () => ({
 }));
 vi.mock("@/lib/one-location/one-location-state-events", () => ({
   subscribeToOneLocationStateChanges: () => () => {},
+}));
+vi.mock("@/lib/utils/browser-navigation", () => ({
+  requestInternalAppNavigation: vi.fn(),
 }));
 
 const props = { action: "sos_review", ownerId: "owner", token: "fixture", allowReview: true } as const;
@@ -30,13 +34,24 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("offers only preview and recovery when the roster is empty even with a stale recipient", async () => {
+it("offers calm setup recovery and emergency call link when the roster is empty even with a stale recipient", async () => {
   vi.mocked(loadChatSosReview).mockResolvedValueOnce({ ...empty, recipients: [person] });
   const text = vi.fn();
   render(<LocationChatSafety {...props} onConversationText={text} />);
   expect(await screen.findByRole("link", { name: "Dial 112" })).toHaveAttribute("href", "tel:112");
-  expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Safe preview. No alert will be sent."));
+  const addContactsBtn = screen.getByRole("button", { name: "Add emergency contacts" });
+  expect(addContactsBtn).toBeTruthy();
+  const lastText = String(text.mock.calls.at(-1)?.[0] ?? "");
+  expect(lastText).toContain("No emergency contacts are set up in your Save My Soul (SMS) Circle yet");
+  expect(lastText).toContain("no alert will be sent");
+  expect(lastText).not.toContain("Safe preview");
+  expect(lastText).not.toMatch(/\bSOS\b/);
   expect(screen.queryByRole("button", { name: /send/i })).toBeNull();
+  fireEvent.click(addContactsBtn);
+  expect(requestInternalAppNavigation).toHaveBeenCalledWith({
+    href: "/one/location?action=sms-contacts",
+    source: "tap",
+  });
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(text).toHaveBeenLastCalledWith("Cancelled.");
   expect(OneLocationService.captureCurrentPosition).not.toHaveBeenCalled();
@@ -57,7 +72,7 @@ it("bounds a stalled review and ignores its late result after retry", async () =
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
   expect(loadChatSosReview).toHaveBeenCalledTimes(2);
   await act(async () => { resolve({ ...empty, contactUserIds: [person.userId], recipients: [person] }); });
-  expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Safe preview"));
+  expect(text).toHaveBeenLastCalledWith(expect.stringContaining("no alert will be sent"));
   expect(sendChatSos).not.toHaveBeenCalled();
 });
 
