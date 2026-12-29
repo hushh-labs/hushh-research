@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import { Mail } from "@/components/icons";
@@ -17,6 +17,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { tryClaimOnePermissionPrompt } from "@/lib/notifications/one-permission-prompt-gate";
 import { loadLiveShareEntries } from "@/lib/one-location/live-share-session";
 import { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import { useMarketingPreference } from "./use-marketing-preference";
@@ -38,21 +39,8 @@ function writeDismissed(ownerId: string | null): void {
   try {
     window.localStorage.setItem(`${DISMISS_STORAGE_PREFIX}${ownerId}`, "1");
   } catch {
-    // Mounted state dismissal still applies if storage is unavailable.
+    // Server revision persistence still prevents re-prompting across sessions/devices.
   }
-}
-
-function hasCompetingDialogOpen(): boolean {
-  if (typeof document === "undefined") return false;
-  const openDialogs = document.querySelectorAll<HTMLElement>(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
-  );
-  for (const dialog of openDialogs) {
-    if (dialog.getAttribute("data-testid") !== "one-email-optin-banner") {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -60,8 +48,9 @@ function hasCompetingDialogOpen(): boolean {
  * One's `Allow notifications?` modal (`OneAppNotificationBanner`).
  *
  * Keeps the Dashboard 100% clean (zero persistent top/bottom banner or header
- * clutter), defers politely if another modal (such as vault unlock or push
- * permission) is open, and never re-opens after either choice.
+ * clutter), shares the single-prompt-per-visit gate with `OneAppNotificationBanner`
+ * so prompts never stack, and persists both `Allow` and `Not now` on the server
+ * so the dialog never returns after sign-out or on another device.
  */
 export function EmailOptInBanner() {
   const pathname = usePathname();
@@ -90,36 +79,33 @@ export function EmailOptInBanner() {
       ? userId
       : null;
 
-  const [dismissedOwner, setDismissedOwner] = useState<{
-    ownerId: string | null;
-    dismissed: boolean;
-  }>(() => ({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) }));
+  // A new owner must never inherit the previous submission, error, or dialog state.
+  return activeOwnerId ? (
+    <EmailOffer key={activeOwnerId} activeOwnerId={activeOwnerId} normalizedPath={normalizedPath} />
+  ) : null;
+}
 
-  useEffect(() => {
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: readDismissed(activeOwnerId) });
-  }, [activeOwnerId]);
-
-  const isDismissed =
-    !activeOwnerId ||
-    dismissedOwner.ownerId !== activeOwnerId ||
-    dismissedOwner.dismissed;
-
-  const queryOwnerId = isDismissed ? null : activeOwnerId;
-  const marketing = useMarketingPreference(queryOwnerId, "account");
-  const lifecycle = useLifecycleEmailPreference(queryOwnerId);
-
-  const [submitting, setSubmitting] = useState(false);
+function EmailOffer({
+  activeOwnerId,
+  normalizedPath,
+}: {
+  activeOwnerId: string;
+  normalizedPath: string;
+}) {
+  const [isDismissed, setDismissed] = useState(() => readDismissed(activeOwnerId));
+  const [visitDismissed, setVisitDismissed] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<"allow" | "dismiss" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const dismiss = useCallback(() => {
-    writeDismissed(activeOwnerId);
-    setDismissedOwner({ ownerId: activeOwnerId, dismissed: true });
-  }, [activeOwnerId]);
+  const queryOwnerId = isDismissed || visitDismissed ? null : activeOwnerId;
+  const marketing = useMarketingPreference(queryOwnerId, "account");
+  const lifecycle = useLifecycleEmailPreference(queryOwnerId);
 
   // Fail closed: only offer once both preference reads succeed AND the owner
   // has never made an explicit choice yet (strictly OFF by default).
   const shouldOffer =
     !isDismissed &&
+    !visitDismissed &&
     Boolean(queryOwnerId) &&
     !marketing.loading &&
     !lifecycle.loading &&
@@ -138,27 +124,68 @@ export function EmailOptInBanner() {
       setDialogOpen(false);
       return;
     }
-    if (!hasCompetingDialogOpen()) {
-      setDialogOpen(true);
+    const attemptOpen = () => {
+      const result = tryClaimOnePermissionPrompt("email", activeOwnerId, {
+        ownTestId: "one-email-optin-banner",
+      });
+      if (result === "claimed") {
+        setDialogOpen(true);
+      } else {
+        setDialogOpen(false);
+      }
+      return result;
+    };
+
+    const initial = attemptOpen();
+    if (initial !== "blocked_by_dialog") {
       return;
     }
-    setDialogOpen(false);
     const interval = window.setInterval(() => {
-      if (!hasCompetingDialogOpen()) {
+      if (attemptOpen() !== "blocked_by_dialog") {
         window.clearInterval(interval);
-        setDialogOpen(true);
       }
     }, COMPETING_DIALOG_POLL_MS);
     return () => {
       window.clearInterval(interval);
     };
-  }, [shouldOffer]);
+  }, [shouldOffer, activeOwnerId]);
 
-  const busy = submitting || marketing.busy || lifecycle.busy;
+  const busy = submittingAction !== null || marketing.busy || lifecycle.busy;
+
+  const handleNotNow = async () => {
+    if (busy) return;
+    setSubmittingAction("dismiss");
+    setSubmitError(null);
+    try {
+      // Persist the explicit opt-out on the server so revision moves from 0 -> 1
+      // without enabling any email tier; survives sign-out and second devices.
+      const saved = await lifecycle.save(
+        {
+          actionRemindersEnabled: false,
+          nudgesAndGuidesEnabled: false,
+          quietHoursEnabled: false,
+          timeZone: null,
+        },
+        { silent: true },
+      );
+      if (saved) {
+        writeDismissed(activeOwnerId);
+        setDismissed(true);
+      } else {
+        setVisitDismissed(true);
+      }
+      setDialogOpen(false);
+    } catch {
+      setVisitDismissed(true);
+      setDialogOpen(false);
+    } finally {
+      setSubmittingAction(null);
+    }
+  };
 
   useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
     if (!dialogOpen || busy) return false;
-    dismiss();
+    void handleNotNow();
     return true;
   });
 
@@ -168,7 +195,7 @@ export function EmailOptInBanner() {
 
   const handleAllowEmails = async () => {
     if (busy) return;
-    setSubmitting(true);
+    setSubmittingAction("allow");
     setSubmitError(null);
     try {
       const saved = await lifecycle.save({
@@ -183,7 +210,9 @@ export function EmailOptInBanner() {
         );
         return;
       }
-      dismiss();
+      writeDismissed(activeOwnerId);
+      setDismissed(true);
+      setDialogOpen(false);
     } catch (error) {
       setSubmitError(
         error instanceof Error && error.message
@@ -191,7 +220,7 @@ export function EmailOptInBanner() {
           : "Could not save your email choice. Try again or update it in Account settings.",
       );
     } finally {
-      setSubmitting(false);
+      setSubmittingAction(null);
     }
   };
 
@@ -200,7 +229,7 @@ export function EmailOptInBanner() {
       open={dialogOpen}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !busy) {
-          dismiss();
+          void handleNotNow();
         }
       }}
     >
@@ -240,7 +269,10 @@ export function EmailOptInBanner() {
             size="action"
             disabled={busy}
             className="mt-0 w-full text-[14px] font-semibold"
-            onClick={dismiss}
+            onClick={(event) => {
+              event.preventDefault();
+              void handleNotNow();
+            }}
           >
             Not now
           </AlertDialogCancel>
@@ -255,7 +287,7 @@ export function EmailOptInBanner() {
               void handleAllowEmails();
             }}
           >
-            {busy ? "Saving…" : "Allow"}
+            {submittingAction === "allow" ? "Saving…" : "Allow"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

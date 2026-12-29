@@ -257,7 +257,10 @@ export function useLifecycleEmailPreference(userId: string | null) {
     });
   };
 
-  const save = async (draft?: LifecycleEmailDraft): Promise<boolean> => {
+  const save = async (
+    draft?: LifecycleEmailDraft,
+    options?: { silent?: boolean },
+  ): Promise<boolean> => {
     if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) {
       return false;
     }
@@ -293,12 +296,14 @@ export function useLifecycleEmailPreference(userId: string | null) {
         visible.value,
         nextDraft,
       );
-      scope.toast = morphyToast.promise(operation, {
-        isCurrent: effectCurrent,
-        loading: "Saving reminder preferences...",
-        success: "Reminder preferences saved.",
-        error: "Couldn't confirm reminder preferences. Review before trying again.",
-      });
+      if (!options?.silent) {
+        scope.toast = morphyToast.promise(operation, {
+          isCurrent: effectCurrent,
+          loading: "Saving reminder preferences...",
+          success: "Reminder preferences saved.",
+          error: "Couldn't confirm reminder preferences. Review before trying again.",
+        });
+      }
       const value = await operation;
       if (isCurrent()) {
         if (userId && generation !== null) {
