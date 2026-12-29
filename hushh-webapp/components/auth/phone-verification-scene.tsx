@@ -23,8 +23,9 @@ const ShieldIcon = () => (
   </svg>
 );
 
-export function PhoneVerificationScene({ step }: { step: "phone" | "code" }) {
+export function PhoneVerificationScene({ step }: { step: "phone" | "code" | "conflict" | "delete" }) {
   const code = step === "code";
+  const conflict = step === "conflict" || step === "delete";
 
   return (
     <div className={styles.visual} aria-hidden="true" data-phone-scene={step}>
@@ -39,20 +40,23 @@ export function PhoneVerificationScene({ step }: { step: "phone" | "code" }) {
           <circle cx="76" cy="308" r="3.5" fill="#FF715D" />
         </svg>
         <Image
-          src={code ? "/onboarding/mentor-v72/answering-poster.png" : "/onboarding/mentor-v72/connected-poster.png"}
+          src={code || conflict ? "/onboarding/mentor-v72/answering-poster.png" : "/onboarding/mentor-v72/connected-poster.png"}
           alt=""
           width={512}
           height={512}
           priority
-          className={`${styles.mascot} ${code ? styles.codeMascot : ""}`}
+          className={`${styles.mascot} ${code || conflict ? styles.codeMascot : ""}`}
           draggable={false}
         />
-        <svg data-phone-conflict-art="true" className={styles.conflictMessage} viewBox="0 0 120 106" fill="none" aria-hidden="true">
+        {conflict ? <svg data-phone-conflict-art={step} className={styles.conflictMessage} viewBox="0 0 120 106" fill="none" aria-hidden="true">
           <path d="M14 7h91a9 9 0 0 1 9 9v32a9 9 0 0 1-9 9H42L25 70V57H14a9 9 0 0 1-9-9V16a9 9 0 0 1 9-9Z" fill="var(--phone-bg)" stroke="currentColor" strokeOpacity=".4" strokeWidth="1.5" />
-          {[20, 42, 64, 86].map(x => <rect key={x} x={x} y="21" width="15" height="23" rx="4" fill="currentColor" fillOpacity=".3" />)}
+          {step === "delete" ? <>
+            <path d="M60 14 77 45H43L60 14Z" stroke="var(--app-destructive)" strokeWidth="3" strokeLinejoin="round" />
+            <path d="M60 25v9M60 39.5v.2" stroke="var(--app-destructive)" strokeWidth="3" strokeLinecap="round" />
+          </> : <path d="M54 24h-9a8 8 0 0 0 0 16h9M66 24h9a8 8 0 0 1 0 16h-9M52 32h16" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" />}
           <path d="M58 85c12-7 23-7 33 0M62 96c14-3 25 0 32 8" stroke="var(--phone-text)" strokeWidth="2.5" strokeLinecap="round" />
-        </svg>
-        {code ? (
+        </svg> : null}
+        {conflict ? null : code ? (
           <>
             <div className={`${styles.sticker} ${styles.topSticker}`}><span className={`${styles.icon} ${styles.blue}`}><MessageIcon /></span>One-time code</div>
             <div className={styles.codeDots}><i /><i /><i /><i /><i /><i /></div>
