@@ -9,6 +9,7 @@ import { getPendingImportReview, confirmedVaultReconnects, existingImportReviewH
 import { loadFinancialForVault } from "@/lib/finance/plaid-vault/vault-sync";
 import { feedInstitutionHref } from "@/lib/feed/source-routes";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
+import { markFeedRequestSettled, useSettledFeedRequests } from "@/lib/feed/settled-requests";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import { consentSummary } from "@/lib/feed/feed-consent-summary";
 import { isAnswerRequestEntry } from "@/lib/consent/answer-request-consent";
@@ -104,6 +105,7 @@ import {
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
 } from "@/lib/vault/session-epoch";
 import {
   ownerDocumentDecision,
@@ -694,8 +696,29 @@ export function useFeedActionables({
   }, [captureFinance, consentTick, financeReady, financeSession, userId, paused]);
   const [pendingAdvisorReviews, setPendingAdvisorReviews] = useState<{
     session: string;
-    items: AdvisorReview[];
+    items: (AdvisorReview & { deadline: number })[];
   } | null>(null);
+  const reviews = financeReady && pendingAdvisorReviews?.session === financeSession
+    ? pendingAdvisorReviews.items : null;
+  // Activity can detach the timer. Check deadlines on the first render back,
+  // even if the next history read has not started.
+  const reviewNow = reviews ? Date.now() : 0;
+  const liveReviews = reviews?.some(item => item.deadline <= reviewNow)
+    ? reviews.filter(item => item.deadline > reviewNow) : reviews;
+  useEffect(() => {
+    if (!reviews) return;
+    const deadline = Math.min(...reviews.map(item => item.deadline));
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setPendingAdvisorReviews(current => {
+        if (current?.items !== reviews) return current;
+        const items = reviews.filter(item => item.deadline > now);
+        return items.length ? { ...current, items } : null;
+      });
+    // A browser timer holds 24 days at most. A later deadline is timed again then.
+    }, Math.min(2_147_483_647, Math.max(0, deadline - Date.now() + 1)));
+    return () => clearTimeout(timer);
+  }, [reviews]);
   useEffect(() => {
     if (paused) return;
     if (!userId || !financeReady) {
@@ -703,30 +726,22 @@ export function useFeedActionables({
       return;
     }
     const controller = new AbortController();
-    let expiry: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
     const refresh = () => {
       if (document.hidden || controller.signal.aborted) return;
-      if (expiry) clearTimeout(expiry);
       const context = captureFinance();
       if (!context?.isCurrent() || context.userId !== userId) return;
       const request = ++generation;
       void AdvisorReviewService.history(context).then(({ items }) => {
         if (controller.signal.aborted || request !== generation || !context.isCurrent()) return;
-        const pending = items.filter(item => item.advisorUserId === userId &&
-          item.direction === "received" && item.status === "pending" &&
-          Date.parse(item.expiresAt) > Date.parse(item.serverNow));
-        setPendingAdvisorReviews(pending.length ? { session: financeSession, items: pending } : null);
-        // Never offer an expired action while Feed remains open.
-        if (pending.length) {
-          const expiresIn = Math.min(...pending.map(item =>
-            Date.parse(item.expiresAt) - Date.parse(item.serverNow),
-          ));
-          expiry = setTimeout(() => {
-            setPendingAdvisorReviews(null);
-            refresh();
-          }, expiresIn + 1);
+        const receivedAt = Date.now();
+        const pending = [];
+        for (const item of items) {
+          if (item.advisorUserId !== userId || item.direction !== "received" || item.status !== "pending") continue;
+          const remaining = Date.parse(item.expiresAt) - Date.parse(item.serverNow);
+          if (remaining > 0) pending.push({ ...item, deadline: receivedAt + remaining });
         }
+        setPendingAdvisorReviews(pending.length ? { session: financeSession, items: pending } : null);
       }).catch(() => {
         if (!controller.signal.aborted && request === generation) setPendingAdvisorReviews(null);
       });
@@ -735,7 +750,6 @@ export function useFeedActionables({
     document.addEventListener("visibilitychange", refresh);
     return () => {
       controller.abort();
-      if (expiry) clearTimeout(expiry);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [captureFinance, consentTick, financeReady, financeSession, userId, paused]);
@@ -994,6 +1008,8 @@ export function useFeedActionables({
   const circleMemberInvites = locationEnabled ? locationResource.data?.circleMemberInvites : undefined;
   const locationRefresh = locationResource.refresh;
   const connectionRequests = sessionData(connectionsResource);
+  const settledRequests = useSettledFeedRequests(userId);
+  const unlockGeneration = snapshotVaultUnlockGeneration();
   const connectionsRefresh = connectionsResource.refresh;
   const consentItems = sessionData(consentListResource)?.items;
   const receivedOverflowItems = sessionData(receivedOverflowResource)?.items;
@@ -2166,11 +2182,18 @@ export function useFeedActionables({
       });
     }
 
+    const settleConnection = (id: string) => {
+      if (!userId || getAuthSessionGeneration() !== authGeneration ||
+          snapshotVaultUnlockGeneration() !== unlockGeneration) return false;
+      markFeedRequestSettled(userId, id);
+      return true;
+    };
     // Scoped connection requests require the Consent Center review surface.
     // A feed shortcut must never turn an omitted scope decision into a silent
     // decline (or, worse, an implied approval).
     const pendingConnections = (connectionRequests ?? []).filter(
-      (request: ConnectionRequest) => request.status === "pending" && !settledConsentKeys.has(`connection:${request.id}`),
+      (request: ConnectionRequest) => request.status === "pending" &&
+        !settledRequests.has(request.id),
     );
     for (const request of pendingConnections) {
       const label = request.counterpartDisplayName?.trim() || "Someone";
@@ -2227,8 +2250,7 @@ export function useFeedActionables({
                           requestId: request.id,
                           reason: "inappropriate",
                         });
-                        if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
-                        markConsentSettled(`connection:${request.id}`);
+                        if (!settleConnection(request.id)) return "cancelled";
                         toast.success(
                           "Reported. This person can't send you another request.",
                         );
@@ -2253,8 +2275,7 @@ export function useFeedActionables({
                     idToken,
                     requestId: request.id,
                   });
-                  if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
-                  markConsentSettled(`connection:${request.id}`);
+                  if (!settleConnection(request.id)) return "cancelled";
                   CacheSyncService.onConnectionCapabilityMutated(userId);
                   notifyFeedActionResolved();
                   await connectionsRefresh({ force: true });
@@ -2276,8 +2297,7 @@ export function useFeedActionables({
                     });
                   } catch (error) {
                     if (error instanceof ConnectionsServiceRequestError && error.status === 410) {
-                      if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
-                      markConsentSettled(`connection:${request.id}`);
+                      if (!settleConnection(request.id)) return "cancelled";
                       toast.info("That account is no longer active.");
                       notifyFeedActionResolved();
                       await connectionsRefresh({ force: true });
@@ -2285,8 +2305,7 @@ export function useFeedActionables({
                     }
                     throw error;
                   }
-                  if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
-                  markConsentSettled(`connection:${request.id}`);
+                  if (!settleConnection(request.id)) return "cancelled";
                   CacheSyncService.onConnectionGraphMutated(userId);
                   notifyFeedActionResolved();
                   await connectionsRefresh({ force: true });
@@ -2345,8 +2364,8 @@ export function useFeedActionables({
       });
     }
 
-    if (financeReady && pendingAdvisorReviews?.session === financeSession) {
-      for (const review of pendingAdvisorReviews.items) {
+    if (liveReviews) {
+      for (const review of liveReviews) {
         const href = advisorWorkspaceHref(review.id, true);
         items.push({
           id: `advisor-review:${review.id}`,
@@ -2465,6 +2484,8 @@ export function useFeedActionables({
     openDocumentPrice,
     markConsentSettled,
     settledConsentKeys,
+    settledRequests,
+    unlockGeneration,
     authGeneration,
     connectionRequests,
     connectionsRefresh,
@@ -2472,7 +2493,7 @@ export function useFeedActionables({
     debateState.tasks,
     financeReady,
     financeSession,
-    pendingAdvisorReviews,
+    liveReviews,
     pendingImport,
     bankReconnects,
     firstSeenAt,

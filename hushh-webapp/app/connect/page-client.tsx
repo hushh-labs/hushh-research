@@ -37,6 +37,7 @@ import { NearbyDirectories } from "@/components/connect/nearby-directories";
 import { MutualConnectionsList } from "@/components/connect/mutual-connections-list";
 import { openPersonProfilePreview, PERSON_PROFILE_PREVIEW_EVENT } from "@/lib/connections/person-profile-preview";
 import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { markFeedRequestSettled } from "@/lib/feed/settled-requests";
 import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { preloadNetworkDiscovery } from "@/lib/connect/network-page-cache";
 import { loadNetworkPreviewList } from "@/components/connect/network-preview-list-loader";
@@ -2700,19 +2701,27 @@ export default function ConnectPageClient() {
   const handleRespondIncoming = useCallback(
     async (request: ConnectionRequest, decision: "accept" | "reject") => {
       if (!user || !userId || pendingActionId) return;
+      // A lock or another account while this waits ends it.
+      const current = () => authGeneration === getAuthSessionGeneration() &&
+        unlockGeneration === snapshotVaultUnlockGeneration();
       try {
         setPendingActionId(request.id);
         const idToken = await user.getIdToken();
+        if (!current()) return;
         if (decision === "accept") {
           await ConnectionsService.accept({ idToken, requestId: request.id });
+          if (!current()) return;
           toast.success(
             `Connected with ${connectPersonName({ displayName: request.counterpartDisplayName }, "Connection")}`,
             { className: connectTypography.toast },
           );
         } else {
           await ConnectionsService.reject({ idToken, requestId: request.id });
+          if (!current()) return;
           toast.success("Connection request declined", { className: connectTypography.toast });
         }
+        // A hidden Feed must not offer this again while it reads.
+        markFeedRequestSettled(userId, request.id);
         setIncomingRequests((current) => current.filter((item) => item.id !== request.id));
         CacheSyncService.onConnectionGraphMutated(userId);
         void loadOutgoingRequestIds();
@@ -2725,7 +2734,7 @@ export default function ConnectPageClient() {
         setPendingActionId(null);
       }
     },
-    [loadOutgoingRequestIds, pendingActionId, user, userId],
+    [authGeneration, loadOutgoingRequestIds, pendingActionId, unlockGeneration, user, userId],
   );
 
   const handleCancelPendingOutgoing = useCallback(

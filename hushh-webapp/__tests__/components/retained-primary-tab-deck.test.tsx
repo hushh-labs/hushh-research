@@ -216,6 +216,8 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       expect(chat).toHaveAttribute("aria-hidden", "true");
       expect(chat).not.toHaveAttribute("inert");
       expect(document.activeElement).not.toBe(draft);
+      act(() => draft.focus());
+      expect(document.activeElement).not.toBe(draft);
       await waitFor(() => expect(chat).toHaveAttribute("inert"), { timeout: 3000 });
       expect(chat.querySelector("[data-retained-tab-shield]")).toBeNull();
     } finally { window.matchMedia = real; }

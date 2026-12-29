@@ -21,6 +21,7 @@ import { snapshotVaultSessionEpoch, snapshotVaultUnlockGeneration, subscribeVaul
 const DAY_PREFIX = "calendar_schedule_day_";
 const RANGE_PREFIX = "calendar_schedule_range_";
 const STATUS_PREFIX = "calendar_schedule_status_";
+const FEED_PREFIX = "calendar_schedule_feed_";
 const TTL_MS = 60_000;
 /** Beyond this, an answer from this session still paints but no longer counts as knowledge of the calendar. */
 export const SCHEDULE_MAX_STALE_MS = 10 * 60_000;
@@ -34,7 +35,7 @@ function ensureSubscribed() {
   subscribed = true;
   const drop = () => {
     const cache = CacheService.getInstance();
-    for (const prefix of [DAY_PREFIX, RANGE_PREFIX, STATUS_PREFIX]) cache.invalidatePattern(prefix);
+    for (const prefix of [DAY_PREFIX, RANGE_PREFIX, STATUS_PREFIX, FEED_PREFIX]) cache.invalidatePattern(prefix);
   };
   let unlocked = snapshotVaultUnlockGeneration();
   subscribeVaultSessionEpoch(() => {
@@ -49,6 +50,7 @@ function ensureSubscribed() {
 /** The full cache keys, for a screen that paints from them and hears a copy that is restored late. */
 export const scheduleDayCacheKey = (key: string) => `${DAY_PREFIX}${key}`;
 export const scheduleRangeCacheKey = (key: string) => `${RANGE_PREFIX}${key}`;
+export const feedCalendarCacheKey = (ownerId: string) => `${FEED_PREFIX}${ownerId}`;
 export const calendarStatusCacheKey = (ownerId: string) => `${STATUS_PREFIX}${ownerId}`;
 
 function peekFresh<T>(cacheKey: string): T | null {
@@ -81,7 +83,11 @@ export function invalidateScheduleSnapshots(ownerId: string) {
 /** Remove everything Calendar remembers for one owner, in memory and on the device; for everyone when no owner is named. */
 export function removeCalendarCopies(ownerId = "") {
   const cache = CacheService.getInstance();
-  cache.invalidateMany(cache.getStats().keys.filter(key => key.startsWith("calendar_") && key.includes(ownerId)));
+  if (!ownerId) return cache.invalidatePattern("calendar_");
+  // Announce the Feed key even before its sealed copy has reached memory.
+  const keys = cache.getStats().keys.filter(key =>
+    key.startsWith("calendar_") && !key.startsWith(FEED_PREFIX) && key.includes(ownerId));
+  cache.invalidateMany([...keys, feedCalendarCacheKey(ownerId)]);
 }
 
 /** A Calendar login was added, removed or replaced: forget every copy, and let no read already on its way put one back. */

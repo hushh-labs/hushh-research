@@ -401,6 +401,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         style={combinedStyle}
         hidden={!active}
         inert={!painted}
+        onFocusCapture={sliding ? (event) => (event.target as HTMLElement).blur() : undefined}
         aria-hidden={!active || undefined}
         suppressHydrationWarning
         data-retained-tab-pane={paneId}
