@@ -2135,6 +2135,32 @@ article[data-message-role] .messageActions .messageActionButton {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.inboxOverflowTrigger {
+  position: relative;
+}
+.inboxOverflowDot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--chat-accent, #007aff);
+}
+.inboxFilterShowAll {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  min-height: 32px;
+  color: var(--chat-accent, #007aff);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+}
+.inboxFilterShowAll:hover,
+.inboxFilterShowAll:focus-visible {
+  text-decoration: underline;
+}
 .attachmentMenu {
   width: min(392px, calc(100vw - 28px));
   min-width: 280px;
