@@ -45,7 +45,7 @@ import {
 import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallback";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { runCompositorSpring, SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
-import { afterMotion } from "@hushh/morphy/physics/motion-activity";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
@@ -859,7 +859,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
           scheduleVisibilityRetry();
           return;
         }
-        if (pointerActiveRef.current) {
+        if (pointerActiveRef.current || isMotionActive()) {
           retryLater();
           return;
         }
@@ -918,13 +918,15 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     let timer = 0;
     const wait = () => { timer = window.setTimeout(() => {
       cancelMotion = afterMotion(() => {
-        if (pointerActiveRef.current || document.visibilityState === "hidden") return wait();
+        // afterMotion stops waiting after a moment, even in the middle of a slide.
+        if (isMotionActive() || pointerActiveRef.current || document.visibilityState === "hidden") return wait();
         startTransition(() => setDrawnSlots((slots) => slots.includes(nextToDraw) ? slots : [...slots, nextToDraw]));
       });
     }, DRAW_AHEAD_QUIET_MS); };
     wait();
     return () => { window.clearTimeout(timer); cancelMotion?.(); };
-  }, [nextToDraw]);
+  // Every tab change starts the wait again.
+  }, [activeSlot, nextToDraw]);
 
   const chatEntry = useMemo(
     () => ({

@@ -11,6 +11,7 @@ import {
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
 import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
@@ -547,6 +548,37 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       if (activeIntentId) {
         appInteractionCoordinator.cancelNavigation(activeIntentId, "test_cleanup");
       }
+      vi.useRealTimers();
+    }
+  });
+
+  it("never mounts or draws a hidden tab while something moves", async () => {
+    vi.useFakeTimers();
+    document.documentElement.classList.add("native-ios");
+    let end = beginMotion();
+    const pass = (ms: number) => act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await vi.dynamicImportSettled();
+    });
+    const drawn = () => document.querySelector<HTMLElement>('[data-retained-tab-pane="dashboard"]')
+      ?.style.getPropertyValue("--kb-height") === "0px";
+    try {
+      const view = render(<RetainedPrimaryTabDeck enabled activeSlot="chat" showNotificationPermissionDialog={false} />);
+      await pass(5000);
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+      end();
+      for (let i = 0; i < 40 && !screen.queryByTestId("retained-one-surface"); i += 1) await pass(100);
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+      end = beginMotion();
+      await pass(3000);
+      expect(drawn()).toBe(false);
+      end();
+      await pass(3000);
+      expect(drawn()).toBe(true);
+      view.unmount();
+    } finally {
+      end();
+      document.documentElement.classList.remove("native-ios");
       vi.useRealTimers();
     }
   });
