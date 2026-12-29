@@ -221,13 +221,13 @@ export const AGENT_SURFACE_SOURCE = {
               "components/agent/one-presence-avatar.tsx",
             )[1] + one(
               header,
-              /<OnePresenceAvatar state=\{isPuppySurface \? "connected" : onePresenceState\} className="([^"]+)"/,
+              /<OnePresenceAvatar state=\{\w+\} className="([^"]+)"/,
               "One presence sizing override",
               WORKSPACE_PATH,
             )[1],
             className: one(
               read("components/agent/one-presence-avatar.tsx"),
-              /unoptimized\s+loading="eager" decoding="async"\s+className="([^"]+)"/,
+              /unoptimized loading="eager" decoding="sync"[^>]*?\s+className="([^"]+)"/,
               "One presence image sizing",
               "components/agent/one-presence-avatar.tsx",
             )[1],

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { mailTab } from "./fixtures/mail-places";

@@ -1,5 +1,5 @@
 import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { registerConsentPresentationCases } from "./fixtures/consent-presentation-cases";
 import type { DriveRequestQuote } from "../lib/services/drive-request-pricing-service";
 import fs from "node:fs";

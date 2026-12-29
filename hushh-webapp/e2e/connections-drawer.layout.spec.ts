@@ -1,7 +1,7 @@
 import { expectHeaderControl, verifyChatHeaderControls } from "./helpers/header-control-geometry";
 import { verifyHistoryMovement } from "./helpers/history-motion";
 import { expectPaneRestingAtFrame, mountAppChrome, hitAt, awaitClosedHistoryGeometry } from "./helpers/drawer-geometry";
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator } from "./helpers/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";

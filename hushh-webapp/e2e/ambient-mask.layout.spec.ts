@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { readFileSync } from "node:fs";
 
 // The dissolve rules and their theme tokens are plain CSS. No utility classes
