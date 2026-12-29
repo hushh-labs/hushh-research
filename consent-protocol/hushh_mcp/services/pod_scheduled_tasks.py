@@ -11,6 +11,7 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from typing import get_args
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -20,6 +21,7 @@ from hushh_mcp.services.pod_scheduled_contracts import (
     ScheduledCapability,
     ScheduledDelivery,
     ScheduleRefused,
+    ScheduleRepeat,
     ScheduleRequest,
     capability_scopes,
     occurrence_id,
@@ -84,6 +86,9 @@ class ScheduledTasks:
         caller_check: Callable[[], Awaitable[None]] | None = None,
         require_background_access: bool = False,
     ) -> dict:
+        # Internal callers can copy a request without revalidating it.
+        if request.repeat not in get_args(ScheduleRepeat):
+            raise ScheduleRefused("SCHEDULE_REQUEST_INVALID")
         self.delivery.require_ready()
         now = int(self.clock())
         capability = self.capabilities.get(request.capability)
