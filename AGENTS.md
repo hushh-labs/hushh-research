@@ -53,7 +53,8 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Route pull-request reviews | `./bin/hushh agents review-route --pr <number> --apply` |
 | Inspect open PR inbox (read-only) | `./bin/hushh agents pr-inbox [--base dev\|uat\|main] [--author <login>] [--json\|--text]` |
 | Governed owner-merge preflight | `./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path>` |
-| Emergency merge plan (organization admins, owner names the PR) | `./bin/hushh agents emergency-merge --pr <number> --sha <head> --reason <text>` |
+| "Emergency merge PR <number>: <reason>" (organization admins, owner names the PR) | Follow [Admin SOP §3D](.agents/skills/repo-operations/references/admin-release-sop.md#3d-emergency-merge-past-a-failed-or-stuck-check) in order: `./bin/hushh agents emergency-merge --pr <number> --sha <head> --reason <text>` prints the plan, and `--apply` needs a yes to that plan |
+| "What holds PR <number>?" | [Owner guide §3E](.agents/skills/repo-operations/references/admin-release-sop.md#3e-owner-guide-which-door-to-use) |
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
 | Backup CI compute | `./bin/hushh ci cloudbuild --pr <number> --lane <lane\|all>` ([rules](docs/operations/ci/cloud-build-compute-mirror.md)) |
 | Before a release, a CI change or a shared screen change | Read [delivery lessons](docs/operations/ci/delivery-lessons.md); add one only with a measured cost |

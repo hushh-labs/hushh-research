@@ -82,6 +82,15 @@ Only the live organization admins may do this, on `dev`, `uat` or `main`, always
 ./bin/hushh agents emergency-merge --pr <number> --sha <exact-head> --reason "<why it cannot wait>" --apply
 ```
 
+An owner starts this with one line: `Emergency merge PR <number>: <why it cannot wait>`. The agent then does the rest, in order:
+
+- **Verify live:** the signed-in person is an active organization admin, and the base branch ruleset (`<branch> owner validated merge`) lists `OrganizationAdmin` in `bypass_actors`. An empty list means the override is off. Stop and say so.
+- **Name the cause:** say in plain words what holds the PR. All checks green, a change request or an open conversation means this is the wrong door. Stop and use §3E.
+- **Plan:** read the full head SHA, run the first command, and show the plan with the failing checks.
+- **Ask:** "Merge PR <number> past <check>?" The opening line asks for the plan. Only a yes to this question allows `--apply`.
+- **Apply once:** if the head changed, plan again. If the answer from GitHub is unclear, read the PR and never repeat blindly.
+- **Report:** the landed commit, the full checks link and their result. On a real failure, propose a fix or a revert at once.
+
 1. The first command only prints the plan. The second checks the admin role, exact head, review group and reason again, posts the reason on the PR, merges that head, starts full checks and records the result on the PR.
 2. A coding agent may use it only when the owner names that PR in chat. An approved plan, a green check or an earlier approval is not enough.
 3. It never authorizes a deploy or a production release. Production still needs its own checks and request.
@@ -106,18 +115,10 @@ The emergency merge is for checks. Do not use it to settle a review: green check
 
 A review agent does not hold a pipeline editor's PR over look, structure or taste. It comments. It requests changes there only for a proven security hole, lost or exposed data, or a broken main flow.
 
-Prompt an owner can paste into any coding agent, from a checkout of `dev`:
+An owner only needs one line. The agent finds the steps here:
 
-```text
-Read AGENTS.md and .agents/skills/repo-operations/references/admin-release-sop.md, sections 3C to 3E.
-My PR is <number>. I am a pipeline editor and an organization admin; verify that live with gh first.
-Tell me in plain words what holds it: a check, a review, a conflict or an open conversation.
-Use the smallest door from the table in 3E.
-If it is a failed or stuck check that cannot wait, run only the plan of emergency-merge for the exact head, with the reason "<why it cannot wait>", and show it to me.
-Apply it only after I answer yes and name PR <number>.
-Do not deploy, do not change any rule, and do not use the GitHub bypass button.
-Afterwards tell me the landed commit and the link to the full checks.
-```
+- `What holds PR <number>?`
+- `Emergency merge PR <number>: <why it cannot wait>`
 
 ### 4. Establish deploy authority
 
