@@ -125,6 +125,25 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
   });
 
+  it("paints a prior unlocked goal while the live read is pending and drops it on access loss", async () => {
+    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [goal], tasks: [task] });
+    const first = render(<GoalsWorkspace />);
+    await screen.findByText(goal.title);
+    first.unmount();
+    let fail!: (cause: unknown) => void;
+    mocks.loadWorkspace.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const revisit = render(<GoalsWorkspace />);
+    expect(screen.getByText(goal.title)).toBeVisible();
+    expect(screen.queryByText("Loading your goals…")).toBeNull();
+    expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+    await act(async () => fail({ status: 403 }));
+    expect(screen.queryByText(goal.title)).toBeNull();
+    revisit.unmount();
+    mocks.loadWorkspace.mockReturnValueOnce(new Promise(() => {}));
+    render(<GoalsWorkspace />);
+    expect(screen.queryByText(goal.title)).toBeNull();
+  });
+
   it.each(["create", "add", "delete"] as const)("recovers %s readback without repeating the committed write", async kind => {
     const nextStep = { ...task, id: "new-step", title: "Submit verification", status: "pending" as const, completedAt: null };
     const nextGoal = kind === "delete" ? { ...goal, status: "deleted" as const, revision: 2 }

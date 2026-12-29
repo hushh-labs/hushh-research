@@ -779,9 +779,9 @@ describe("P0 connection reconciliation", () => {
   it.each(["live", "outage", "revoked", "cleared"])("paints the expired roster as a preview until refresh (%s)", async outcome => {
     mocks.searchParams = new URLSearchParams("view=connections");
     const key = CACHE_KEYS.CONNECTIONS_FIRST_PAGE("me", "all");
-    const page: TestConnectionPage = {
-      items: [{ connectionId: "c1", userId: "u1", displayName: "Saved Person", photoUrl: null }],
-      page: 1, hasMore: false, totalCount: 1, audience: "all",
+    const page = {
+      items: [{ connectionId: "c1", userId: "u1", publicPersonRef: "p1", displayName: "Saved Person", photoUrl: null }],
+      page: 1, hasMore: false, totalCount: 1, audience: "all" as const,
     };
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now - 600_000);
@@ -797,7 +797,15 @@ describe("P0 connection reconciliation", () => {
     render(<ConnectPageClient />);
     expect(screen.getByText("Saved Person")).toBeVisible();
     expect(screen.queryByLabelText("Loading connections")).toBeNull();
-    expect(screen.getByLabelText("Options for Saved Person")).toBeDisabled();
+    const options = screen.getByLabelText("Options for Saved Person");
+    const message = screen.getByLabelText("Message Saved Person");
+    for (const button of [message, options]) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveClass("disabled:opacity-100");
+      expect(button).not.toHaveClass("disabled:opacity-50");
+    }
+    fireEvent.keyDown(options, { key: "Enter" });
+    expect(screen.queryByRole("menu")).toBeNull();
     if (outcome === "cleared") act(() => CacheService.getInstance().invalidateUser("me"));
     await act(async () => { pending.resolve(page); });
     expect(mocks.listConnectionsPage).toHaveBeenCalled();
@@ -806,6 +814,7 @@ describe("P0 connection reconciliation", () => {
       expect(CacheService.getInstance().peek(key)).toBeNull();
     } else if (outcome === "live") {
       expect(screen.getByLabelText("Options for Saved Person")).toBeEnabled();
+      expect(screen.getByLabelText("Message Saved Person")).toBeEnabled();
     } else {
       expect(screen.getByLabelText("Options for Saved Person")).toBeDisabled();
       expect(CacheService.getInstance().peek(key)?.isStale).toBe(true);

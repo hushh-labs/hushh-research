@@ -379,6 +379,7 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
 import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
+import { useRefreshLine } from "@/lib/agent/use-refresh-line";
 import {
   AGENT_FAULT_TEXT,
   resolveAgentEdgeState,
@@ -4324,6 +4325,7 @@ export function AgentChatWorkspace({
   const wakeStatus = useRotatingWakeLine(
     isConfirmedStart || (!isPuppySurface && hasChatAccess && !agentFault && chatWake.livePresence === "unknown"),
   );
+  const refreshLine = useRefreshLine(isCanonicalChatActive && !isPuppySurface && !isStreaming);
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
@@ -4406,7 +4408,7 @@ export function AgentChatWorkspace({
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening || chatWake.livePresence === "unknown") return wakeStatus;
-    return "Ready";
+    return refreshLine ?? "Ready";
   }, [
     authLoading,
     activeActionRun,
@@ -4433,6 +4435,7 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
+    refreshLine,
     wakeStatus,
     slowNoticeState,
     tokenIsFresh,

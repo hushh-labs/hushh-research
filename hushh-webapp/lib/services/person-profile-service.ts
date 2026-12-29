@@ -278,7 +278,7 @@ export class PersonProfileService {
   private static readonly publicReads = new Map<string, object>();
 
   private static requirePerson(personRef: string, response: Response): Response {
-    if (response.status === 404 || response.status === 410) {
+    if (response.status === 403 || response.status === 404 || response.status === 410) {
       const key = `person_public_${personRef}`;
       this.publicReads.delete(key);
       CacheService.getInstance().invalidate(key);

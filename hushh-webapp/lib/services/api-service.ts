@@ -10,6 +10,7 @@ import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
  * Offline vault, consent and authentication retain their Capacitor owners.
  */
 
+import { trackRead } from "@/lib/progress/refresh-activity";
 import { reportNetworkReachable } from "@/lib/runtime/network-status";
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
@@ -628,10 +629,20 @@ async function readEnterpriseSsoResponse<T>(response: Response): Promise<T> {
   );
 }
 
-async function apiFetch(
+function apiFetch(
   path: string,
   options: ApiFetchOptions = {},
   streaming = false,
+): Promise<Response> {
+  const response = performApiFetch(path, options, streaming);
+  const isRead = !streaming && (options.method || "GET").toUpperCase() === "GET";
+  return isRead ? trackRead(response) : response;
+}
+
+async function performApiFetch(
+  path: string,
+  options: ApiFetchOptions,
+  streaming: boolean,
 ): Promise<Response> {
   const { beforeDispatch, isEffectCurrent, timeoutMs: requestTimeoutMs, responseType, accountLifecycleOwnsAuthOutcome, authRefreshRetry, ...fetchOptions } = options;
   const lifecyclePath = /^\/api\/account\/deletion-cleanup\?operation_id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path)

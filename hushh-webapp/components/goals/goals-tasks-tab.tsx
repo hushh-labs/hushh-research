@@ -128,7 +128,9 @@ export function GoalsTasksTab({
   goals,
   tasks,
   onReload,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   credentials: TodoWriteParams;
   goals: ReadonlyArray<Goal>;
   tasks: ReadonlyArray<TodoItem>;
@@ -144,12 +146,13 @@ export function GoalsTasksTab({
     userId: credentials.userId,
     vaultOwnerToken: credentials.vaultOwnerToken,
     idTokenProvider: user ? idTokenProvider : null,
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !readOnly,
     tasks: tasks as TodoItem[],
     selectedCapabilities: LIVE_SUGGESTION_CAPABILITIES,
   });
 
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
+  const busy = saving || readOnly;
   const [editorError, setEditorError] = useState<string | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());

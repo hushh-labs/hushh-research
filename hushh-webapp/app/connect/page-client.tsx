@@ -686,7 +686,7 @@ const SavedConnectionRow = memo(function SavedConnectionRow({
               type="button"
               variant="plain"
               size="icon-touch"
-            className="size-11"
+              className="size-11 disabled:opacity-100"
               disabled={preview}
               aria-label={`Message ${connectionName}`}
               title={`Message ${connectionName}`}
@@ -698,13 +698,12 @@ const SavedConnectionRow = memo(function SavedConnectionRow({
             </Button>
           ) : <span className="size-11 shrink-0" aria-hidden="true" />}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger asChild disabled={preview}>
               <Button
                 type="button"
                 variant="plain"
                 size="icon-touch"
-                className="size-11"
-                disabled={preview}
+                className="size-11 disabled:opacity-100"
                 aria-label={`Options for ${connectionName}`}
               >
                 <MoreHorizontal aria-hidden="true" className="size-5" />
