@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -518,6 +519,16 @@ describe("resolveLocalFlociPodBaseUrl guardrails", () => {
 
     window.sessionStorage.setItem(LOCAL_FLOCI_POD_STORAGE_KEY, "off");
     expect(resolveLocalFlociPodBaseUrl("ha1_test")).toBeNull();
+  });
+
+  it("never looks for a pod on the phone itself", () => {
+    // Native shells are served from localhost, so the host alone cannot tell.
+    const native = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    try {
+      expect(resolveLocalFlociPodBaseUrl("ha1_test")).toBeNull();
+    } finally {
+      native.mockRestore();
+    }
   });
 });
 
