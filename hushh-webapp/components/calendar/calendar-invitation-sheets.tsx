@@ -11,6 +11,8 @@ import type { MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { compactRange, dayLabel, intervalOf, splitClashes, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
+import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
+import type { MailProblem } from "@/lib/calendar/calendar-proposal-mail";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 
@@ -101,30 +103,36 @@ function Notice({ text }: { text: string | null }) {
 }
 
 /** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
-export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, mailBlocked = false, onSend, onBack, onClose }: {
+export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, problem, onRetry, onSend, onBack, onClose }: {
   draft: MailDraft; offer: boolean; organizerFirst: string; busy: boolean; notice: string | null;
-  /** Mail could not send this offered time: the message as it stands can be copied and sent another way. */
-  mailBlocked?: boolean;
+  problem?: MailProblem; onRetry?: () => void;
   onSend: (body: string) => void; onBack: () => void; onClose: () => void;
 }) {
   const field = useId();
   const [body, setBody] = useState(draft.body);
   return <Sheet title="Mail draft" onClose={onClose} busy={busy}
-    footer={<div className={styles.approveFooter}>
+    footer={<div className={offer ? styles.replyFooter : styles.approveFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
-      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : "Approve and send"}</button>}
+      {problem?.action === "connect" || problem?.action === "reconnect"
+        ? <ProfileConnectorsLink connectorId="gmail" onClick={onClose} className={`${styles.primary} inline-flex items-center justify-center`}>
+          {problem.action === "connect" ? "Connect Mail" : "Reconnect Mail"}
+        </ProfileConnectorsLink>
+        : problem?.action === "retry" ? <button type="button" className={styles.primary} disabled={busy} onClick={onRetry}>Try again</button>
+        : problem ? <button type="button" className={styles.primary} onClick={onClose}>Done</button>
+        : <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send proposal" : "Approve and send"}</button>}
     </div>}>
     <dl className={styles.envelope}>
       {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>
       <div><dt>Subject</dt><dd>{draft.subject}</dd></div>
     </dl>
-    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy && !mailBlocked && body.trim()) onSend(body); }}>
+    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy && !problem && body.trim()) onSend(body); }}>
       <label htmlFor={field}>Message</label>
-      <textarea id={field} name="message" rows={8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
-      <p className={styles.hint}>{mailBlocked ? "Copy this message to share it yourself." : offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
+      <textarea id={field} name="message" readOnly={busy} rows={offer ? 6 : 8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
+      {!problem && <p className={styles.hint}>{offer ? "This only sends an email. Your invitation stays the same." : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>}
     </form>
-    {mailBlocked ? <><p role="status" className={styles.hint}>{notice}</p><CopyMessage text={body} /></> : <Notice text={notice} />}
+    {problem && problem.action !== "stop" ? <CopyMessage text={body} /> : null}
+    <Notice text={notice} />
   </Sheet>;
 }
 

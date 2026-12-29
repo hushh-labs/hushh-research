@@ -327,6 +327,8 @@ _LOCATION_CIRCLE_KEEP = (
     "name",
     "kind",
     "role",
+    "isSystem",
+    "systemKind",
     "memberCount",
     "memberLimit",
     "createdAt",

@@ -795,7 +795,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               ? <div className="rounded-2xl border border-dashed border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 text-sm text-[color:var(--app-secondary-label)]">
                 <p>No invitations {invitationDate === today ? "today" : "on this day"}. Share a booking link to let people pick a time.</p>
               </div> : null}
-            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId} knownPeople={calendarPeople}
+            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} getVaultOwnerToken={getVaultOwnerToken} userId={userId} knownPeople={calendarPeople}
               accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
               accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
               sharedDate={invitationDate}

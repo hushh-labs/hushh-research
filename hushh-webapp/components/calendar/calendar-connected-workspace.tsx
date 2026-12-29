@@ -507,7 +507,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, owne
       </div> : null}</>
       <>{tab === "invitations" ? <>
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
-        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
+        <CalendarInvitationsBoard getVaultOwnerToken={getVaultOwnerToken} userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
       </> : null}</>
       <>{tab === "insights" ? (
         <CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} />

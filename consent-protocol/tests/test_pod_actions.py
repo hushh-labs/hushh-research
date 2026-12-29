@@ -1769,7 +1769,8 @@ async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case
 
 
 @pytest.mark.parametrize("lost", [False, True])
-async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkeypatch, lost):
+@pytest.mark.parametrize("keyed", [False, True])
+async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkeypatch, lost, keyed):
     """A is the default. Only B may send or recover this review, including after a lost response."""
     from dataclasses import replace
 
@@ -1817,10 +1818,12 @@ async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkey
         "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
     )
     client = _client()
+    payload = {"action": "send_email", "draft": draft, "mailbox": mailbox}
+    if keyed:
+        # Calendar retries bind the selected login and proposed interval to a single draft key.
+        payload["draft_key"] = "gmod_" + "d" * 40
     result = client.post(
-        "/api/one/pod/actions/gmail/proposals",
-        headers=OWNER_SESSION,
-        json={"action": "send_email", "draft": draft, "mailbox": mailbox},
+        "/api/one/pod/actions/gmail/proposals", headers=OWNER_SESSION, json=payload
     )
     assert result.status_code == 200, result.text
     proposal = result.json()
@@ -1840,6 +1843,15 @@ async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkey
         base64.urlsafe_b64decode(h.body(write)["raw"])
     )
     assert message["To"] == draft["to"][0] and message["Bcc"] == draft["bcc"][0]
+    if keyed:
+        retry = client.post(
+            "/api/one/pod/actions/gmail/proposals", headers=OWNER_SESSION, json=payload
+        )
+        assert retry.status_code == 409
+        assert retry.json()["detail"]["code"] == (
+            "EMAIL_ACTION_OUTCOME_UNKNOWN" if lost else "EMAIL_ACTION_ALREADY_USED"
+        )
+        assert len(google.calls("POST", url)) == 1
     if lost:
         # An independent browser has no prior proposal ID. Reopen the original
         # uncertain attempt instead of minting another send authorization.
