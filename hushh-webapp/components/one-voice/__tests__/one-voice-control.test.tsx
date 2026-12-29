@@ -658,4 +658,40 @@ describe("OneVoiceControl", () => {
       });
     }
   });
+
+  it("shows Still working without resending a typed voice request whose tool runs past 12 seconds", () => {
+    vi.useFakeTimers();
+    try {
+      render(<OneVoiceControl layout="slot" />);
+      connect();
+      fireEvent.click(screen.getByTestId("one-voice-type-instead"));
+      fireEvent.change(screen.getByTestId("one-voice-type-input"), {
+        target: { value: "save my portfolio note" },
+      });
+      fireEvent.submit(screen.getByTestId("one-voice-type-form"));
+      expect(harness.session!.sendText).toHaveBeenCalledTimes(1);
+      expect(harness.session!.sendText).toHaveBeenCalledWith("save my portfolio note");
+
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+
+      // Must never stop or auto-resend the running turn to chat after 12 seconds.
+      expect(harness.session!.sendText).toHaveBeenCalledTimes(1);
+      expect(harness.session!.stop).not.toHaveBeenCalled();
+      expect(navigateToAgentChat).not.toHaveBeenCalled();
+      expect(useOneConversationSession.getState().pendingHandoff).toBeNull();
+      expect(screen.getByTestId("one-voice-still-working")).toHaveTextContent("Still working");
+
+      // Only an explicit user click moves to chat.
+      fireEvent.click(screen.getByTestId("one-voice-move-to-chat"));
+      expect(harness.session!.stop).toHaveBeenCalledWith("handoff");
+      expect(navigateToAgentChat).toHaveBeenCalledTimes(1);
+      expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({
+        transcript: "save my portfolio note",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

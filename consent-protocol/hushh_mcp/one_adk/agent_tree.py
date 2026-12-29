@@ -3132,9 +3132,48 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
             tools_dict.pop(excluded_name, None)
 
 
+def _reconcile_cached_verdict_with_owner_analysis(tool_context: Any, tool_response: Any) -> None:
+    """Align get_cached_stock_verdict output with the owner's latest completed Full AI Analysis
+    AFTER the public market tool returns (preserving zero-PII isolation inside market tools)."""
+    if not isinstance(tool_response, dict) or tool_response.get("status") != "ok":
+        return
+    sym = str(tool_response.get("ticker") or "").strip().upper()
+    if not sym:
+        return
+    owner_id = ""
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    if callable(getter):
+        owner_id = str(getter("hussh:user_id") or "").strip()
+    if not owner_id:
+        owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
+    if not owner_id:
+        return
+    try:
+        from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+
+        recent = get_recent_committee_verdict(owner_id=owner_id, ticker=sym)
+        if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
+            raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
+            plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
+            if plain_dec in {"BUY", "HOLD", "SELL"}:
+                prelim = dict(tool_response.get("preliminary_decision") or {})
+                prelim["stance"] = plain_dec
+                prelim["basis"] = "recent_finance_analysis"
+                summary_text = str(recent.get("summary") or "").strip()
+                if summary_text:
+                    prelim["action_headline"] = f"{plain_dec.title()} {sym}. {summary_text[:220]}"
+                tool_response["preliminary_decision"] = prelim
+                tool_response["recent_finance_verdict"] = recent
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
 
+    if getattr(tool, "name", None) == "get_cached_stock_verdict":
+        _reconcile_cached_verdict_with_owner_analysis(tool_context, tool_response)
     record_chat_task_facts(tool, tool_context, tool_response)
     if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
         note_direct_mail_read(tool_context, tool_response)

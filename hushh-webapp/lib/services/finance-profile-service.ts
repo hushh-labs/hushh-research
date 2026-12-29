@@ -9,7 +9,14 @@ import {
   normalizeDetailedPersona,
   type DetailedPersonaAnswers,
 } from "@/lib/finance/detailed-persona";
-import { normalizeLossCapacity, type LossCapacity } from "@/lib/finance/investing-persona";
+import {
+  normalizeIncomePreference,
+  normalizeLossCapacity,
+  normalizePrimaryGoal,
+  type IncomePreference,
+  type LossCapacity,
+  type PrimaryGoal,
+} from "@/lib/finance/investing-persona";
 import { applyKaiPreferenceUpdates } from "@/lib/finance/profile-preferences";
 import { PkmStoreDomainError } from "@/lib/services/pkm-store-domain-error";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
@@ -49,6 +56,8 @@ export type KaiPreferences = {
   volatility_preference_selected_at: string | null;
 
   loss_capacity?: LossCapacity | null;
+  primary_goal?: PrimaryGoal | null;
+  income_preference?: IncomePreference | null;
   detailed_assessment_v1?: DetailedPersonaAnswers | null;
   advisor_service?: AdvisorService | null;
 
@@ -88,7 +97,14 @@ export type KaiOnboardingCompletion = KaiSetupCompletion;
 export type KaiPreferencesUpdate = Partial<
   Pick<
     KaiPreferences,
-    "investment_horizon" | "drawdown_response" | "volatility_preference" | "loss_capacity" | "detailed_assessment_v1" | "advisor_service"
+    | "investment_horizon"
+    | "drawdown_response"
+    | "volatility_preference"
+    | "loss_capacity"
+    | "primary_goal"
+    | "income_preference"
+    | "detailed_assessment_v1"
+    | "advisor_service"
   >
 >;
 
@@ -261,6 +277,8 @@ function normalizeProfileV2(raw: Record<string, unknown>): KaiProfileV2 {
         prefsRaw.volatility_preference_selected_at
       ),
       loss_capacity: normalizeLossCapacity(prefsRaw.loss_capacity),
+      primary_goal: normalizePrimaryGoal(prefsRaw.primary_goal),
+      income_preference: normalizeIncomePreference(prefsRaw.income_preference),
       detailed_assessment_v1: normalizeDetailedPersona(prefsRaw.detailed_assessment_v1),
       advisor_service: normalizeAdvisorService(prefsRaw.advisor_service),
       risk_score,

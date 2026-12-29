@@ -303,10 +303,13 @@ def _resolve_effective_risk_profile(
             inferred_portfolio_risk = "balanced"
 
     req_persona_raw = str(req_ctx.get("investor_persona_label") or "").strip()
+    is_mixed_persona = "mixed" in req_persona_raw.lower()
     req_persona_norm = normalize_risk_profile(req_persona_raw) if req_persona_raw else None
     raw_req_risk = str(request_risk_profile or "").strip()
     req_risk_norm = normalize_risk_profile(raw_req_risk) if raw_req_risk else None
 
+    if is_mixed_persona:
+        return "balanced", "Mixed preferences"
     if explicit_pref_risk:
         resolved = explicit_pref_risk
     elif req_persona_norm and req_persona_norm != "balanced":
@@ -2036,7 +2039,7 @@ async def _await_with_cancel(
     timeout: float,
 ) -> tuple[Any, bool]:
     """Run an awaitable while polling for cooperative cancellation or client disconnect."""
-    task = asyncio.create_task(coro)
+    task = coro if isinstance(coro, asyncio.Task) else asyncio.create_task(coro)
     deadline = asyncio.get_running_loop().time() + max(0.1, float(timeout))
     try:
         while not task.done():
@@ -2255,6 +2258,168 @@ def _insights_from_stream_committee(
         analysis_degraded=val_degraded,
     )
     return fundamental, sentiment, valuation
+
+
+def _build_stage1_agent_complete_payload(
+    *,
+    desk: str,
+    raw_desk: Dict[str, Any],
+    dossier: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build a complete Stage-1 specialist payload preserving metrics, targets, and sources.
+
+    Missing `recommendation` or `confidence` values are omitted rather than defaulted
+    so live specialist cards never fabricate a synthetic "hold" or 65% score.
+    """
+    raw_sec_facts = dossier.get("sec_facts")
+    sec_facts: dict[str, Any] = raw_sec_facts if isinstance(raw_sec_facts, dict) else {}
+    raw_quote = dossier.get("quote")
+    quote: dict[str, Any] = raw_quote if isinstance(raw_quote, dict) else {}
+    raw_peer_quotes = dossier.get("peer_quotes")
+    peer_quotes: dict[str, Any] = raw_peer_quotes if isinstance(raw_peer_quotes, dict) else {}
+    raw_news_items = dossier.get("news")
+    news_items: list[Any] = raw_news_items if isinstance(raw_news_items, list) else []
+
+    summary = str(
+        raw_desk.get("summary") or raw_desk.get("thesis") or raw_desk.get("rationale") or ""
+    ).strip()[:600]
+
+    raw_conf = _safe_float(raw_desk.get("confidence"))
+    if raw_conf is not None and raw_conf > 1.0:
+        raw_conf = raw_conf / 100.0
+    valid_conf = raw_conf if raw_conf is not None and 0.0 <= raw_conf <= 1.0 else None
+
+    stance = normalize_specialist_stance(raw_desk)
+    stance_lower = stance.lower() if stance is not None else None
+
+    payload: dict[str, Any] = {
+        "agent": desk,
+        "status": "available",
+        "summary": summary,
+        "analysis_degraded": False,
+        "round": 1,
+        "phase": "analysis",
+    }
+    if valid_conf is not None:
+        payload["confidence"] = valid_conf
+
+    if desk == "fundamental":
+        if stance_lower in {"buy", "hold", "reduce"}:
+            payload["recommendation"] = stance_lower
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else ([str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [])
+        )
+        payload.update(
+            {
+                "key_metrics": dict(sec_facts.get("latest_10k") or {})
+                if isinstance(sec_facts.get("latest_10k"), dict)
+                else {},
+                "quant_metrics": dict(raw_desk.get("quant_metrics") or {})
+                if isinstance(raw_desk.get("quant_metrics"), dict)
+                else {},
+                "business_moat": str(raw_desk.get("business_moat") or ""),
+                "financial_resilience": str(raw_desk.get("financial_resilience") or ""),
+                "growth_efficiency": str(raw_desk.get("growth_efficiency") or ""),
+                "bull_case": str(raw_desk.get("bull_case") or ""),
+                "bear_case": str(raw_desk.get("bear_case") or ""),
+                "sources": sources,
+            }
+        )
+    elif desk == "sentiment":
+        sent_rec = (
+            "bullish"
+            if stance_lower == "buy"
+            else "bearish"
+            if stance_lower == "reduce"
+            else "neutral"
+            if stance_lower == "hold"
+            else None
+        )
+        if sent_rec is not None:
+            payload["recommendation"] = sent_rec
+        raw_sent_score = _safe_float(raw_desk.get("sentiment_score"))
+        raw_catalysts = raw_desk.get("key_catalysts")
+        catalysts = (
+            [str(c) for c in raw_catalysts if str(c or "").strip()]
+            if isinstance(raw_catalysts, list)
+            else []
+        )
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else sorted(
+                {
+                    str(item.get("source") or "").strip()
+                    for item in news_items
+                    if isinstance(item, dict) and str(item.get("source") or "").strip()
+                }
+            )
+        )
+        payload.update(
+            {
+                "sentiment_score": raw_sent_score if raw_sent_score is not None else 0.0,
+                "key_catalysts": catalysts,
+                "sources": sources,
+            }
+        )
+    elif desk == "valuation":
+        explicit_verdict = str(raw_desk.get("valuation_verdict") or "").strip().lower()
+        val_rec = explicit_verdict or (
+            "undervalued"
+            if stance_lower == "buy"
+            else "overvalued"
+            if stance_lower == "reduce"
+            else "fair"
+            if stance_lower == "hold"
+            else None
+        )
+        if val_rec is not None:
+            payload["recommendation"] = val_rec
+        val_metrics: dict[str, float] = {}
+        for metric_key in ("price", "pe_ratio", "forward_pe", "pb_ratio", "market_cap"):
+            raw_val = quote.get(metric_key)
+            if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+                val_metrics[metric_key] = float(raw_val)
+        if "price" in val_metrics:
+            val_metrics["current_price"] = val_metrics["price"]
+        price_targets: dict[str, float] = {}
+        raw_pt = raw_desk.get("price_targets")
+        if isinstance(raw_pt, dict):
+            for k, v in raw_pt.items():
+                fv = _safe_float(v)
+                if fv is not None and fv > 0:
+                    price_targets[str(k)] = fv
+        target_price = quote.get("analyst_target_price")
+        if (
+            "base_case" not in price_targets
+            and isinstance(target_price, (int, float))
+            and not isinstance(target_price, bool)
+            and target_price > 0
+        ):
+            price_targets["base_case"] = float(target_price)
+        quote_source = str(quote.get("source") or "").strip() if quote else ""
+        raw_sources = raw_desk.get("sources")
+        sources = (
+            [str(s).strip() for s in raw_sources if str(s or "").strip()]
+            if isinstance(raw_sources, list) and raw_sources
+            else ([quote_source] if quote_source else [])
+        )
+        payload.update(
+            {
+                "valuation_metrics": val_metrics,
+                "peer_comparison": {sym: dict(data) for sym, data in peer_quotes.items()},
+                "peer_ranking": raw_desk.get("peer_ranking")
+                if isinstance(raw_desk.get("peer_ranking"), list)
+                else [],
+                "price_targets": price_targets,
+                "sources": sources,
+            }
+        )
+    return payload
 
 
 # ============================================================================
@@ -2678,16 +2843,16 @@ async def analyze_stream_generator(
             {
                 "phase": "analysis",
                 "round": 1,
-                "message": f"Starting AlphaAgents committee analysis for {ticker}...",
+                "message": f"Checking company health, recent news, and fair value for {ticker}...",
                 "tokens": [
-                    "Activating",
-                    "three",
-                    "specialist",
-                    "agents:",
-                    "Fundamental,",
-                    "Sentiment,",
+                    "Checking",
+                    "company",
+                    "health,",
+                    "recent",
+                    "news,",
                     "and",
-                    "Valuation.",
+                    "fair",
+                    "value.",
                 ],
             },
         )
@@ -2838,6 +3003,7 @@ async def analyze_stream_generator(
             return
 
         llm_calls_count += len(available_desks) + 1
+        streamed_stage1_desks: set[str] = set()
         try:
             advisor_thesis_input = (
                 renaissance_context.get("advisor_thesis")
@@ -2845,7 +3011,12 @@ async def analyze_stream_generator(
                 and isinstance(renaissance_context.get("advisor_thesis"), dict)
                 else None
             )
-            committee_outcome, canceled_during_committee = await _await_with_cancel(
+            stage_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+            async def _on_stage_event(ev: dict[str, Any]) -> None:
+                await stage_queue.put(ev)
+
+            committee_task = asyncio.create_task(
                 debate_engine.run_adk_committee_debate(
                     ticker=ticker,
                     owner_id=user_id,
@@ -2853,7 +3024,57 @@ async def analyze_stream_generator(
                     dossier=dossier,
                     user_context=full_user_context,
                     advisor_thesis=advisor_thesis_input,
-                ),
+                    on_stage_event=_on_stage_event,
+                )
+            )
+            committee_task.add_done_callback(lambda _t: stage_queue.put_nowait(None))
+
+            while True:
+                if await check_disconnected():
+                    committee_task.cancel()
+                    try:
+                        await committee_task
+                    except BaseException:
+                        pass
+                    return
+                if remaining_timeout() <= 0:
+                    committee_task.cancel()
+                    try:
+                        await committee_task
+                    except BaseException:
+                        pass
+                    raise asyncio.TimeoutError()
+                try:
+                    stage_ev = await asyncio.wait_for(
+                        stage_queue.get(),
+                        timeout=min(0.35, max(0.05, remaining_timeout())),
+                    )
+                except asyncio.TimeoutError:
+                    if committee_task.done():
+                        break
+                    continue
+                if stage_ev is None:
+                    break
+                if stage_ev.get("kind") == "stage1_complete":
+                    desk = str(stage_ev.get("desk") or "").strip().lower()
+                    raw_desk = stage_ev.get("payload")
+                    if (
+                        desk in {"fundamental", "sentiment", "valuation"}
+                        and desk not in streamed_stage1_desks
+                        and isinstance(raw_desk, dict)
+                    ):
+                        streamed_stage1_desks.add(desk)
+                        yield create_event(
+                            "agent_complete",
+                            _build_stage1_agent_complete_payload(
+                                desk=desk,
+                                raw_desk=raw_desk,
+                                dossier=dossier,
+                            ),
+                        )
+
+            committee_outcome, canceled_during_committee = await _await_with_cancel(
+                committee_task,
                 check_disconnected=check_disconnected,
                 timeout=remaining_timeout(),
             )
@@ -2893,62 +3114,68 @@ async def analyze_stream_generator(
             if unavailable_desk not in degraded_agents:
                 degraded_agents.append(str(unavailable_desk))
 
-        # Emit per-specialist Round-1 completion events in canonical order.
-        yield create_event(
-            "agent_complete",
-            {
-                "agent": "fundamental",
-                "status": "unavailable" if fundamental_insight.analysis_degraded else "available",
-                "summary": fundamental_insight.summary,
-                "recommendation": fundamental_insight.recommendation,
-                "confidence": fundamental_insight.confidence,
-                "key_metrics": fundamental_insight.key_metrics,
-                "quant_metrics": fundamental_insight.quant_metrics,
-                "business_moat": fundamental_insight.business_moat,
-                "financial_resilience": fundamental_insight.financial_resilience,
-                "growth_efficiency": fundamental_insight.growth_efficiency,
-                "bull_case": fundamental_insight.bull_case,
-                "bear_case": fundamental_insight.bear_case,
-                "sources": fundamental_insight.sources,
-                "analysis_degraded": fundamental_insight.analysis_degraded,
-                "round": 1,
-                "phase": "analysis",
-            },
-        )
-        yield create_event(
-            "agent_complete",
-            {
-                "agent": "sentiment",
-                "status": "unavailable" if sentiment_insight.analysis_degraded else "available",
-                "summary": sentiment_insight.summary,
-                "recommendation": sentiment_insight.recommendation,
-                "confidence": sentiment_insight.confidence,
-                "sentiment_score": sentiment_insight.sentiment_score,
-                "key_catalysts": sentiment_insight.key_catalysts,
-                "sources": sentiment_insight.sources,
-                "analysis_degraded": sentiment_insight.analysis_degraded,
-                "round": 1,
-                "phase": "analysis",
-            },
-        )
-        yield create_event(
-            "agent_complete",
-            {
-                "agent": "valuation",
-                "status": "unavailable" if valuation_insight.analysis_degraded else "available",
-                "summary": valuation_insight.summary,
-                "recommendation": valuation_insight.recommendation,
-                "confidence": valuation_insight.confidence,
-                "valuation_metrics": valuation_insight.valuation_metrics,
-                "peer_comparison": valuation_insight.peer_comparison,
-                "peer_ranking": valuation_insight.peer_ranking,
-                "price_targets": valuation_insight.price_targets,
-                "sources": valuation_insight.sources,
-                "analysis_degraded": valuation_insight.analysis_degraded,
-                "round": 1,
-                "phase": "analysis",
-            },
-        )
+        # Emit per-specialist Round-1 completion events in canonical order for any desk not already
+        # streamed live during Stage 1, preserving an exact 3-event Round-1 contract.
+        if "fundamental" not in streamed_stage1_desks:
+            yield create_event(
+                "agent_complete",
+                {
+                    "agent": "fundamental",
+                    "status": "unavailable"
+                    if fundamental_insight.analysis_degraded
+                    else "available",
+                    "summary": fundamental_insight.summary,
+                    "recommendation": fundamental_insight.recommendation,
+                    "confidence": fundamental_insight.confidence,
+                    "key_metrics": fundamental_insight.key_metrics,
+                    "quant_metrics": fundamental_insight.quant_metrics,
+                    "business_moat": fundamental_insight.business_moat,
+                    "financial_resilience": fundamental_insight.financial_resilience,
+                    "growth_efficiency": fundamental_insight.growth_efficiency,
+                    "bull_case": fundamental_insight.bull_case,
+                    "bear_case": fundamental_insight.bear_case,
+                    "sources": fundamental_insight.sources,
+                    "analysis_degraded": fundamental_insight.analysis_degraded,
+                    "round": 1,
+                    "phase": "analysis",
+                },
+            )
+        if "sentiment" not in streamed_stage1_desks:
+            yield create_event(
+                "agent_complete",
+                {
+                    "agent": "sentiment",
+                    "status": "unavailable" if sentiment_insight.analysis_degraded else "available",
+                    "summary": sentiment_insight.summary,
+                    "recommendation": sentiment_insight.recommendation,
+                    "confidence": sentiment_insight.confidence,
+                    "sentiment_score": sentiment_insight.sentiment_score,
+                    "key_catalysts": sentiment_insight.key_catalysts,
+                    "sources": sentiment_insight.sources,
+                    "analysis_degraded": sentiment_insight.analysis_degraded,
+                    "round": 1,
+                    "phase": "analysis",
+                },
+            )
+        if "valuation" not in streamed_stage1_desks:
+            yield create_event(
+                "agent_complete",
+                {
+                    "agent": "valuation",
+                    "status": "unavailable" if valuation_insight.analysis_degraded else "available",
+                    "summary": valuation_insight.summary,
+                    "recommendation": valuation_insight.recommendation,
+                    "confidence": valuation_insight.confidence,
+                    "valuation_metrics": valuation_insight.valuation_metrics,
+                    "peer_comparison": valuation_insight.peer_comparison,
+                    "peer_ranking": valuation_insight.peer_ranking,
+                    "price_targets": valuation_insight.price_targets,
+                    "sources": valuation_insight.sources,
+                    "analysis_degraded": valuation_insight.analysis_degraded,
+                    "round": 1,
+                    "phase": "analysis",
+                },
+            )
 
         if await check_disconnected():
             return
@@ -2965,14 +3192,13 @@ async def analyze_stream_generator(
             {
                 "phase": "round1",
                 "round": 1,
-                "message": "Evaluating AlphaAgents specialist alignment and risk-weighted consensus...",
+                "message": "Combining company health, recent news, and valuation into a plain-English verdict...",
                 "tokens": [
                     "Weighing",
-                    "evidenced",
-                    "specialists",
+                    "research",
+                    "checks",
                     "under",
                     resolved_persona_label.lower(),
-                    "investor",
                     "profile.",
                 ],
             },
@@ -2982,7 +3208,7 @@ async def analyze_stream_generator(
             {
                 "round": 1,
                 "phase": "round1",
-                "message": "Round 1 committee assessment complete.",
+                "message": "Initial research checks complete.",
             },
         )
         round1_statements = (
@@ -3040,7 +3266,7 @@ async def analyze_stream_generator(
                 {
                     "round": 2,
                     "phase": "debate",
-                    "message": "Round 2 adversarial cross-examination in progress...",
+                    "message": "Double-checking valuation and key risks...",
                 },
             )
             round2_statements: dict[str, str] = {}
@@ -3199,6 +3425,7 @@ async def analyze_stream_generator(
                     if isinstance(dossier, dict) and isinstance(dossier.get("quote"), dict)
                     else None
                 ),
+                confidence=_safe_float(getattr(debate_result, "confidence", None)),
             )
         except Exception:  # noqa: BLE001 - best-effort cross-surface verdict sync
             pass
