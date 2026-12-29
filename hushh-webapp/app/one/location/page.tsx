@@ -425,6 +425,7 @@ import type {
 import { filterPeopleByQuery } from "@/lib/one-location/people-search";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
+import { useVaultUnlockGeneration } from "@/lib/one-location/use-vault-unlock-generation";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import {
@@ -2298,29 +2299,38 @@ export function OneLocationAgentPageContent({
     actionLabel: "Find contacts",
   });
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
+  const vaultUnlockGeneration = useVaultUnlockGeneration();
   const savedPlacesRevision = usePkmDomainChangeRevision(auth.userId, LOCATION_PKM_DOMAIN);
-  const savedPlacesVaultSession = useMemo(() => (
-    auth.userId && isVaultUnlocked && vaultKey && vaultOwnerToken
-      ? { userId: auth.userId, vaultKey, vaultOwnerToken }
+  const savedPlacesDisplaySession = useMemo(() => (
+    auth.userId && isVaultUnlocked && vaultKey
+      ? { userId: auth.userId, vaultKey, unlockGeneration: vaultUnlockGeneration }
       : null
-  ), [auth.userId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  ), [auth.userId, isVaultUnlocked, vaultKey, vaultUnlockGeneration]);
+  const savedPlacesVaultSession = useMemo(() => (
+    savedPlacesDisplaySession && vaultOwnerToken
+      ? { userId: savedPlacesDisplaySession.userId, vaultKey: savedPlacesDisplaySession.vaultKey, vaultOwnerToken }
+      : null
+  ), [savedPlacesDisplaySession, vaultOwnerToken]);
   const [savedPlacesAvailability, setSavedPlacesAvailability] = useState<{
-    session: NonNullable<typeof savedPlacesVaultSession>;
+    session: NonNullable<typeof savedPlacesDisplaySession>;
     revision: number;
     empty: boolean;
     places: SavedLocation[];
   } | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     setSavedPlacesAvailability(null);
-    if (!savedPlacesVaultSession) return;
+  }, [savedPlacesDisplaySession, savedPlacesRevision]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!savedPlacesDisplaySession || !savedPlacesVaultSession) return;
     // The optional reminder appears only after this owner's encrypted places
     // have been read. Unknown, locked, failed and superseded reads stay hidden.
     void loadSavedLocations(savedPlacesVaultSession)
       .then((places) => {
         if (!cancelled) setSavedPlacesAvailability({
-          session: savedPlacesVaultSession,
+          session: savedPlacesDisplaySession,
           revision: savedPlacesRevision,
           empty: places.length === 0,
           places,
@@ -2328,7 +2338,7 @@ export function OneLocationAgentPageContent({
       })
       .catch(() => { /* A failed read never establishes that there are no places. */ });
     return () => { cancelled = true; };
-  }, [savedPlacesVaultSession, savedPlacesRevision]);
+  }, [savedPlacesDisplaySession, savedPlacesVaultSession, savedPlacesRevision]);
   const pendingCircleInviteToken = useMemo(
     () => String(searchParams.get("circleInviteToken") || "").trim(),
     [searchParams],
@@ -2996,11 +3006,11 @@ export function OneLocationAgentPageContent({
     setSavedLocationSessionUserId(auth.userId);
   }, [auth.userId, savedLocationSessionUserId]);
   useEffect(() => {
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       clearLocationWorkspaceMemory(auth.userId);
       setLocationWorkspace(readLocationWorkspaceMemory(auth.userId));
     }
-  }, [auth.userId, mode, vaultOwnerToken]);
+  }, [auth.userId, isVaultUnlocked, mode]);
   const updateLocationWorkspace = useCallback(
     (
       updater: (current: LocationWorkspaceMemory) => LocationWorkspaceMemory,
@@ -3392,11 +3402,12 @@ export function OneLocationAgentPageContent({
   }, [auth.userId, setSelectedRecipientIds, setSelectedShareCircleSelections, vaultOwnerToken]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setRecipientPageRows(null);
       setPagedRecipientsByUserId(new Map());
       return;
     }
+    if (!vaultOwnerToken) return;
     const timer = window.setTimeout(
       () => void loadRecipientPage({ page: 1, query: recipientSearch }),
       250,
@@ -3407,6 +3418,7 @@ export function OneLocationAgentPageContent({
     };
   }, [
     connectionGraphRevision,
+    isVaultUnlocked,
     recipientDirectoryRevision,
     loadRecipientPage,
     recipientSearch,
@@ -3414,10 +3426,11 @@ export function OneLocationAgentPageContent({
   ]);
 
   useEffect(() => {
-    if (!vaultOwnerToken) {
+    if (!isVaultUnlocked) {
       setShareRecipientPageRows(null);
       return;
     }
+    if (!vaultOwnerToken) return;
     const requestId = ++shareRecipientPageRequestRef.current;
     const timer = window.setTimeout(() => {
       void OneLocationService.listRecipientsPage({
@@ -3438,7 +3451,7 @@ export function OneLocationAgentPageContent({
       window.clearTimeout(timer);
       shareRecipientPageRequestRef.current += 1;
     };
-  }, [commitRecipientSnapshots, connectionGraphRevision, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
+  }, [commitRecipientSnapshots, connectionGraphRevision, isVaultUnlocked, recipientAuthoritySignature, recipientDirectoryRevision, shareRecipientSearch, vaultOwnerToken]);
   const autoApprovePreference = useMemo(
     () =>
       state?.autoApprovePreference ?? {
@@ -3620,6 +3633,7 @@ export function OneLocationAgentPageContent({
   } = useOneLocationMapPreferences({
     userId: auth.userId,
     vaultOwnerToken,
+    isVaultUnlocked,
   });
   const [mapPresenceEnabled, setMapPresenceEnabled] = useState<boolean | null>(null);
   useEffect(() => {
@@ -5124,7 +5138,7 @@ export function OneLocationAgentPageContent({
     // Setup is the deliberate pre-vault journey. It may collect device
     // readiness but must not enter the encrypted Location workspace or ask
     // the person to create/unlock a vault before master Finish setup.
-    if (!vaultOwnerToken && mode !== "setup") {
+    if (!isVaultUnlocked && mode !== "setup") {
       setLocationOnboardingGate("checking");
       return;
     }
@@ -5184,11 +5198,11 @@ export function OneLocationAgentPageContent({
   }, [
     auth.loading,
     auth.userId,
+    isVaultUnlocked,
     loadError,
     locationOnboardingGate,
     mode,
     searchParams,
-    vaultOwnerToken,
   ]);
 
   useEffect(() => {
@@ -15397,7 +15411,7 @@ export function OneLocationAgentPageContent({
   const showLocationOnboarding =
     locationOnboardingGate === "show" &&
     (mode === "setup" || !loadError) &&
-    Boolean(auth.userId && (mode === "setup" || vaultOwnerToken));
+    Boolean(auth.userId && (mode === "setup" || isVaultUnlocked));
 
   if (showLocationOnboarding) {
     // Render the full-screen onboarding takeover through a portal to
@@ -15443,7 +15457,10 @@ export function OneLocationAgentPageContent({
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
-            existingLocations: savedPlacesAvailability?.places ?? [],
+            existingLocations:
+              savedPlacesAvailability?.session === savedPlacesDisplaySession
+                ? savedPlacesAvailability.places
+                : [],
             onSearchPlaces: vaultOwnerToken ? searchBannerSavedPlaces : undefined,
             onSelectPlace: vaultOwnerToken ? selectBannerSavedPlace : undefined,
             reverseGeocode: vaultOwnerToken ? reverseGeocodeForSavedLocation : undefined,
@@ -15511,8 +15528,8 @@ export function OneLocationAgentPageContent({
     userId: auth.userId ?? null,
     canShare,
     savedPlacesBanner: {
-      visible: Boolean(savedPlacesVaultSession &&
-        savedPlacesAvailability?.session === savedPlacesVaultSession &&
+      visible: Boolean(savedPlacesDisplaySession &&
+        savedPlacesAvailability?.session === savedPlacesDisplaySession &&
         savedPlacesAvailability.revision === savedPlacesRevision &&
         savedPlacesAvailability.empty &&
         placesBannerEntry.key === placesBannerKey && !placesBannerEntry.dismissed),
@@ -15710,7 +15727,9 @@ export function OneLocationAgentPageContent({
     onLoadNamedCircleOverview: handleLoadNamedCircleOverview,
     onLoadNamedCircleMembersPage: handleLoadNamedCircleMembersPage,
     onCreateNamedCircle: handleCreateNamedCircle,
-    circleSessionScope: vaultOwnerToken,
+    circleSessionScope: isVaultUnlocked
+      ? `unlock:${vaultUnlockGeneration}`
+      : null,
     onRenameNamedCircle: handleRenameNamedCircle,
     onResolveNamedCircleCode: handleResolveNamedCircleCode,
     onJoinNamedCircle: handleJoinNamedCircle,
