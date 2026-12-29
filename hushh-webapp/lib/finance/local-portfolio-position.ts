@@ -1,4 +1,5 @@
 import type { Holding, PortfolioData } from "@/components/finance/types/portfolio";
+import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
 import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
 import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -31,13 +32,25 @@ export function resolveLocalPortfolioPosition(params: {
   if (!userId || !isVaultUnlocked || !cleanSymbol) return null;
 
   const cache = CacheService.getInstance();
-  const cached =
-    cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
-    cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
-  const rawPortfolio =
-    cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
-      ? (cached.portfolio as PortfolioData)
-      : (cached as PortfolioData | null);
+  const resourceEntry = cache.get<{ activePortfolio?: PortfolioData | null }>(
+    CACHE_KEYS.KAI_FINANCIAL_RESOURCE(userId),
+  );
+  const financialDomain = cache.get<Record<string, unknown>>(
+    CACHE_KEYS.DOMAIN_DATA(userId, "financial"),
+  );
+  const domainActivePortfolio = financialDomain
+    ? getFinancialCompatibilityView(financialDomain).activePortfolio
+    : null;
+  const cachedFallback = cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId));
+  const rawPortfolio: PortfolioData | null =
+    resourceEntry?.activePortfolio ??
+    domainActivePortfolio ??
+    (cachedFallback &&
+    typeof cachedFallback === "object" &&
+    cachedFallback.portfolio &&
+    typeof cachedFallback.portfolio === "object"
+      ? (cachedFallback.portfolio as PortfolioData)
+      : (cachedFallback as PortfolioData | null));
 
   if (!rawPortfolio || !Array.isArray(rawPortfolio.holdings)) {
     return { hasPortfolio: false };

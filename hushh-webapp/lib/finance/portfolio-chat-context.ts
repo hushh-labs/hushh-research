@@ -5,6 +5,7 @@ import { resolveFinancePortfolio } from "@/lib/finance/brokerage/resolve-portfol
 import { groupHoldingPositions } from "@/lib/finance/holding-positions";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 import { sinceBought } from "@/lib/finance/portfolio-performance";
+import { resolveEquitySector } from "@/lib/finance/sector-classification";
 import { extractHoldingMetrics, summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
 import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
 import {
@@ -124,9 +125,20 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
         : typeof position.asset_class === "string" && position.asset_class.trim()
           ? position.asset_class.trim().slice(0, 100)
           : undefined;
-      const sector = typeof position.sector === "string" && position.sector.trim()
-        ? position.sector.trim().slice(0, 100)
-        : undefined;
+      const resolvedSector =
+        assetBucket === "Equities"
+          ? resolveEquitySector({
+              symbol: ticker || symbol,
+              name,
+              holdingSector: typeof position.sector === "string" ? position.sector : null,
+              assetType: assetType ?? null,
+            })
+          : null;
+      const sector =
+        resolvedSector ||
+        (typeof position.sector === "string" && position.sector.trim()
+          ? position.sector.trim().slice(0, 100)
+          : undefined);
       const priceBasis = position.price_basis === "live" || position.price_basis === "statement"
         ? position.price_basis
         : undefined;

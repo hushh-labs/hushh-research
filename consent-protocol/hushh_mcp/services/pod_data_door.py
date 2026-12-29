@@ -1536,7 +1536,11 @@ def _normalize_fee_structure(
     limit: int = 200,
     default: str = "Disclosed in advisor plan prior to engagement",
 ) -> str:
-    """Normalize advisor feeStructure whether stored as a string or a list of fee tags."""
+    """Normalize advisor feeStructure, preferring numeric published feeSummary over bare tags."""
+    if isinstance(fallback, str) and fallback.strip():
+        fb = fallback.strip()
+        if any(ch.isdigit() for ch in fb) and ("%" in fb or "$" in fb or "bps" in fb.lower()):
+            return fb[:limit]
     if isinstance(value, (list, tuple)):
         parts = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
         if parts:

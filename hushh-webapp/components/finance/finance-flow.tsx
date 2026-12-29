@@ -3427,6 +3427,7 @@ export function KaiFlow({
     activeImportRunIdRef.current = null;
     activeImportCursorRef.current = 0;
     lastImportFileRef.current = null;
+    setResumedImportFileMeta({});
     setStreaming(createInitialStreamingState());
     setError(null);
     setFlowData((prev) => ({
@@ -4156,6 +4157,7 @@ export function KaiFlow({
         <PortfolioReviewView
           portfolioData={flowData.parsedPortfolio}
           importFileName={lastImportFileRef.current?.name ?? resumedImportFileMeta.fileName}
+          importFileSize={lastImportFileRef.current?.size ?? resumedImportFileMeta.fileSize}
           preserveScroll={streaming.stage === "complete"}
           userId={userId}
           vaultKey={vaultKey ?? undefined}

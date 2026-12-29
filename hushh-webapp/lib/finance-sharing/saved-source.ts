@@ -4,6 +4,9 @@ import { getStatementSnapshots } from "@/lib/finance/brokerage/financial-sources
 import { resolveFinancePortfolio } from "@/lib/finance/brokerage/resolve-portfolio-source";
 import { loadFinancialForVault } from "@/lib/finance/plaid-vault/vault-sync";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
+import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
+import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
+import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { financeDigest, type FinanceSource } from "./contract";
 import { assertSavedSourceIntegrity } from "./advisor-source-integrity";
@@ -50,7 +53,11 @@ function tryPeekOwnerFinancial(
 
 export async function readSavedFinance(
   context: FinanceShareContext, source: FinanceSource, allowCashOnly = false,
-  options?: { requireActiveSource: boolean; ownerPortfolioReview?: boolean },
+  options?: {
+    requireActiveSource: boolean;
+    ownerPortfolioReview?: boolean;
+    liveQuotes?: Record<string, PublicStockQuote> | null;
+  },
 ) {
   requireFinanceSession(context);
   const financial =
@@ -95,5 +102,16 @@ export async function readSavedFinance(
   const artifacts = resolvedSource.representation === "current-v7" ? getStatementSnapshots(financial).map(s => [s.id, s.artifact_ref]) : [];
   const sourceFence = await financeDigest(JSON.stringify([resolvedSource, accounts, connections, Object.keys((core?.accounts as object) || {}).sort(), artifacts, portfolio.account_info?.account_number ?? null]));
   requireFinanceSession(context);
-  return { profile: selectProfileFromFinancialDomain(financial), model: mapPortfolioToDashboardViewModel(modelPortfolio), portfolio: modelPortfolio, sourceFence, source: resolvedSource };
+  const liveQuoteSnapshot =
+    options?.liveQuotes === null
+      ? null
+      : (options?.liveQuotes ?? getCachedPublicStockQuotesSnapshot());
+  const displayPortfolio =
+    liveQuoteSnapshot && Object.keys(liveQuoteSnapshot).length > 0
+      ? (() => {
+          const repriced = repricePortfolioWithLiveQuotes(modelPortfolio, liveQuoteSnapshot);
+          return repriced.hasLivePricing ? repriced.portfolio : modelPortfolio;
+        })()
+      : modelPortfolio;
+  return { profile: selectProfileFromFinancialDomain(financial), model: mapPortfolioToDashboardViewModel(displayPortfolio), portfolio: modelPortfolio, sourceFence, source: resolvedSource };
 }

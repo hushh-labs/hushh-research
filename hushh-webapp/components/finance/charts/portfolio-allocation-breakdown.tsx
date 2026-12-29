@@ -2,6 +2,7 @@
 
 import type { PortfolioAllocationDatum } from "./portfolio-allocation-bar";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { allocationColor } from "@/lib/finance/allocation-colors";
 import { formatSavedPortfolioMoney, formatSavedPortfolioMoneyShort } from "@/lib/finance/market-value-format";
 import { cn } from "@/lib/utils";
@@ -27,11 +28,16 @@ export function PortfolioAllocationBreakdown({
   const allocated = allocations.reduce((sum, { value }) => sum + value, 0);
   const hasReportedTotal = Number.isFinite(totalValue) && totalValue > 0;
   const total = hasReportedTotal ? totalValue : allocated;
-  const segments = allocations.map(({ name, value }) => ({
+  const roundedPcts = allocateRoundedPercentages(
+    allocations.map((item) => item.value),
+    1,
+    total,
+  );
+  const segments = allocations.map(({ name, value }, index) => ({
     name,
     value,
     color: allocationColor(name),
-    percent: value / total * 100,
+    percent: roundedPcts[index] ?? (value / total) * 100,
   }));
 
   if (segments.length === 0 || !Number.isFinite(total)) {
