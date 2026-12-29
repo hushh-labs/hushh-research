@@ -130,6 +130,27 @@ describe("AuthStep account collision copy and recovery", () => {
 
   afterEach(cleanup);
 
+  it("never shows the deleted-account notice beside a new sign-in attempt's outcome", async () => {
+    await act(async () => {
+      render(<AuthStep redirectPath="/one" notice={<p>Account deleted.</p>} />);
+    });
+    // Landing here after a deletion starts no sign-in, so it reports none.
+    expect(screen.getByText("Account deleted.")).toBeInTheDocument();
+    expect(screen.queryByTestId("auth-provider-recovery")).toBeNull();
+    expect(state.google).not.toHaveBeenCalled();
+
+    let closeWindow!: (reason: unknown) => void;
+    state.google.mockImplementationOnce(() => new Promise((_, reject) => { closeWindow = reject; }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+    });
+    expect(screen.queryByText("Account deleted.")).toBeNull();
+
+    await act(async () => { closeWindow({ code: "auth/popup-closed-by-user" }); });
+    expect(screen.getByTestId("auth-provider-recovery")).toHaveTextContent("Sign-in didn’t finish. Please try again.");
+    expect(screen.queryByText("Account deleted.")).toBeNull();
+  });
+
   it("names the existing provider and offers it as the direct recovery action", async () => {
     state.apple.mockRejectedValueOnce({
       code: "auth/account-exists-with-different-credential",

@@ -274,6 +274,13 @@ export function AuthStep({
   const emailBusyRef = useRef(false);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailExpanded, setEmailExpanded] = useState(false);
+  // A landing notice describes the previous session. The first sign-in attempt
+  // retires it, so it never sits beside that attempt's own outcome.
+  const [signInStarted, setSignInStarted] = useState(false);
+  const handleEmailExpanded = useCallback((expanded: boolean) => {
+    setEmailExpanded(expanded);
+    if (expanded) setSignInStarted(true);
+  }, []);
   const setEmailOperationBusy = useCallback((busy: boolean) => {
     emailBusyRef.current = busy;
     setEmailBusy(busy);
@@ -326,6 +333,7 @@ export function AuthStep({
     (attempt: ProviderAttempt | null) => {
       providerAttemptRef.current = attempt;
       setProviderAttempt(attempt);
+      if (attempt) setSignInStarted(true);
     },
     [],
   );
@@ -570,6 +578,7 @@ export function AuthStep({
   const handleReviewerLogin = useCallback(async (interactive: boolean) => {
     const liveConfig = getNativeTestConfig();
     if (shouldUseNativeTestBootstrap || (liveConfig.enabled && liveConfig.autoReviewerLogin)) return;
+    if (interactive) setSignInStarted(true);
     trackEvent("auth_started", {
       action: "reviewer",
     });
@@ -1224,7 +1233,7 @@ export function AuthStep({
           <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={2} />
         </button>
 
-        {notice}
+        {signInStarted ? null : notice}
 
         <div className={lightStyles.artwork} data-auth-illustration>
           <OneWelcomeArtwork />
@@ -1339,7 +1348,7 @@ export function AuthStep({
                     {isWeb() ? <EmailSignInSection
                       disabled={Boolean(providerAttempt)}
                       onBusyChange={setEmailOperationBusy}
-                      onExpandedChange={setEmailExpanded}
+                      onExpandedChange={handleEmailExpanded}
                       onAuthenticated={handleEmailAuthenticated}
                     /> : null}
 
