@@ -10825,7 +10825,6 @@ html.native-android [data-app-pane-material="profile"] {
   overflow: clip;
 }
 [data-page-slide] > [data-retained-tab-deck] {
-  display: block !important;
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -10849,9 +10848,15 @@ html.native-android [data-app-pane-material="profile"] {
   pointer-events: none;
   will-change: opacity;
 }
-[data-page-slide-under] {
-  visibility: visible !important;
-  content-visibility: visible !important;
+/* Page-wide rules still describe the page that leaves. The tab underneath keeps
+   the top inset it lands with, so nothing shifts when it takes over. */
+[data-page-slide-under] [data-app-shell-top-spacer="true"] {
+  height: var(--app-top-content-offset) !important;
+}
+@media (max-width: 639px) {
+  [data-page-slide-under="connect"] [data-app-shell-top-spacer="true"] {
+    height: var(--top-shell-mask-visible-height) !important;
+  }
 }
 
 :root[data-route-transition="pending"] [data-app-shell-content="true"] {

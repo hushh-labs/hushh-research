@@ -85,8 +85,8 @@ function reveal(pane: HTMLElement): Rest | null {
   // An empty pane was never opened, so there is no page to show.
   if (!scroller || !host || asleep.length === 0) return null;
   for (const node of asleep) node.style.removeProperty("display");
-  pane.dataset.pageSlideUnder = "";
-  const restore = force(pane, { display: "block", visibility: "visible", "content-visibility": "visible" });
+  pane.dataset.pageSlideUnder = pane.dataset.retainedTabPane ?? "";
+  const restore = force(pane, { display: "flex", visibility: "visible", "content-visibility": "visible" });
   const top = Number(scroller.dataset.retainedScrollTop);
   if (top > 0) scroller.scrollTop = top;
   return {
@@ -169,7 +169,8 @@ export function openPageSlide(href: string): PageSlide | null {
     let handle: SpringDriverHandle | null = null;
     handle = runCompositorSpring({
       tracks, from: x, to,
-      options: { ...SPRING_PRESETS.routePush, initialVelocity: velocity },
+      // The last two pixels of travel cannot be seen, and the route waits for rest.
+      options: { ...SPRING_PRESETS.routePush, restDelta: 2, restSpeed: 60, initialVelocity: velocity },
       onComplete: () => { spring = null; x = to; done(); },
     });
     spring = handle.getState().running ? handle : null;
