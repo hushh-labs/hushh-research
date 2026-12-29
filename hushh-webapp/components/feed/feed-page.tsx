@@ -45,6 +45,7 @@ import { consumeFeedSearchReturn, armFeedSearchReturn } from "@/lib/feed/feed-se
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
+import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
 import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
@@ -1142,6 +1143,7 @@ function FeedPageSession({
               waiting={waiting}
               forYou={<FeedForYou active={surfaceActive} />}
               notifications={<>
+            {surfaceActive && tab === "notifications" ? <FeedPushPrompt /> : null}
             <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             {hasLiveActionables ? (
               <section aria-label="Live">

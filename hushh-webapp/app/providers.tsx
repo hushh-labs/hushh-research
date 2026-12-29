@@ -59,7 +59,7 @@ import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
-import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
+import { OneNotificationPermissionDialog } from "@/components/feed/feed-push-prompt";
 import { GlobalVoiceActionHandlers } from "@/components/agent/global-voice-action-handlers";
 import { ProfileIdentityVoiceRefresh } from "@/components/profile/profile-identity-voice-refresh";
 import { GlobalConsentActionHandlers } from "@/components/agent/global-consent-action-handlers";
@@ -562,12 +562,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       isOneInvitation: isRootOneInvitation,
     },
   );
-  const isChatSurfaceRoute =
-    isCanonicalChatRoute ||
-    normalizedShellPathname === ROUTES.HOME ||
-    normalizedShellPathname === ROUTES.AGENT ||
-    normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
-  const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
   const isConsentSurfaceRoute =
     normalizedShellPathname === ROUTES.CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
@@ -575,11 +569,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname.startsWith("/one/consents/") ||
     normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
     normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
-  const isConnectSurfaceRoute =
-    normalizedShellPathname === ROUTES.CONNECT ||
-    normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
-    normalizedShellPathname === "/connect" ||
-    normalizedShellPathname.startsWith("/connect/");
   const isProfileSurfaceRoute =
     normalizedShellPathname === ROUTES.PROFILE ||
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
@@ -597,24 +586,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isConsentSurfaceRoute &&
-    !isProfileSurfaceRoute &&
-    !focusedLocationMap &&
-    !focusedLocationChromeFlow &&
-    !focusedConnectCircleChromeFlow &&
-    !profilePaneOpen;
-  const showShellNotificationBanner =
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    !hideGlobalChrome &&
-    !shouldLockFullscreenRoot &&
-    !isChatSurfaceRoute &&
-    !isOneHomeSurfaceRoute &&
-    !isConsentSurfaceRoute &&
-    !isConnectSurfaceRoute &&
-    !chromeState.useOnboardingChrome &&
-    !isPublicRoute(normalizedShellPathname) &&
-    !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -1294,7 +1265,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         ? (searchParams?.get("return_to") ?? null)
                         : null
                     }
-                    showFeedNotificationBanner={showShellNotificationBanner}
                     showNotificationPermissionDialog={showNotificationPermissionDialog}
                   />
                   {activeRetainedSlot === null ? (
@@ -1352,9 +1322,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                         >
                           <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
                             <OnboardingJourneyGuard>
-                              <OneAppNotificationBanner
-                                enabled={showShellNotificationBanner}
-                                dialogEnabled={showNotificationPermissionDialog}
+                              <OneNotificationPermissionDialog
+                                enabled={showNotificationPermissionDialog}
                                 pathname={normalizedShellPathname}
                               />
                               <MemoizedRouteContent>{children}</MemoizedRouteContent>

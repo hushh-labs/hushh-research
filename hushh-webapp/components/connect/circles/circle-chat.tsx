@@ -36,7 +36,6 @@ import { circleStateChangeClosesDetail, subscribeToOneLocationStateChanges } fro
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/chat-read-visibility";
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import laneStyles from "./circle-chat-lane.module.css";
@@ -241,7 +240,6 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
       {alertsControl}
     </div> : null}
-    {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3 empty:hidden"><FeedPushPrompt context="chat" dismissible /></div> : null}
     {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-[12px]">
       <p>You no longer have access to this circle chat.</p>
       {onBackToCircles ? (

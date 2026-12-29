@@ -62,6 +62,7 @@ const mocks = vi.hoisted(() => ({
   },
   sharePreviewState: { status: "idle" } as Record<string, unknown>,
   busyRequestIds: new Set<string>(),
+  snapshots: new Map<string, object>(),
   cacheSubscribers: new Set<
     (event: { type: string; key?: string; keys?: string[] }) => void
   >(),
@@ -286,7 +287,7 @@ vi.mock("@/lib/feed/use-feed-live-refresh", async (importOriginal) => ({
 vi.mock("@/lib/services/cache-service", () => ({
   CacheService: {
     getInstance: () => ({
-      peek: vi.fn(() => null),
+      peek: (key: string) => mocks.snapshots.get(key) ?? null,
       subscribe: vi.fn(
         (
           subscriber: (event: {
@@ -328,6 +329,15 @@ vi.mock("@/lib/services/consent-center-service", () => ({
     getHandshakeHistory: vi.fn().mockResolvedValue({ timeline: [] }),
   },
 }));
+
+function publishListCopy(surface: string, data: object, stale: boolean) {
+  const key = `list:user-1:one:consents:${surface}::1:20`;
+  mocks.snapshots.set(key, {
+    data, timestamp: Date.now(), ttl: stale ? -1 : 300_000,
+    isStale: stale, isFresh: !stale,
+  });
+  for (const subscriber of mocks.cacheSubscribers) subscriber({ type: "set", key });
+}
 
 function installDesktopMediaQuery() {
   Object.defineProperty(window, "innerWidth", {
@@ -589,6 +599,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     mocks.connectionReject.mockResolvedValue(undefined);
     mocks.busyRequestIds = new Set();
     mocks.busyScopes = new Set();
+    mocks.snapshots.clear();
     mocks.cacheSubscribers.clear();
     mocks.activeAction = null;
     mocks.lookupPendingRequests.mockResolvedValue({
@@ -2160,6 +2171,53 @@ describe("ConsentCenterPage requestId deep links", () => {
     });
   });
 
+  it("keeps a late restored list still and read-only until its own fresh response arrives", async () => {
+    mocks.search = "tab=requests";
+    mocks.vaultKey = "vault-key";
+    const saved = pendingListResponse(foodRequestEntry());
+    let finish!: (value: typeof saved) => void;
+    const response = new Promise<typeof saved>((resolve) => { finish = resolve; });
+    mocks.listEntries.mockReturnValue(response);
+    render(<ConsentCenterPage />);
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalled());
+    act(() => publishListCopy("pending", saved, true));
+
+    const row = await screen.findByTestId("consent-entry-row");
+    const refresh = screen.getByRole("button", { name: "Refresh Access" });
+    expect(refresh).toBeDisabled();
+    expect(refresh.querySelector(".animate-spin")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    for (const name of ["Allow", "Decline"]) {
+      const button = within(row).getByRole("button", { name });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(mocks.handleApproveBundle).not.toHaveBeenCalled();
+    expect(mocks.toastShow).not.toHaveBeenCalled();
+
+    await act(async () => {
+      const fresh = pendingListResponse(foodRequestEntry());
+      publishListCopy("pending", fresh, false);
+      finish(fresh);
+      await response;
+    });
+    expect(within(row).getByRole("button", { name: "Allow" })).toBeEnabled();
+    expect(within(row).getByRole("button", { name: "Decline" })).toBeEnabled();
+  });
+
+  it("keeps restored deep links read-only after a failed refresh", async () => {
+    mocks.search = "tab=requests&requestId=req_food";
+    publishListCopy("pending", pendingListResponse(foodRequestEntry()), true);
+    mocks.listEntries.mockRejectedValue(new Error("Offline"));
+    render(<ConsentCenterPage />);
+    expect(await screen.findByText("Showing your saved list")).toBeTruthy();
+    expect(await screen.findByText("Saved details")).toBeTruthy();
+    for (const button of screen.queryAllByRole("button", { name: /^(Allow|Decline)$/ })) {
+      expect(button).toBeDisabled();
+    }
+    expect(mocks.lookupPendingRequests).not.toHaveBeenCalled();
+  });
+
   it("keeps warm request rows mounted when a live refresh prepends another request", async () => {
     mocks.search = "tab=requests";
     const entry = (id: string, label: string) => ({
@@ -2791,6 +2849,22 @@ describe("ConsentCenterPage requestId deep links", () => {
     await confirmStop(await screen.findByRole("button", { name: "Stop sharing" }));
     return list;
   }
+
+  it("retires open stop confirmations and inline revokes when Active becomes stale", async () => {
+    mocks.search = "tab=active";
+    await renderActiveFoodAccess("Alice");
+    fireEvent.click(screen.getByTitle("Stop sharing with Alice Person"));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Stop sharing" });
+    const list = await mocks.listEntries.mock.results[0]!.value;
+    act(() => publishListCopy("active", list, true));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByTitle("Stop sharing with Alice Person")).toBeNull();
+    expect(screen.getByTestId("consent-manager-list")).toHaveTextContent("Alice Person");
+    fireEvent.click(confirm);
+    expect(mocks.toastShow).not.toHaveBeenCalled();
+    expect(mocks.handleRevoke).not.toHaveBeenCalled();
+  });
 
   it("keeps the other person in Active when one of two holders is stopped", async () => {
     mocks.search = "tab=active";

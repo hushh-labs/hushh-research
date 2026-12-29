@@ -31,7 +31,7 @@ import {
   resolveTopShellGeometryStyle,
 } from "@/components/app-ui/signed-in-shell-content-offset";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
-import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
+import { OneNotificationPermissionDialog } from "@/components/feed/feed-push-prompt";
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
 import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry";
 import {
@@ -405,7 +405,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
 });
 
 // Keep changing chrome state local to the prompt, outside workspace props.
-const NotificationSettings = createContext({ showDialog: false, showBanner: false });
+const NotificationDialogEnabled = createContext(false);
 const ChatEntryContext = createContext<{ ownerId: string | null; returnTo: string | null }>({
   ownerId: null,
   returnTo: null,
@@ -413,16 +413,8 @@ const ChatEntryContext = createContext<{ ownerId: string | null; returnTo: strin
 
 function RetainedSlotNotification({ pathname }: { pathname: string }) {
   const active = useRetainedTabActive();
-  const { showDialog, showBanner } = useContext(NotificationSettings);
-  const feed = pathname === ROUTES.ONE_FEED;
-  if (!feed && !(active && showDialog)) return null;
-  return (
-    <OneAppNotificationBanner
-      enabled={active && feed && showBanner}
-      dialogEnabled={active && showDialog}
-      pathname={pathname}
-    />
-  );
+  const enabled = useContext(NotificationDialogEnabled);
+  return active && enabled ? <OneNotificationPermissionDialog pathname={pathname} /> : null;
 }
 
 const RetainedChatSlotBody = memo(function RetainedChatSlotBody() {
@@ -498,7 +490,6 @@ type RetainedPrimaryTabDeckProps = {
   activeSlot: PrimaryRetainedTabSlot | null;
   ownerId?: string | null;
   chatReturnTo?: string | null;
-  showFeedNotificationBanner: boolean;
   showNotificationPermissionDialog: boolean;
 };
 
@@ -517,7 +508,6 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   activeSlot,
   ownerId = null,
   chatReturnTo = null,
-  showFeedNotificationBanner,
   showNotificationPermissionDialog,
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
@@ -774,13 +764,6 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     };
   }, [effectiveWarmed, enabled, prewarmEpoch]);
 
-  const notificationSettings = useMemo(
-    () => ({
-      showDialog: showNotificationPermissionDialog,
-      showBanner: showFeedNotificationBanner,
-    }),
-    [showNotificationPermissionDialog, showFeedNotificationBanner],
-  );
   const chatEntry = useMemo(
     () => ({
       ownerId,
@@ -792,7 +775,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   if (!enabled) return null;
 
   return (
-    <NotificationSettings.Provider value={notificationSettings}>
+    <NotificationDialogEnabled.Provider value={showNotificationPermissionDialog}>
       <ChatEntryContext.Provider value={chatEntry}>
         <RetainedDeckMain
         ref={deckRef}
@@ -861,6 +844,6 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
         ) : null}
         </RetainedDeckMain>
       </ChatEntryContext.Provider>
-    </NotificationSettings.Provider>
+    </NotificationDialogEnabled.Provider>
   );
 });

@@ -2486,6 +2486,18 @@ function ConsentSurfaceListSection({
   );
 }
 
+// useStaleResource commits snapshot metadata before transitioning the rows.
+// A fresh snapshot can only authorize decisions on its own rendered data.
+// Uncached responses (such as a direct request lookup) remain usable.
+function consentCopyIsReadOnly(resource: {
+  data: unknown;
+  snapshot: { data: unknown; isStale: boolean } | null;
+  invalidated: boolean;
+}, displayed = resource.data) {
+  return resource.invalidated || displayed !== resource.data ||
+    Boolean(resource.snapshot && (resource.snapshot.isStale || resource.snapshot.data !== displayed));
+}
+
 export function ConsentCenterPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -2607,6 +2619,7 @@ export function ConsentCenterPage() {
     informationLabel: string | null;
     isPaid: boolean;
     isPaidCalendar: boolean;
+    source: "active" | "detail";
     onConfirm: () => void;
   } | null>(null);
   const [mutationTick, setMutationTick] = useState(0);
@@ -3128,50 +3141,6 @@ export function ConsentCenterPage() {
       });
     },
     [handleDecideBundle, recordApprovalInFlight],
-  );
-  /**
-   * The ✗ / ✓ a Requests row carries. Only a request the shared generic path
-   * can decide gets them (the same rule the Feed uses); Location, Mail,
-   * marketplace, Drive and connection requests keep their own ceremony in the
-   * sheet. A grouped request still arriving decides nothing until it is whole.
-   */
-  const rowDecisionFor = useCallback(
-    (entry: ConsentCenterEntry): ConsentRowDecision | null => {
-      const [request] = groupPendingConsentRequests([entry]);
-      if (!request || !request.complete) return null;
-      const rowId = entry.id;
-      const busy = request.members.some((member) =>
-        isRequestBusy(member.request_id || member.id),
-      );
-      return {
-        disabled: busy,
-        onAllow: () => {
-          // The requested duration, exactly as the sheet's default would be.
-          const durationHours = request.durationHours ?? undefined;
-          void allowRowRequest(request, durationHours, {
-            onStart: () => {
-              for (const member of request.members) {
-                recordApprovalInFlight(member, durationHours);
-              }
-              setRowDecided(rowId, true);
-            },
-          }).catch(() => setRowDecided(rowId, false));
-        },
-        onDecline: () => {
-          void declineRowRequest(request, {
-            onHide: () => setRowDecided(rowId, true),
-            onRestore: () => setRowDecided(rowId, false),
-          });
-        },
-      };
-    },
-    [
-      allowRowRequest,
-      declineRowRequest,
-      isRequestBusy,
-      recordApprovalInFlight,
-      setRowDecided,
-    ],
   );
   // Keep optimistic grants until the server confirms each removal, so Undo
   // and partial failures can restore the exact rows without a refetch.
@@ -3807,6 +3776,72 @@ export function ConsentCenterPage() {
     }
     return selectedEntryFromList;
   }, [selectedEntryFromList, selectedId, selectedLookupEntry]);
+  const pendingReadOnly = consentCopyIsReadOnly(
+    pendingResource, tab === "requests" ? listData : pendingResource.data,
+  );
+  const activeReadOnly = consentCopyIsReadOnly(
+    activeResource, tab === "active" ? listData : activeResource.data,
+  );
+  const detailReadOnly = selectedEntryFromList
+    ? tab === "connections"
+      ? consentCopyIsReadOnly(centerResource)
+      : consentCopyIsReadOnly(listResource!, listData)
+    : Boolean(selectedLookupEntry && consentCopyIsReadOnly(selectedPendingLookupResource));
+  // A dialog or a retained callback may outlive the rows that opened it.
+  const readOnly = useRef({ pending: pendingReadOnly, active: activeReadOnly, detail: detailReadOnly });
+  const stopBlocked = pendingStopDialog?.source === "active" ? activeReadOnly : detailReadOnly;
+  useLayoutEffect(() => {
+    readOnly.current = { pending: pendingReadOnly, active: activeReadOnly, detail: detailReadOnly };
+    if (pendingStopDialog && stopBlocked) setPendingStopDialog(null);
+  }, [activeReadOnly, detailReadOnly, pendingReadOnly, pendingStopDialog, stopBlocked]);
+
+  /**
+   * The ✗ / ✓ a Requests row carries. Only a request the shared generic path
+   * can decide gets them (the same rule the Feed uses); Location, Mail,
+   * marketplace, Drive and connection requests keep their own ceremony in the
+   * sheet. A grouped request still arriving decides nothing until it is whole.
+   */
+  const rowDecisionFor = useCallback(
+    (entry: ConsentCenterEntry): ConsentRowDecision | null => {
+      const [request] = groupPendingConsentRequests([entry]);
+      if (!request || !request.complete) return null;
+      const rowId = entry.id;
+      const busy = request.members.some((member) =>
+        isRequestBusy(member.request_id || member.id),
+      );
+      return {
+        disabled: pendingReadOnly || busy,
+        onAllow: () => {
+          if (pendingReadOnly || readOnly.current.pending) return;
+          // The requested duration, exactly as the sheet's default would be.
+          const durationHours = request.durationHours ?? undefined;
+          void allowRowRequest(request, durationHours, {
+            onStart: () => {
+              for (const member of request.members) {
+                recordApprovalInFlight(member, durationHours);
+              }
+              setRowDecided(rowId, true);
+            },
+          }).catch(() => setRowDecided(rowId, false));
+        },
+        onDecline: () => {
+          if (pendingReadOnly || readOnly.current.pending) return;
+          void declineRowRequest(request, {
+            onHide: () => setRowDecided(rowId, true),
+            onRestore: () => setRowDecided(rowId, false),
+          });
+        },
+      };
+    },
+    [
+      allowRowRequest,
+      declineRowRequest,
+      isRequestBusy,
+      pendingReadOnly,
+      recordApprovalInFlight,
+      setRowDecided,
+    ],
+  );
   // The rest of the request the selected item arrived in, so the sheet can
   // decide the whole question at once. Only pending, inline-decidable items;
   // a request still arriving decides nothing.
@@ -4001,7 +4036,7 @@ export function ConsentCenterPage() {
           purpose: "Shows the selected consent request details and actions.",
           role: "panel",
         },
-        ...(selectedEntry?.kind === "incoming_request" &&
+        ...(!detailReadOnly && selectedEntry?.kind === "incoming_request" &&
         !isDriveSharingEntry(selectedEntry) &&
         selectedEntry.status === "pending"
           ? [
@@ -4019,7 +4054,7 @@ export function ConsentCenterPage() {
               },
             ]
           : []),
-        ...(selectedEntry?.kind === "active_grant" && selectedEntry.scope
+        ...(!detailReadOnly && selectedEntry?.kind === "active_grant" && selectedEntry.scope
           ? [
               {
                 id: "consent_revoke",
@@ -4080,6 +4115,7 @@ export function ConsentCenterPage() {
   }, [
     activeVoiceControlId,
     actor,
+    detailReadOnly,
     items.length,
     lastVoiceControlId,
     listData?.total,
@@ -4168,7 +4204,7 @@ export function ConsentCenterPage() {
   // The same Undo the row's ✗ gives, for every row this request occupies.
   // Keep the sheet open until the vault is unlocked and the Undo window starts.
   const declineSelectedRequest = () => {
-    if (!selectedRequest) return;
+    if (!selectedRequest || readOnly.current.detail) return;
     const setDecided = (decided: boolean) => {
       for (const row of pendingItems) {
         const [request] = groupPendingConsentRequests([row]);
@@ -4491,12 +4527,7 @@ export function ConsentCenterPage() {
               aria-label="Refresh Access"
               disabled={isConsentActionRefreshing}
             >
-              <RefreshCcw
-                className={cn(
-                  "!size-5 sm:mr-2",
-                  isConsentActionRefreshing && "animate-spin",
-                )}
-              />
+              <RefreshCcw className="!size-5 sm:mr-2" />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
@@ -4602,8 +4633,9 @@ export function ConsentCenterPage() {
                     onSelectEntry={(entry) =>
                       setParam({ requestId: consentSelectionId(entry) })
                     }
-                    onStopEntry={(entry) =>
+                    onStopEntry={activeReadOnly ? undefined : (entry) =>
                       setPendingStopDialog({
+                        source: "active",
                         counterpartLabel: resolveCounterpartLabel(entry),
                         informationLabel: consentEntryInformationLabel(entry),
                         isPaid: entry.metadata?.commercial_required === true,
@@ -4614,10 +4646,11 @@ export function ConsentCenterPage() {
                         },
                       })
                     }
-                    onStopEntries={(entries) => {
+                    onStopEntries={activeReadOnly ? undefined : (entries) => {
                       const head = entries[0];
                       if (!head) return;
                       setPendingStopDialog({
+                        source: "active",
                         counterpartLabel: resolveCounterpartLabel(head),
                         informationLabel: entries
                           .map(consentEntryInformationLabel)
@@ -4782,7 +4815,12 @@ export function ConsentCenterPage() {
               </span>
             </div>
           ) : null}
-          {isExchangeSelection ? (
+          {detailReadOnly ? (
+            <SettingsRow
+              title="Saved details"
+              description="Changes are available once the latest access is confirmed."
+            />
+          ) : isExchangeSelection ? (
             selectedExchangeId ? (
               <ExchangeEnvelopeOpenPanel
                 key={`${userId}:${selectedExchangeId}`}
@@ -4900,6 +4938,7 @@ export function ConsentCenterPage() {
               entry={selectedEntry}
               bundleMembers={selectedRequest?.members}
               onApproveBundle={(members, durationHours, modelProcessingAllowed, negativeNetAcknowledgements) => {
+                if (readOnly.current.detail) return;
                 closeDetailPanel();
                 approveBundleEntries(members, durationHours, modelProcessingAllowed, negativeNetAcknowledgements);
               }}
@@ -4907,25 +4946,30 @@ export function ConsentCenterPage() {
                 selectedRequest ? declineSelectedRequest : undefined
               }
               onDecideBundle={(allow, decline, durationHours, modelProcessingAllowed, negativeNetAcknowledgements) => {
+                if (readOnly.current.detail) return;
                 closeDetailPanel();
                 decideBundleEntries(allow, decline, durationHours, modelProcessingAllowed, negativeNetAcknowledgements);
               }}
               onApprove={(entry, durationHours, scopeSelection, modelProcessingAllowed, negativeNetAcknowledgement) => {
+                if (readOnly.current.detail) return;
                 // Dismiss the panel immediately; the list already optimistically
                 // removes the row and any failure surfaces via toast.
                 closeDetailPanel();
                 approveEntry(entry, durationHours, scopeSelection, modelProcessingAllowed, negativeNetAcknowledgement);
               }}
               onDeny={(entry) => {
+                if (readOnly.current.detail) return;
                 closeDetailPanel();
                 denyEntry(entry);
               }}
               onRevoke={(entry) => {
+                if (readOnly.current.detail) return;
                 closeDetailPanel();
                 stopSharing([entry]);
               }}
 
               onRevokeScope={(scope, requestId) => {
+                if (readOnly.current.detail) return;
                 const counterpart = selectedEntry
                   ? resolveCounterpartLabel(selectedEntry)
                   : "this person";
@@ -4936,6 +4980,7 @@ export function ConsentCenterPage() {
                   (String(scope).toLowerCase().includes("calendar") ||
                     isPaidCalendarConsentEntry(selectedEntry));
                 setPendingStopDialog({
+                  source: "detail",
                   counterpartLabel: counterpart,
                   informationLabel: humanizeConsentScope(scope),
                   isPaid,
@@ -4961,7 +5006,7 @@ export function ConsentCenterPage() {
           </div>
         </SettingsDetailPanel>
         <ConsentSharingRevokeDialog
-          open={Boolean(pendingStopDialog)}
+          open={Boolean(pendingStopDialog && !stopBlocked)}
           onOpenChange={(open) => {
             if (!open) setPendingStopDialog(null);
           }}
@@ -4969,7 +5014,11 @@ export function ConsentCenterPage() {
           informationLabel={pendingStopDialog?.informationLabel ?? null}
           isPaid={pendingStopDialog?.isPaid ?? false}
           isPaidCalendar={pendingStopDialog?.isPaidCalendar ?? false}
-          onConfirm={() => pendingStopDialog?.onConfirm()}
+          onConfirm={() => {
+            if (pendingStopDialog && !readOnly.current[pendingStopDialog.source]) {
+              pendingStopDialog.onConfirm();
+            }
+          }}
         />
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
         <ConsentHistoryClearDialog

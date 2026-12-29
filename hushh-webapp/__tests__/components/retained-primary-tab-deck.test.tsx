@@ -56,15 +56,9 @@ vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
   SandboxCutoverStatusPill: () => null,
 }));
 vi.mock("@/components/feed/feed-push-prompt", () => ({
-  OneAppNotificationBanner: ({
-    enabled,
-    dialogEnabled,
-  }: {
-    enabled: boolean;
-    dialogEnabled: boolean;
-  }) => enabled || dialogEnabled ? (
-    <span data-testid="notification" data-banner={String(enabled)} />
-  ) : null,
+  OneNotificationPermissionDialog: ({ pathname }: { pathname: string }) => (
+    <span data-testid="notification" data-pathname={pathname} />
+  ),
 }));
 vi.mock("@/components/observability/location-funnel-observer", () => ({
   LocationFunnelObserver: () => null,
@@ -132,7 +126,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />
     );
@@ -169,7 +162,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />
     );
@@ -211,7 +203,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot={activeSlot}
-        showFeedNotificationBanner={prompts}
         showNotificationPermissionDialog={prompts}
       />
     );
@@ -220,14 +211,14 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       const view = render(deck("dashboard"));
       await screen.findByTestId("retained-one-surface");
       const dashboardRenders = mountCounts.oneMounts;
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one");
       view.rerender(deck("feed"));
       expect(view.container.querySelector("[data-retained-tab-glide]")).toBeNull();
       await screen.findByTestId("retained-feed-surface");
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "true");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one/feed");
       const feedRenders = mountCounts.feedMounts;
       view.rerender(deck("dashboard"));
-      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-pathname", "/one");
       view.rerender(deck("feed", false));
       expect(screen.queryByTestId("notification")).toBeNull();
       expect(mountCounts.oneMounts).toBe(dashboardRenders);
@@ -245,7 +236,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -263,7 +253,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="dashboard"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -283,7 +272,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -296,7 +284,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled={false}
         activeSlot={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -398,7 +385,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -414,7 +400,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -428,7 +413,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -441,7 +425,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -474,7 +457,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -527,7 +509,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="chat"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -537,7 +518,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="connect"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -551,7 +531,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="dashboard"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -566,7 +545,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot="feed"
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -591,7 +569,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -603,7 +580,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         <RetainedPrimaryTabDeck
           enabled
           activeSlot={slot}
-          showFeedNotificationBanner={false}
           showNotificationPermissionDialog={false}
         />,
       );
@@ -618,7 +594,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled={false}
         activeSlot={null}
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -629,7 +604,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       <RetainedPrimaryTabDeck
         enabled
         activeSlot="chat"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -648,7 +622,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         activeSlot="chat"
         ownerId="owner-a"
         chatReturnTo="/one"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );
@@ -661,7 +634,6 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
         activeSlot="dashboard"
         ownerId="owner-a"
         chatReturnTo="/one"
-        showFeedNotificationBanner={false}
         showNotificationPermissionDialog={false}
       />,
     );

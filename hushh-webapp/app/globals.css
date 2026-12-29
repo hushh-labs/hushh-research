@@ -4973,8 +4973,7 @@ body[data-page-marks~="places-or-wallet"] [data-app-shell-top-spacer="true"] {
   padding-inline: var(--app-bottom-shell-inline-inset);
 }
 
-:where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width],
-:where([data-app-inline-measure="bottom-chrome"]) .one-app-notification-banner {
+:where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width] {
   width: var(--app-workspace-content-width);
   max-width: 100%;
   padding-inline: 0;
