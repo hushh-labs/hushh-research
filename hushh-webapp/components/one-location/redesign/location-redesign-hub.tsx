@@ -6958,7 +6958,7 @@ function SosFlow({
   customMessage,
   onCustomMessageChange,
   onClose,
-  onEditContacts: _onEditContacts,
+  onEditContacts,
 }: {
   vm: LocationHubViewModel;
   customMessage: string;
@@ -6966,6 +6966,7 @@ function SosFlow({
   onClose: () => void;
   onEditContacts?: () => void;
 }) {
+  const native = useNativeLocationEnabled();
   const onResolveSosLocation = vm.onResolveSosLocation;
   const onRefreshSmsContacts = vm.onRefreshSmsContacts;
   const [lookupStartedForMount, setLookupStartedForMount] = useState(false);
@@ -7035,6 +7036,10 @@ function SosFlow({
         stopBusy={vm.sosBusy}
         onClose={onClose}
         onEditContacts={() => {
+          if (native && onEditContacts) {
+            onEditContacts();
+            return;
+          }
           setContactsSearch("");
           setContactsPickerOpen(true);
         }}
@@ -7046,7 +7051,10 @@ function SosFlow({
         emergencyStatus={lookupStartedForMount ? vm.sosEmergencyStatus : "idle"}
         onResolveEmergencyNumber={onResolveSosLocation}
       />
-      <Dialog open={contactsPickerOpen} onOpenChange={setContactsPickerOpen}>
+      <Dialog
+        open={contactsPickerOpen && !native}
+        onOpenChange={setContactsPickerOpen}
+      >
         <DialogContent
           className="sm:max-w-md"
           data-testid="sos-contacts-picker-dialog"

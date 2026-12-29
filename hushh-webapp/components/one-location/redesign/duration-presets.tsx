@@ -414,13 +414,13 @@ export function DurationPresetPicker({
             >
               Hours
             </label>
-            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-1 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
+            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-0 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
               <button
                 type="button"
                 aria-label="Decrease hours"
                 disabled={currentHours <= 0 || currentTotal <= 15}
                 onClick={() => stepHours(-1)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <Minus className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -444,7 +444,7 @@ export function DurationPresetPicker({
                 type="button"
                 aria-label="Increase hours"
                 onClick={() => stepHours(1)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -463,13 +463,13 @@ export function DurationPresetPicker({
             >
               Minutes
             </label>
-            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-1 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
+            <div className="flex h-11 min-h-11 items-center gap-0.5 rounded-[14px] border border-[color:var(--app-accent-border)] bg-[color:var(--app-primary-surface)] px-0 transition-colors focus-within:border-[color:var(--app-accent)] focus-within:ring-2 focus-within:ring-[color:var(--app-accent-ring)]">
               <button
                 type="button"
                 aria-label="Decrease minutes"
                 disabled={currentTotal <= 15}
                 onClick={() => stepMinutes(-15)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)] disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <Minus className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -493,7 +493,7 @@ export function DurationPresetPicker({
                 type="button"
                 aria-label="Increase minutes"
                 onClick={() => stepMinutes(15)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent-tint)]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
               </button>
