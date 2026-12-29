@@ -1,0 +1,43 @@
+/*
+ * Loaded once, before every screen.
+ * It makes each screen look the same in any app: whatever the app says about buttons, links, line heights, box sizes or
+ * dark mode stops at the edge of .one-ui. The styles of a screen are stronger than this file, so they win.
+ */
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-400.woff2") format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-600.woff2") format("woff2"); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-700.woff2") format("woff2"); font-weight: 700; font-style: normal; }
+
+.one-ui { all: initial; display: block; height: 100%; color-scheme: light; }
+
+/* How see-through a color is. Next.js rounds such a color to 1/255; a number in a variable it leaves as it was drawn */
+.one-ui {
+  --a-001: 0.001; --a-005: 0.005; --a-009: 0.009; --a-015: 0.015; --a-02: 0.02; --a-033: 0.033; --a-035: 0.035; --a-04: 0.04;
+  --a-045: 0.045; --a-05: 0.05; --a-055: 0.055; --a-064: 0.064; --a-075: 0.075; --a-08: 0.08; --a-09: 0.09; --a-1: 0.1;
+  --a-106: 0.106; --a-12: 0.12; --a-14: 0.14; --a-157: 0.157; --a-16: 0.16; --a-18: 0.18; --a-204: 0.204; --a-22: 0.22;
+  --a-239: 0.239; --a-24: 0.24; --a-25: 0.25; --a-252: 0.252; --a-26: 0.26; --a-3: 0.3; --a-31: 0.31; --a-32: 0.32;
+  --a-34: 0.34; --a-35: 0.35; --a-36: 0.36; --a-38: 0.38; --a-42: 0.42; --a-45: 0.45; --a-46: 0.46; --a-5: 0.5;
+  --a-55: 0.55; --a-62: 0.62; --a-65: 0.65; --a-7: 0.7; --a-72: 0.72; --a-75: 0.75; --a-84: 0.84; --a-88: 0.88;
+  --a-9: 0.9; --a-92: 0.92; --a-93: 0.93; --a-95: 0.95;
+}
+
+/* back to what the browser gives by itself; the styles of the screen come after this.
+ * Existing host components mounted inside [data-one-ui-host-slot] keep app/Tailwind/CSS-module styling. */
+.one-ui.one-ui :where(:not(svg, svg *, img, canvas, [data-one-ui-host-slot], [data-one-ui-host-slot] *)),
+.one-ui.one-ui :where(:not([data-one-ui-host-slot], [data-one-ui-host-slot] *))::before,
+.one-ui.one-ui :where(:not([data-one-ui-host-slot], [data-one-ui-host-slot] *))::after { all: revert; }
+
+/* drawings and pictures: the same, but their own fill, stroke, width and height stay */
+.one-ui.one-ui :where(svg:not(svg svg, [data-one-ui-host-slot] *), img:not([data-one-ui-host-slot] *), canvas:not([data-one-ui-host-slot] *)) {
+  display: revert; position: revert; inset: revert; float: revert; visibility: revert; overflow: revert; opacity: revert; z-index: revert;
+  margin: revert; padding: revert; border: revert; border-radius: revert; outline: revert; box-shadow: revert; box-sizing: revert; background: revert;
+  min-width: revert; min-height: revert; max-width: revert; max-height: revert; aspect-ratio: revert; vertical-align: revert; object-fit: revert;
+  translate: revert; rotate: revert; scale: revert; filter: revert; backdrop-filter: revert; mix-blend-mode: revert; clip-path: revert; mask: revert;
+  animation: revert; transition: revert; cursor: revert; pointer-events: revert; user-select: revert; contain: revert; will-change: revert;
+  flex: revert; align-self: revert; justify-self: revert; order: revert; grid-area: revert;
+}
+.one-ui.one-ui :where(svg *:not([data-one-ui-host-slot] *)) { box-sizing: revert; margin: revert; padding: revert; border: revert; outline: revert; box-shadow: revert; background: revert; animation: revert; transition: revert; }
+.one-ui.one-ui ::selection { background: revert; color: revert; }
+.one-ui [data-one-ui-host-slot] { --auth-control-radius: 16px; color-scheme: light; font-family: var(--font-app-body); }
+[data-motion-paused="true"] .one-ui *,
+[data-motion-paused="true"] .one-ui *::before,
+[data-motion-paused="true"] .one-ui *::after { animation-play-state: paused !important; }
