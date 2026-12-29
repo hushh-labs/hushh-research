@@ -73,6 +73,7 @@ const mocks = vi.hoisted(() => {
     editMessage: vi.fn(),
     deleteMessage: vi.fn(),
     deleteConversation: vi.fn(),
+    updateConversationPreferences: vi.fn(),
     reactToMessage: vi.fn(),
     removeReaction: vi.fn(),
     morphyToast: { error: vi.fn(), info: vi.fn(), promise: vi.fn(), success: vi.fn() },
@@ -220,6 +221,7 @@ vi.mock("@/lib/services/direct-messages-service", async (importOriginal) => ({
     editMessage: (...args: unknown[]) => mocks.editMessage(...args),
     deleteMessage: (...args: unknown[]) => mocks.deleteMessage(...args),
     deleteConversation: (...args: unknown[]) => mocks.deleteConversation(...args),
+    updateConversationPreferences: (...args: unknown[]) => mocks.updateConversationPreferences(...args),
     reactToMessage: (...args: unknown[]) => mocks.reactToMessage(...args),
     removeReaction: (...args: unknown[]) => mocks.removeReaction(...args),
   },
@@ -383,6 +385,11 @@ describe("DirectMessagesPage", () => {
     });
     mocks.deleteMessage.mockResolvedValue({ scope: "me", message: null });
     mocks.deleteConversation.mockReset().mockResolvedValue({ conversationId: "conversation-1", deleted: true, scope: "me" });
+    mocks.updateConversationPreferences.mockReset().mockResolvedValue({
+      conversationId: "conversation-1",
+      pinnedAt: null,
+      archivedAt: null,
+    });
     mocks.reactToMessage.mockResolvedValue({
       id: "message-1",
       conversationId: "conversation-1",
@@ -3833,6 +3840,155 @@ describe("DirectMessagesPage", () => {
     expect(mocks.morphyToast.success).not.toHaveBeenCalled();
     expect(within(okGroup).queryByText("2")).not.toBeInTheDocument();
     expect(within(failGroup).getByText("3")).toBeVisible();
+  });
+
+  it("toggles Contact info from the 1-click thread header button while preserving profile link and Close chat", async () => {
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    expect(screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" })[0])
+      .toHaveAttribute("href", "/people/person-1?from=%2Fone%2Fmessages");
+
+    const infoButton = screen.getByRole("button", { name: "Contact info" });
+    fireEvent.click(infoButton);
+    expect(await screen.findByRole("complementary", { name: "Contact info" })).toBeVisible();
+    expect(infoButton).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(infoButton);
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+    });
+
+    const threadHeader = screen.getByRole("button", { name: "Search messages", exact: true }).closest("header") as HTMLElement;
+    fireEvent.keyDown(within(threadHeader).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Close chat" }));
+    expect(mocks.router.replace).toHaveBeenCalledWith("/one/messages", { scroll: false });
+  });
+
+  it("opens inline sidebar Starred messages from More lists and closes it on Back", async () => {
+    mocks.search = "";
+    mocks.listConversations.mockResolvedValue({ items: [mocks.conversation], unreadCount: 0 });
+    render(<DirectMessagesPage />);
+    await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More lists" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Starred/ }));
+
+    expect(await screen.findByRole("heading", { name: "Starred messages" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Starred messages" })).toBeVisible();
+
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Starred messages" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("heading", { name: "Messages" })).toBeVisible();
+  });
+
+  it("archives only succeeded chats in Select messages mode and keeps failed selections on partial failure", async () => {
+    mocks.search = "";
+    const okChat = {
+      ...mocks.conversation,
+      id: "chat-ok",
+      peerPersonRef: "person-ok",
+      peerDisplayName: "Asha Rao",
+      archivedAt: null,
+      pinnedAt: null,
+    };
+    const failChat = {
+      ...mocks.conversation,
+      id: "chat-fail",
+      peerPersonRef: "person-fail",
+      peerDisplayName: "Vikram Sen",
+      archivedAt: null,
+      pinnedAt: null,
+    };
+    mocks.listConversations.mockResolvedValue({ items: [okChat, failChat], unreadCount: 0 });
+    mocks.updateConversationPreferences.mockImplementation(async (params: { conversationId: string }) => {
+      if (params.conversationId === "chat-fail") {
+        throw new Error("Offline");
+      }
+      return {
+        conversationId: params.conversationId,
+        pinnedAt: null,
+        archivedAt: "2026-10-06T12:00:00Z",
+      };
+    });
+
+    render(<DirectMessagesPage />);
+    await screen.findByRole("group", { name: "Asha Rao chat" });
+    await screen.findByRole("group", { name: "Vikram Sen chat" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Select messages" }));
+    expect(await screen.findByRole("heading", { name: "0 selected" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Asha Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vikram Sen" }));
+    expect(screen.getByRole("heading", { name: "2 selected" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
+
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Couldn’t archive 1 chat.");
+    });
+    expect(mocks.morphyToast.success).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "1 selected" })).toBeVisible();
+
+    act(() => {
+      expect(unwindBackLayer("/one/messages")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Messages" })).toBeVisible();
+    });
+  });
+
+  it("confirms bulk delete in Select messages mode and keeps failed chats selected on partial failure", async () => {
+    mocks.search = "";
+    const okChat = {
+      ...mocks.conversation,
+      id: "chat-ok",
+      peerPersonRef: "person-ok",
+      peerDisplayName: "Asha Rao",
+    };
+    const failChat = {
+      ...mocks.conversation,
+      id: "chat-fail",
+      peerPersonRef: "person-fail",
+      peerDisplayName: "Vikram Sen",
+    };
+    mocks.listConversations.mockResolvedValue({ items: [okChat, failChat], unreadCount: 0 });
+    mocks.deleteConversation.mockImplementation(async (params: { conversationId: string }) => {
+      if (params.conversationId === "chat-fail") {
+        throw new Error("Offline");
+      }
+      return { conversationId: params.conversationId, deleted: true, scope: "me" };
+    });
+
+    render(<DirectMessagesPage />);
+    await screen.findByRole("group", { name: "Asha Rao chat" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Select messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Asha Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vikram Sen" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+    expect(await screen.findByText("Delete 2 conversations?")).toBeVisible();
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chats" }));
+    await waitFor(() => {
+      expect(mocks.morphyToast.error).toHaveBeenCalledWith("Couldn’t delete 1 chat.");
+    });
+    expect(mocks.morphyToast.success).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Asha Rao chat" })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Vikram Sen chat" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "1 selected" })).toBeVisible();
   });
 
 });
