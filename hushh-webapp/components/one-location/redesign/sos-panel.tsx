@@ -806,15 +806,17 @@ export function SosPanel({
         </>
       )}
 
-      {(!active && !isEmptySetup && !pending) || canCancel || pending ? (
-        <div className="mt-4 space-y-2 text-center">
-          {!active && !isEmptySetup && !pending ? (
-            <EmergencyCallLink emergency={emergency} />
-          ) : null}
-          {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}
-          {canCancel ? <Button type="button" variant="outline" onClick={closePanel}>Cancel</Button> : null}
-        </div>
-      ) : null}
+      <div className="mt-4 space-y-2 text-center">
+        {emergencyNumber ? (
+          <EmergencyCallLink emergency={emergency} />
+        ) : (
+          <HelperText as="p" data-testid="sms-local-emergency-guidance">
+            In an emergency, call your local emergency number.
+          </HelperText>
+        )}
+        {pending ? <HelperText as="p">Closing only stops waiting. Check alert status in Location.</HelperText> : null}
+        {canCancel ? <Button type="button" variant="outline" onClick={closePanel}>Cancel</Button> : null}
+      </div>
 
       <Dialog open={recipientsDialogOpen} onOpenChange={setRecipientsDialogOpen}>
         <DialogContent className="sm:max-w-sm">

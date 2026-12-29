@@ -383,14 +383,13 @@ test.describe("connect sticky header", () => {
 
   for (const width of [390, 1280] as const) {
     for (const dark of [false, true] as const) {
-      test(`Connect Find people filter chips sit at optimal spacing above People selector at ${width}px ${dark ? "dark" : "light"}`, async ({
+      test(`Connect tabs sit 10px above page body with no page-wide :has rules at ${width}px ${dark ? "dark" : "light"}`, async ({
         page,
       }) => {
         const css = await buildStylesheet([
           "flex",
           "flex-col",
           "gap-2.5",
-          "mt-1.5",
           "pt-1",
           "w-full",
         ]);
@@ -419,14 +418,6 @@ test.describe("connect sticky header", () => {
                   <div data-top-bar-extension-content="true" class="pt-1 w-full">
                     <div data-testid="connect-sticky-header" class="flex w-full flex-col gap-2.5">
                       <div style="height:36px;"></div>
-                      <div data-testid="connect-search-row">
-                        <div style="height:44px;"></div>
-                        <div role="group" aria-label="Filter people search" class="mt-1.5">
-                          <div style="display:flex;gap:8px;">
-                            <button type="button" data-filter-chip class="pill-hit">All</button>
-                          </div>
-                        </div>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -445,47 +436,18 @@ test.describe("connect sticky header", () => {
         await page.goto(`file://${path.join(dir, "fixture.html")}`);
         await awaitProductFont(page);
 
-        const syncExtensionHeight = async () => {
-          await page.evaluate(() => {
-            const ext = document.querySelector<HTMLElement>(
-              '[data-testid="top-bar-route-extension"]',
-            )!;
-            const h = Math.ceil(ext.getBoundingClientRect().height);
-            document.documentElement.style.setProperty(
-              "--top-shell-extension-h",
-              `${h}px`,
-            );
-          });
-        };
-
-        await syncExtensionHeight();
-        const visibleMetrics = await page.evaluate(() => {
-          const filter = document
-            .querySelector<HTMLElement>("[data-filter-chip]")!
-            .getBoundingClientRect();
-          const people = document
-            .querySelector<HTMLElement>("[data-people-trigger]")!
-            .getBoundingClientRect();
-          const hitGap = people.top - filter.bottom;
-          const visualBorderGap = people.top + 4 - (filter.bottom - 4);
-          return { hitGap, visualBorderGap };
-        });
-
-        expect(visibleMetrics.hitGap).toBeGreaterThanOrEqual(2);
-        expect(Math.abs(visibleMetrics.hitGap - 4)).toBeLessThanOrEqual(SLACK_PX);
-        expect(Math.abs(visibleMetrics.visualBorderGap - 12)).toBeLessThanOrEqual(
-          SLACK_PX,
-        );
-
         await page.evaluate(() => {
-          const searchRow = document.querySelector<HTMLElement>(
-            '[data-testid="connect-search-row"]',
+          const ext = document.querySelector<HTMLElement>(
+            '[data-testid="top-bar-route-extension"]',
           )!;
-          searchRow.setAttribute("hidden", "");
+          const h = Math.ceil(ext.getBoundingClientRect().height);
+          document.documentElement.style.setProperty(
+            "--top-shell-extension-h",
+            `${h}px`,
+          );
         });
-        await syncExtensionHeight();
 
-        const hiddenMetrics = await page.evaluate(() => {
+        const metrics = await page.evaluate(() => {
           const ext = document
             .querySelector<HTMLElement>('[data-testid="top-bar-route-extension"]')!
             .getBoundingClientRect();
@@ -495,7 +457,7 @@ test.describe("connect sticky header", () => {
           return { spacerGap: body.top - ext.bottom };
         });
 
-        expect(Math.abs(hiddenMetrics.spacerGap - 10)).toBeLessThanOrEqual(SLACK_PX);
+        expect(Math.abs(metrics.spacerGap - 10)).toBeLessThanOrEqual(SLACK_PX);
       });
     }
   }

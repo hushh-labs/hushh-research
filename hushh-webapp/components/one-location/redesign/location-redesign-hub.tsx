@@ -2276,14 +2276,15 @@ function describeStopAllSharesScope(params: {
     params.grants.some(isSmsTriggeredGrant) || Boolean(params.fallbackHasSms);
   const peopleLabel =
     peopleCount === 1 ? "1 person" : `${peopleCount} people`;
+  const tail = "Public links and nearby check-ins stay on.";
   if (hasSms) {
     return peopleCount > 0
-      ? `Stops location sharing with ${peopleLabel} and your Save My Soul alert.`
-      : "Stops all location shares and your Save My Soul alert.";
+      ? `Stops location sharing with ${peopleLabel} and your Save My Soul alert. ${tail}`
+      : `Stops all location shares and your Save My Soul alert. ${tail}`;
   }
   return peopleCount > 0
-    ? `Stops location sharing with ${peopleLabel}.`
-    : "Stops all active location shares.";
+    ? `Stops location sharing with ${peopleLabel}. ${tail}`
+    : `Stops all active location shares. ${tail}`;
 }
 
 /* =================================================================== */

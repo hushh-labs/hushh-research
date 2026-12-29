@@ -674,8 +674,7 @@ describe("SosPanel", () => {
     const addContactsButton = screen.getByRole("button", { name: "Add emergency contacts" });
     expect(addContactsButton).toBeInTheDocument();
     expect(addContactsButton).toHaveClass("h-9", "min-h-9", "w-auto");
-    expect(screen.queryByRole("link", { name: "Dial 112" })).toBeNull();
-    expect(screen.queryByText(/Emergency services/i)).toBeNull();
+    expect(screen.getByRole("link", { name: "Dial 112" })).toHaveAttribute("href", "tel:112");
     expect(nativeSections.mock.lastCall?.[0]).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "activation" }),
     ]));
@@ -1091,5 +1090,81 @@ describe("SosPanel — readiness predicate", () => {
       nativeSections.mock.lastCall?.[0] as Array<{ key: string; rows: Array<{ key: string }> }>
     ).find((section) => section.key === "close");
     expect(activeCloseSection?.rows.some((row) => row.key === "call")).toBe(false);
+  });
+
+  it("keeps the emergency dial link visible when an alert fails, is sent, unconfirmed, or pending", () => {
+    const emergency = {
+      countryCode: "US",
+      countryName: "United States",
+      number: "911",
+      source: "detected" as const,
+    };
+
+    const states: Array<Partial<Parameters<typeof SosPanel>[0]>> = [
+      { active: true, dispatchStatus: "sent" },
+      { active: true, dispatchStatus: "failed" },
+      { active: false, dispatchStatus: "failed" },
+      { active: true, dispatchStatus: "unconfirmed" },
+      { busy: true, active: false, dispatchStatus: "sending" },
+    ];
+
+    const { rerender } = render(
+      <SosPanel
+        {...baseProps}
+        recipients={[keyed]}
+        contactCount={1}
+        emergency={emergency}
+        emergencyStatus="ready"
+      />,
+    );
+
+    for (const override of states) {
+      rerender(
+        <SosPanel
+          {...baseProps}
+          recipients={[keyed]}
+          contactCount={1}
+          emergency={emergency}
+          emergencyStatus="ready"
+          {...override}
+        />,
+      );
+      const dialLink = screen.getByRole("link", { name: "Dial 911" });
+      expect(dialLink).toHaveAttribute("href", "tel:911");
+    }
+  });
+
+  it("keeps the emergency dial link or local fallback visible when no contacts are configured", () => {
+    const { rerender } = render(
+      <SosPanel
+        {...baseProps}
+        recipients={[]}
+        contactCount={0}
+        emergency={{
+          countryCode: "US",
+          countryName: "United States",
+          number: "911",
+          source: "detected",
+        }}
+        emergencyStatus="ready"
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "Dial 911" })).toHaveAttribute("href", "tel:911");
+
+    rerender(
+      <SosPanel
+        {...baseProps}
+        recipients={[]}
+        contactCount={0}
+        emergency={null}
+        emergencyStatus="idle"
+      />,
+    );
+
+    expect(screen.queryByRole("link", { name: /Dial / })).toBeNull();
+    expect(screen.getByTestId("sms-local-emergency-guidance")).toHaveTextContent(
+      "In an emergency, call your local emergency number.",
+    );
   });
 });

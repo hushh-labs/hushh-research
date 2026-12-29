@@ -46,7 +46,7 @@ const LOCATION_PAGE_SOURCE = fs.readFileSync(
 );
 
 describe("One Location SMS emergency actions", () => {
-  it("keeps the emergency dial button on the pre-alert Save My Soul screen only", () => {
+  it("keeps the emergency dial button visible across all Save My Soul states", () => {
     expect(SMS_PANEL_SOURCE).not.toContain("sos-emergency-actions");
     expect(SMS_PANEL_SOURCE).toContain("href={`tel:${number}`}");
     expect(SMS_PANEL_SOURCE).toContain("<Phone");

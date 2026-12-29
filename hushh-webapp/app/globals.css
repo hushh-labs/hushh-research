@@ -4800,13 +4800,8 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
   );
 }
 
-html[data-top-shell-has-extension="true"]
-  body:has([data-location-hub]:not([data-retained-tab-pane][hidden] *))
-  [data-app-scroll-root="true"]
-  > [data-app-shell-top-spacer="true"] {
-  height: calc(
-    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) + 8px
-  );
+html[data-top-shell-has-extension="true"] [data-location-hub] {
+  margin-top: calc(8px - var(--top-fade-active, 22px));
 }
 
 /* Connect begins with a compact route title and segmented control. On phones,
@@ -4818,24 +4813,8 @@ html[data-top-shell-has-extension="true"]
   }
 }
 
-html[data-top-shell-has-extension="true"]
-  body:has([data-connect-page]:not([data-retained-tab-pane][hidden] *))
-  [data-app-scroll-root="true"]
-  > [data-app-shell-top-spacer="true"] {
-  height: calc(
-    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) + 10px
-  );
-}
-
-html[data-top-shell-has-extension="true"]:has(
-    [data-testid="connect-search-row"]:not([hidden])
-  )
-  body:has([data-connect-page]:not([data-retained-tab-pane][hidden] *))
-  [data-app-scroll-root="true"]
-  > [data-app-shell-top-spacer="true"] {
-  height: calc(
-    var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) + 4px
-  );
+html[data-top-shell-has-extension="true"] [data-connect-page] {
+  margin-top: calc(10px - var(--top-fade-active, 22px));
 }
 
 /* On short phones the selected-circle explanation and both actions matter more

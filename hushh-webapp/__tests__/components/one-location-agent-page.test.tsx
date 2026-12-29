@@ -9602,7 +9602,7 @@ describe("OneLocationAgentPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop all", exact: true }));
       const dialog = screen.getByRole("alertdialog", { name: "Stop all shares?" });
       expect(dialog).toHaveTextContent(
-        "Stops location sharing with 2 people and your Save My Soul alert.",
+        "Stops location sharing with 2 people and your Save My Soul alert. Public links and nearby check-ins stay on.",
       );
       expect(mockRevokeAllOwnerGrants).not.toHaveBeenCalled();
       if (succeeds) {
@@ -9724,7 +9724,7 @@ describe("OneLocationAgentPage", () => {
         name: "Stop all shares?",
       });
       expect(dialog).toHaveTextContent(
-        "Stops location sharing with 3 people and your Save My Soul alert.",
+        "Stops location sharing with 3 people and your Save My Soul alert. Public links and nearby check-ins stay on.",
       );
     } finally {
       vi.useRealTimers();
