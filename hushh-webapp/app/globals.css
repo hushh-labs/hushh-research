@@ -9289,22 +9289,49 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   padding-bottom: 0 !important;
 }
 
+/* The chosen tab: a neutral pill with the accent in text and icon, at least
+   4.5 to 1 against the pill in both appearances and both accents. */
+.kai-bottom-nav-pill {
+  --app-bottom-nav-active-bg: #eef2f7;
+  --app-bottom-nav-active-border: rgba(15, 23, 42, 0.1);
+  --app-bottom-nav-active-fg: #0055cc;
+  --app-bottom-nav-cutout: #ffffff;
+}
+
+html[data-accent="gold"] .kai-bottom-nav-pill {
+  --app-bottom-nav-active-bg: #f3efe7;
+  --app-bottom-nav-active-border: rgba(133, 89, 31, 0.18);
+  --app-bottom-nav-active-fg: #85591f;
+}
+
+.dark .kai-bottom-nav-pill {
+  --app-bottom-nav-active-bg: #282a34;
+  --app-bottom-nav-active-border: rgba(255, 255, 255, 0.16);
+  --app-bottom-nav-active-fg: #78baff;
+  --app-bottom-nav-cutout: #141419;
+}
+
+html[data-accent="gold"].dark .kai-bottom-nav-pill,
+html[data-accent="gold"] .dark .kai-bottom-nav-pill {
+  --app-bottom-nav-active-bg: #2a2722;
+  --app-bottom-nav-active-border: rgba(240, 198, 122, 0.22);
+  --app-bottom-nav-active-fg: #f0c67a;
+}
+
 .kai-bottom-nav-pill [data-segment-indicator] {
   display: block;
   top: 2px;
   bottom: 2px;
-  background: color-mix(in srgb, var(--app-accent) 12%, rgba(255, 255, 255, 0.96)) !important;
-  border: 0.5px solid color-mix(in srgb, var(--app-accent) 26%, rgba(15, 23, 42, 0.06));
+  background: var(--app-bottom-nav-active-bg) !important;
+  border: 1px solid var(--app-bottom-nav-active-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 2px 8px -2px color-mix(in srgb, var(--app-accent) 24%, rgba(15, 23, 42, 0.08)) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 8px -2px rgba(15, 23, 42, 0.1) !important;
 }
 
 .dark .kai-bottom-nav-pill [data-segment-indicator] {
-  background: color-mix(in srgb, var(--app-accent-bright, var(--app-accent)) 18%, rgba(255, 255, 255, 0.11)) !important;
-  border-color: color-mix(in srgb, var(--app-accent-bright, var(--app-accent)) 30%, rgba(255, 255, 255, 0.15));
   box-shadow:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.18),
     0 3px 12px -2px rgba(0, 0, 0, 0.52) !important;
 }
 
@@ -9340,8 +9367,9 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [role="radio"]:active,
 .kai-bottom-nav-pill [role="radio"][aria-checked="true"] {
-  color: var(--app-accent-deep) !important;
-  font-weight: 500;
+  --app-bottom-nav-cutout: var(--app-bottom-nav-active-bg);
+  color: var(--app-bottom-nav-active-fg) !important;
+  font-weight: 600;
 }
 
 .dark .kai-bottom-nav-pill [role="radio"] {
@@ -9350,7 +9378,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .dark .kai-bottom-nav-pill [role="radio"]:active,
 .dark .kai-bottom-nav-pill [role="radio"][aria-checked="true"] {
-  color: var(--app-accent-bright) !important;
+  color: var(--app-bottom-nav-active-fg) !important;
 }
 
 .kai-bottom-nav-pill [role="radio"] svg {
@@ -12133,16 +12161,8 @@ html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"]
   }
 }
 
-/* Native shells: the launch surface is the splash's own colours and mark
-   size, following the system appearance the splash was drawn in. */
-html.native-ios .boot-surface {
-  --boot-mark-size: calc(100lvh * 202 / 2732);
-}
-
-html.native-android .boot-surface {
-  --boot-mark-size: calc(100lvh * 403 / 2732);
-}
-
+/* Native shells: the launch surface is the splash's own colours, following the
+   system appearance the splash was drawn in. The mark is 96 everywhere. */
 html.native-ios .boot-surface[data-boot-origin="launch"],
 html.native-android .boot-surface[data-boot-origin="launch"] {
   --boot-bg: #ffffff;
@@ -12151,14 +12171,9 @@ html.native-android .boot-surface[data-boot-origin="launch"] {
 }
 
 @media (prefers-color-scheme: dark) {
-  html.native-ios .boot-surface[data-boot-origin="launch"] {
-    --boot-bg: #111111;
-    --boot-fg: #f5f5f7;
-    --boot-muted: rgba(235, 235, 245, 0.72);
-  }
-
+  html.native-ios .boot-surface[data-boot-origin="launch"],
   html.native-android .boot-surface[data-boot-origin="launch"] {
-    --boot-bg: #151515;
+    --boot-bg: #111111;
     --boot-fg: #f5f5f7;
     --boot-muted: rgba(235, 235, 245, 0.72);
   }
@@ -12226,6 +12241,7 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
   transition: transform var(--motion-duration-xl) var(--boot-spring);
 }
 
+.boot-surface[data-boot-origin="launch"]:not([data-boot-phase="exiting"]) .boot-mark,
 .boot-surface[data-boot-phase="launch"] .boot-mark,
 .boot-surface[data-boot-phase="visible"] .boot-mark,
 .boot-scene[data-boot-contained] .boot-mark {
@@ -13598,6 +13614,18 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     animation: none;
     transform: none;
     opacity: 0.6;
+  }
+}
+
+/* A loading shape that is replaced almost at once is a flash, not feedback.
+   Every shape stays unseen for its first moments and then fades in. */
+.hushh-skeleton {
+  animation: hushh-skeleton-appear 120ms linear 140ms backwards;
+}
+
+@keyframes hushh-skeleton-appear {
+  from {
+    opacity: 0;
   }
 }
 

@@ -22,8 +22,7 @@ const APP_ICON_BACKGROUND = "#1d1d1f";
 // apply its own mask without introducing an extra plate, border, or shadow.
 const ANDROID_APP_ICON_BACKGROUND = APP_ICON_BACKGROUND;
 const LIGHT_SPLASH_BACKGROUND = "#ffffff";
-const IOS_DARK_SPLASH_BACKGROUND = "#111111";
-const ANDROID_DARK_SPLASH_BACKGROUND = "#151515";
+const ANDROID_DARK_SPLASH_BACKGROUND = "#111111";
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
 
 const changed = [];
@@ -634,26 +633,13 @@ await emitRepo(
   iosAppIcon,
 );
 
-// Keep the legacy splash artwork's measured light/dark heights. The three iOS
-// scale files share one 2732px canvas, so normalizing by scale would resize it.
-for (const filename of [
-  "Default@1x~universal~anyany.png",
-  "Default@2x~universal~anyany.png",
-  "Default@3x~universal~anyany.png",
-]) {
+// The launch screen draws this mark at 96pt over a plain background, the same
+// size and centre as the web boot screen that takes over from it.
+for (const scale of [1, 2, 3]) {
+  const size = 96 * scale;
   await emit(
-    `ios/App/App/Assets.xcassets/Splash.imageset/${filename}`,
-    await opaqueIcon(2732, 2732, 202, 202, LIGHT_SPLASH_BACKGROUND),
-  );
-}
-for (const filename of [
-  "Default@1x~universal~anyany-dark.png",
-  "Default@2x~universal~anyany-dark.png",
-  "Default@3x~universal~anyany-dark.png",
-]) {
-  await emit(
-    `ios/App/App/Assets.xcassets/Splash.imageset/${filename}`,
-    await opaqueIcon(2732, 2732, 203, 203, IOS_DARK_SPLASH_BACKGROUND),
+    `ios/App/App/Assets.xcassets/SplashMark.imageset/splash-mark@${scale}x.png`,
+    await markLayer(size, size, Math.round((trimmedMarkInfo.width / trimmedMarkInfo.height) * size), size),
   );
 }
 
@@ -792,16 +778,17 @@ for (const [path, width, height, markSize, dark] of androidSplashes) {
 // Aspect-ratio-proof Android launch splash assets:
 // Instead of stretching a full-screen raster PNG (FIT_XY) across tall 9:20
 // phones, foldables, tablets, and split-screen windows, render a solid
-// day/night background color with a centered 120dp square mark drawable
-// (and an Android 12+ 288dp safe-zone layer-list icon).
+// day/night background color with a centered 96dp square mark drawable (and an
+// Android 12+ 288dp safe-zone layer-list icon). 96 is the size of the mark on
+// iOS and in the web boot screen too, so the hand-over never moves it.
 const androidSplashMarks = [
-  ["drawable/splash_mark.png", 120],
-  ["drawable-ldpi/splash_mark.png", 90],
-  ["drawable-mdpi/splash_mark.png", 120],
-  ["drawable-hdpi/splash_mark.png", 180],
-  ["drawable-xhdpi/splash_mark.png", 240],
-  ["drawable-xxhdpi/splash_mark.png", 360],
-  ["drawable-xxxhdpi/splash_mark.png", 480],
+  ["drawable/splash_mark.png", 96],
+  ["drawable-ldpi/splash_mark.png", 72],
+  ["drawable-mdpi/splash_mark.png", 96],
+  ["drawable-hdpi/splash_mark.png", 144],
+  ["drawable-xhdpi/splash_mark.png", 192],
+  ["drawable-xxhdpi/splash_mark.png", 288],
+  ["drawable-xxxhdpi/splash_mark.png", 384],
 ];
 for (const [path, size] of androidSplashMarks) {
   const markHeight = size;
@@ -842,11 +829,11 @@ await emit(
     `<?xml version="1.0" encoding="utf-8"?>\n` +
       `<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n` +
       `    <item android:drawable="@color/splash_background" />\n` +
-      `    <item android:gravity="center">\n` +
-      `        <bitmap\n` +
-      `            android:gravity="center"\n` +
-      `            android:src="@drawable/splash_mark" />\n` +
-      `    </item>\n` +
+      `    <item\n` +
+      `        android:width="96dp"\n` +
+      `        android:height="96dp"\n` +
+      `        android:gravity="center"\n` +
+      `        android:drawable="@drawable/splash_mark" />\n` +
       `</layer-list>\n`,
   ),
 );
@@ -864,8 +851,8 @@ await emit(
       `        </shape>\n` +
       `    </item>\n` +
       `    <item\n` +
-      `        android:width="120dp"\n` +
-      `        android:height="120dp"\n` +
+      `        android:width="96dp"\n` +
+      `        android:height="96dp"\n` +
       `        android:gravity="center"\n` +
       `        android:drawable="@drawable/splash_mark" />\n` +
       `</layer-list>\n`,

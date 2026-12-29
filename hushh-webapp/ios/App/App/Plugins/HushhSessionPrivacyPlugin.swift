@@ -684,14 +684,14 @@ final class HushhSessionPrivacyShield: NSObject {
 
         let visual = UIView(frame: .zero)
         visual.translatesAutoresizingMaskIntoConstraints = false
-        visual.backgroundColor = .systemBackground
+        visual.backgroundColor = UIColor(named: "SplashBackground")
         visual.isOpaque = true
         visualCover = visual
         overlay.addSubview(visual)
 
-        let splash = UIImageView(image: UIImage(named: "Splash"))
+        let splash = UIImageView(image: UIImage(named: "SplashMark"))
         splash.translatesAutoresizingMaskIntoConstraints = false
-        splash.contentMode = .scaleAspectFill
+        splash.contentMode = .center
         splash.clipsToBounds = true
         splash.isAccessibilityElement = true
         splash.accessibilityLabel = "Hussh"

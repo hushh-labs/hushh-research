@@ -297,7 +297,7 @@ describe("native resumed-session privacy shield contract", () => {
     expect(activity).not.toContain("setBackgroundResource(R.drawable.splash)");
     expect(launchSplash).toContain("@color/splash_background");
     expect(launchSplash).toContain('android:gravity="center"');
-    expect(launchSplash).toContain('android:src="@drawable/splash_mark"');
+    expect(launchSplash).toContain('android:drawable="@drawable/splash_mark"');
     expect(launchSplash).not.toContain('gravity="fill"');
     expect(lightSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);
     expect(darkSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);

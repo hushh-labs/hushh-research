@@ -40,10 +40,9 @@ import {
  * resolved to: the app, the vault unlock, phone verification, or a recovery
  * screen.
  *
- * Geometry: the mark is centred on the viewport, exactly where the iOS launch
- * screen draws it (`Splash.imageset`: a centred Hussh mark whose height is 202/2732 of
- * the screen under aspect-fill), so the native splash hands over with no
- * visible change. The text block hangs below the mark at a fixed offset; a
+ * Geometry: the mark is 96 px and centred on the viewport, exactly how both
+ * native launch screens draw it (`SplashMark.imageset` and `splash_mark`), so
+ * the native splash hands over with no visible change. The text block hangs below the mark at a fixed offset; a
  * longer or wider line grows downward and can never move the mark.
  *
  * Motion is transform and opacity only: a two-ring halo and a matching

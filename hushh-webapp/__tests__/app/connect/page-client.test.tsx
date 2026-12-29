@@ -776,6 +776,42 @@ describe("P0 connection reconciliation", () => {
     expect(screen.queryByRole("status", { name: "Finding people…" })).toBeNull();
   });
 
+  it.each(["live", "outage", "revoked", "cleared"])("paints the expired roster as a preview until refresh (%s)", async outcome => {
+    mocks.searchParams = new URLSearchParams("view=connections");
+    const key = CACHE_KEYS.CONNECTIONS_FIRST_PAGE("me", "all");
+    const page: TestConnectionPage = {
+      items: [{ connectionId: "c1", userId: "u1", displayName: "Saved Person", photoUrl: null }],
+      page: 1, hasMore: false, totalCount: 1, audience: "all",
+    };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - 600_000);
+    try { CacheService.getInstance().set(key, page, 300_000); }
+    finally { clock.mockRestore(); }
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const pending = deferred<TestConnectionPage>();
+    mocks.listConnectionsPage.mockImplementation(async () => {
+      const result = await pending.promise;
+      if (outcome === "revoked" || outcome === "outage") throw new ConnectionsServiceRequestError(outcome === "revoked" ? 403 : 503, "Unavailable");
+      return result;
+    });
+    render(<ConnectPageClient />);
+    expect(screen.getByText("Saved Person")).toBeVisible();
+    expect(screen.queryByLabelText("Loading connections")).toBeNull();
+    expect(screen.getByLabelText("Options for Saved Person")).toBeDisabled();
+    if (outcome === "cleared") act(() => CacheService.getInstance().invalidateUser("me"));
+    await act(async () => { pending.resolve(page); });
+    expect(mocks.listConnectionsPage).toHaveBeenCalled();
+    if (outcome === "revoked" || outcome === "cleared") {
+      expect(screen.queryByText("Saved Person")).toBeNull();
+      expect(CacheService.getInstance().peek(key)).toBeNull();
+    } else if (outcome === "live") {
+      expect(screen.getByLabelText("Options for Saved Person")).toBeEnabled();
+    } else {
+      expect(screen.getByLabelText("Options for Saved Person")).toBeDisabled();
+      expect(CacheService.getInstance().peek(key)?.isStale).toBe(true);
+    }
+  });
+
   it("loads My connections with placeholders in the person row's own geometry", async () => {
     const pending = deferred<any>();
     mocks.listConnectionsPage.mockImplementation(() => pending.promise);
@@ -786,6 +822,24 @@ describe("P0 connection reconciliation", () => {
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
     expect(group.querySelector(".h-10.w-10")).toBeNull();
+  });
+
+  it("shows a restored directory read-only and drops it when access ends", async () => {
+    const key = CACHE_KEYS.CONNECT_DIRECTORY_FIRST_PAGE("me", "all");
+    const page = { items: [person("prior", "Prior Member")], page: 1, hasMore: false };
+    CacheService.getInstance().set(key, page, -1);
+    const { ConnectionsServiceRequestError } = await import("@/lib/services/connections-service");
+    const gate = deferred<void>();
+    mocks.searchDirectory.mockImplementation(async () => {
+      await gate.promise;
+      throw new ConnectionsServiceRequestError(403, "Denied");
+    });
+    render(<ConnectPageClient />);
+    expect(screen.getByText("Prior Member")).toBeVisible();
+    expect(within(screen.getByTestId("directory-person-row")).getByRole("button", { name: "Connect" })).toBeDisabled();
+    await act(async () => { gate.resolve(); });
+    expect(screen.queryByText("Prior Member")).toBeNull();
+    expect(CacheService.getInstance().peek(key)).toBeNull();
   });
 
   it("keeps directory cards visible during a background graph refresh", async () => {
