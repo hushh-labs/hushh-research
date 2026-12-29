@@ -257,7 +257,6 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             vaultOwnerToken,
             inviteId: invite.id,
           });
-          morphyToast.success("Invitation declined.");
         }
         await load();
       } catch (caught) {

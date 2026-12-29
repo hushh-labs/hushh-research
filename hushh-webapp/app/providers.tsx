@@ -1416,7 +1416,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </PersonaProvider>
           </CacheProvider>
         </AuthProvider>
-        <Toaster visibleToasts={2} closeButton />
+        <Toaster visibleToasts={1} closeButton />
       </StepProgressProvider>
     </>
   );

@@ -81,11 +81,6 @@ export function VaultWalletCardsSection({
           entry.cardId === card.cardId ? { ...entry, governance: updated } : entry,
         ),
       );
-      morphyToast.info(
-        updated.agentAccess === "never"
-          ? "Card set to Vault-only."
-          : "Card governance updated.",
-      );
     } catch {
       morphyToast.error("Could not update card governance.");
     } finally {

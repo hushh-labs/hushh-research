@@ -136,6 +136,15 @@ describe("EmailDeliveryService private connector custody guards", () => {
     expect(mocks.ownerPodRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("never retries a Calendar proposal without its send key", async () => {
+    mocks.ownerPodRequest.mockResolvedValue(new Response("{}", { status: 422 }));
+    await expect(EmailDeliveryService.prepare({
+      ...AUTH, requireDraftKey: true, idempotencyKey: "calendar-offer",
+      draft: { to: "ravi@example.com", cc: "", bcc: "", subject: "Time", body: "Hello", proposalId: `gmod_${"d".repeat(40)}` },
+    })).rejects.toMatchObject({ status: 422 });
+    expect(mocks.ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("still sends from an agent that does not know the draft field yet", async () => {
     mocks.ownerPodRequest.mockResolvedValue(new Response("{}", { status: 422 }));
     await EmailDeliveryService.prepare({

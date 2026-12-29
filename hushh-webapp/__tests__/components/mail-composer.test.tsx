@@ -116,6 +116,21 @@ describe("a reply", () => {
     expect(screen.getByLabelText("From")).toHaveTextContent(work.address);
   });
 
+  it("keeps Calendar proposal text on the source thread and sends only on confirmation", async () => {
+    const initialBody = "Could we meet on Tue 29 Dec, 11:00–11:30 PM IST instead?";
+    show({ ...reply, to: null, initialBody });
+    await ready();
+    expect(field("Message")).toHaveValue(initialBody);
+    expect(mail.sendReply).not.toHaveBeenCalled();
+    expect(mail.draft).not.toHaveBeenCalled();
+    const send = button("Confirm and send");
+    expect(button("Cancel").compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ source, draft: { body: initialBody, to: "ada@example.test", subject: "Re: Venue" } });
+  });
+
   it("opens with its recipient and subject, an empty message ready to type in, and asks no model", async () => {
     show();
     // The person is a chip as in Cc, without a way to take them off.

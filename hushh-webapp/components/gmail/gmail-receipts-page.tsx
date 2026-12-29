@@ -1607,7 +1607,6 @@ function MailPageContent({
           description="Set up your private vault to use your mail."
           onSuccess={() => {
             setShowVaultUnlock(false);
-            toast.success("Private vault is ready.");
           }}
         />
       ) : null}

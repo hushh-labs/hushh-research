@@ -1163,18 +1163,6 @@ function recipientDisambiguator(
   return null;
 }
 
-function formatAskRecipientNames(
-  recipients: readonly OneLocationRecipient[],
-  label: (recipient: OneLocationRecipient) => string,
-): string {
-  const names = recipients.map((recipient) => label(recipient).trim()).filter(Boolean);
-  if (names.length === 0) return "They";
-  if (names.length === 1) return names[0]!;
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  const remaining = names.length - 2;
-  return `${names[0]}, ${names[1]}, and ${remaining} ${remaining === 1 ? "other" : "others"}`;
-}
-
 function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
   if (!circleCount && !contactCount) {
     return "Choose one or more Circles or contacts.";
@@ -7566,19 +7554,19 @@ function ShareFlow({
   // you, for how long, when it ends and that you can stop are all still stated
   // before the share starts, which is the property the consent step existed for.
   const renderNative = (children: ReactNode) => (<NativeLocationLayer flow="share" navigationDepth={step === "details" ? 4 : 3} title={step === "details" ? "Ready to share?" : "Who can see you?"} viewKey={`share:${step}`} sections={nativeSections} search={step === "person" ? { query: vm.shareRecipientSearch, label: "Search people", change: vm.setShareRecipientSearch } : undefined} textEditor={step === "details" ? { key: "share-note", label: "Optional note", placeholder: "On my way to the meeting", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: vm.shareMessage, change: vm.setShareMessage, busy: vm.busy === "share", enabled: vm.canShare && !shareNoteLimitExceeded, error: vm.shareError, submitLabel: "Start sharing", submit: () => shareReplacementRows.length ? setShareReplacementConfirmOpen(true) : vm.onConfirmShare(), cancel: onClose } : undefined} confirmation={shareReplacementConfirmOpen ? { title: "Replace existing sharing?", description: shareReplacementRows.map(row => `${row.label}: ${row.remainingLabel}. New duration: ${shareReplacementDurationLabel}.`).join("\n"), confirm: { key: "replace-share", label: "Start sharing", enabled: vm.canShare && !shareNoteLimitExceeded && vm.busy !== "share", run: () => { setShareReplacementConfirmOpen(false); vm.onConfirmShare(); } }, cancelLabel: "Keep current sharing", cancel: () => setShareReplacementConfirmOpen(false) } : undefined}>{children}</NativeLocationLayer>);
-  const sharePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
+  const shareEndsHint = shareEndsAtLabel(vm.shareDurationHours, nowMs);
+  const shareDurationHint =
+    vm.shareDurationHours === SHARE_DURATION_UNTIL_STOP_VALUE
+      ? shareEndsHint
+      : shareEndsHint
+        ? `${shareEndsHint}. You can stop anytime.`
+        : "You can stop anytime.";
   return (
-    renderNative(<div className={FLOW_STEP_ONE_CLASSNAME}>
-      <header className={PLAIN_STEP_EYEBROW_WRAPPER}>
+    renderNative(<>
+      <header className="sr-only">
         <h1 className="sr-only">Share location</h1>
-        <p className={MUTED_TEXT}>
-          They&apos;ll be notified and see your{" "}
-          <strong className="font-medium text-foreground">
-            {sharePrecisionLabel.toLowerCase()}
-          </strong>{" "}
-          until sharing ends. You can stop anytime.
-        </p>
       </header>
+      <div className={FLOW_STEP_ONE_CLASSNAME}>
       <LocationPermissionRecoveryCard
         blocked={vm.locationBlocked}
         busy={vm.locationAcquiring}
@@ -7852,7 +7840,7 @@ function ShareFlow({
             onChange={vm.setShareDurationHours}
             maxWidthClassName={null}
             label="How long"
-            hint={shareEndsAtLabel(vm.shareDurationHours, nowMs)}
+            hint={shareDurationHint}
             presentation="ladder"
             untilStopValue="until_stopped"
             compact
@@ -8008,7 +7996,7 @@ function ShareFlow({
           vm.onConfirmShare();
         }}
       />
-    </div>)
+    </div></>)
   );
 }
 
@@ -8660,16 +8648,10 @@ function AskFlow({
   ];
   const renderNative = (children: ReactNode) => (<NativeLocationLayer flow="ask" navigationDepth={step === "details" ? 4 : 3} title="Ask for location" viewKey={`ask:${step}`} sections={nativeSections} search={step === "person" ? { query: searchDraft, label: "Search people", change: setSearchDraft } : undefined} textEditor={step === "details" && reason === "Other" ? { key: "request-reason", label: "Add reason", placeholder: "What should they know?", maximum: ONE_LOCATION_REQUEST_REASON_MAX_LENGTH, value: vm.requestMessage, normalize: value => value.slice(0, ONE_LOCATION_REQUEST_REASON_MAX_LENGTH), change: vm.setRequestMessage, busy: sendingRequest, enabled: isRequestFormValid, submitLabel: "Send request", submit: sendRequest, cancel: () => onClose() } : undefined}>{children}</NativeLocationLayer>);
   if (step === "details") {
-    const askRecipientNames = formatAskRecipientNames(
-      selectedRequestRecipients,
-      vm.recipientLabel,
-    );
     return (
-      renderNative(<div className={FLOW_STEP_CONFIRM_CLASSNAME}>
-        <LocationRequestDurationHeader
-          description={`${askRecipientNames} will see your request and choose whether to share.`}
-        />
-
+      renderNative(<>
+        <LocationRequestDurationHeader />
+        <div className={FLOW_STEP_CONFIRM_CLASSNAME}>
         <SelectedRecipientsRail
           ariaLabel="People you are asking for location"
           recipients={selectedRequestRecipients}
@@ -8774,7 +8756,7 @@ function AskFlow({
             />
           </div>
         </div>
-      </div>)
+      </div></>)
     );
   }
 

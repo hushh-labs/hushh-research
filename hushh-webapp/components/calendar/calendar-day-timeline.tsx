@@ -3,7 +3,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
@@ -74,7 +73,7 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
       surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
       confirmOnSwipe
       confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}`} confirmAction={own ? "Cancel meeting" : "Decline"}
-      onRemove={() => onRemove(event)} onKeep={() => morphyToast.success("Kept.")}>{content}</SwipeKeepRemoveRow>;
+      onRemove={() => onRemove(event)} onKeep={() => {}}>{content}</SwipeKeepRemoveRow>;
   }
   return <li className={styles.item} {...rowProps}>
     <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={tooltip}

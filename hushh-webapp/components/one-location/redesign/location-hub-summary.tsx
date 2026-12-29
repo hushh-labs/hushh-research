@@ -27,17 +27,22 @@ export function LocationRequestDurationHeader({
 }: {
   description?: string;
 } = {}) {
+  if (!description) {
+    return (
+      <div className="location-request-duration-header sr-only">
+        <h1 className="sr-only">How long should they share?</h1>
+      </div>
+    );
+  }
   return (
     <div className="location-request-duration-header space-y-1">
       <h1 className="sr-only">How long should they share?</h1>
-      {description ? (
-        <p
-          data-location-type-role="task-description"
-          className="text-[14px] leading-5 text-[color:var(--app-secondary-label)]"
-        >
-          {description}
-        </p>
-      ) : null}
+      <p
+        data-location-type-role="task-description"
+        className="text-[14px] leading-5 text-[color:var(--app-secondary-label)]"
+      >
+        {description}
+      </p>
     </div>
   );
 }

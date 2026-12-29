@@ -1057,6 +1057,17 @@ async function openShareConfirmStep() {
   expect(
     await screen.findByRole("button", { name: /^Start sharing$/i }),
   ).toBeTruthy();
+  expect(
+    screen.queryByText((_, node) =>
+      node?.tagName === "P" &&
+      /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
+        node.textContent ?? "",
+      ),
+    ),
+  ).toBeNull();
+  expect(
+    screen.getByText(/^Ends .+\. You can stop anytime\.$/),
+  ).toBeVisible();
 }
 
 async function openAskFlow() {
@@ -5813,7 +5824,7 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss saved places reminder" }));
     expect(screen.queryByTestId("saved-places-banner")).toBeNull();
-    expect(toast.info).toHaveBeenCalledWith("You can save places anytime in Location settings.");
+    expect(toast.info).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("one_location_places_banner_dismissed_v1:user_a")).toBe("1");
     view.unmount();
     render(<OneLocationAgentPage />);
@@ -7785,10 +7796,8 @@ describe("OneLocationAgentPage", () => {
       ).getByText("Trusted B"),
     ).toBeTruthy();
     expect(
-      screen.getByText(
-        "Trusted B will see your request and choose whether to share.",
-      ),
-    ).toBeTruthy();
+      screen.queryByText(/will see your request and choose whether to share/i),
+    ).toBeNull();
     expect(screen.queryByText("Request Location")).toBeNull();
     expect(screen.queryByText("Asking", { exact: true })).toBeNull();
     expect(screen.queryByText("Requesting", { exact: true })).toBeNull();

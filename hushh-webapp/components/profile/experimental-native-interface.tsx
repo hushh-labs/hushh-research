@@ -24,9 +24,7 @@ export function useExperimentalNativeInterface() {
     pending.current = true; setSaving(true);
     try {
       if (settings.experimentalNativeInterface !== value) await updateSettings({ experimentalNativeInterface: value });
-      if (value === customNativePresentationEnabled()) {
-        morphyToast.success("Current interface kept.");
-      } else {
+      if (value !== customNativePresentationEnabled()) {
         const applied = await applySavedNativeInterface(value).catch(() => false);
         if (!applied) morphyToast.info("Preference saved. Fully close and reopen the app to switch interfaces.");
       }

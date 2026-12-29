@@ -292,7 +292,6 @@ export function AskForLocationFlow({
       OneLocationStateResource.mergeRequestStatus(workspace.userId, withdrawn);
       setSentRequest(withdrawn);
       await workspace.refresh({ invalidate: true });
-      morphyToast.success("Request withdrawn.");
     } catch (error) {
       morphyToast.error(
         error instanceof Error && error.message

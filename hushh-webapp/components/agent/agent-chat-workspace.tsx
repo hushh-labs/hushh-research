@@ -8345,8 +8345,6 @@ export function AgentChatWorkspace({
         const revision = titleRevision(renamed.title_revision);
         if (revision && renamed.is_main_chat === false && renamed.undoable === true) {
           offerRenameUndo(targetConversationId, revision, stillCurrent);
-        } else {
-          toast.success("Agent chat renamed.");
         }
       } catch {
         if (stillCurrent()) toast.error("Could not rename Agent chat.");

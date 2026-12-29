@@ -126,3 +126,76 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     expect(unexpectedRequests).toEqual([]);
   });
 }
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`proposal mail stays in review until Send at ${width}px ${theme}`, async ({ page }) => {
+    const answers: Record<string, unknown>[] = [];
+    const sent: Record<string, unknown>[] = [];
+    const owner = "qa-owner@example.com";
+    let connected = false;
+    let wrongSender = true;
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, false, {
+      beforeOpen: async () => {
+        await invitations(page, answers)();
+        await page.route("**/api/kai/gmail/status/*", route => route.fulfill({ json: { connected, google_email: owner, send_permission_granted: connected } }));
+        await page.route("**/api/one/email/prepare", route => route.fulfill({ json: {
+          action_id: "selected", sender_token: "synthetic", sender_label: wrongSender ? "different@example.com" : owner,
+        } }));
+        await page.route("**/api/one/email/send", route => {
+          sent.push(route.request().postDataJSON());
+          return route.fulfill({ json: { state: "sent", action_id: "selected" } });
+        });
+      },
+    });
+    if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.getByRole("tab", { name: "Invitations", exact: true }).click();
+    const draft = page.getByRole("dialog", { name: "Mail draft" });
+    const open = async () => {
+      await page.getByRole("article", { name: "QA Standup" }).getByRole("button", { name: "Offer another time" }).click();
+      const offer = page.getByRole("dialog", { name: "Offer another time" });
+      await offer.getByLabel("Start time").fill("23:00");
+      await offer.getByLabel("End time").fill("23:30");
+      await offer.getByRole("button", { name: "Review draft" }).click();
+      await expect(draft).toBeVisible();
+      await measured(draft, width);
+      const message = await draft.getByLabel("Message", { exact: true }).inputValue();
+      expect(message).toContain("11:00–11:30 PM IST");
+      expect(message).not.toMatch(/Asia\/Kolkata|hold|24 hours|23:00/i);
+    };
+    const capture = async (state: string, cta: Locator) => {
+      await expect(cta).toBeInViewport();
+      const primary = (await cta.boundingBox())!;
+      const secondary = (await draft.getByRole("button", { name: "Change time" }).boundingBox())!;
+      expect(secondary.x + secondary.width).toBeLessThan(primary.x);
+      expect(Math.abs(primary.y - secondary.y)).toBeLessThanOrEqual(1);
+      if (state !== "ready") {
+        const error = (await draft.getByRole("alert").boundingBox())!;
+        expect(error.y + error.height).toBeLessThan(primary.y);
+      }
+      await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `offer-${state}-${width}-${theme}.png`) });
+    };
+    await open();
+    const link = draft.getByRole("link", { name: "Connect Mail" });
+    await expect(link).toHaveAttribute("href", /connector%3Agmail/);
+    await capture("connect", link);
+    await page.keyboard.press("Escape");
+    connected = true;
+    await open();
+    const send = draft.getByRole("button", { name: "Send proposal" });
+    await capture("ready", send);
+    await send.hover();
+    await send.click();
+    await expect(draft.getByRole("alert")).toHaveText(/account changed/);
+    await capture("error", draft.getByRole("button", { name: "Done", exact: true }));
+    expect(sent).toEqual([]);
+    await page.keyboard.press("Escape");
+    wrongSender = false;
+    await open();
+    await send.click();
+    await expect(draft).toBeHidden();
+    expect(sent).toEqual([expect.objectContaining({ to: "qa-organizer-0@example.test", body: expect.stringContaining("11:00–11:30 PM IST") })]);
+    expect(answers).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}

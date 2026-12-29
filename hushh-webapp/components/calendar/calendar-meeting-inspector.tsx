@@ -406,7 +406,6 @@ export function CalendarMeetingInspector({
   const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
   const chooseReminder = (value: string) => {
     setReminder(value);
-    const chosen = REMINDER_CHOICES.find(option => option.value === value);
     if (interval) {
       setReminderChoice(userId, {
         key,
@@ -422,7 +421,6 @@ export function CalendarMeetingInspector({
         date: local?.date,
       }, value);
     }
-    morphyToast.success(value === "none" ? "Reminder turned off." : `Reminder updated to ${(chosen?.label ?? value).replace(/^Default · /, "")}.`);
   };
   const mine = rawAttendees.find(person => (person as { self?: boolean }).self || (email && person.email?.toLowerCase() === email.toLowerCase()));
   const answered = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response ?? mine?.response_status;
@@ -458,7 +456,6 @@ export function CalendarMeetingInspector({
     setCompletingId(task.id);
     try {
       await taskActions.completeFollowup({ id: task.id, title: task.title, followup: task.item.meetingFollowup });
-      morphyToast.success("Marked done.");
     } catch {
       morphyToast.error("Could not update follow-up.");
     } finally {
