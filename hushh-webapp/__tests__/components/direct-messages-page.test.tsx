@@ -3778,4 +3778,30 @@ describe("DirectMessagesPage", () => {
     expect(await within(list).findByText("You: Fresh edited preview")).toBeVisible();
   });
 
+  it("closes the Contact info drawer on Back at 390px while keeping the chat open", async () => {
+    const previousWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    try {
+      renderConnectionThread();
+      const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+      await waitFor(() => expect(composer).toBeEnabled());
+
+      const threadHeader = screen.getByRole("button", { name: "Search messages", exact: true }).closest("header") as HTMLElement;
+      fireEvent.keyDown(within(threadHeader).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Contact info" }));
+      expect(await screen.findByRole("complementary", { name: "Contact info" })).toBeVisible();
+
+      act(() => {
+        expect(unwindBackLayer("/one/messages")).toBe(true);
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("complementary", { name: "Contact info" })).not.toBeInTheDocument();
+      });
+      expect(mocks.router.replace).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeVisible();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: previousWidth });
+    }
+  });
+
 });

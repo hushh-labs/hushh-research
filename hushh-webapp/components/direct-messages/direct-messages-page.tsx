@@ -785,6 +785,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const [mediaGalleryDirectItem, setMediaGalleryDirectItem] = useState<{ messageId: string; previewUrl: string | null } | null>(null);
+  const [contactInfoOpen, setContactInfoOpen] = useState(false);
+  const [contactInfoPresent, setContactInfoPresent] = useState(false);
+  const [contactInfoVisible, setContactInfoVisible] = useState(false);
+  const [contactInfoTab, setContactInfoTab] = useState<"media" | "cards" | "starred">("media");
+  useEffect(() => {
+    setContactInfoOpen(false);
+    setContactInfoPresent(false);
+    setContactInfoVisible(false);
+  }, [activeConversationId, lane]);
+  useEffect(() => {
+    if (contactInfoOpen) {
+      setContactInfoPresent(true);
+      const frame = window.requestAnimationFrame(() => setContactInfoVisible(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setContactInfoVisible(false);
+    if (!contactInfoPresent) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setContactInfoPresent(false), reduced ? 0 : 420);
+    return () => window.clearTimeout(timer);
+  }, [contactInfoOpen, contactInfoPresent]);
   const vaultKey = vault?.vaultKey ?? null;
   const bookmarksScopeRef = useRef<string | null>(null);
 
@@ -2307,6 +2328,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchQuery("");
     return true;
   });
+  useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && contactInfoOpen ? 2 : 0, () => {
+    setContactInfoOpen(false);
+    return true;
+  });
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection ? 1 : 0, () => {
     backToConnections();
     return true;
@@ -3104,6 +3129,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         data-theme={isDark ? "dark" : "light"}
         data-chat-lane={lane}
         data-chat-open={(lane === "people" ? hasRouteSelection : circleThreadOpen) ? "true" : "false"}
+        data-contact-info-open={lane === "people" && hasRouteSelection && contactInfoPresent ? "true" : undefined}
 
         data-native-route="native-route-direct-messages"
       >
@@ -3645,6 +3671,54 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <Search className="h-5 w-5" aria-hidden="true" />
                       </button>
                     ) : null}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={styles.headerAction}
+                          aria-label="Chat options"
+                          title="Chat options"
+                          disabled={pendingSelection}
+                        >
+                          <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={6}
+                        className={styles.inboxOverflowMenu}
+                        data-one-type-scale="16-14-12"
+                        data-messages-type-scale
+                      >
+                        <DropdownMenuItem onSelect={() => setContactInfoOpen((value) => !value)}>
+                          <Info className="h-4 w-4" aria-hidden="true" />
+                          <span>{contactInfoOpen ? "Close contact info" : "Contact info"}</span>
+                        </DropdownMenuItem>
+                        {thread.conversation ? (
+                          <>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}>
+                              {thread.conversation.pinnedAt ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
+                              <span>{thread.conversation.pinnedAt ? "Unpin chat" : "Pin chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}>
+                              <Archive className="h-4 w-4" aria-hidden="true" />
+                              <span>{thread.conversation.archivedAt ? "Unarchive chat" : "Archive chat"}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => {
+                                if (!userId || !thread.conversation) return;
+                                setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              <span>Delete chat</span>
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
@@ -4641,6 +4715,153 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </TaskAlertDialogContent>
               </AlertDialog>
         </section>
+        {lane === "people" && hasRouteSelection && contactInfoPresent ? (
+          <aside
+            className={styles.contactInfoDrawer}
+            aria-label="Contact info"
+            aria-hidden={!contactInfoOpen || undefined}
+            data-open={contactInfoVisible ? "true" : "false"}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && !contactInfoOpen) {
+                setContactInfoPresent(false);
+              }
+            }}
+          >
+            <header className={styles.contactInfoHeader}>
+              <h2>Contact info</h2>
+              <button
+                type="button"
+                className={styles.contactInfoClose}
+                aria-label="Close contact info"
+                onClick={() => setContactInfoOpen(false)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+            <div className={styles.contactInfoBody}>
+              <div className={styles.contactInfoIdentity}>
+                <ConnectionPersonAvatar
+                  personRef={thread.peerPersonRef}
+                  label={selectedLabel}
+                  photoUrl={thread.peerPhotoUrl}
+                  size="comfortable"
+                  className={styles.contactInfoAvatar}
+                />
+                <h3>{selectedLabel}</h3>
+                <p>{thread.canSend ? "Connected" : "Messaging unavailable"}</p>
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoQuickActions}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.pinnedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { pinned: !thread.conversation!.pinnedAt })}
+                  >
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.pinnedAt ? "Pinned" : "Pin"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    data-active={Boolean(thread.conversation.archivedAt) || undefined}
+                    onClick={() => void updateChatPreference(thread.conversation!, { archived: !thread.conversation!.archivedAt })}
+                  >
+                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{thread.conversation.archivedAt ? "Archived" : "Archive"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.contactInfoPill}
+                    onClick={() => {
+                      setMediaGalleryDirectItem(null);
+                      setMediaGalleryTab("media");
+                      setMediaGalleryOpen(true);
+                    }}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Gallery</span>
+                  </button>
+                </div>
+              ) : null}
+              <div className={styles.contactInfoTabs} role="tablist" aria-label="Shared items">
+                {(["media", "cards", "starred"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={contactInfoTab === tab}
+                    className={styles.contactInfoTab}
+                    data-active={contactInfoTab === tab || undefined}
+                    onClick={() => setContactInfoTab(tab)}
+                  >
+                    {tab === "media" ? "Media" : tab === "cards" ? "Cards" : "Starred"}
+                  </button>
+                ))}
+              </div>
+              <div className={styles.contactInfoList}>
+                {(() => {
+                  const items = admittedMessages.filter((msg) => {
+                    if (msg.deletedForEveryoneAt) return false;
+                    if (contactInfoTab === "media") return Boolean(msg.attachment);
+                    if (contactInfoTab === "cards") return directMessagePlainText(msg.content) === null;
+                    return starredMessageSet.has(msg.id);
+                  });
+                  if (items.length === 0) {
+                    return (
+                      <p className={styles.contactInfoEmpty}>
+                        {contactInfoTab === "media"
+                          ? "No shared media yet."
+                          : contactInfoTab === "cards"
+                            ? "No shared cards yet."
+                            : "No starred messages yet."}
+                      </p>
+                    );
+                  }
+                  return items.slice(0, 12).map((msg) => (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      className={styles.contactInfoItem}
+                      onClick={() => {
+                        if (contactInfoTab === "media" && msg.attachment?.kind === "photo") {
+                          setMediaGalleryDirectItem({ messageId: msg.id, previewUrl: null });
+                          setMediaGalleryTab("media");
+                          setMediaGalleryOpen(true);
+                          return;
+                        }
+                        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                          setContactInfoOpen(false);
+                        }
+                        void jumpToOriginal(msg.id);
+                      }}
+                    >
+                      <span className={styles.contactInfoItemLabel}>
+                        {msg.attachment?.name || directMessagePlainText(msg.content) || "Shared card"}
+                      </span>
+                      <time dateTime={msg.createdAt}>{formatMessageTime(msg.createdAt)}</time>
+                    </button>
+                  ));
+                })()}
+              </div>
+              {thread.conversation ? (
+                <div className={styles.contactInfoFooter}>
+                  <button
+                    type="button"
+                    className={styles.contactInfoDelete}
+                    onClick={() => {
+                      if (!userId || !thread.conversation) return;
+                      setChatDeleteRequest({ ownerId: userId, conversation: thread.conversation });
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Delete chat</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </aside>
+        ) : null}
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
           onThreadOpenChange={setCircleThreadOpen} onCircleCountChange={setCircleCount}
           initialCircleId={restoredSelection?.lane === "circles" ? restoredSelection.circleId : null}
