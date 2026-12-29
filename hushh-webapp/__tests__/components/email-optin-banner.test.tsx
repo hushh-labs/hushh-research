@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
@@ -15,6 +14,11 @@ import {
 } from "@/components/account/unified-email-preferences-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
+import {
+  OneNotificationPermissionDialog,
+  resetOneAppNotificationBannerDismissal,
+} from "@/components/feed/feed-push-prompt";
+import { resetOnePermissionPromptGate } from "@/lib/notifications/one-permission-prompt-gate";
 import { saveLiveShareEntries } from "@/lib/one-location/live-share-session";
 
 const mocks = vi.hoisted(() => ({
@@ -22,8 +26,10 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   toast: vi.fn(),
   dismiss: vi.fn(),
+  retryPush: vi.fn(),
   pathname: "/one",
-  userId: "owner-banner-1",
+  userId: "owner-banner-1" as string | null,
+  notificationDeliveryDetail: "permission_default" as string | null,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -33,16 +39,43 @@ vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
     user: mocks.userId ? { uid: mocks.userId } : null,
     userId: mocks.userId,
+    isAuthenticated: Boolean(mocks.userId),
     loading: false,
     sessionVerificationRequired: false,
   }),
+}));
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => ({
+    isVaultUnlocked: true,
+  }),
+}));
+vi.mock("@/components/consent/notification-provider", () => ({
+  useConsentNotificationState: () => ({
+    deliveryMode: "inbox_only",
+    deliveryDetail: mocks.notificationDeliveryDetail,
+    retryPushRegistration: mocks.retryPush,
+    isRetryingPushRegistration: false,
+  }),
+}));
+vi.mock("@/lib/services/notification-settings-service", () => ({
+  NotificationSettingsService: { open: vi.fn() },
+}));
+vi.mock("@/lib/capacitor", () => ({
+  HushhNotifications: { requestEmergencySmsAlarmPermission: vi.fn() },
 }));
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: { getFirebaseIdTokenForOwner: mocks.token, apiFetch: mocks.fetch },
 }));
 vi.mock("@capacitor/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@capacitor/core")>();
-  return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: () => false } };
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      isNativePlatform: () => false,
+      getPlatform: () => "web",
+    },
+  };
 });
 vi.mock("@/lib/capacitor/session-privacy", () => ({
   nativePrivacyObservation: () => ({
@@ -83,17 +116,43 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
+function setBrowserNotificationPermission(permission: NotificationPermission) {
+  const requestPermission = vi.fn(async () => "granted" as const);
+  Object.defineProperty(window, "Notification", {
+    configurable: true,
+    value: { permission, requestPermission },
+  });
+  return requestPermission;
+}
+
 beforeEach(() => {
   window.localStorage.clear();
+  window.sessionStorage.clear();
   mocks.pathname = "/one";
   mocks.userId = "owner-banner-1";
+  mocks.notificationDeliveryDetail = "permission_default";
+  resetOneAppNotificationBannerDismissal();
+  resetOnePermissionPromptGate();
   publishValidatedAuthSessionOwner(null);
   publishValidatedAuthSessionOwner("owner-banner-1");
   mocks.toast.mockReset().mockReturnValue(77);
   mocks.dismiss.mockReset();
+  mocks.retryPush.mockReset();
   mocks.token.mockReset().mockResolvedValue("fixture-token");
-  mocks.fetch.mockReset().mockImplementation(async (url: string) => {
+  mocks.fetch.mockReset().mockImplementation(async (url: string, options?: RequestInit) => {
     if (url.includes("/api/one/lifecycle-email-preferences")) {
+      if (options?.method === "PATCH") {
+        const parsed = JSON.parse(String(options.body ?? "{}"));
+        return jsonResponse({
+          ...defaultLifecycle,
+          enabled: Boolean(parsed.actionRemindersEnabled || parsed.nudgesAndGuidesEnabled),
+          actionRemindersEnabled: Boolean(parsed.actionRemindersEnabled),
+          nudgesAndGuidesEnabled: Boolean(parsed.nudgesAndGuidesEnabled),
+          quietHoursEnabled: Boolean(parsed.quietHoursEnabled),
+          timeZone: parsed.timeZone ?? null,
+          revision: (parsed.expectedRevision ?? 0) + 1,
+        });
+      }
       return jsonResponse(defaultLifecycle);
     }
     return jsonResponse(defaultMarketing);
@@ -101,73 +160,205 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
+  Reflect.deleteProperty(window, "Notification");
+  resetOneAppNotificationBannerDismissal();
+  resetOnePermissionPromptGate();
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass card)", () => {
-  it("renders benefit-led 2-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
-    render(<EmailOptInBanner />);
+describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () => {
+  it("renders centered Allow email alerts? modal and persists Not now off on the server without turning any email on", async () => {
+    const { container } = render(<EmailOptInBanner />);
 
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    expect(banner).toBeInTheDocument();
-    expect(
-      screen.getByText("Never miss urgent requests or expiring shares"),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByTestId("one-email-optin-banner");
+    expect(dialog).toBeInTheDocument();
+    // Portaled via Radix AlertDialog outside the Dashboard DOM (zero inline card/banner on Dashboard)
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(screen.queryByTestId("one-email-optin-overlay")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Allow email alerts?" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Get instant email alerts for pending requests & invites — turn off anytime.",
+        "Get alerted for urgent requests and expiring shares. You can change this anytime in Settings.",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Email alerts for requests & invites — turn off anytime."),
-    ).toBeInTheDocument();
-    expect(banner.textContent).not.toMatch(/optional|backup/i);
-    // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
-    expect(banner.querySelector("h2")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/optional|backup/i);
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    expect(screen.getByRole("link", { name: "Options" })).toHaveAttribute(
-      "href",
-      "/one/profile/account#email-updates",
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeInTheDocument();
+
+    // Clicking Not now saves explicit opt-out on the server (revision 0 -> 1, all flags false)
+    // quietly (no toast) and closes the dialog.
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
+
+    const patchCall = mocks.fetch.mock.calls.find(
+      ([url, options]) =>
+        url === "/api/one/lifecycle-email-preferences" && options?.method === "PATCH",
+    );
+    expect(patchCall).toBeDefined();
+    expect(JSON.parse(patchCall![1].body)).toMatchObject({
+      actionRemindersEnabled: false,
+      nudgesAndGuidesEnabled: false,
+      quietHoursEnabled: false,
+      timeZone: null,
+      expectedRevision: 0,
+    });
+    expect(mocks.toast).not.toHaveBeenCalled();
+    const marketingWrites = mocks.fetch.mock.calls.filter(
+      ([url, options]) =>
+        !url.includes("/api/one/lifecycle-email-preferences") && options?.method !== "GET",
+    );
+    expect(marketingWrites).toHaveLength(0);
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe("1");
+  });
+
+  it("never returns after Not now, sign out (clearing browser storage), and fresh sign in", async () => {
+    let serverLifecycle = { ...defaultLifecycle };
+    mocks.fetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        if (options?.method === "PATCH") {
+          const parsed = JSON.parse(String(options.body ?? "{}"));
+          serverLifecycle = {
+            ...serverLifecycle,
+            enabled: Boolean(parsed.actionRemindersEnabled || parsed.nudgesAndGuidesEnabled),
+            actionRemindersEnabled: Boolean(parsed.actionRemindersEnabled),
+            nudgesAndGuidesEnabled: Boolean(parsed.nudgesAndGuidesEnabled),
+            quietHoursEnabled: Boolean(parsed.quietHoursEnabled),
+            timeZone: parsed.timeZone ?? null,
+            revision: serverLifecycle.revision + 1,
+          };
+          return jsonResponse(serverLifecycle);
+        }
+        return jsonResponse(serverLifecycle);
+      }
+      return jsonResponse(defaultMarketing);
+    });
+
+    const firstSession = render(<EmailOptInBanner />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
+    expect(serverLifecycle.revision).toBe(1);
+    expect(serverLifecycle.enabled).toBe(false);
+    expect(serverLifecycle.actionRemindersEnabled).toBe(false);
+    expect(serverLifecycle.nudgesAndGuidesEnabled).toBe(false);
+
+    // Simulate sign-out (app/logout/page.tsx wipes localStorage & sessionStorage and clears owner).
+    firstSession.unmount();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    mocks.userId = null;
+    publishValidatedAuthSessionOwner(null);
+
+    // Simulate fresh sign-in on a clean browser / second device.
+    mocks.userId = "owner-banner-1";
+    publishValidatedAuthSessionOwner("owner-banner-1");
+    mocks.fetch.mockClear();
+
+    render(<EmailOptInBanner />);
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+  });
+
+  it("opens only one dialog when email reads finish before the 350ms notification permission prompt", async () => {
+    vi.useFakeTimers();
+    setBrowserNotificationPermission("default");
+
+    render(
+      <>
+        <OneNotificationPermissionDialog pathname="/one" />
+        <EmailOptInBanner />
+      </>,
     );
 
-    // Clicking dismiss closes the overlay with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
+    // Email reads resolve well before the 350ms push notification settle timer.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+
+    // Advance past 350ms settle delay AND past the 5s retry delay: push dialog must NOT stack.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    const openDialogs = document.querySelectorAll(
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+    );
+    expect(openDialogs).toHaveLength(1);
+    expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+
+    // Even after closing Allow email alerts?, Allow notifications? stays suppressed for this visit.
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
-    expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
   });
 
-  it.each(["finish", "lock", "owner", "route"])("releases input on dismissal and retires the email offer on %s", async end => {
-    const view = render(<EmailOptInBanner />);
-    const overlay = await screen.findByTestId("one-email-optin-overlay");
-    const exit = { cancel: vi.fn(), currentTime: 20, onfinish: () => {} };
-    const animate = vi.fn(() => exit);
-    Object.defineProperty(overlay, "animate", { value: animate });
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
-    expect(animate).toHaveBeenCalledOnce();
-    expect(overlay).toHaveAttribute("inert");
-    expect(screen.getByTestId("one-email-optin-banner")).toHaveClass("pointer-events-none");
-    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe("1");
-    if (end === "lock") act(() => advanceVaultSessionEpoch());
-    if (end === "owner" || end === "route") {
-      if (end === "owner") mocks.userId = "owner-banner-2";
-      else mocks.pathname = "/one/location";
-      view.rerender(<EmailOptInBanner />);
-    }
-    if (end !== "finish") {
-      expect(overlay).not.toBeInTheDocument();
-      expect(exit.cancel).toHaveBeenCalledOnce();
-    }
-    act(() => exit.onfinish());
-    expect(overlay).not.toBeInTheDocument();
-    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-2")).toBeNull();
-    expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  it("suppresses the email modal for the rest of the visit when Allow notifications? opens first", async () => {
+    vi.useFakeTimers();
+    setBrowserNotificationPermission("default");
+
+    let resolveLifecycle!: (value: Response) => void;
+    let resolveMarketing!: (value: Response) => void;
+    mocks.fetch.mockImplementation((url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return new Promise<Response>((resolve) => {
+          resolveLifecycle = resolve;
+        });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveMarketing = resolve;
+      });
+    });
+
+    render(
+      <>
+        <OneNotificationPermissionDialog pathname="/one" />
+        <EmailOptInBanner />
+      </>,
+    );
+
+    // Notification dialog opens first at 350ms while email preference reads are still in flight.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(screen.getByTestId("one-notification-permission-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+    // Email reads finish while notification prompt is open -> must NOT stack.
+    await act(async () => {
+      resolveLifecycle(jsonResponse(defaultLifecycle));
+      resolveMarketing(jsonResponse(defaultMarketing));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(screen.getByTestId("one-notification-permission-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+    // Even after dismissing Allow notifications?, at most one permission prompt opens per visit.
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(screen.queryByTestId("one-notification-permission-dialog")).toBeNull();
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
   });
 
-  it("opts into action reminders only on explicit Turn on tap and dismisses cleanly", async () => {
+  it("opts into action reminders only on explicit Allow tap and closes cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
     expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
@@ -196,12 +387,51 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       timeZone: null,
       expectedRevision: 0,
     });
-    // Strict opt-in: Allow emails never silently turns on marketing digests
+    // Strict opt-in: Allow never silently turns on marketing digests
     const marketingWrites = mocks.fetch.mock.calls.filter(
       ([url, options]) =>
         !url.includes("/api/one/lifecycle-email-preferences") && options.method !== "GET",
     );
     expect(marketingWrites).toHaveLength(0);
+  });
+
+  it("defers opening while an unrelated modal dialog (e.g. vault unlock) is open, then opens once it closes", async () => {
+    const unrelatedDialog = document.createElement("div");
+    unrelatedDialog.setAttribute("role", "dialog");
+    unrelatedDialog.setAttribute("data-state", "open");
+    unrelatedDialog.setAttribute("data-testid", "vault-unlock-dialog");
+    document.body.appendChild(unrelatedDialog);
+
+    try {
+      render(<EmailOptInBanner />);
+      await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+      unrelatedDialog.remove();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      });
+      expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+    } finally {
+      unrelatedDialog.remove();
+    }
+  });
+
+  it("resets submission and error state cleanly when the active owner changes", async () => {
+    const view = render(<EmailOptInBanner />);
+
+    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
+    mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
+    fireEvent.click(allowBtn);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    mocks.userId = "owner-banner-2";
+    publishValidatedAuthSessionOwner("owner-banner-2");
+    view.rerender(<EmailOptInBanner />);
+
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeEnabled();
   });
 
   it("stays hidden when user already made an explicit email choice or is on Account settings", async () => {
@@ -234,45 +464,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       },
     ]);
 
-  it("portals as a fixed top-center floating overlay outside the Dashboard container without blocking page clicks", async () => {
-    const { container } = render(<EmailOptInBanner />);
-    const overlay = await screen.findByTestId("one-email-optin-overlay");
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    // Portaled to document.body outside the Dashboard page div so it never pushes cards down
-    expect(container.contains(overlay)).toBe(false);
-    expect(document.body.contains(overlay)).toBe(true);
-    expect(overlay.className).toContain("fixed");
-    expect(overlay.className).toContain("pointer-events-none");
-    expect(banner.className).toContain("pointer-events-auto");
-  });
-
-  it("floats 8px below the measured top app shell so it never overlaps the Online badge or Avatar", async () => {
-    const topShell = document.createElement("div");
-    topShell.setAttribute("data-testid", "app-top-shell-layout");
-    topShell.getBoundingClientRect = () =>
-      ({
-        top: 0,
-        left: 0,
-        right: 1280,
-        bottom: 60,
-        width: 1280,
-        height: 60,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    document.body.appendChild(topShell);
-
-    try {
-      render(<EmailOptInBanner />);
-      const overlay = await screen.findByTestId("one-email-optin-overlay");
-      expect(overlay.style.top).toBe("68px");
-    } finally {
-      topShell.remove();
-    }
-  });
-
-  it("unmounts its floating portal immediately when the retained Dashboard tab goes inactive", async () => {
+  it("unmounts its dialog immediately when the retained Dashboard tab goes inactive", async () => {
     const { rerender } = render(
       <RetainedTabActiveProvider active={true}>
         <EmailOptInBanner />
@@ -332,18 +524,19 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
     view.rerender(<EmailOptInBanner />);
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
+    expect(mocks.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
   });
 
   it("uses simple everyday words without internal jargon", async () => {
     render(<EmailOptInBanner />);
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    expect(banner.textContent).not.toMatch(/workflow|nudge|post-visit/i);
+    const dialog = await screen.findByTestId("one-email-optin-banner");
+    expect(dialog.textContent).not.toMatch(/workflow|nudge|post-visit/i);
   });
 
-  it("stays open with an alert and does not dismiss when saving fails", async () => {
+  it("stays open with an alert and does not dismiss when saving Allow fails", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
 
@@ -381,7 +574,9 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save reminder preferences" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save reminder preferences", hidden: true }),
+    );
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
@@ -416,7 +611,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save email preference" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save email preference", hidden: true }));
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
@@ -439,7 +634,10 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
     render(<DashboardWithUnifiedAccountPanel />);
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
-    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    const masterSwitch = await screen.findByRole("switch", {
+      name: EMAIL_MASTER_TITLE,
+      hidden: true,
+    });
     fireEvent.click(masterSwitch);
 
     mocks.fetch.mockResolvedValueOnce(
@@ -451,7 +649,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences", hidden: true }));
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
