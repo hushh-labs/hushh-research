@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR/../.." rev-parse --show-toplevel)"
 CONSENT_DIR="$REPO_ROOT/consent-protocol"
-ENV_FILE="$CONSENT_DIR/.env.local"
+ENV_FILE="$CONSENT_DIR/.env.offline"
 DB_SCHEMA="$CONSENT_DIR/db/offline_schema.sql"
 DB_PATH="$CONSENT_DIR/tmp/hushh-offline.db"
 
@@ -51,20 +51,16 @@ done
 
 # ── Pre-flight checks ────────────────────────────────────────────────────────
 
-if [ ! -f "$ENV_FILE" ]; then
-  die "Offline env file not found: $ENV_FILE"
-  echo "Run: scripts/env/bootstrap_offline.sh"
-fi
-
 if [ ! -f "$DB_SCHEMA" ]; then
   die "Offline schema not found: $DB_SCHEMA"
-  echo "Run: scripts/env/bootstrap_offline.sh"
 fi
 
-if [ ! -f "$DB_PATH" ]; then
-  echo "==> Offline DB not initialized. Running bootstrap..."
+if [ ! -f "$ENV_FILE" ] || [ ! -f "$DB_PATH" ]; then
+  echo "==> Offline env or DB not initialized. Running bootstrap..."
   bash "$REPO_ROOT/scripts/env/bootstrap_offline.sh"
 fi
+
+[ -f "$ENV_FILE" ] || die "Offline env file not found: $ENV_FILE (run scripts/env/bootstrap_offline.sh)"
 
 # Verify Python dependencies
 if ! python3 -c "import sqlite3" 2>/dev/null; then
@@ -74,8 +70,7 @@ fi
 # Check backend virtualenv
 BACKEND_VENV_PYTHON="$CONSENT_DIR/.venv/bin/python"
 if [ ! -x "$BACKEND_VENV_PYTHON" ]; then
-  die "Missing backend virtualenv: $BACKEND_VENV_PYTHON"
-  echo "Run: cd consent-protocol && uv sync --frozen --group dev"
+  die "Missing backend virtualenv: $BACKEND_VENV_PYTHON (run: cd consent-protocol && uv sync --frozen --group dev)"
 fi
 
 # ── Stop existing backend on :8000 ───────────────────────────────────────────
@@ -130,6 +125,13 @@ echo ""
 echo "Starting backend on :8000..."
 echo ""
 
+# Export the offline env into the process. The backend loads .env and then
+# .env.local with override=False, so values already in the process env win;
+# this keeps a leftover cloud-profile .env from overriding offline settings.
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
 export DB_OFFLINE=1
 
 if [ -n "$reload_flag" ]; then

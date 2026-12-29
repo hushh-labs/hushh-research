@@ -194,6 +194,10 @@ claude_desktop_config.generated.json
 # Hushh Security Policy - Secrets and Credentials
 .env
 .env.*
+# Re-allow committed templates; the earlier exceptions are overridden by the
+# .env.* rule above because the last matching pattern wins.
+!.env.example
+!.env.*.example
 *.pem
 *.key
 *credentials*.json

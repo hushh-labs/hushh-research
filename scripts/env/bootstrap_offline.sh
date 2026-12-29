@@ -5,8 +5,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR/../.." rev-parse --show-toplevel)"
 CONSENT_DIR="$REPO_ROOT/consent-protocol"
 DB_SCHEMA="$CONSENT_DIR/db/offline_schema.sql"
-ENV_TEMPLATE="$CONSENT_DIR/.env.local.offline"
-ENV_TARGET="$CONSENT_DIR/.env.local"
+# The template is committed (.env.*.example is the only .env.* pattern the
+# consent-protocol .gitignore allows). The target is a dedicated, gitignored
+# file so offline mode never edits the .env.local overlay other tools share.
+ENV_TEMPLATE="$CONSENT_DIR/.env.offline.example"
+ENV_TARGET="$CONSENT_DIR/.env.offline"
 
 die() {
   echo "Error: $*" >&2
@@ -35,15 +38,37 @@ echo "    Schema applied to $CONSENT_DIR/tmp/hushh-offline.db"
 TABLE_COUNT=$(sqlite3 "$CONSENT_DIR/tmp/hushh-offline.db" "SELECT count(*) FROM sqlite_master WHERE type='table';")
 echo "    Tables created: $TABLE_COUNT"
 
-# ── Copy env template ────────────────────────────────────────────────────────
+# ── Create env file with generated local keys ───────────────────────────────
 
 if [ -f "$ENV_TARGET" ]; then
   echo "==> Env file already exists: $ENV_TARGET"
-  echo "    Skip copying. Edit it manually if needed."
+  echo "    Keeping it. Delete it and rerun to regenerate."
 else
-  echo "==> Copying offline env template..."
-  cp "$ENV_TEMPLATE" "$ENV_TARGET"
-  echo "    Created $ENV_TARGET"
+  echo "==> Creating offline env file from template..."
+  # Fill the keys the template leaves empty with fresh random values. They are
+  # local-only development keys, written to a gitignored file and never printed.
+  (umask 077 && python3 - "$ENV_TEMPLATE" "$ENV_TARGET" <<'PY'
+import secrets
+import sys
+
+template_path, target_path = sys.argv[1], sys.argv[2]
+generated = {
+    "APP_SIGNING_KEY": lambda: secrets.token_hex(32),
+    "VAULT_DATA_KEY": lambda: secrets.token_hex(32),
+    "REVIEWER_VAULT_PASSPHRASE": lambda: secrets.token_urlsafe(24),
+}
+lines = []
+with open(template_path, encoding="utf-8") as handle:
+    for line in handle:
+        key, sep, value = line.rstrip("\n").partition("=")
+        if sep and key in generated and not value.strip():
+            line = f"{key}={generated[key]()}\n"
+        lines.append(line)
+with open(target_path, "w", encoding="utf-8") as handle:
+    handle.writelines(lines)
+PY
+  )
+  echo "    Created $ENV_TARGET (local keys generated)"
 fi
 
 # ── Verify Python dependencies ───────────────────────────────────────────────
@@ -67,14 +92,12 @@ echo "  Env file:   $ENV_TARGET"
 echo "  Schema:     $DB_SCHEMA"
 echo ""
 echo "  To start the backend:"
-echo "    1. Set DB_OFFLINE=1 in $ENV_TARGET"
-echo "    2. Run:  $REPO_ROOT/bin/hushh backend --mode offline"
-echo ""
-echo "  To start the frontend:"
-echo "    1. Set DB_OFFLINE=1 in consent-protocol/.env"
-echo "    2. Run:  $REPO_ROOT/bin/hushh web --mode offline"
+echo "    $REPO_ROOT/bin/hushh backend --mode offline"
 echo ""
 echo "  Reviewer login (bypasses Firebase):"
 echo "    POST /api/app-config/review-mode/session?local=1"
+echo "    body: {\"smoke_passphrase\": \"<REVIEWER_VAULT_PASSPHRASE from $ENV_TARGET>\"}"
+echo ""
+echo "  The frontend has no offline mode yet; see consent-protocol/OFFLINE_MODE.md."
 echo ""
 echo "============================================================"

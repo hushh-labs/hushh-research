@@ -21,6 +21,8 @@ Choose the narrowest lane that matches the work:
 - standalone backend contributor: use the aligned path in [consent-protocol/README.md](./consent-protocol/README.md)
 - maintainer/operator: use [docs/operations/README.md](./docs/operations/README.md)
 
+No Google Cloud access? The `local` and `uat` profiles read secrets from the project's cloud, so `./bin/hushh bootstrap` cannot hydrate them for an outside contributor. For backend work you can still run `./bin/hushh backend --mode offline`, which uses SQLite, a local reviewer login and mock AI with no cloud dependency. See [consent-protocol/OFFLINE_MODE.md](./consent-protocol/OFFLINE_MODE.md). The app itself still needs a profile from a maintainer.
+
 ## The Product Contract
 
 Hussh is built around four invariants:
