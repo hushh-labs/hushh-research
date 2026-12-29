@@ -339,7 +339,7 @@ KNOWN_ROOTS = frozenset(
 )
 KNOWN_ROOT_FILES = frozenset(
     {
-        ".gitattributes", ".gitignore", ".gitleaks.toml", ".gitleaksignore",
+        ".gcloudignore", ".gitattributes", ".gitignore", ".gitleaks.toml", ".gitleaksignore",
         "AGENTS.md", "LICENSE", "LICENSES", "Makefile", "NOTICE", "README.md",
         "llms.txt",
         # Recognize removal of retired, tracked documentation generators.
@@ -430,6 +430,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if root not in KNOWN_ROOTS and path not in KNOWN_ROOT_FILES:
         return frozenset(), f"unrecognized changed path: {path}"
     if path in {
+        # Decides what every image build receives, like image_input_manifest.py.
+        ".gcloudignore",
         "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
