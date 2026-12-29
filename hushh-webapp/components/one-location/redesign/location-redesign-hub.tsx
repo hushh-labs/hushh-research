@@ -2351,7 +2351,7 @@ function LocationUpdatesPausedBanner({
           type="button"
           size="sm"
           variant="secondary"
-          className="min-h-9 shrink-0 rounded-full"
+          className="min-h-11 shrink-0 rounded-full"
           disabled={busy}
           onClick={onResume}
           data-testid={`${testId}-resume`}

@@ -464,9 +464,9 @@ describe("PeopleHub requests sent manage surface", () => {
     const banner = screen.getByTestId("one-location-people-paused-banner");
     expect(banner.textContent).toContain("Updates paused until");
     expect(banner.textContent).toContain("SMS alerts (Save My Soul) stay ready.");
-    fireEvent.click(
-      within(banner).getByRole("button", { name: "Resume" }),
-    );
+    const resumeBtn = within(banner).getByRole("button", { name: "Resume" });
+    expect(resumeBtn.className).toContain("min-h-11");
+    fireEvent.click(resumeBtn);
     expect(onResumeLocationUpdates).toHaveBeenCalledTimes(1);
   });
 

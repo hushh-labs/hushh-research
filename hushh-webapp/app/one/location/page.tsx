@@ -322,7 +322,9 @@ import {
 import {
   deriveLocationEnabled,
   readOneLocationControlState,
+  readTimedPauseRestorePreviewPreference,
   updateOneLocationControlState,
+  writeTimedPauseRestorePreviewPreference,
   type AutoApproveScope,
 } from "@/lib/one-location/location-control-state";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -12174,6 +12176,7 @@ export function OneLocationAgentPageContent({
           };
         }
         if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          writeTimedPauseRestorePreviewPreference(auth.userId, null);
           void resumeLocationUpdates(vaultOwnerToken)
             .then((updated) => {
               if (auth.userId) {
@@ -12253,6 +12256,7 @@ export function OneLocationAgentPageContent({
       setBusy((current) => (current === "selfLocation" ? null : current));
 
       automaticPrivatePublishingAllowedRef.current = false;
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
       updateOneLocationControlState(auth.userId, (current) => ({
         ...current,
         paused: true,
@@ -14538,43 +14542,6 @@ export function OneLocationAgentPageContent({
     [auth.userId, vaultOwnerToken],
   );
 
-  const restorePreviewAfterTimedPauseRef = useRef<boolean | null>(null);
-
-  const readTimedPauseRestorePreview = useCallback((userId: string): boolean | null => {
-    if (restorePreviewAfterTimedPauseRef.current !== null) {
-      return restorePreviewAfterTimedPauseRef.current;
-    }
-    if (typeof window === "undefined") return null;
-    try {
-      const stored = window.sessionStorage.getItem(
-        `one_location_timed_pause_restore_preview_v1:${userId}`,
-      );
-      if (stored === "1") return true;
-      if (stored === "0") return false;
-      return null;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const writeTimedPauseRestorePreview = useCallback(
-    (userId: string, restore: boolean | null) => {
-      restorePreviewAfterTimedPauseRef.current = restore;
-      if (typeof window === "undefined") return;
-      try {
-        const key = `one_location_timed_pause_restore_preview_v1:${userId}`;
-        if (restore === null) {
-          window.sessionStorage.removeItem(key);
-        } else {
-          window.sessionStorage.setItem(key, restore ? "1" : "0");
-        }
-      } catch {
-        // Session storage unavailable; in-memory ref still tracks this session.
-      }
-    },
-    [],
-  );
-
   const handleTimedPauseLocationUpdates = useCallback(
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
@@ -14591,7 +14558,7 @@ export function OneLocationAgentPageContent({
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
         LocationAccountSettingsResource.write(auth.userId, updated);
-        writeTimedPauseRestorePreview(auth.userId, wasLocationActive);
+        writeTimedPauseRestorePreviewPreference(auth.userId, wasLocationActive);
         updateOneLocationControlState(auth.userId, (current) => ({
           ...current,
           paused: true,
@@ -14616,7 +14583,6 @@ export function OneLocationAgentPageContent({
       locationControl.selfPreviewEnabled,
       locationEnabled,
       vaultOwnerToken,
-      writeTimedPauseRestorePreview,
     ],
   );
 
@@ -14634,13 +14600,10 @@ export function OneLocationAgentPageContent({
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
       LocationAccountSettingsResource.write(auth.userId, updated);
-      const priorActive = readTimedPauseRestorePreview(auth.userId);
-      writeTimedPauseRestorePreview(auth.userId, null);
-      const shouldRestorePreview =
-        priorActive === true ||
-        (priorActive === null && permission?.state === "granted");
+      const priorActive = readTimedPauseRestorePreviewPreference(auth.userId);
+      writeTimedPauseRestorePreviewPreference(auth.userId, null);
       const canRestorePreview =
-        shouldRestorePreview && !locationBlockReason(permission);
+        priorActive === true && !locationBlockReason(permission);
       if (canRestorePreview) {
         automaticPrivatePublishingAllowedRef.current = true;
         updateOneLocationControlState(auth.userId, (current) => ({
@@ -14677,9 +14640,7 @@ export function OneLocationAgentPageContent({
     auth.userId,
     ensureForegroundLocationReady,
     permission,
-    readTimedPauseRestorePreview,
     vaultOwnerToken,
-    writeTimedPauseRestorePreview,
   ]);
 
   useEffect(() => {

@@ -32,6 +32,8 @@ export type OneLocationControlState = {
 };
 
 const PAUSED_PREFERENCE_PREFIX = "one_location_updates_paused_v1:";
+const TIMED_PAUSE_RESTORE_PREVIEW_PREFIX =
+  "one_location_timed_pause_restore_preview_v1:";
 /**
  * Deliberately not the old `one_location_auto_share_v1:` key. That value meant
  * "keep publishing to approved shares"; reusing it would silently read a
@@ -50,6 +52,7 @@ const EMPTY_STATE: OneLocationControlState = {
 };
 
 const runtimeByUser = new Map<string, OneLocationControlState>();
+const timedPauseRestoreFallbackByUser = new Map<string, boolean>();
 const listenersByUser = new Map<
   string,
   Set<(state: OneLocationControlState) => void>
@@ -62,6 +65,55 @@ function cloneState(state: OneLocationControlState): OneLocationControlState {
 
 function pausedPreferenceKey(userId: string): string {
   return `${PAUSED_PREFERENCE_PREFIX}${userId}`;
+}
+
+function timedPauseRestorePreviewKey(userId: string): string {
+  return `${TIMED_PAUSE_RESTORE_PREVIEW_PREFIX}${userId}`;
+}
+
+export function readTimedPauseRestorePreviewPreference(
+  userId: string | null | undefined,
+): boolean | null {
+  if (!userId) return null;
+  if (typeof window !== "undefined") {
+    try {
+      const stored = window.localStorage.getItem(
+        timedPauseRestorePreviewKey(userId),
+      );
+      if (stored === "1") return true;
+      if (stored === "0") return false;
+      return null;
+    } catch {
+      return timedPauseRestoreFallbackByUser.get(userId) ?? null;
+    }
+  }
+  return timedPauseRestoreFallbackByUser.get(userId) ?? null;
+}
+
+export function writeTimedPauseRestorePreviewPreference(
+  userId: string | null | undefined,
+  restore: boolean | null,
+): void {
+  if (!userId) return;
+  if (typeof window !== "undefined") {
+    try {
+      const key = timedPauseRestorePreviewKey(userId);
+      if (restore === null) {
+        window.localStorage.removeItem(key);
+      } else {
+        window.localStorage.setItem(key, restore ? "1" : "0");
+      }
+      timedPauseRestoreFallbackByUser.delete(userId);
+      return;
+    } catch {
+      // Fall back to process-local memory when localStorage is unavailable.
+    }
+  }
+  if (restore === null) {
+    timedPauseRestoreFallbackByUser.delete(userId);
+  } else {
+    timedPauseRestoreFallbackByUser.set(userId, restore);
+  }
 }
 
 function readPausedPreference(userId: string): boolean {
@@ -212,9 +264,11 @@ export function forgetOneLocationControlPreference(
 ): void {
   if (!userId) return;
   runtimeByUser.delete(userId);
+  timedPauseRestoreFallbackByUser.delete(userId);
   if (typeof window !== "undefined") {
     try {
       window.localStorage.removeItem(pausedPreferenceKey(userId));
+      window.localStorage.removeItem(timedPauseRestorePreviewKey(userId));
       window.localStorage.removeItem(
         `${LEGACY_AUTO_APPROVE_PREFERENCE_PREFIX}${userId}`,
       );
