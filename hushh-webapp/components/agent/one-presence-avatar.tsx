@@ -103,6 +103,18 @@ function whenIdle(task: () => void) {
   return () => window.clearTimeout(id);
 }
 
+/**
+ * Waits until the surface has been painted before a clip may start: opening or
+ * coming back to One is a move, and a play, seek or decode in its first frame is
+ * time taken from it.
+ */
+function afterArrival(task: () => void) {
+  let id = window.requestAnimationFrame(() => {
+    id = window.requestAnimationFrame(task);
+  });
+  return () => window.cancelAnimationFrame(id);
+}
+
 /** Calls back once the next frame of `video` has actually been presented. */
 function whenFramePresented(video: HTMLVideoElement, task: () => void) {
   if (typeof video.requestVideoFrameCallback === "function") {
@@ -164,19 +176,25 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
         : null;
     let visible = typeof IntersectionObserver === "undefined";
     let disposed = false;
+    let cancelArrival: (() => void) | undefined;
     const sync = () => {
       if (disposed) return;
+      cancelArrival?.();
       const reduced = Boolean(preference?.matches);
-      const active = visible && !reduced && !document.hidden &&
+      const wanted = visible && !reduced && !document.hidden &&
         appInteractionCoordinator.getLifecycleSnapshot().state === "active";
-      setMode((current) =>
-        current.known &&
-        current.reduced === reduced &&
-        current.active === active &&
-        current.nativeAlpha === nativeAlpha
+      // Stopping is immediate; starting waits for the arrival to be painted.
+      const apply = (arrived: boolean) => setMode((current) => {
+        const active = wanted && (arrived || current.active);
+        return current.known &&
+          current.reduced === reduced &&
+          current.active === active &&
+          current.nativeAlpha === nativeAlpha
           ? current
-          : { reduced, active, known: true, nativeAlpha },
-      );
+          : { reduced, active, known: true, nativeAlpha };
+      });
+      apply(false);
+      if (wanted) cancelArrival = afterArrival(() => apply(true));
     };
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries.at(-1)?.isIntersecting ?? false;
@@ -189,6 +207,10 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
     sync();
     return () => {
       disposed = true;
+      cancelArrival?.();
+      // A retained tab keeps its state while hidden. Without this it would come
+      // back as active and start the clip in the very frame that reveals it.
+      setMode((current) => current.active ? { ...current, active: false } : current);
       observer?.disconnect();
       unsubscribe();
       preference?.removeEventListener?.("change", sync);
@@ -360,13 +382,13 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
       {ONE_PRESENCE_STATES.map(pose => {
         const isShown = pose === shown;
         const underneath = !isShown && trail.includes(pose);
-        const running = active && (isShown || pose === target || underneath);
+        const wanted = isShown || pose === target || underneath;
         const videoSrc = known && loaded.includes(pose)
           ? (nativeAlpha ? onePresenceAlphaVideoSrc(pose) : onePresenceVideoSrc(pose))
           : undefined;
         return (
           <PresenceVideoLayer key={pose} pose={pose} src={videoSrc}
-            play={running}
+            playback={!active ? "held" : wanted ? "playing" : "parked"}
             useWhiteKeyBackdrop={useSvgWhiteKey}
             layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
             style={{
@@ -386,10 +408,11 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   );
 }
 
-function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
+function PresenceVideoLayer({ pose, src, playback, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
   pose: OnePresenceState;
   src: string | undefined;
-  play: boolean;
+  /** `held` pauses where the clip is; `parked` also returns it to its first frame. */
+  playback: "playing" | "held" | "parked";
   useWhiteKeyBackdrop: boolean;
   layer: "current" | "incoming" | "parked";
   style: React.CSSProperties;
@@ -399,7 +422,9 @@ function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style
   onUnavailable: (pose: OnePresenceState) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const playing = useRef(false);
+  // Where the clip is in its pass. It outlives a pause, so coming back continues
+  // from the frame on screen instead of seeking to the start and decoding again.
+  const pass = useRef<"parked" | "opening" | "resting" | "running">("parked");
   const { loop, startSec, restSec, rate } = ONE_PRESENCE_VIDEO[pose];
   const latest = useRef({ onPresented });
   useLayoutEffect(() => { latest.current = { onPresented }; }, [onPresented]);
@@ -407,15 +432,15 @@ function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (!play) {
-      if (playing.current) {
+    if (playback === "held") return;
+    if (playback === "parked") {
+      if (pass.current !== "parked") {
         // Back to the first frame while hidden, so the next start needs no seek.
-        playing.current = false;
+        pass.current = "parked";
         rewind(video, startSec);
       }
       return;
     }
-    playing.current = true;
     const restMs = (restSec ?? 0) * 1000;
     let cancelled = false;
     let cancelFrame: (() => void) | undefined;
@@ -426,20 +451,31 @@ function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style
     };
     // Hold on the first frame, which faces the person, then play the clip.
     const rest = () => {
+      pass.current = "resting";
       window.clearTimeout(restTimer);
       restTimer = window.setTimeout(() => {
         if (cancelled) return;
+        pass.current = "running";
         rewind(video, startSec);
         start();
       }, restMs);
     };
     const begin = () => {
       if (cancelled) return;
-      rewind(video, startSec);
+      if (pass.current === "resting") {
+        rest();
+        return;
+      }
+      if (pass.current === "parked") {
+        pass.current = "opening";
+        rewind(video, startSec);
+      }
       cancelFrame?.();
       cancelFrame = whenFramePresented(video, () => {
         if (cancelled) return;
         latest.current.onPresented(pose);
+        if (pass.current !== "opening") return;
+        pass.current = "running";
         // The first frame is on screen; keep it there for the opening rest.
         if (restMs > 0) {
           video.pause();
@@ -460,19 +496,18 @@ function PresenceVideoLayer({ pose, src, play, useWhiteKeyBackdrop, layer, style
       window.clearTimeout(restTimer);
       video.removeEventListener("ended", onPassEnded);
       video.removeEventListener("loadedmetadata", begin);
-      // Activity disconnects effects while keeping the video mounted. Pause
-      // here even when no play=false render follows. That render still owns
-      // the parked pose's rewind, so retain the playing flag until then.
+      // Activity disconnects effects while keeping the video mounted, so pause
+      // here even when no further render follows. `pass` stays as it is.
       video.pause();
     };
-  }, [play, pose, rate, restSec, startSec]);
+  }, [playback, pose, rate, restSec, startSec]);
 
   return (
     <video ref={videoRef} src={src} muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
       data-one-presence-artwork={pose} data-one-presence-layer={layer}
       className={`absolute inset-0 size-full ${useWhiteKeyBackdrop ? "bg-white" : "bg-transparent"} object-contain`} style={style}
-      onLoadedMetadata={(event) => { if (!playing.current) rewind(event.currentTarget, startSec); }}
+      onLoadedMetadata={(event) => { if (pass.current === "parked") rewind(event.currentTarget, startSec); }}
       onCanPlay={() => onWarm(pose)}
       onError={() => { onUnavailable(pose); onWarm(pose); }}
       onEnded={() => onEnded(pose)} />

@@ -70,7 +70,13 @@ afterEach(() => {
 });
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const setViewport = (isIntersecting: boolean) => act(() => viewport.forEach(callback => callback([{ isIntersecting }])));
+/** Tells the avatar whether it is on screen, without letting a frame pass. */
+const reveal = (isIntersecting: boolean) => act(() => viewport.forEach(callback => callback([{ isIntersecting }])));
+/** The same, followed by the two frames a clip waits for before it starts. */
+const setViewport = (isIntersecting: boolean) => {
+  reveal(isIntersecting);
+  act(() => { vi.advanceTimersByTime(32); });
+};
 
 function mount(initial: OnePresenceState = "connected") {
   const element = (state: OnePresenceState) => (
@@ -421,6 +427,38 @@ describe("One mascot video", () => {
     await advance();
     expect(current()).toBe(video);
     expect(playing(video)).toBe(true);
+  });
+
+  it("comes back on the frame it left, and starts only after the arrival is painted", async () => {
+    const tab = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}><OnePresenceAvatar state="thinking" /></Activity>
+    );
+    const view = render(tab("visible"));
+    setViewport(true);
+    const video = view.container.querySelector<HTMLVideoElement>('video[data-one-presence-artwork="thinking"]')!;
+    present(video);
+    video.currentTime = 1.4;
+    const seek = vi.spyOn(video, "currentTime", "set");
+    const leaveAndReturn = [
+      () => { view.rerender(tab("hidden")); view.rerender(tab("visible")); reveal(true); },
+      () => {
+        for (const state of ["inactive", "active"]) {
+          lifecycle.state = state;
+          act(() => lifecycle.listeners.forEach(listener => listener()));
+        }
+      },
+    ];
+    for (const move of leaveAndReturn) {
+      play.mockClear();
+      move();
+      // The arrival frame: the last frame is on screen and nothing touches the clip.
+      expect(view.container.querySelector<HTMLElement>("[data-one-presence-still]")!.style.opacity).toBe("0");
+      expect(play).not.toHaveBeenCalled();
+      await advance(32);
+      expect(play.mock.calls).toEqual([[video]]);
+      expect(seek).not.toHaveBeenCalled();
+      expect(video.currentTime).toBe(1.4);
+    }
   });
 
   it("pauses every layer while offscreen and resumes only the current pose", async () => {

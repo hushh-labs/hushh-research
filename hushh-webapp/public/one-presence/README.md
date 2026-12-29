@@ -135,9 +135,13 @@ reduced-motion preference has been read, and reduced motion never requests a
 video.
 
 Playback starts only on visible surfaces when the app is active and reduced
-motion is off. Every layer pauses offscreen or in the background and rewinds to
-its first frame, so it restarts with no seek. `idle-backup.mp4` is the earlier
-resting clip, kept in case the idle loop point ever needs to change.
+motion is off. Every layer pauses offscreen or in the background and keeps the
+frame it is on. Opening chat or coming back to it shows that frame, or the
+still, at once; playback starts two animation frames later and goes on from
+there, so the arrival itself has no seek and no new decode. A pose that is no
+longer shown rewinds to its first frame, so its next start needs no seek.
+`idle-backup.mp4` is the earlier resting clip, kept in case the idle loop point
+ever needs to change.
 
 The Rive files and the earlier stills (`compact/*`, `hd/*`, `*-hd.png`,
 `*.webp`) stay in the repository because the asset builder regenerates and
