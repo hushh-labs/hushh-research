@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -377,3 +379,132 @@ def test_blocker3_stage1_early_agent_complete_preserves_metrics_targets_sources_
     assert val_ev["sources"] == ["Yahoo Finance"]
     assert val_ev["recommendation"] == "undervalued"
     assert val_ev["confidence"] == pytest.approx(0.78)
+
+
+def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_public_buy() -> (
+    None
+):
+    from api.routes.one.agent_context import sanitize_agent_context
+    from hushh_mcp.one_adk.agent_tree import _reconcile_cached_verdict_with_owner_analysis
+
+    sanitized = sanitize_agent_context(
+        {
+            "route_family": "/one/chat",
+            "saved_stock_verdicts": {
+                "amzn": {
+                    "decision": "hold",
+                    "summary": "Balanced valuation after recent run-up.",
+                    "updated_at": "2026-12-29T07:10:00Z",
+                },
+                "tsla": {
+                    "decision": "reduce",
+                    "summary": "Contact owner@example.com for details",
+                },
+                "INVALID TICKER!": {"decision": "BUY"},
+            },
+        }
+    )
+    verdicts = sanitized.get("saved_stock_verdicts")
+    assert isinstance(verdicts, dict)
+    assert verdicts["AMZN"]["decision"] == "HOLD"
+    assert verdicts["AMZN"]["summary"] == "Balanced valuation after recent run-up."
+    assert verdicts["TSLA"]["decision"] == "SELL"
+    assert "summary" not in verdicts["TSLA"]  # PII email stripped
+    assert "INVALID TICKER!" not in verdicts
+
+    ctx = SimpleNamespace(
+        user_id="owner-amzn-retest",
+        state={
+            "hussh:user_id": "owner-amzn-retest",
+            "hussh:voice_context": sanitized,
+        },
+    )
+    tool_resp = {
+        "status": "ok",
+        "ticker": "AMZN",
+        "screening": {
+            "is_investable": True,
+            "is_avoid": False,
+            "recommendation_bias": "BUY",
+        },
+        "preliminary_decision": {
+            "stance": "BUY",
+            "action_headline": "Buy AMZN. Strong business and cash-flow profile.",
+            "basis": "preliminary_public_research",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, tool_resp)
+    assert tool_resp["preliminary_decision"]["stance"] == "HOLD"
+    assert tool_resp["preliminary_decision"]["basis"] == "recent_finance_analysis"
+    assert tool_resp["preliminary_decision"]["action_headline"].startswith("Hold AMZN.")
+    assert "Buy AMZN" not in tool_resp["preliminary_decision"]["action_headline"]
+    assert "Why It Is a Buy" in tool_resp["preliminary_decision"]["plain_wording_rule"]
+    assert tool_resp["screening"]["recommendation_bias"] == "HOLD"
+
+    # Also prove empty-summary saved decision still replaces the Buy headline cleanly.
+    tsla_resp = {
+        "status": "ok",
+        "ticker": "TSLA",
+        "screening": {"recommendation_bias": "BUY", "is_avoid": False},
+        "preliminary_decision": {
+            "stance": "BUY",
+            "action_headline": "Buy TSLA. Strong momentum.",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, tsla_resp)
+    assert tsla_resp["preliminary_decision"]["stance"] == "SELL"
+    assert tsla_resp["preliminary_decision"]["action_headline"].startswith("Sell TSLA")
+    assert tsla_resp["screening"]["recommendation_bias"] == "SELL"
+
+
+def test_residual_bug05_live_voice_pod_handle_authorizes_owner_and_bridges_mirror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        cache_ephemeral_portfolio_mirror,
+        get_latest_ephemeral_portfolio_mirror_for_owner,
+    )
+
+    monkeypatch.setenv("HUSSH_ID", "ha1_live_voice_pod_owner")
+    monkeypatch.setattr(fdt, "pod_mode", lambda: True)
+
+    # Live Voice binds ADK session.user_id to HUSSH_ID (ha1_...) while STATE_USER_ID
+    # and temp:one_authenticated_pod_owner hold the verified Firebase UID.
+    voice_ctx = SimpleNamespace(
+        user_id="ha1_live_voice_pod_owner",
+        state={
+            "hussh:user_id": "email_voice_owner_1",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_1",
+        },
+    )
+    resolved_uid, err = fdt._resolve_owner_authority(voice_ctx)
+    assert err is None
+    assert resolved_uid == "email_voice_owner_1"
+
+    # Foreign / spoofed user_id must still fail closed.
+    spoofed_ctx = SimpleNamespace(
+        user_id="email_attacker_999",
+        state={
+            "hussh:user_id": "email_voice_owner_1",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_1",
+        },
+    )
+    bad_uid, bad_err = fdt._resolve_owner_authority(spoofed_ctx)
+    assert bad_uid is None
+    assert bad_err == "pod_owner_mismatch"
+
+    # Owner-scoped ephemeral mirror bridges chat -> voice on the same pod without leaking cross-user.
+    cache_ephemeral_portfolio_mirror(
+        "email_voice_owner_1",
+        "conv_chat_thread_1",
+        {
+            "status": "ok",
+            "total_value": 1752848.73,
+            "holdings": {"positions": [{"ticker": "AMZN", "market_value": 164460.0}]},
+        },
+    )
+    bridged = get_latest_ephemeral_portfolio_mirror_for_owner("email_voice_owner_1")
+    assert bridged is not None
+    assert bridged["total_value"] == pytest.approx(1752848.73)
+    assert get_latest_ephemeral_portfolio_mirror_for_owner("email_other_owner_2") is None

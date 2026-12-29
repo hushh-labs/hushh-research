@@ -797,12 +797,44 @@ async def run_one_live_session(
                 active_resume_ref = resumption_handle
     else:
         resolved_provider_handle = resumption_handle
+    live_portfolio_mirror: dict[str, Any] | None = None
+    if private is not None and private.user_id:
+        try:
+            from hushh_mcp.services.pod_pkm_resolver import ready_pod_pkm_store
+
+            pod_store = await ready_pod_pkm_store(private.user_id)
+            if pod_store is not None:
+                raw_mirror = await pod_store.read_financial_mirror(
+                    private.user_id, expected_owner_id=private.user_id
+                )
+                if isinstance(raw_mirror, dict):
+                    live_portfolio_mirror = raw_mirror
+        except Exception:  # noqa: BLE001 - absent mirror falls back cleanly
+            live_portfolio_mirror = None
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_IN_POD_PORTFOLIO_MIRROR,
+        STATE_PORTFOLIO_THREAD_ID,
+    )
+
     session = await runner.session_service.create_session(
         app_name=ONE_APP_NAME,
         user_id=session_user,
         session_id=session_id,
         state={
             STATE_USER_ID: uid or "",
+            **(
+                {
+                    "temp:one_authenticated_pod_owner": private.user_id,
+                    STATE_PORTFOLIO_THREAD_ID: session_id,
+                }
+                if private is not None and private.user_id
+                else {}
+            ),
+            **(
+                {STATE_IN_POD_PORTFOLIO_MIRROR: live_portfolio_mirror}
+                if live_portfolio_mirror is not None
+                else {}
+            ),
             # Consent tokens arrive via the first app_context frame (they are
             # never placed in URLs); tools fail closed until then.
             STATE_CONSENT_TOKEN: private.consent_token if private else "",

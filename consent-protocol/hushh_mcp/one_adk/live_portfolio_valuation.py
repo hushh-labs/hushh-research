@@ -850,6 +850,102 @@ def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any
         return dict(entry[1])
 
 
+def resolve_owner_stock_verdict(
+    tool_context: Any,
+    *,
+    owner_id: str,
+    ticker: str,
+) -> dict[str, Any] | None:
+    """Resolve the owner's authoritative saved Finance analysis verdict for one ticker.
+
+    Checks the owner's vault-decrypted saved decisions attached to the current turn's
+    sanitized context FIRST (cross-worker/pod authoritative), then falls back to the
+    in-process committee verdict cache for the same worker.
+    """
+    clean_ticker = str(ticker or "").strip().upper()
+    if not clean_ticker:
+        return None
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    if callable(getter):
+        voice_ctx = getter("hussh:voice_context")
+        if isinstance(voice_ctx, dict):
+            saved_map = voice_ctx.get("saved_stock_verdicts")
+            if isinstance(saved_map, dict):
+                entry = saved_map.get(clean_ticker)
+                if isinstance(entry, dict):
+                    stance = _canonical_plain_stance(entry.get("decision") or entry.get("stance"))
+                    if stance:
+                        return {
+                            "ticker": clean_ticker,
+                            "stance": stance,
+                            "decision": stance,
+                            "summary": str(entry.get("summary") or "").strip()[:240],
+                            "updated_at": str(entry.get("updated_at") or "").strip()[:40],
+                            "source": "owner_saved_finance_analysis",
+                        }
+    if owner_id:
+        return get_recent_committee_verdict(owner_id=owner_id, ticker=clean_ticker)
+    return None
+
+
+def apply_owner_verdict_to_cached_stock_response(
+    tool_response: dict[str, Any],
+    recent: dict[str, Any] | None,
+) -> bool:
+    """Align a get_cached_stock_verdict response with the owner's saved Finance analysis.
+
+    Reconciles stance, headline, screening bias, and plain_wording_rule so One Chat's
+    streamed prose can never contradict the embedded stock card (e.g. prose saying
+    'Buy AMZN' / 'Why It Is a Buy' while the card shows 'Hold').
+    """
+    if not isinstance(tool_response, dict) or tool_response.get("status") != "ok":
+        return False
+    if not isinstance(recent, dict):
+        return False
+    sym = str(tool_response.get("ticker") or recent.get("ticker") or "").strip().upper()
+    if not sym:
+        return False
+    raw_dec = str(recent.get("stance") or recent.get("decision") or "").strip().upper()
+    plain_dec = _canonical_plain_stance(raw_dec)
+    if plain_dec not in {"BUY", "HOLD", "SELL"}:
+        return False
+    title_dec = plain_dec.title()
+    summary_text = str(recent.get("summary") or "").strip()
+
+    prelim = dict(tool_response.get("preliminary_decision") or {})
+    prelim["stance"] = plain_dec
+    prelim["basis"] = "recent_finance_analysis"
+    if summary_text:
+        prelim["action_headline"] = f"{title_dec} {sym}. {summary_text[:220]}"
+    else:
+        prelim["action_headline"] = (
+            f"{title_dec} {sym} based on your latest saved Finance stock analysis."
+        )
+    prelim["plain_wording_rule"] = (
+        f"AUTHORITATIVE OWNER ANALYSIS: The owner's latest completed Finance analysis for {sym} "
+        f"is {plain_dec} ({title_dec}). You MUST lead directly with '{title_dec} {sym}' and frame "
+        f"the reasoning around why it is a {title_dec}. NEVER write 'Buy {sym}', 'Why It Is a Buy', "
+        f"'Sell {sym}', or any stance contradicting {plain_dec} — your prose MUST match the "
+        f"embedded {title_dec} stock card."
+    )
+    prelim["disclaimer"] = (
+        "Aligned with your latest saved Finance stock analysis (not personal financial advice)."
+    )
+    tool_response["preliminary_decision"] = prelim
+
+    screening = tool_response.get("screening")
+    if isinstance(screening, dict):
+        aligned_screening = dict(screening)
+        aligned_screening["recommendation_bias"] = plain_dec
+        if plain_dec != "SELL":
+            aligned_screening["is_avoid"] = False
+        tool_response["screening"] = aligned_screening
+
+    tool_response["recent_finance_verdict"] = recent
+    return True
+
+
 __all__ = [
     "ASSET_BUCKETS",
     "CASH_EQUIVALENT_SYMBOLS",
@@ -857,6 +953,7 @@ __all__ = [
     "REAL_ASSET_SYMBOLS",
     "apply_live_quote_to_holding",
     "apply_live_quotes_to_holdings",
+    "apply_owner_verdict_to_cached_stock_response",
     "build_target_holding_live_position",
     "classify_holding_asset_bucket",
     "compute_canonical_asset_allocation",
@@ -864,5 +961,7 @@ __all__ = [
     "get_recent_committee_verdict",
     "is_cash_equivalent_holding",
     "plain_loser_action",
+    "record_recent_committee_verdict",
+    "resolve_owner_stock_verdict",
     "record_recent_committee_verdict",
 ]

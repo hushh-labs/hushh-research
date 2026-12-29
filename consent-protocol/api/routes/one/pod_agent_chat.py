@@ -559,6 +559,27 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
 
     state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
     state["temp:one_authenticated_pod_owner"] = owner.owner
+    # Mirror owner-saved Finance verdicts from the unlocked turn context into this pod's
+    # owner-scoped RAM cache so subsequent Voice or Chat turns stay aligned too.
+    saved_verdicts = (
+        state.get("hussh:voice_context", {}).get("saved_stock_verdicts")
+        if isinstance(state.get("hussh:voice_context"), dict)
+        else None
+    )
+    if isinstance(saved_verdicts, dict) and saved_verdicts:
+        try:
+            from hushh_mcp.one_adk.live_portfolio_valuation import record_recent_committee_verdict
+
+            for sym, entry in saved_verdicts.items():
+                if isinstance(entry, dict) and entry.get("decision"):
+                    record_recent_committee_verdict(
+                        owner_id=owner.owner,
+                        ticker=sym,
+                        decision=str(entry.get("decision")),
+                        summary=str(entry.get("summary") or ""),
+                    )
+        except Exception:  # noqa: BLE001
+            pass
     if input.portfolio_context or input.plaid_context:
         try:
             from hushh_mcp.services.pod_pkm_resolver import ready_pod_pkm_store
