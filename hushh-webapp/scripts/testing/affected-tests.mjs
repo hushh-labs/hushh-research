@@ -30,7 +30,8 @@ const CORE_SCRIPT_NAMES = [
 const SOURCE_EXTENSIONS = new Set([".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
 const MAX_CHANGED_FILE_BYTES = 256 * 1024;
 const MAX_CHANGED_FILES = 500;
-const MAX_SOURCE_SCAN_BYTES = 64 * 1024 * 1024;
+// The tracked web source is about 70 MiB. Past this budget every request runs every test.
+const MAX_SOURCE_SCAN_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_GRAPH_STATES = 250_000;
 const MAX_IMPORT_GRAPH_EDGES = 500_000;
 const OTHER_OWNER_FILES = new Set([
