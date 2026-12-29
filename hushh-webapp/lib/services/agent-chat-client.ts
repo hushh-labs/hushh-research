@@ -172,6 +172,7 @@ export type AgentChatMessage = {
     actionCards?: ChatActionCard[];
     /** The person asked for a file with this answer. */
     fileOffered?: true;
+    shoppingChecked?: true;
     /** Next steps the newest answer still offers. */
     nextActions?: NextAction[];
     locationReplyFor?: string;
@@ -5242,6 +5243,7 @@ export async function getAgentChatHistory(input: {
         locationChatProposals?: unknown[];
         actionCards?: unknown;
         fileOffered?: unknown;
+        shoppingChecked?: unknown;
         nextActions?: unknown;
         moreActions?: unknown;
         locationConversationText?: boolean;
@@ -5352,6 +5354,8 @@ export async function getAgentChatHistory(input: {
               ...(actionCards.length ? { actionCards } : {}),
               ...(message.role === "assistant" && message.metadata.fileOffered === true
                 ? { fileOffered: true as const } : {}),
+              ...(message.role === "assistant" && message.metadata.shoppingChecked === true
+                ? { shoppingChecked: true as const } : {}),
               ...(nextActions ? { nextActions } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),

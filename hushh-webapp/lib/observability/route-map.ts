@@ -107,6 +107,7 @@ export const ROUTE_ID_VALUES = [
   "one_location_circle_join",
   "one_wallet_card",
   "one_wallet",
+  "one_shopping",
   "wallet_card_public",
   "wallet_card_open",
   "email_unsubscribe",
@@ -372,6 +373,7 @@ export function resolveRouteId(rawPathname: string): RouteId {
   if (pathname === "/circle/join") return "one_location_circle_join";
   if (pathname === ROUTES.ONE_WALLET_CARD) return "one_wallet_card";
   if (pathname === ROUTES.ONE_WALLET) return "one_wallet";
+  if (pathname === ROUTES.ONE_SHOPPING) return "one_shopping";
   // Anonymous local decryption remains exempt from analytics.
   if (pathname === ROUTES.WALLET_CARD_OPEN) return "wallet_card_open";
   // The scanned page emits no analytics of its own (isAnalyticsExemptRoute),

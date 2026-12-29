@@ -88,6 +88,7 @@ export type AgentMessage = {
   actionCards?: ChatActionCard[];
   /** The person asked for a file, so a list in this answer can be downloaded. */
   fileOffered?: true;
+  shoppingChecked?: true;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
@@ -1790,6 +1791,7 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
     ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
+    ...(message.metadata?.shoppingChecked ? { shoppingChecked: true as const } : {}),
     ...(message.metadata?.nextActions?.length ? { followUps: message.metadata.nextActions } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
@@ -2015,6 +2017,7 @@ export function agentMessagesToStoredMessages(
       Boolean(message.locationChatProposal) ||
       Boolean(message.actionCards?.length) ||
       Boolean(message.fileOffered) ||
+      Boolean(message.shoppingChecked) ||
       Boolean(message.followUps?.length) ||
       Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
@@ -2043,6 +2046,7 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
           ...(message.fileOffered ? { fileOffered: true as const } : {}),
+          ...(message.shoppingChecked ? { shoppingChecked: true as const } : {}),
           ...(message.followUps?.length ? { nextActions: message.followUps } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
