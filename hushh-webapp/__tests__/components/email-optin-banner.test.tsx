@@ -117,14 +117,12 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(screen.queryByTestId("one-email-optin-overlay")).toBeNull();
     expect(screen.getByRole("heading", { name: "Allow email alerts?" })).toBeInTheDocument();
     expect(
-      screen.getByText(/Get instant alerts for urgent requests, invites, and expiring shares\./),
+      screen.getByText(
+        "Get alerted for urgent requests and expiring shares. You can change this anytime in Settings.",
+      ),
     ).toBeInTheDocument();
     expect(dialog.textContent).not.toMatch(/optional|backup/i);
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    expect(screen.getByRole("link", { name: "Account settings" })).toHaveAttribute(
-      "href",
-      "/one/profile/account#email-updates",
-    );
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeInTheDocument();
 

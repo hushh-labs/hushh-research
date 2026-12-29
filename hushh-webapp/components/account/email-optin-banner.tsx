@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import { Mail } from "@/components/icons";
@@ -221,16 +220,8 @@ export function EmailOptInBanner() {
             Allow email alerts?
           </AlertDialogTitle>
           <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
-            Get instant alerts for urgent requests, invites, and expiring shares. You can change
-            this anytime in{" "}
-            <Link
-              href="/one/profile/account#email-updates"
-              onClick={dismiss}
-              className="font-medium text-[color:var(--app-primary-label)] underline underline-offset-2 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Account settings
-            </Link>
-            .
+            Get alerted for urgent requests and expiring shares. You can change this anytime in
+            Settings.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
