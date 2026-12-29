@@ -107,7 +107,7 @@
     line-height: var(--one-type-caption-line) !important;
   }
 
-  :global(body:has(.profile-pane-scroll-root)) .voiceOption {
+  :global(body[data-page-marks~="profile-pane"]) .voiceOption {
     font-family: var(--font-app-body) !important;
     font-size: var(--one-type-label-size) !important;
     line-height: var(--one-type-label-line) !important;

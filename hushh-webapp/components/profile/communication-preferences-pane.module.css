@@ -70,7 +70,7 @@
     line-height: var(--one-type-action-line) !important;
   }
 
-  :global(body:has(.profile-pane-scroll-root [data-testid="style-settings"])) .choiceOption {
+  :global(body[data-page-marks~="style-settings"][data-page-marks~="style-settings"]) .choiceOption {
     font-family: var(--font-app-body) !important;
     font-size: var(--one-type-label-size) !important;
     line-height: var(--one-type-label-line) !important;

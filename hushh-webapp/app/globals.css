@@ -1684,7 +1684,7 @@ html.native-keyboard-inset.kb-open
   padding-top: 18px !important;
 }
 
-body:has([data-profile-account-preview-root]) nextjs-portal {
+body[data-page-marks~="account-preview"] nextjs-portal {
   display: none !important;
 }
 
@@ -4023,23 +4023,23 @@ svg[data-trash-icon],
   }
 }
 
-html:has(.profile-home-screen:not(.profile-pane-sheet *)),
-html:has(.profile-account-content:not(.profile-pane-sheet *)),
-html:has([data-profile-stack="true"]:not(.profile-pane-sheet *)),
-body:has(.profile-home-screen:not(.profile-pane-sheet *)),
-body:has(.profile-account-content:not(.profile-pane-sheet *)),
-body:has([data-profile-stack="true"]:not(.profile-pane-sheet *)) {
+html[data-page-marks~="profile-home"][data-page-marks~="profile-home"],
+html[data-page-marks~="profile-account"][data-page-marks~="profile-account"],
+html[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"],
+body[data-page-marks~="profile-home"][data-page-marks~="profile-home"],
+body[data-page-marks~="profile-account"][data-page-marks~="profile-account"],
+body[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"] {
   background: var(--ios-account-screen-background) !important;
   min-height: 100dvh;
 }
 
-body:has(.profile-home-screen:not(.profile-pane-sheet *)) .foundation-public-ambient,
-body:has(.profile-account-content:not(.profile-pane-sheet *)) .foundation-public-ambient,
-body:has([data-profile-stack="true"]:not(.profile-pane-sheet *)) .foundation-public-ambient {
+body[data-page-marks~="profile-home"][data-page-marks~="profile-home"] .foundation-public-ambient,
+body[data-page-marks~="profile-account"][data-page-marks~="profile-account"] .foundation-public-ambient,
+body[data-page-marks~="profile-stack"][data-page-marks~="profile-stack"] .foundation-public-ambient {
   display: none;
 }
 
-body:has(.profile-account-content:not(.profile-pane-sheet *)) [data-app-top-bar] {
+body[data-page-marks~="profile-account"][data-page-marks~="profile-account"] [data-app-top-bar] {
   background: var(--ios-account-nav-material-background) !important;
   border-color: var(--ios-account-nav-material-border) !important;
   box-shadow: var(--ios-account-nav-material-shadow) !important;
@@ -4423,7 +4423,7 @@ html.kb-open [data-agent-bar-shell][data-agent-bar-layout="fixed"]:not(:has([dat
  * flips once the fade has run and returns at once. */
 /* Profile's modal blocks pointer input outside its own content. Plaid Link
  * mounts directly under body and owns the dialog while it is above Profile. */
-body:has(.profile-pane-sheet[data-state="open"]) > iframe[id^="plaid-link-iframe"] {
+body[data-page-marks~="profile-pane-open"][data-page-marks~="profile-pane-open"] > iframe[id^="plaid-link-iframe"] {
   pointer-events: auto;
 }
 
@@ -4565,11 +4565,11 @@ html.kb-open.kb-resizes
   padding-bottom: var(--app-page-content-bottom-gap);
 }
 
-body:has([data-one-launcher-root="true"]) {
+body[data-page-marks~="launcher"] {
   background: var(--one-launcher-background) !important;
 }
 
-body:has([data-one-launcher-root="true"]) .foundation-public-ambient {
+body[data-page-marks~="launcher"] .foundation-public-ambient {
   background-color: var(--one-launcher-background);
 }
 
@@ -4776,7 +4776,7 @@ html[data-top-shell-has-extension="true"]
  * blank band above Chats and makes the shared top and bottom navigation look
  * vertically displaced. Reuse the measured shell reservation, while leaving
  * both persistent navigation bars owned by the app shell. */
-body:has([data-direct-message-page="true"])
+body[data-page-marks~="messages"]
   [data-app-scroll-root="true"] {
   --app-top-content-offset: var(--top-shell-reserved-height);
 }
@@ -4785,7 +4785,7 @@ body:has([data-direct-message-page="true"])
  * the resolved top-shell solid stack plus the trailing dissolve skirt so compact
  * resting eyebrows stay 100% crisp below the feather while staying 10px tighter
  * than the standard 32px body gap. */
-body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app-shell-top-spacer="true"] {
+body[data-page-marks~="places-or-wallet"] [data-app-shell-top-spacer="true"] {
   height: calc(
     var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) +
       var(--top-fade-active, 22px)
@@ -4796,7 +4796,7 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
  * keep the fixed top-shell reservation intact while removing the redundant
  * second body gap that made the first useful module feel pushed down. */
 @media (max-width: 639px) {
-  body:has([data-connect-page]:not([data-retained-tab-pane][hidden] *)) [data-app-shell-top-spacer="true"] {
+  body[data-page-marks~="connect"][data-page-marks~="connect"][data-page-marks~="connect"] [data-app-shell-top-spacer="true"] {
     height: var(--top-shell-mask-visible-height);
   }
 }
@@ -5099,15 +5099,15 @@ html.native-ios [data-testid="one-location-onboarding"] {
 
 /* Location onboarding is a focused full-screen flow. Suppress persistent app
    chrome while it is mounted so the primary CTA is never visually covered. */
-html:has([data-testid="one-location-onboarding"]) [data-app-bottom-nav],
-html:has([data-testid="one-location-onboarding"]) [data-app-bottom-shell],
-html:has([data-testid="one-location-onboarding"]) [data-agent-bar-shell],
-html:has([data-testid="one-location-onboarding"])
+html[data-page-marks~="location-onboarding"] [data-app-bottom-nav],
+html[data-page-marks~="location-onboarding"] [data-app-bottom-shell],
+html[data-page-marks~="location-onboarding"] [data-agent-bar-shell],
+html[data-page-marks~="location-onboarding"]
   [data-app-bottom-chrome-glass],
-body:has([data-testid="one-location-onboarding"]) [data-app-bottom-nav],
-body:has([data-testid="one-location-onboarding"]) [data-app-bottom-shell],
-body:has([data-testid="one-location-onboarding"]) [data-agent-bar-shell],
-body:has([data-testid="one-location-onboarding"])
+body[data-page-marks~="location-onboarding"] [data-app-bottom-nav],
+body[data-page-marks~="location-onboarding"] [data-app-bottom-shell],
+body[data-page-marks~="location-onboarding"] [data-agent-bar-shell],
+body[data-page-marks~="location-onboarding"]
   [data-app-bottom-chrome-glass] {
   visibility: hidden !important;
   pointer-events: none !important;
@@ -5365,7 +5365,7 @@ body:has([data-testid="one-location-onboarding"])
 }
 
 .one-siri-edge-glow[data-voice-status="muted"] .one-siri-edge-pools,
-body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
+body[data-page-marks~="voice-typing"] .one-siri-edge-glow .one-siri-edge-pools {
   opacity: 0 !important;
 }
 
@@ -7295,10 +7295,10 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
    * scroll root: onboarding deliberately portals to <body> at z-560 to clear the
    * shell's stacking context, and the saved-places list renders in the shell. */
   html.one-location-map-native
-    body:has([data-testid="save-location-modal"])
+    body[data-page-marks~="save-location"]
     [data-testid="one-location-onboarding"],
   html.one-location-map-native
-    body:has([data-testid="save-location-modal"])
+    body[data-page-marks~="save-location"]
     [data-app-scroll-root="true"] {
     visibility: hidden !important;
   }
@@ -7593,7 +7593,7 @@ html.native-android .ambient-chrome-mask--top {
   opacity: var(--infinity-shell-bottom-edge, 1);
 }
 
-:root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+:root[data-page-marks~="chat-active"] .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
   --edge-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
 }
 
@@ -7761,7 +7761,7 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 /* Keep Calendar content from showing through the account and tab controls: the header and tab bar are one
  * solid strip in exactly the page canvas colour, in Light and Dark, with no hairline or second tone under it,
  * so nothing scrolls through a translucent mask and no seam shows where the header meets the page. */
-[data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-top-bar] {
+[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-top-bar] {
   background-color: var(--app-layout-surface, var(--background));
   box-shadow: none;
 }
@@ -7769,31 +7769,31 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * the top spacer, the ambient backdrop and the persistent chrome masks all read #f0f4f9 in Light and
  * the unified grouped background in Dark, so the screen never splits into shade bands.
  * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme. */
-html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
+html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] {
   --app-grouped-background: #f0f4f9;
   --app-layout-surface: var(--app-grouped-background);
   background-color: var(--app-grouped-background);
 }
-html:not(.dark):has([data-calendar-account-board]),
-html:not(.dark) body:has([data-calendar-account-board]),
-html:not(.dark) body:has([data-calendar-account-board]) .foundation-public-ambient,
-html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-scroll-root="true"],
-html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+html:not(.dark)[data-page-marks~="calendar-board"],
+html:not(.dark) body[data-page-marks~="calendar-board"],
+html:not(.dark) body[data-page-marks~="calendar-board"] .foundation-public-ambient,
+html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-scroll-root="true"],
+html:not(.dark)[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   --app-grouped-background: #f0f4f9;
   background-color: var(--app-grouped-background);
 }
-html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]),
-html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-scroll-root="true"],
-html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"],
+html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-scroll-root="true"],
+html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   background-color: var(--app-grouped-background);
 }
 /* Collapse the extra fade spacer above Calendar so the hero banner sits cleanly under the tab bar with zero shade band. */
-[data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-app-shell-top-spacer="true"] {
   --top-fade-active: 0px;
 }
 /* Calendar's canvas strip is the whole header. The edge dissolve would soften
  * that crisp edge, so Calendar does not draw it. */
-[data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
+[data-page-marks~="calendar-board"] [data-app-shell-root="true"] .ambient-chrome-mask--top::after {
   display: none;
 }
 
@@ -8731,8 +8731,8 @@ html.kb-open [data-messages-dock]:not([data-command-active="true"]):not(:has([da
   pointer-events: none;
 }
 /* Keep the grouped canvas behind the floating dock and across the safe area. */
-html:has([data-direct-message-page]),
-body:has([data-direct-message-page]) {
+html[data-page-marks~="messages"],
+body[data-page-marks~="messages"] {
   background-color: var(--app-grouped-background);
 }
 [data-messages-dock] [data-agent-dock-surface="text"] {
@@ -10212,7 +10212,7 @@ html.dark.direct-messages-palette:not([data-accent="gold"]) [data-app-bottom-she
 
 /* Messages reserves the centered shared dock inside both split panes. */
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
-  html:has([data-direct-message-page]) [data-app-scroll-root] {
+  html[data-page-marks~="messages"] [data-app-scroll-root] {
     /* The workspace panes reserve the measured dock, avoiding double padding. */
     padding-bottom: 0;
   }
@@ -10495,7 +10495,7 @@ html.dark.direct-messages-palette:not([data-accent="gold"]) [data-app-bottom-she
 /* The coherent shell retains chrome without the legacy regions capability.
    Portals consume the same mirrored geometry while a rich handoff retires
    the workspace seat but preserves the native navigation reservation. */
-html:is(:has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not(.native-reserved-chrome) {
+html[data-page-marks~="native-seat"]:not(.native-reserved-chrome) {
   --native-overlay-top: var(--native-workspace-top, var(--app-top-content-offset, 0px));
   --native-overlay-bottom: max(var(--native-workspace-bottom, var(--bottom-chrome-stack-height, 0px)), var(--kb-height, 0px));
 }
@@ -10503,17 +10503,14 @@ html:is(:has([data-native-workspace-seat="true"]), :has([data-native-navigation-
 /* Full-screen Profile covers the workspace chrome. Its nested portals clear
    the keyboard, rather than reserving the hidden dock a second time. */
 @media (max-width: 639px), (pointer: coarse) and (max-height: 639px) and (max-width: 959px) {
-  html:is(:has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not(.native-reserved-chrome):has(
-    .native-feature-page[data-native-feature-pane="profile"][data-state="open"],
-    [data-testid="profile-pane"][data-state="open"]
-  ) {
+  html[data-page-marks~="native-seat"]:not(.native-reserved-chrome)[data-page-marks~="profile-full"][data-page-marks~="profile-full"][data-page-marks~="profile-full"] {
     --native-overlay-top: 0px;
     --native-overlay-bottom: var(--kb-height, 0px);
   }
 }
 
 /* Acknowledged native seats bound web overlays; panel motion stays React. */
-html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
   [data-slot="sheet-overlay"], [data-slot="dialog-overlay"],
   [data-slot="alert-dialog-overlay"], [data-slot="popover-scrim"],
   [data-agent-history-scrim], [data-profile-preview-scrim]
@@ -10521,7 +10518,7 @@ html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has
   top: var(--native-overlay-top, 0px);
   bottom: var(--native-overlay-bottom, 0px);
 }
-html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
   [data-agent-history-drawer], [data-profile-preview],
   [data-slot="sheet-content"][data-sheet-side="left"],
   [data-slot="sheet-content"][data-sheet-side="right"]
@@ -10530,7 +10527,7 @@ html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has
   bottom: var(--native-overlay-bottom, 0px) !important;
   height: auto !important;
 }
-html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) :is(
+html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) :is(
   [data-slot="dialog-content"]:not(.native-feature-page), [data-slot="alert-dialog-content"]
 ) {
   top: calc(var(--native-overlay-top, 0px) + (100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) / 2);
@@ -10540,12 +10537,12 @@ html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has
   margin-top: 0;
   overflow-y: auto;
 }
-html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="bottom"] {
+html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="bottom"] {
   bottom: var(--native-overlay-bottom, 0px);
   /* Authored task sizes cannot exceed the retained shell’s content region. */
   max-height: calc(100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) !important;
 }
-html:is(.native-reserved-chrome, :has([data-native-workspace-seat="true"]), :has([data-native-navigation-reservation])):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="top"] {
+html:is(.native-reserved-chrome, [data-page-marks~="native-seat"]):not([data-session-check-active]) [data-slot="sheet-content"][data-sheet-side="top"] {
   top: var(--native-overlay-top, 0px);
   /* Authored task sizes cannot exceed the retained shell’s content region. */
   max-height: calc(100dvh - var(--native-overlay-top, 0px) - var(--native-overlay-bottom, 0px)) !important;
@@ -12665,7 +12662,7 @@ html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
    The scope may sit on the page shell or on any element inside it. Only
    `data-profile-type-scale="page"` also restyles the shared top-bar title, and
    only while that page is mounted. */
-html:has([data-profile-type-scale]),
+html[data-page-marks~="profile-type"],
 [data-profile-type-scale] {
   --profile-type-header-size: 20px;
   --profile-type-header-line: 1.15;
@@ -12717,7 +12714,7 @@ html:has([data-profile-type-scale]),
    loses to the base-layer `!important` role rules. Explicit `data-profile-role`
    hooks name a role by purpose; the `data-slot` hooks cover the shared rows. */
 @layer base {
-  html:has([data-profile-type-scale="page"]:not([data-retained-tab-pane][hidden] *))
+  html[data-page-marks~="profile-type-page"][data-page-marks~="profile-type-page"][data-page-marks~="profile-type-page"]
     :is(
       [data-testid="top-app-bar-breadcrumb-trail"],
       [data-testid="top-app-bar-title"]
@@ -13336,7 +13333,7 @@ html.native-android [data-agent-settled-row="true"] {
     );
   }
 
-  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
     :is(
       [data-agent-history-drawer],
       [data-chat-detail-pane][data-app-side-pane],
@@ -13358,7 +13355,7 @@ html.native-android [data-agent-settled-row="true"] {
   }
 
   /* The right-edge gesture preview lands at the account pane's open edge. */
-  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
     [data-profile-preview] {
     right: var(--app-side-pane-right-inset);
   }
@@ -13366,7 +13363,7 @@ html.native-android [data-agent-settled-row="true"] {
 
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
-  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  :root:where(:not([data-workspace-split-open="true"])[data-page-marks~="chat-dock"])
     :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }
@@ -13672,7 +13669,7 @@ html.native-android [data-agent-settled-row="true"] {
 @media (max-width: 767px) {
   /* Mirror portrait Chat header's 8px inline gutter onto :root so body-portalled
      side drawers overlap the left hamburger and right Profile avatar at 0.0px. */
-  :root:has(.agent-chat-header[data-agent-header-layout="portrait"]),
+  :root[data-page-marks~="chat-portrait"][data-page-marks~="chat-portrait"],
   .agent-chat-header[data-agent-header-layout="portrait"] {
     --agent-chat-header-inline-gutter: 8px;
   }
@@ -13731,7 +13728,7 @@ html.native-android [data-agent-settled-row="true"] {
    and portal overlays without altering Connect or other workspaces.
    Task surfaces and explicit Circle scopes retain their own local tokens. */
 @layer base {
-  html:has([data-location-type-scale="connect"])
+  html[data-page-marks~="location-type"]
     :is(
       [data-testid="top-app-bar-breadcrumb-trail"],
       [data-testid="top-app-bar-title"]
@@ -14060,17 +14057,17 @@ html.native-android [data-agent-settled-row="true"] {
    otherwise replace the product font and the shared authored 20px line box.
    Keep this presentation-only correction active for the mounted Location
    journey; shared feedback elsewhere keeps its existing ownership. */
-html:has([data-location-type-scale="connect"]) [data-sonner-toaster] {
+html[data-page-marks~="location-type"] [data-sonner-toaster] {
   font-family: var(--font-app-body);
   font-optical-sizing: auto;
 }
-html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-title] {
+html[data-page-marks~="location-type"] [data-sonner-toast] [data-title] {
   font-size: var(--one-type-label-size);
   line-height: var(--one-type-label-line);
   font-weight: var(--one-type-label-weight);
   letter-spacing: var(--one-type-heading-tracking);
 }
-html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-description] {
+html[data-page-marks~="location-type"] [data-sonner-toast] [data-description] {
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
   font-weight: var(--one-type-caption-weight);
@@ -14667,31 +14664,31 @@ html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-descrip
   }
 }
 
-html:has([data-consent-presentation="workspace"]) [data-sonner-toaster] {
+html[data-page-marks~="consent"] [data-sonner-toaster] {
   font-family: var(--font-app-body);
 }
-html:has([data-consent-presentation="workspace"]) [data-sonner-toast] [data-title] {
+html[data-page-marks~="consent"] [data-sonner-toast] [data-title] {
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
 }
-html:has([data-consent-presentation="workspace"]) [data-sonner-toast] [data-description] {
+html[data-page-marks~="consent"] [data-sonner-toast] [data-description] {
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
 }
 
 /* Calendar feedback is portalled beside its route and conversation cards. */
-html:has([data-calendar-presentation]) [data-sonner-toaster] {
+html[data-page-marks~="calendar"] [data-sonner-toaster] {
   font-family: var(--font-app-body);
 }
-html:has([data-calendar-presentation]) [data-sonner-toast] [data-title] {
+html[data-page-marks~="calendar"] [data-sonner-toast] [data-title] {
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-html:has([data-calendar-presentation]) [data-sonner-toast] [data-description] {
+html[data-page-marks~="calendar"] [data-sonner-toast] [data-description] {
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
@@ -14737,7 +14734,7 @@ html[data-theme-transitioning="true"]
    the default global hierarchy, and inputs stay >=16px at <=767px or on
    coarse-pointer devices to prevent iOS Safari auto-zoom. */
 @layer base {
-  html:has([data-one-type-scale="16-14-12"])
+  html[data-page-marks~="one-type"]
     :is(
       [data-testid="top-app-bar-breadcrumb-trail"],
       [data-testid="top-app-bar-title"]
@@ -15006,17 +15003,17 @@ html[data-theme-transitioning="true"]
   }
 }
 
-html:has([data-one-type-scale="16-14-12"]) [data-sonner-toaster] {
+html[data-page-marks~="one-type"] [data-sonner-toaster] {
   font-family: var(--font-app-body);
   font-optical-sizing: auto;
 }
-html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-title] {
+html[data-page-marks~="one-type"] [data-sonner-toast] [data-title] {
   font-size: var(--one-type-label-size);
   line-height: var(--one-type-label-line);
   font-weight: var(--one-type-label-weight);
   letter-spacing: var(--one-type-heading-tracking);
 }
-html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-description] {
+html[data-page-marks~="one-type"] [data-sonner-toast] [data-description] {
   font-size: var(--one-type-caption-size);
   line-height: var(--one-type-caption-line);
   font-weight: var(--one-type-caption-weight);
@@ -15038,7 +15035,7 @@ html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-description
         [contenteditable="true"],
         [contenteditable="plaintext-only"]
       ),
-    html:has([data-one-type-scale="16-14-12"])
+    html[data-page-marks~="one-type"]
       :is(
         [role="dialog"],
         [data-slot="dialog-content"],
@@ -15081,7 +15078,7 @@ input[type="password"]::-ms-clear,
 
 /* Headerless routes keep the device inset. On a shell route, the top bar
  * and its extension own the space above the first notice. */
-html:has([data-app-top-bar]) .toaster {
+html[data-page-marks~="top-bar"] .toaster {
   --notice-top: max(
     var(--top-inset, 0px),
     var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
@@ -15278,7 +15275,7 @@ html:has([data-app-top-bar]) .toaster {
 }
 
 @layer base {
-  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
+  html[data-page-marks~="feed"][data-page-marks~="feed"][data-page-marks~="feed"]
     :is(
       [data-testid="top-app-bar-breadcrumb-trail"],
       [data-testid="top-app-bar-title"]

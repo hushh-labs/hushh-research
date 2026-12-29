@@ -103,7 +103,7 @@ describe("One Agent single-source typography scale", () => {
     expect(oneScaleSection).not.toMatch(/font-size:\s*(?:16|14|12)px\b/);
     expect(oneScaleSection).not.toMatch(/-size:\s*(?:16|14|12)px\b/);
 
-    const locationStart = globals.indexOf('html:has([data-location-type-scale="connect"])');
+    const locationStart = globals.indexOf('html[data-page-marks~="location-type"]');
     const consentStart = globals.indexOf("/* Consent uses Connect's type roles");
     expect(locationStart).toBeGreaterThan(-1);
     expect(consentStart).toBeGreaterThan(locationStart);
@@ -166,7 +166,7 @@ describe("One Agent single-source typography scale", () => {
     const floorBlock = oneScaleSection.slice(floorIdx, floorIdx + 1800);
     expect(floorBlock).toContain("max(16px, var(--one-type-input-mobile-floor)) !important");
     expect(floorBlock).toContain('[contenteditable="true"]');
-    expect(floorBlock).toContain('html:has([data-one-type-scale="16-14-12"])');
+    expect(floorBlock).toContain('html[data-page-marks~="one-type"]');
     expect(floorBlock).toContain('[data-slot="dialog-content"]');
     expect(oneScaleSection).toContain("@media (min-width: 768px) and (pointer: fine)");
     expect(oneScaleSection).not.toContain("@media (max-width: 620px)");
