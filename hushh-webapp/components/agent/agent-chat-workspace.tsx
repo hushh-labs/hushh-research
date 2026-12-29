@@ -302,7 +302,6 @@ import {
   User,
   X,
   Zap,
-  AudioLines,
 } from "@/components/icons";
 import {
   ONE_CHAT_REPLY_MESSAGE_EVENT,
@@ -380,6 +379,7 @@ import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-d
 import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
 import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
 import { useRefreshLine } from "@/lib/agent/use-refresh-line";
+import { AgentVoiceIcon } from "@/components/icons/agent-bar-icons";
 import {
   AGENT_FAULT_TEXT,
   resolveAgentEdgeState,
@@ -18724,7 +18724,7 @@ export function AgentChatWorkspace({
         aria-description={micDescription}
         title={micTitle}
       >
-        <AudioLines className="size-4" />
+        <AgentVoiceIcon className="size-4" />
       </ShellActionSurface>
     </div>
   ) : null;

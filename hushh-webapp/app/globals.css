@@ -9235,6 +9235,85 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   padding-bottom: 0 !important;
 }
 
+/* One 720 ms cycle for the bottom bar, voice and plus icons. Only the whole
+   svg moves: animating its parts laid out the page on every frame. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-nav-icon-playing="true"] svg[data-nav-motion],
+  svg[data-nav-motion][data-nav-icon-playing="true"] {
+    will-change: transform;
+    transform-origin: 50% 50%;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="one"],
+  svg[data-nav-motion="one"][data-nav-icon-playing="true"] {
+    animation: nav-icon-one-lift 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="dashboard"],
+  svg[data-nav-motion="dashboard"][data-nav-icon-playing="true"] {
+    animation: nav-icon-dashboard-bloom 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="connect"],
+  svg[data-nav-motion="connect"][data-nav-icon-playing="true"] {
+    animation: nav-icon-compass-sweep 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="feed"],
+  svg[data-nav-motion="feed"][data-nav-icon-playing="true"] {
+    animation: nav-icon-feed-tilt 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="voice"],
+  svg[data-nav-motion="voice"][data-nav-icon-playing="true"] {
+    animation: nav-icon-voice-pulse 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  [data-nav-icon-playing="true"] svg[data-nav-motion="plus"],
+  svg[data-nav-motion="plus"][data-nav-icon-playing="true"] {
+    animation: nav-icon-plus-bloom 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+}
+
+@keyframes nav-icon-one-lift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  34% { transform: translate3d(0, -1.6px, 0) scale(1.09); }
+  68% { transform: translate3d(0, 0.3px, 0) scale(0.98); }
+}
+
+@keyframes nav-icon-dashboard-bloom {
+  0%, 100% { transform: scale(1); }
+  38% { transform: scale(1.13); }
+  72% { transform: scale(0.96); }
+}
+
+@keyframes nav-icon-compass-sweep {
+  0%, 100% { transform: rotate(0deg); }
+  32% { transform: rotate(28deg); }
+  64% { transform: rotate(-14deg); }
+  84% { transform: rotate(5deg); }
+}
+
+@keyframes nav-icon-feed-tilt {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  34% { transform: translate3d(0, -1px, 0) rotate(-6deg) scale(1.06); }
+  68% { transform: translate3d(0, 0.25px, 0) rotate(2.5deg) scale(0.99); }
+}
+
+@keyframes nav-icon-voice-pulse {
+  0%, 100% { transform: scale3d(1, 1, 1); opacity: 1; }
+  28% { transform: scale3d(1.05, 1.16, 1); opacity: 1; }
+  54% { transform: scale3d(0.97, 0.86, 1); opacity: 0.86; }
+  78% { transform: scale3d(1.03, 1.07, 1); opacity: 1; }
+}
+
+@keyframes nav-icon-plus-bloom {
+  0% { transform: rotate(0deg) scale(1); }
+  44% { transform: rotate(98deg) scale(1.12); }
+  76% { transform: rotate(88deg) scale(0.98); }
+  100% { transform: rotate(90deg) scale(1); }
+}
+
 /* The chosen tab: a neutral pill with the accent in text and icon, at least
    4.5 to 1 against the pill in both appearances and both accents. */
 .kai-bottom-nav-pill {

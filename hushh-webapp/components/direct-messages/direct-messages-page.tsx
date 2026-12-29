@@ -545,13 +545,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const cacheSession = useRef<object | null>(null);
   const [storedInbox, setInbox] = useState<{
     ownerId: string;
+    previewOnly?: boolean;
     items: InboxConversation[];
     nextCursor: string | null;
   } | null>(() => {
     if (!userId) return null;
     const cached = DirectMessagesResourceService.readInbox(userId);
     return cached
-      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor }
+      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true }
       : null;
   });
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
@@ -755,7 +756,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? JSON.stringify([userId, selectedRouteKey]) : null;
   const messageSearchOpen = readScope !== null && messageSearchScope === readScope;
   const setMessageSearchOpen = useCallback((open: boolean) => setMessageSearchScope(open ? readScope : null), [readScope]);
-  const isCurrentRead = readScope !== null && settledReadScopes.includes(readScope);
+  const isCurrentRead = !resolvingSelection && readScope !== null && settledReadScopes.includes(readScope);
   const messageDialogScope = useMemo(() => ({ readScope, userId, lane, admitted: isCurrentRead, loadingThread, resolvingSelection,
     key: vault?.vaultKey, token: vault?.vaultOwnerToken, unlocked: vault?.isVaultUnlocked }),
   [readScope, userId, lane, isCurrentRead, loadingThread, resolvingSelection, vault?.vaultKey, vault?.vaultOwnerToken, vault?.isVaultUnlocked]);
@@ -773,7 +774,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const thread = isCurrentRead ? storedThread : EMPTY_THREAD;
   // Presentation is separate from read admission: a warm snapshot cannot
   // authorize receipts, message actions, attachment reads or sending.
-  const hasPresentation = !resolvingSelection && readScope !== null && presentedScope === readScope;
+  const hasPresentation = (!resolvingSelection || presentedFromCache) && readScope !== null && presentedScope === readScope;
   const displayThread = isCurrentRead || hasPresentation ? storedThread : EMPTY_THREAD;
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
@@ -905,7 +906,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setInboxError(null);
     if (cached && userId) {
       successfulInboxOwner.current = userId;
-      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor });
+      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true });
       setLoadingInbox(false);
     } else {
       successfulInboxOwner.current = null;
@@ -1148,7 +1149,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageActionError(null); setComposerError(null); setOpenMessageMenu(null); reactionPickerTarget.current = null; setOpenReactionPicker(null); setActiveMessageActions(null);
     setShareDialogMode(null);
     cacheSession.current = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
-    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.readThread(ownerId, selectedRouteKey) : null;
+    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.peekThread(ownerId, selectedRouteKey) : null;
     const known = inboxRef.current.find((item) => requestedConversationId ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef);
     setLoadingOlder(false); setPresentedScope(readScope); setPresentedFromCache(Boolean(cached)); setThreadError(null);
     // An accepted send admits only this owner's exact destination before
@@ -1242,12 +1243,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
         setInbox(current => {
+          // The first live response replaces the cached page, including
+          // removals. Later head refreshes retain pages loaded in this visit.
+          const retainPages = preserveSnapshot && current?.ownerId === userId && !current.previewOnly;
           const next = {
             ownerId: userId,
-            items: preserveSnapshot && current?.ownerId === userId
+            items: retainPages
               ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
               : inbox.items,
-            nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
+            nextCursor: retainPages ? current.nextCursor : inbox.nextCursor ?? null,
           };
           DirectMessagesResourceService.writeInbox(userId, requestSession, {
             items: next.items,
@@ -1278,8 +1282,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-      } catch {
+      } catch (error) {
         if (generation !== inboxLoadGeneration.current) return;
+        const revoked = error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status);
+        if (revoked) CacheSyncService.onDirectMessagesMutated(userId);
         const durationMs = Math.max(0, performance.now() - startedAt);
         if (preserveSnapshot) {
           trackRouteRefreshCompleted({
@@ -1301,7 +1307,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-        if (!preserveSnapshot) {
+        if (!preserveSnapshot || revoked) {
           successfulInboxOwner.current = null;
           setInbox({ ownerId: userId, items: [], nextCursor: null });
           setInboxError("Conversations could not be loaded. Check your connection and try again.");
@@ -1376,7 +1382,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       try {
         const idToken = await user.getIdToken();
         if (generation !== loadGeneration.current) return;
-        const snapshot = messagesRef.current;
+        // A restored preview can be shorter than a page. Only a live read
+        // may constrain the refreshed window or retain its pagination cursor.
+        const admitted = readAdmission.current;
+        const snapshot = admitted.admitted && admitted.scope === requestScope
+          ? messagesRef.current : [];
         const snapshotIds = new Set(snapshot.map((message) => message.id));
         let refreshedFrom: DirectMessage | undefined;
         let refreshedToStart = false;
@@ -1532,6 +1542,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if (generation !== loadGeneration.current) return;
         if (error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status)) {
           CacheSyncService.onDirectMessagesMutated(userId);
+          setInbox(current => current?.ownerId === userId ? {
+            ...current,
+            items: current.items.filter(item => requestedConversationId
+              ? item.id !== requestedConversationId : item.peerPersonRef !== requestedPersonRef),
+          } : current);
           invalidateOperations(); setPresentedScope(null); setLoadingOlder(false);
           prependPosition.current = null; jumping.current = false; setJumpTarget(null);
           setThread(EMPTY_THREAD); setMessages([]); settleReadScope(null);
@@ -3257,6 +3272,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   key={conversation.id}
                   label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={active}
+                  previewOnly={!isFilteredInbox && storedInbox?.previewOnly}
                   pinned={Boolean(conversation.pinnedAt)}
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}

@@ -24,10 +24,10 @@ import {
   MessageCircle,
   Image as ImageIcon,
   Loader2,
-  Plus,
   SearchIcon as Search,
   X,
 } from "@/components/icons";
+import { AgentPlusIcon } from "@/components/icons/agent-bar-icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -788,7 +788,7 @@ export function AgentAttachmentLeadingControls({
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
-        <Plus
+        <AgentPlusIcon
           className={cn(
             "size-4 transition-transform motion-reduce:transition-none",
             menuOpen && "rotate-45",

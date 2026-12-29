@@ -852,12 +852,35 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeEnabled();
   });
 
+  it("replaces the cached preview with the whole live page and server cursor", async () => {
+    const latest = { conversation: mocks.conversation, items: [visibleMessage], canSend: true,
+      disconnectedNotice: null, nextBefore: "preview-only" };
+    mocks.getConversationMessages.mockResolvedValueOnce(latest);
+    const first = renderConnectionThread();
+    await findInThread(visibleMessage.content);
+    first.unmount();
+
+    const earlier = { ...visibleMessage, id: "first-page-earlier", content: "Server page first row",
+      createdAt: "2026-10-05T10:00:00Z" };
+    mocks.getConversationMessages.mockResolvedValueOnce({ ...latest, items: [earlier, visibleMessage], nextBefore: "server-page" });
+    renderConnectionThread();
+    expect(screen.getByTestId("direct-message-list")).toHaveTextContent(visibleMessage.content);
+    await findInThread(earlier.content);
+    mocks.getConversationMessages.mockResolvedValueOnce({ ...latest, items: [], nextBefore: null });
+    fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+    await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ before: "server-page" }),
+    ));
+  });
+
   it("keeps a cached transcript on transport failure and offers retry", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });
     const view = renderConnectionThread();
     await findInThread(visibleMessage.content);
     view.unmount();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600_000);
+    onTestFinished(() => { clock.mockRestore(); });
     mocks.getConversationWithPerson.mockRejectedValue(new TypeError("Offline"));
     renderConnectionThread();
     expect(screen.getByText(visibleMessage.content)).toBeInTheDocument();
@@ -1863,11 +1886,14 @@ describe("DirectMessagesPage", () => {
     const first = renderConnectionThread();
     expect(await screen.findByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
     first.unmount();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600_000);
+    onTestFinished(() => { clock.mockRestore(); });
 
     mocks.listConversations.mockImplementationOnce(() => new Promise(() => {}));
     renderConnectionThread();
     expect(screen.getByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeVisible();
     expect(screen.queryByText("Loading conversations…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Chat options" })).toBeDisabled();
     expect(screen.getByRole("tab", { name: "People 1" })).toBeVisible();
   });
 

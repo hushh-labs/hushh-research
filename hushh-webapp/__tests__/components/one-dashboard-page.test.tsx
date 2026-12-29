@@ -285,7 +285,7 @@ describe("OneDashboardPage", () => {
     const tile = screen.getByRole("link", { name: "Open Messages" });
     const label = tile.querySelector('[data-ui-role="trailing-value"]');
     expect(label?.previousElementSibling).toHaveTextContent(count === null ? "—" : String(count));
-    expect(label).toHaveTextContent(count === null ? "checking" : count === 1 ? "action" : "actions");
+    expect(label).toHaveTextContent(count === 1 ? "action" : "actions");
   });
 
   it("opens Finance directly in one tap after root onboarding is dismissed or skipped", () => {

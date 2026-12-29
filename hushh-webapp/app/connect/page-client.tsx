@@ -1455,8 +1455,11 @@ export default function ConnectPageClient() {
 
   // Appending a page must not trigger a new first-page request.
   const visibleConnectionDepth = useEffectEvent(() => connectionsPage);
+  const verifiedRosterKey = useRef(rosterKey);
   useEffect(() => {
-    verifiedConnectionsFirstPage.current = null;
+    // Coming back to the same list keeps the pages already read.
+    if (verifiedRosterKey.current !== rosterKey) verifiedConnectionsFirstPage.current = null;
+    verifiedRosterKey.current = rosterKey;
     if (!rosterKey) return;
     void refreshConnectionsFirstPage({
       audience: connectionAudience,

@@ -900,7 +900,7 @@ export function useOneAgentRosterModel({
     ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
     ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null
-      ? { value: "—", label: "checking" }
+      ? { value: "—", label: "actions" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
   }, setupDismissed);
   const [view, setView] = useState<AgentRosterView>(readPersistedRosterView);
