@@ -193,6 +193,16 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await shot("5-loading");
 
+      // A free day with the next days, Gmail and the sandbox's earlier picks.
+      await open(page, theme, "state=picks");
+      await expect(page.getByText("Quarterly planning with the founders", { exact: false }).first()).toBeVisible();
+      await expect(page.getByText("Apple adds passkey sharing", { exact: false }).first()).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      await expectTouchTargets(page.locator("main"));
+      await shot("6-picks");
+      await page.getByText("Apple adds passkey sharing", { exact: false }).first().scrollIntoViewIfNeeded();
+      await shot("7-picks-earlier");
+
       expect(errors).toEqual([]);
     });
   }
