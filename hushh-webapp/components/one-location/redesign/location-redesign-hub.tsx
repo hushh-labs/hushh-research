@@ -1164,18 +1164,6 @@ function recipientDisambiguator(
   return null;
 }
 
-function formatAskRecipientNames(
-  recipients: readonly OneLocationRecipient[],
-  label: (recipient: OneLocationRecipient) => string,
-): string {
-  const names = recipients.map((recipient) => label(recipient).trim()).filter(Boolean);
-  if (names.length === 0) return "They";
-  if (names.length === 1) return names[0]!;
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  const remaining = names.length - 2;
-  return `${names[0]}, ${names[1]}, and ${remaining} ${remaining === 1 ? "other" : "others"}`;
-}
-
 function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
   if (!circleCount && !contactCount) {
     return "Choose one or more Circles or contacts.";
@@ -7471,21 +7459,12 @@ function ShareFlow({
     // Only claim the Circle while it is still whole. A partially deselected
     // roster is a hand-picked list of people, and this is the last surface that
     // may overstate who is included.
-    const sharePrecisionLabel = formatLocationPrecisionLabel(vm.locationPrecision);
     return (
       // The shared Location shell bounds both steps to the header's reading
       // measure. Individual duration controls keep their own compact geometry.
-      renderNative(<div className="min-w-0 w-full space-y-4 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]">
-        <header className={PLAIN_STEP_EYEBROW_WRAPPER}>
-          <h1 className="sr-only">Ready to share?</h1>
-          <p className={MUTED_TEXT}>
-            They&apos;ll be notified and see your{" "}
-            <strong className="font-medium text-foreground">
-              {sharePrecisionLabel.toLowerCase()}
-            </strong>{" "}
-            until sharing ends. You can stop anytime.
-          </p>
-        </header>
+      renderNative(<>
+        <h1 className="sr-only">Ready to share?</h1>
+        <div className="min-w-0 w-full space-y-4 pb-[calc(var(--app-scroll-bottom-pad,96px)+24px)]">
 
         <LocationPermissionRecoveryCard
           blocked={vm.locationBlocked}
@@ -7706,7 +7685,7 @@ function ShareFlow({
             vm.onConfirmShare();
           }}
         />
-      </div>)
+      </div></>)
     );
   }
 
@@ -8615,16 +8594,10 @@ function AskFlow({
   ];
   const renderNative = (children: ReactNode) => (<NativeLocationLayer flow="ask" navigationDepth={step === "details" ? 4 : 3} title="Ask for location" viewKey={`ask:${step}`} sections={nativeSections} search={step === "person" ? { query: searchDraft, label: "Search people", change: setSearchDraft } : undefined} textEditor={step === "details" && reason === "Other" ? { key: "request-reason", label: "Add reason", placeholder: "What should they know?", maximum: ONE_LOCATION_REQUEST_REASON_MAX_LENGTH, value: vm.requestMessage, normalize: value => value.slice(0, ONE_LOCATION_REQUEST_REASON_MAX_LENGTH), change: vm.setRequestMessage, busy: sendingRequest, enabled: isRequestFormValid, submitLabel: "Send request", submit: sendRequest, cancel: () => onClose() } : undefined}>{children}</NativeLocationLayer>);
   if (step === "details") {
-    const askRecipientNames = formatAskRecipientNames(
-      selectedRequestRecipients,
-      vm.recipientLabel,
-    );
     return (
-      renderNative(<div className={FLOW_STEP_CONFIRM_CLASSNAME}>
-        <LocationRequestDurationHeader
-          description={`${askRecipientNames} will see your request and choose whether to share.`}
-        />
-
+      renderNative(<>
+        <LocationRequestDurationHeader />
+        <div className={FLOW_STEP_CONFIRM_CLASSNAME}>
         <SelectedRecipientsRail
           ariaLabel="People you are asking for location"
           recipients={selectedRequestRecipients}
@@ -8729,7 +8702,7 @@ function AskFlow({
             />
           </div>
         </div>
-      </div>)
+      </div></>)
     );
   }
 
