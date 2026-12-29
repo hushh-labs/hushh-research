@@ -106,10 +106,8 @@ class CacheService {
     if (!snapshot) {
       return null;
     }
-    if (snapshot.isStale) {
-      this.cache.delete(key);
-      return null;
-    }
+    // Old is not gone: `peek()` still paints the last copy while a new one loads.
+    if (snapshot.isStale) return null;
     this.promoteLru(key, entry);
     return snapshot.data;
   }
@@ -221,6 +219,14 @@ class CacheService {
     });
     this.inflight.set(key, task);
     return task;
+  }
+
+  /** Bring back a copy from an earlier run. It is always old, whatever its age. */
+  restore<T>(key: string, data: T, savedAt: number): void {
+    if (this.cache.has(key)) return;
+    this.cache.set(key, { data, timestamp: Math.min(savedAt, Date.now()), ttl: -1 });
+    this.enforceBounds();
+    this.emit({ type: "set", key });
   }
 
   /**

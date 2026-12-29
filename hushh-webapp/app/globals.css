@@ -10824,7 +10824,7 @@ html.native-android [data-app-pane-material="profile"] {
   position: relative;
   overflow: clip;
 }
-[data-page-slide] > [data-retained-tab-deck] {
+[data-page-slide] > :is([data-retained-tab-deck], [data-page-slide-kept]) {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -13548,6 +13548,59 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 }
 
 /* GPU-composited directional glass sheen for neutral Skeleton placeholders. */
+/* One quiet line between the system bar and the app while a screen refreshes.
+   Background, green, yellow, accent, background: it runs left to right only. */
+.app-refresh-line {
+  position: fixed;
+  z-index: 100;
+  inset: var(--top-inset, 0px) 0 auto;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  contain: strict;
+  transition: opacity var(--motion-duration-sm, 200ms) linear, visibility 0s linear var(--motion-duration-sm, 200ms);
+}
+
+.app-refresh-line[data-active] {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+.app-refresh-line > span {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--app-success) 38%,
+    var(--app-warning) 60%,
+    var(--app-accent) 84%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+}
+
+.app-refresh-line[data-active] > span {
+  animation: app-refresh-line-run 1.5s linear infinite;
+}
+
+@keyframes app-refresh-line-run {
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-refresh-line[data-active] > span {
+    animation: none;
+    transform: none;
+    opacity: 0.6;
+  }
+}
+
 @keyframes hushh-skeleton-sweep {
   from {
     transform: translate3d(-100%, 0, 0);

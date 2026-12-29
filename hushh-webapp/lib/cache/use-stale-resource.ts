@@ -165,6 +165,10 @@ export function useStaleResource<T>({
         if (activeRefreshIdRef.current === null) {
           setLoading((prev) => (prev ? false : prev));
           setRefreshing((prev) => (prev ? false : prev));
+        } else if (nextSnapshot?.data != null) {
+          // The last copy arrived while the first read is still out.
+          setLoading((prev) => (prev ? false : prev));
+          setRefreshing((prev) => (prev ? prev : true));
         }
         setInvalidated((prev) => (prev ? false : prev));
         // A fresh value landed in the cache (e.g. a background refresh that

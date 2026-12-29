@@ -60,6 +60,7 @@ import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitiv
 import { lockKeptEmailDrafts } from "@/lib/chat/kept-email-draft";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { startLastCopies, stopLastCopies } from "@/lib/cache/last-copy-store";
 import { HushhConsent } from "@/lib/capacitor";
 import { trackGrowthFunnelStepCompleted } from "@/lib/observability/growth";
 import { AuthService } from "@/lib/services/auth-service";
@@ -782,6 +783,13 @@ export function VaultProvider({ children }: VaultProviderProps) {
       window.removeEventListener("pkm-domain-stored", handleDomainStored);
     };
   }, [applicationOwnerId, vaultKey, vaultOwnerToken]);
+
+  // The last copy of every screen comes back before anything is requested.
+  useEffect(() => {
+    if (!applicationOwnerId || !vaultKey) return;
+    void startLastCopies(applicationOwnerId, vaultKey);
+    return stopLastCopies;
+  }, [applicationOwnerId, vaultKey]);
 
   // One optional warm queue per unlocked key. Renewing authority changes the
   // token used by pending work, without replaying work that already started.

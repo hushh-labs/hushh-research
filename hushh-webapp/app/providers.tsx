@@ -72,6 +72,7 @@ import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { AppTopShell } from "@/components/app-ui/top-app-bar";
 import { NativeWorkspaceSeat } from "@/components/app-ui/native-workspace-seat";
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";
+import { PreviousPageKeeper } from "@/components/app-ui/previous-page-keeper";
 import { AppProfileEdgeGesture } from "@/components/app-ui/app-profile-edge-gesture";
 import { ProfilePane } from "@/components/app-ui/profile-pane";
 import { PersonProfilePreview } from "@/components/connections/person-profile-preview";
@@ -1174,6 +1175,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
           overlays, so position is unaffected. */}
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
+      <PreviousPageKeeper
+        pathname={normalizedShellPathname}
+        search={searchParams?.toString() ?? ""}
+        owner={retainedDeckEnabled ? (userId ?? null) : null}
+      />
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
       <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>

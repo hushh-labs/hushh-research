@@ -42,14 +42,15 @@ describe("CacheService", () => {
     expect(cache.getStats().size).toBe(1);
   });
 
-  it("evicts stale data on direct reads", () => {
+  it("keeps the last copy for painting after a direct read finds it old", () => {
     const cache = CacheService.getInstance();
 
     cache.set("market-home", { ok: true }, 1_000);
     vi.advanceTimersByTime(1_250);
 
     expect(cache.get("market-home")).toBeNull();
-    expect(cache.getStats().size).toBe(0);
+    expect(cache.has("market-home")).toBe(false);
+    expect(cache.peek("market-home")).toMatchObject({ data: { ok: true }, isStale: true });
   });
   it("preserves cache clear idempotency", () => {
     const cache = CacheService.getInstance();
