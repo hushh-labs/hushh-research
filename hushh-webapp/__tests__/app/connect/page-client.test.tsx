@@ -3696,11 +3696,11 @@ describe("Connect — Circles", () => {
     const page = <VaultContext.Provider value={vault}><ConnectPageClient /></VaultContext.Provider>;
     try {
       const view = render(<Activity mode="visible">{page}</Activity>);
-      const filter = await screen.findByPlaceholderText("Filter circles");
+      const filter = await screen.findByPlaceholderText("Search circles");
       fireEvent.change(filter, { target: { value: "Family" } });
       view.rerender(<Activity mode="hidden">{page}</Activity>);
       view.rerender(<Activity mode="visible">{page}</Activity>);
-      expect(await screen.findByPlaceholderText("Filter circles")).toHaveValue("Family");
+      expect(await screen.findByPlaceholderText("Search circles")).toHaveValue("Family");
     } finally {
       list.mockRestore();
     }
