@@ -1,9 +1,14 @@
 'use client';
 
-import { useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useSyncExternalStore, type RefObject } from 'react';
+import { scheduleIdleSteps } from '@/lib/perf/idle-scheduler';
+import { loadWelcomeArtwork } from '../OneWelcomeStory';
 import { DESKTOP_QUERY, type Device } from './device';
 import { CarouselScreen, type Handover } from './features/carousel/CarouselScreen';
+import { SKATEBOARD_SRC } from './features/carousel/Ride/Skater';
 import { IntroScreen } from './features/intro/IntroScreen';
+import { loadPicture } from './lib/loadPicture';
+import { loadFonts } from './lib/useFontReady';
 import { useMediaQuery } from './lib/useMediaQuery';
 import styles from './OnboardingFlow.module.css';
 
@@ -39,8 +44,18 @@ export function AgentOneOnboardingFlow({
   const showPhone = !isHydrated || !isDesktop;
   const showDesktop = !isHydrated || isDesktop;
 
+  // What the next screen shows is fetched while this one is at rest, not at the tap.
+  const isIntro = step === 0;
+  useEffect(
+    () =>
+      scheduleIdleSteps(
+        isIntro ? [loadFonts, () => loadPicture({ src: SKATEBOARD_SRC })] : [loadWelcomeArtwork],
+      ),
+    [isIntro],
+  );
+
   const renderFor = (device: Device) => {
-    if (step === 0) {
+    if (isIntro) {
       return (
         <IntroScreen
           device={device}
