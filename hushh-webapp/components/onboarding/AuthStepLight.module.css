@@ -30,6 +30,20 @@
 }
 .frame *, .frame *::before, .frame *::after { box-sizing: border-box; }
 
+/* One landing message on the white auth surface; fixed colors, like the shell. */
+.notice {
+  width: 100%;
+  max-width: 430px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: var(--auth-control-radius, 16px);
+  background: #f5f5f7;
+  color: #1d1d1f;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+}
+
 .back {
   position: absolute;
   z-index: 5;

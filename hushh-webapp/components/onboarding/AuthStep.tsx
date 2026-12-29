@@ -232,8 +232,11 @@ function signInDestinationLabel(redirectPath: string): string | null {
 export function AuthStep({
   redirectPath,
   browserHandoff,
+  notice,
 }: {
   browserHandoff?: React.ReactElement | null;
+  /** One landing message, inside this screen's own white surface. */
+  notice?: React.ReactNode;
   redirectPath: string;
   compact?: boolean;
 }) {
@@ -1220,6 +1223,8 @@ export function AuthStep({
         >
           <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={2} />
         </button>
+
+        {notice}
 
         <div className={lightStyles.artwork} data-auth-illustration>
           <OneWelcomeArtwork />
