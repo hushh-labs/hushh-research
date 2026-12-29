@@ -180,8 +180,16 @@ gh workflow run release-ios-appstore.yml --ref main -f sha="$MAIN_SHA" \
 
 - Leave `production_deploy_run_id` empty. It accepts only a stage deploy of the same commit, and here the commits differ.
 - The upload has its own guard. It stops if the stage server does not hold the same files, so an early start can waste a build but cannot ship a mismatch.
-- On release `26.12.15` stage took about 40 minutes and TestFlight about 39. Measure again if either one changes.
+- On release `26.12.15` stage took about 40 minutes and TestFlight about 39. On `26.12.16` they took 37 and 35.
+- On `26.12.16` the early upload failed because no Mac was assigned within 15 minutes, so the time saved by starting early is not proven yet. If that happens, rerun the whole workflow. Its security clearance does not carry over to a partial rerun.
+- A finished upload is not installable yet. Give the build to internal testers with the command below. It takes about 4 minutes.
 - Afterwards confirm that the `stage` tag serves the release at 0%, the public revisions are unchanged, and the stage gateway uses the matching agent image. Then record the TestFlight build number in the Release Control Center.
+
+```bash
+gh workflow run ship-ios-testflight.yml --ref main -f upload_run_id="$UPLOAD_RUN_ID"
+```
+
+If `Validate dispatch and original upload provenance` runs for more than 5 minutes, cancel the run and start it again. It normally takes under 2 minutes, and the uploaded build is not affected.
 
 ### CLI Commands
 
