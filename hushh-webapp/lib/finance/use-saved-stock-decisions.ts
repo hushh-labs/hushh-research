@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { subscribeToSavedStockDecisions } from "@/lib/finance/saved-stock-decisions-events";
 import {
   KaiHistoryService,
-  subscribeToSavedStockDecisions,
   type SavedAnalysisDecision,
 } from "@/lib/services/finance-history-service";
 

@@ -362,7 +362,7 @@ export function OneVoiceControl({
       .start({ source: "typed" })
       .then(() => {
         const after = useVoiceSessionStore.getState().state;
-        if (after.error !== null || after.phase === "idle") {
+        if (after.error !== null || after.phase === "error") {
           handoffTypedToChat(text);
           return;
         }

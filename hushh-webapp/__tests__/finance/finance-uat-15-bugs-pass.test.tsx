@@ -49,8 +49,8 @@ describe("Finance UAT 15-Bug Regression Suite", () => {
     expect(nvdaPos).toEqual({ hasPortfolio: true, owned: false });
   });
 
-  it("BUG-03: projectFinance computes live unrealized balanceChangePct when history is absent but cost basis exists", () => {
-    const model = mapPortfolioToDashboardViewModel({
+  it("BUG-03: projectFinance preserves zero-fabrication null balanceChangePct without history and computes accurate delta when multi-date history exists", () => {
+    const basePortfolio = {
       total_value: 24478.19,
       cash_balance: 12345.68,
       holdings: [
@@ -83,15 +83,26 @@ describe("Finance UAT 15-Bug Regression Suite", () => {
           is_cash_equivalent: true,
         },
       ],
-      historical_values: [],
-    });
-    const projection = projectFinance(
-      model,
+    };
+    const noHistoryProjection = projectFinance(
+      mapPortfolioToDashboardViewModel({ ...basePortfolio, historical_values: [] }),
       { sections: ["allocation", "performance"], holdingSymbols: [], showAmounts: false, note: "" },
       { kind: "plaid", snapshotId: null },
     );
-    expect(projection.performance?.balanceChangePct).not.toBeNull();
-    expect(projection.performance!.balanceChangePct!).toBeCloseTo(2.53, 1);
+    expect(noHistoryProjection.performance?.balanceChangePct).toBeNull();
+
+    const withHistoryProjection = projectFinance(
+      mapPortfolioToDashboardViewModel({
+        ...basePortfolio,
+        historical_values: [
+          { date: "2026-12-01", value: 23800 },
+          { date: "2026-12-28", value: 24478.19 },
+        ],
+      }),
+      { sections: ["allocation", "performance"], holdingSymbols: [], showAmounts: false, note: "" },
+      { kind: "plaid", snapshotId: null },
+    );
+    expect(withHistoryProjection.performance?.balanceChangePct).toBeCloseTo(2.85, 1);
   });
 
   it("BUG-04: One Chat Portfolio performance sub-card compares Cost basis against Invested value (not cash-inclusive Total)", () => {

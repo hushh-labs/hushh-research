@@ -3,7 +3,6 @@ import type { DashboardViewModel } from "@/components/finance/views/dashboard-da
 import type { PortfolioData } from "@/components/finance/types/portfolio";
 import { overviewFacts } from "@/components/finance/views/portfolio-display-facts";
 import { isCashEquivalentHolding } from "@/lib/finance/holding-validation";
-import { sinceBought } from "@/lib/finance/portfolio-performance";
 import type { RecipientPayloadEnvelope } from "@/lib/one-location/encryption";
 
 export const financeSections = ["allocation", "performance", "holdings", "note"] as const;
@@ -158,13 +157,12 @@ export function projectFinance(model: DashboardViewModel, selection: FinanceSele
     const history = model.quality.historyReady ? model.history : [];
     const base = history[0]?.value;
     const usable = typeof base === "number" && base > 0;
-    const unrealizedReturnPct = sinceBought(model.canonicalModel.positions)?.pct ?? null;
     // Percent-only projections contain rebased observations, never dollar values.
     projection.performance = {
       balanceChangePct:
         usable && history.length >= 2
           ? (history[history.length - 1]!.value / base - 1) * 100
-          : unrealizedReturnPct,
+          : null,
       unit: selection.showAmounts ? "USD" : "percent",
       history: usable ? history.map(row => ({ date: row.date, value: selection.showAmounts ? row.value : (row.value / base - 1) * 100 })) : [],
       ...(selection.showAmounts ? { total: amount(total) } : {}),

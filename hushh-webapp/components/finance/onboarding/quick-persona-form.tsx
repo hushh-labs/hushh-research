@@ -124,8 +124,10 @@ export function QuickPersonaForm({
       drawdown_response: drawdown,
       volatility_preference: null,
       loss_capacity: lossCapacity,
-      primary_goal: primaryGoal,
-      income_preference: incomePreference,
+      ...(primaryGoal !== null || initial.primary_goal ? { primary_goal: primaryGoal } : {}),
+      ...(incomePreference !== null || initial.income_preference
+        ? { income_preference: incomePreference }
+        : {}),
       detailed_assessment_v1: null,
     };
     saving.current = true;

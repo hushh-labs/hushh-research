@@ -10,6 +10,10 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentDomainContractVersion } from "@/lib/personal-knowledge-model/upgrade-contracts";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { getAnalysisHistoryRunRouteId } from "@/lib/finance/analysis-route-intent";
+import {
+  notifySavedStockDecisionsChanged,
+  subscribeToSavedStockDecisions,
+} from "@/lib/finance/saved-stock-decisions-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { SecureDurableResourceService } from "./secure-durable-resource-service";
 
@@ -460,26 +464,7 @@ function buildFinancialDomainWithHistory(params: {
 // Service
 // ============================================================================
 
-const SAVED_DECISIONS_LISTENERS = new Set<(userId: string) => void>();
-
-export function subscribeToSavedStockDecisions(
-  listener: (userId: string) => void,
-): () => void {
-  SAVED_DECISIONS_LISTENERS.add(listener);
-  return () => {
-    SAVED_DECISIONS_LISTENERS.delete(listener);
-  };
-}
-
-function notifySavedStockDecisionsChanged(userId: string): void {
-  for (const listener of SAVED_DECISIONS_LISTENERS) {
-    try {
-      listener(userId);
-    } catch {
-      // ignore subscriber errors
-    }
-  }
-}
+export { subscribeToSavedStockDecisions };
 
 export class KaiHistoryService {
   static async saveAnalysis(params: HistoryOwner & {
