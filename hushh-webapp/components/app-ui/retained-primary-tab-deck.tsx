@@ -98,6 +98,18 @@ function tabsSlide(): boolean {
     !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/**
+ * Safari works out the styles of a whole tab again each time it stops being
+ * hidden, and once more when it hides: 55 and 49 ms for 3,000 elements. On an
+ * iPhone a hidden tab therefore stays drawn, parked beside the screen, which
+ * costs 2 ms. React still pauses its effects. Chromium keeps what it knew.
+ */
+function tabsStayDrawn(): boolean {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("native-ios");
+}
+
+/** Rest between drawing one hidden tab ahead of its first visit and the next. */
+const DRAW_AHEAD_QUIET_MS = 900;
 const INITIAL_PREWARM_QUIET_MS = 1200;
 const INTER_SLOT_PREWARM_MS = 450;
 const MIN_IDLE_SLACK_MS = 6;
@@ -223,6 +235,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   paneId,
   active,
   leaving,
+  drawn,
   resolveGlideDirection,
   baseStyle,
   scrollMode,
@@ -235,6 +248,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   active: boolean;
   /** No longer the active tab, still painted until it has slid away. */
   leaving: boolean;
+  /** Hidden, but kept drawn beside the screen. */
+  drawn: boolean;
   resolveGlideDirection: (paneId: PrimaryRetainedTabSlot) => "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
@@ -370,6 +385,39 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   }, [active, paneId, resolveGlideDirection, scrollMode]);
 
   const painted = active || leaving;
+  const parked = drawn && !painted;
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (painted || !content) return;
+    // Activity has just hidden this one element. Its guards hide things inside
+    // it for their own reasons, and nothing here may undo that.
+    const sheet = () => content.querySelector<HTMLElement>(":scope > [data-retained-tab-sheet]");
+    // A tab that is no longer parked is put back exactly as Activity left it:
+    // page-slide.ts looks for that.
+    if (!parked) {
+      sheet()?.style.setProperty("display", "none", "important");
+      return;
+    }
+    // Activity hides it again after its background pass, or adds it late. An
+    // observer answers before the next frame, so nothing is drawn twice.
+    const show = () => {
+      observer.disconnect();
+      observer.observe(content, { childList: true });
+      const node = sheet();
+      if (!node) return;
+      if (node.style.display === "none") node.style.removeProperty("display");
+      observer.observe(node, { attributes: true, attributeFilter: ["style"] });
+    };
+    const observer = new MutationObserver(show);
+    show();
+    const endless = (content.getAnimations?.({ subtree: true }) ?? []).filter((animation) =>
+      animation.playState === "running" && animation.effect?.getTiming().iterations === Infinity);
+    for (const animation of endless) animation.pause();
+    return () => {
+      observer.disconnect();
+      for (const animation of endless) if (animation.playState === "paused") animation.play();
+    };
+  }, [painted, parked]);
   // inert and pointer-events pass down, so setting them on a screen that is
   // still sliding away restyles all of it in the frame the next one opens. A
   // clear sheet blocks touch until it is hidden, when both cost nothing.
@@ -377,20 +425,25 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   const paneRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const focused = document.activeElement;
-    if (sliding && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
-  }, [sliding]);
+    if ((sliding || parked) && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
+  }, [sliding, parked]);
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
       position: "absolute",
       inset: 0,
       display: "flex",
-      visibility: painted ? "visible" : "hidden",
-      contentVisibility: painted ? "visible" : "hidden",
-      pointerEvents: painted ? "auto" : "none",
-      contain: painted ? baseStyle.contain : "strict",
+      visibility: painted || parked ? "visible" : "hidden",
+      contentVisibility: painted || parked ? "visible" : "hidden",
+      pointerEvents: painted || parked ? "auto" : "none",
+      contain: painted || parked ? baseStyle.contain : "strict",
+      translate: parked ? "-200vw 0" : undefined,
+      // The page root announces the keyboard, and all that inherits it is
+      // restyled: 392 ms with three parked tabs. With its own value, a parked
+      // tab is where that stops (36 ms).
+      ...(parked ? { "--kb-height": "0px" } : null),
     }),
-    [baseStyle, painted],
+    [baseStyle, painted, parked],
   );
 
   return (
@@ -400,8 +453,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
         className="flex flex-col flex-1 min-h-0"
         style={combinedStyle}
         hidden={!active}
-        inert={!painted}
-        onFocusCapture={sliding ? (event) => (event.target as HTMLElement).blur() : undefined}
+        inert={!painted && !parked}
+        onFocusCapture={sliding || parked ? (event) => (event.target as HTMLElement).blur() : undefined}
         aria-hidden={!active || undefined}
         suppressHydrationWarning
         data-retained-tab-pane={paneId}
@@ -426,6 +479,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
           >
             <RetainedTabActiveProvider active={active}>
               <Activity mode={painted ? "visible" : "hidden"}>
+                <div data-retained-tab-sheet="" className="contents">
                 <WorkspaceSurfaceErrorBoundary
                   surfaceId={`tab-${paneId}`}
                   surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
@@ -442,11 +496,17 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
                     <ScanPaneOnReveal />
                   </Suspense>
                 </WorkspaceSurfaceErrorBoundary>
+                </div>
               </Activity>
             </RetainedTabActiveProvider>
           </div>
         </div>
-        {sliding ? <div data-retained-tab-shield="" className="absolute inset-0" style={{ zIndex: 2147483647 }} /> : null}
+        {/* Always here: adding it would restyle the whole tab in the tap. */}
+        <div
+          data-retained-tab-shield=""
+          className="absolute inset-0"
+          style={{ zIndex: 2147483647, display: sliding ? "block" : "none" }}
+        />
       </div>
     </VoiceSurfaceActivityBoundary>
   );
@@ -601,6 +661,11 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     });
   }
   const leavingSlot = swap.active === activeSlot ? swap.leaving : null;
+  // Under a full page nothing stays drawn, so going back draws one tab, not four.
+  const [drawnSlots, setDrawnSlots] = useState<readonly PrimaryRetainedTabSlot[]>([]);
+  if (activeSlot === null ? drawnSlots.length > 0 : tabsStayDrawn() && !drawnSlots.includes(activeSlot)) {
+    setDrawnSlots(activeSlot === null ? [] : [...drawnSlots, activeSlot]);
+  }
 
   // Before any layout effect, so the first header to measure already knows.
   const tabsOpen = enabled && activeSlot !== null;
@@ -828,6 +893,23 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     };
   }, [effectiveWarmed, enabled, prewarmEpoch]);
 
+  // The other tabs are drawn one at a time, at rest, before their first visit.
+  const nextToDraw = activeSlot === null || !tabsStayDrawn() ? undefined
+    : PREWARM_ORDER.find((slot) => effectiveWarmed[slot] && !drawnSlots.includes(slot));
+  useEffect(() => {
+    if (!nextToDraw) return;
+    let cancelMotion: (() => void) | null = null;
+    let timer = 0;
+    const wait = () => { timer = window.setTimeout(() => {
+      cancelMotion = afterMotion(() => {
+        if (pointerActiveRef.current || document.visibilityState === "hidden") return wait();
+        startTransition(() => setDrawnSlots((slots) => slots.includes(nextToDraw) ? slots : [...slots, nextToDraw]));
+      });
+    }, DRAW_AHEAD_QUIET_MS); };
+    wait();
+    return () => { window.clearTimeout(timer); cancelMotion?.(); };
+  }, [nextToDraw]);
+
   const chatEntry = useMemo(
     () => ({
       ownerId,
@@ -853,6 +935,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             paneId="chat"
             active={activeSlot === "chat"}
             leaving={leavingSlot === "chat"}
+            drawn={drawnSlots.includes("chat")}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={CHAT_SLOT_CONTAIN_STYLE}
             scrollMode="fullscreen-flow"
@@ -867,6 +950,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             paneId="dashboard"
             active={activeSlot === "dashboard"}
             leaving={leavingSlot === "dashboard"}
+            drawn={drawnSlots.includes("dashboard")}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -882,6 +966,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             paneId="connect"
             active={activeSlot === "connect"}
             leaving={leavingSlot === "connect"}
+            drawn={drawnSlots.includes("connect")}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -897,6 +982,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             paneId="feed"
             active={activeSlot === "feed"}
             leaving={leavingSlot === "feed"}
+            drawn={drawnSlots.includes("feed")}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -906,6 +992,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             Body={RetainedFeedSlotBody}
           />
         ) : null}
+        <div data-top-bar-travel="" className="contents" />
         </RetainedDeckMain>
       </ChatEntryContext.Provider>
     </NotificationDialogEnabled.Provider>

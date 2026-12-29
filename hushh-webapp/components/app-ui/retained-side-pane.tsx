@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation";
@@ -316,6 +317,8 @@ export function RetainedSidePane({
         data-app-side-pane=""
         data-native-panel-group={panelGroup}
         data-state={open ? "open" : "closed"}
+        // Closed, it has no use for the keyboard: its own value ends the restyle here.
+        style={open ? undefined : ({ "--kb-height": "0px" } as CSSProperties)}
         onKeyDown={handleKeyDown}
         className={cn(
           "fixed z-(--z-sheet) flex flex-col outline-none",

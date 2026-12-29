@@ -8,6 +8,12 @@ import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
  */
 const BAR = "[data-app-top-bar]:not([data-top-bar-copy])";
 const KEPT_BARS = 8;
+/**
+ * Where a copy goes. Added straight after the tabs it would become the last
+ * child in their place, and Safari then restyles every tab: 75 ms as a slide
+ * starts and again as it ends. Render this empty element last in the parent.
+ */
+const SLOT = ":scope > [data-top-bar-travel]";
 const kept = new Map<string, { bar: HTMLElement; parent: HTMLElement }>();
 
 export function liveTopBar(): HTMLElement | null {
@@ -36,7 +42,7 @@ export function showKeptTopBar(pathname: string, layer?: HTMLElement): HTMLEleme
   const parent = layer ?? entry?.parent;
   if (!entry || !parent?.isConnected) return null;
   entry.bar.remove();
-  parent.append(entry.bar);
+  (parent.querySelector(SLOT) ?? parent).append(entry.bar);
   return entry.bar;
 }
 

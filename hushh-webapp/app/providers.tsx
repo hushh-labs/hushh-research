@@ -1336,6 +1336,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   ) : null}
                 </ConsentSheetProvider>
             </Suspense>
+            <div data-top-bar-travel="" className="contents" />
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>

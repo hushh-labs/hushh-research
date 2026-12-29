@@ -212,15 +212,44 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       const draft = screen.getByRole("button", { name: "Mutate draft" });
       draft.focus();
       view.rerender(deck("feed"));
-      expect(chat.querySelector(":scope > [data-retained-tab-shield]")).not.toBeNull();
+      const shield = chat.querySelector<HTMLElement>(":scope > [data-retained-tab-shield]")!;
+      expect(shield.style.display).toBe("block");
       expect(chat).toHaveAttribute("aria-hidden", "true");
       expect(chat).not.toHaveAttribute("inert");
       expect(document.activeElement).not.toBe(draft);
       act(() => draft.focus());
       expect(document.activeElement).not.toBe(draft);
       await waitFor(() => expect(chat).toHaveAttribute("inert"), { timeout: 3000 });
-      expect(chat.querySelector("[data-retained-tab-shield]")).toBeNull();
+      expect(shield.style.display).toBe("none");
     } finally { window.matchMedia = real; }
+  });
+
+  it("keeps a hidden tab drawn beside the screen on iPhone, and puts it away under a full page", async () => {
+    document.documentElement.classList.add("native-ios");
+    const deck = (activeSlot: "chat" | "feed" | null) => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    try {
+      const view = render(deck("chat"));
+      const chat = (await screen.findByTestId("retained-chat-surface")).closest<HTMLElement>("[data-retained-tab-pane]")!;
+      const sheet = chat.querySelector<HTMLElement>("[data-retained-tab-sheet]")!;
+      view.rerender(deck("feed"));
+      await waitFor(() => expect(chat.style.getPropertyValue("--kb-height")).toBe("0px"));
+      expect(chat).toHaveAttribute("hidden");
+      expect(chat).toHaveAttribute("aria-hidden", "true");
+      expect(chat).not.toHaveAttribute("inert");
+      expect(sheet.style.display).toBe("");
+      // React hides it again after its background pass.
+      sheet.style.setProperty("display", "none", "important");
+      await waitFor(() => expect(sheet.style.display).toBe(""));
+      view.rerender(deck(null));
+      expect(sheet.style.display).toBe("none");
+      expect(sheet.style.getPropertyPriority("display")).toBe("important");
+      expect(chat).toHaveAttribute("inert");
+      view.rerender(deck("chat"));
+      expect(sheet.style.display).toBe("");
+      expect(chat.style.getPropertyValue("--kb-height")).toBe("");
+    } finally { document.documentElement.classList.remove("native-ios"); }
   });
 
   it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
