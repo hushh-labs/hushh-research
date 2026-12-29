@@ -1650,24 +1650,25 @@ article[data-message-role="peer"] .messageCluster {
    message actions. */
 .page[data-theme="light"] {
   --chat-accent: var(--chat-ios-accent);
-  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 48%, #000000);
+  --chat-accent-ink: #007aff;
   --chat-surface: #ffffff;
   --chat-surface-2: #f2f2f7;
-  --chat-surface-3: #e5e5ea;
-  --chat-text: #1d1d1f;
-  --chat-muted: #6e6e73;
+  --chat-surface-3: #e7e7ec;
+  --chat-text: #17181c;
+  --chat-muted: #7a7d88;
   --chat-faint: #969ba5;
-  --chat-line: #e5e5ea;
-  --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 14%, #ffffff);
+  --chat-line: #e7e7ec;
+  --chat-blue-tint: rgba(0, 122, 255, 0.09);
   --chat-incoming: #f2f2f7;
-  --chat-outgoing: #eaf4ff;
-  --chat-outgoing-pressed: #d7ebff;
-  --chat-outgoing-text: #1d1d1f;
-  --chat-outgoing-meta: #6e6e73;
+  --chat-outgoing: linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8);
+  --chat-outgoing-pressed: linear-gradient(180deg, #0d7cf5, #006ee8 58%, #0062d1);
+  --chat-outgoing-text: #ffffff;
+  --chat-outgoing-meta: rgba(255, 255, 255, 0.84);
   --chat-glass: rgba(255, 255, 255, .66);
   --chat-glass-strong: rgba(255, 255, 255, .84);
   --chat-glass-edge: rgba(255, 255, 255, .72);
-  --chat-row-active: color-mix(in srgb, var(--chat-accent) 16%, #ffffff);
+  --chat-row-active: rgba(0, 122, 255, 0.09);
+  background: #ffffff;
   --foreground: var(--chat-text);
   --muted-foreground: var(--chat-muted);
   --app-accent: var(--chat-accent);
@@ -1690,10 +1691,11 @@ article[data-message-role="peer"] .messageCluster {
   --chat-faint: #777d88;
   --chat-line: #282c33;
   --chat-blue-tint: color-mix(in srgb, var(--chat-accent) 22%, #14161b);
-  --chat-incoming: #14161b;
-  --chat-outgoing: #17324d;
-  --chat-outgoing-text: #e8f4ff;
-  --chat-outgoing-meta: #a9c7df;
+  --chat-incoming: #1e2128;
+  --chat-outgoing: linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8);
+  --chat-outgoing-pressed: linear-gradient(180deg, #0d7cf5, #006ee8 58%, #0062d1);
+  --chat-outgoing-text: #ffffff;
+  --chat-outgoing-meta: rgba(255, 255, 255, 0.84);
   --chat-glass: rgba(20, 22, 27, .64);
   --chat-glass-strong: rgba(20, 22, 27, .84);
   --chat-glass-edge: rgba(255, 255, 255, .09);
@@ -1963,7 +1965,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem + .conversationItem {
-  border-top: 1px solid color-mix(in oklab, var(--chat-line) 55%, transparent);
+  border-top: 0;
 }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
@@ -2016,12 +2018,34 @@ article[data-message-role="peer"] .messageCluster {
   .messageList { padding-inline: 24px; }
 }
 .threadHeaderContent { width: 100%; max-width: none; margin-inline: 0; padding-inline: 16px; }
-.messageDateMarker { font-size: 12px; color: var(--chat-muted); }
+.messageDateMarker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chat-muted);
+}
+.messageDateMarker::before,
+.messageDateMarker::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--chat-line);
+}
+.messageDateMarker time {
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .messageBubble, article[data-message-role="user"] .messageBubble {
   background: var(--chat-outgoing) !important;
   color: var(--chat-outgoing-text) !important;
-  box-shadow: none !important;
-  border-radius: var(--messages-bubble-radius) !important;
+  box-shadow: 0 6px 16px rgba(0, 122, 255, 0.22) !important;
+  border-radius: 18px 18px 4px 18px !important;
   min-height: var(--messages-control-size);
   padding: var(--messages-bubble-inset-block) var(--messages-bubble-inset-inline) !important;
   font-family: var(--font-app-body);
@@ -2031,11 +2055,20 @@ article[data-message-role="peer"] .messageCluster {
 }
 .peerMessageBubble,
 article[data-message-role="peer"] .messageBubble {
-  background: transparent !important;
+  background: var(--chat-incoming) !important;
   color: var(--chat-text) !important;
   border: 0;
   box-shadow: none !important;
-  border-radius: var(--messages-bubble-radius) !important;
+  border-radius: 18px 18px 18px 4px !important;
+}
+.page article[data-message-role] .messageBubble.deletedMessageBubble {
+  background: var(--chat-incoming) !important;
+  color: var(--chat-muted) !important;
+  box-shadow: none !important;
+  border-radius: 18px !important;
+}
+.page article[data-message-role] .messageBubble.deletedMessageBubble :is(.messageBubbleMeta, .deletedMessage) {
+  color: var(--chat-muted) !important;
 }
 /* Actions live outside the bubble, so text and metadata share its normal inset. */
 .messageBubbleMeta { font-size: var(--messages-meta-size); line-height: var(--messages-meta-line); min-height: var(--messages-meta-line); margin-right: 0; }
@@ -2052,7 +2085,11 @@ article[data-message-role="user"] .messageDeliveryState {
   border-color: var(--chat-accent);
   box-shadow: none;
 }
-.sendButton { background: var(--chat-accent); transition: transform .18s ease-out, opacity .18s ease-out; }
+.sendButton {
+  background: linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8);
+  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.26);
+  transition: transform .18s ease-out, opacity .18s ease-out;
+}
 .sendButton:active { opacity: .82; }
 .composer { --chat-accent: var(--chat-ios-accent); font-family: var(--font-app-body); max-width: none; margin-inline: auto; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .threadHeader, .inboxHeader, .messageList, .attachmentMenu { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
@@ -2486,29 +2523,28 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 }
 
 /* Exact light-theme palette from the Chat UI handoff. */
-.page[data-theme="light"] .messageBubbleMeta,
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubbleMeta,
 .page[data-theme="light"] .deletedMessage {
   color: var(--chat-muted);
 }
 .page[data-theme="light"] article[data-message-role="user"] .replyPreview {
-  border-inline-start-color: var(--chat-accent);
+  border-inline-start-color: rgba(255, 255, 255, 0.72);
 }
 .page[data-theme="light"] article[data-message-role="peer"] .replyPreview {
   border-inline-start-color: var(--chat-accent);
 }
 .page article[data-message-role="user"] .messageDeliveryState[aria-label="Read"] {
-  color: var(--chat-accent);
+  color: #ffffff;
 }
-.page[data-theme="light"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active,
-.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]) {
+.page[data-theme="light"] article[data-message-role="user"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):not(.deletedMessageBubble):active,
+.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):not(.deletedMessageBubble) {
   background: var(--chat-outgoing-pressed) !important;
 }
 .page[data-theme="light"] article[data-message-role="peer"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active {
-  background: transparent !important;
+  background: var(--chat-surface-3) !important;
 }
-/* Pressed fills need stronger supporting-text contrast than the resting fills. */
-.page[data-theme="light"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage),
-.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] :is(.messageBubbleMeta, .deletedMessage) {
+/* Pressed fills keep crisp text contrast on both blue outgoing and neutral incoming pills. */
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage) {
   color: var(--chat-text);
 }
 .page[data-theme="light"] .messageDateMarker {
@@ -2516,7 +2552,8 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
   color: var(--chat-muted);
 }
 .page[data-theme="light"] .messageDateMarker time {
-  background: var(--chat-incoming);
+  background: transparent;
+  border: 0;
   box-shadow: none;
 }
 
