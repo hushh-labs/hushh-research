@@ -414,6 +414,26 @@ describe("KeyboardInsetManager on native", () => {
     } finally { dialog.remove(); fx.remove(); }
   });
 
+  it("hands the inset to the next form when the chat dock leaves mid-rise", async () => {
+    const fx = createLongChatFixture();
+    const input = document.createElement("input");
+    document.body.append(input);
+    try {
+      await mount();
+      fx.textarea.focus();
+      keyboardFrame("start", 0, true);
+      keyboardFrame("progress", 150, true);
+      expect(inset()).not.toBe("378px");
+      fx.remove();
+      await act(async () => {});
+      input.focus();
+      expect(inset()).toBe("378px");
+      keyboardFrame("progress", 280, true);
+      keyboardFrame("end", 378, true);
+      expect(inset()).toBe("378px");
+    } finally { input.remove(); fx.remove(); }
+  });
+
   it("keeps Circle threads out of the live Messages lift despite their shared composer dock", async () => {
     const fx = createChatFixture();
     fx.shell.removeAttribute("data-agent-dock-chat");

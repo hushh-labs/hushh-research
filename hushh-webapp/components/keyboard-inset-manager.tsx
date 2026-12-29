@@ -463,6 +463,14 @@ export function KeyboardInsetManager() {
         disconnectObserver();
       };
 
+      // The bar went away mid-move: whatever comes next follows the settled inset.
+      const releaseLive = () => {
+        const wasLive = activeBarTargets.length > 0;
+        openedForTypingBar = false;
+        clearAllLive();
+        if (wasLive) setKeyboardHeight(keyboardPx, keyboardPx > 0);
+      };
+
       const onNativeFocus = (event: FocusEvent) => {
         if (!(event.target instanceof HTMLElement) || !isEditableElement(event.target)) return;
         if (event.target === liveInput) return;
@@ -471,12 +479,7 @@ export function KeyboardInsetManager() {
           liveInput = event.target;
           return;
         }
-        if (activeBarTargets.length || !typing) {
-          const wasLive = activeBarTargets.length > 0;
-          openedForTypingBar = false;
-          clearAllLive();
-          if (wasLive) setKeyboardHeight(keyboardPx, keyboardPx > 0);
-        }
+        if (activeBarTargets.length || !typing) releaseLive();
       };
 
       const syncObserver = () => {
@@ -510,9 +513,8 @@ export function KeyboardInsetManager() {
       const reconcileStale = () => {
         if (settledTargets.size === 0) { disconnectObserver(); return; }
         const sel = selectLiveTypingBar();
-        if (!sel) {
-          openedForTypingBar = false;
-          clearAllLive();
+        if (!sel || !activeBarTargets.some((el) => el.isConnected && sel.barTargets.includes(el))) {
+          releaseLive();
           return;
         }
         const valid = new Set(sel.barTargets);
@@ -578,7 +580,10 @@ export function KeyboardInsetManager() {
           beginLive(sel, Boolean(detail.open), liveEffective, targetEffective, Boolean(detail.animated));
           // Forms, sheets and dialogs have no live bar: they move with the keyboard
           // on the shared CSS transition, as on iOS, not after it has settled.
-          if (!sel) setKeyboardHeight(keyboardPx, keyboardPx > 0);
+          if (!sel) {
+            setKeyboardHeight(keyboardPx, keyboardPx > 0);
+            if (detail.open) scrollFocusedEditableIntoView();
+          }
           return;
         }
 
