@@ -57,7 +57,7 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
 | Backup CI compute | `./bin/hushh ci cloudbuild --pr <number> --lane <lane\|all>` ([rules](docs/operations/ci/cloud-build-compute-mirror.md)) |
 | Before a release, a CI change or a shared screen change | Read [delivery lessons](docs/operations/ci/delivery-lessons.md); add one only with a measured cost |
-| Two-account reviewer rehearsal | Follow [reviewer-app-testing](.agents/skills/reviewer-app-testing/SKILL.md) with isolated `BrowserContext`s, memory-only `REVIEWER_*` plus `REVIEWER_COUNTERPART_*` pairs, and `read_only` default guard |
+| Two-account reviewer rehearsal | Follow [reviewer-app-testing](.agents/skills/reviewer-app-testing/SKILL.md) with isolated `BrowserContext`s, memory-only `REVIEWER_*` plus `REVIEWER_COUNTERPART_*` pairs, and `read_only` default guard. [Add your own two test accounts](.agents/skills/reviewer-app-testing/references/test-surface-identity.md#add-your-own-two-test-accounts) |
 
 ## One system design map
 
