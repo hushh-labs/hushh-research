@@ -110,6 +110,43 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     }
   });
 
+  it("follows a pane's list when loaded rows replace its placeholder", () => {
+    vi.useFakeTimers();
+    let resize: (element: Element) => void = () => {};
+    const observe = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const scroller = document.createElement("div");
+    scroller.dataset.profilePaneScrollRoot = "true";
+    scroller.innerHTML = "<p></p>";
+    document.body.append(scroller);
+    defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 });
+    const dispose = createInfinityScrollEdgeEngine();
+    try {
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("0");
+      const placeholder = scroller.firstElementChild!;
+      const rows = document.createElement("div");
+      placeholder.replaceWith(rows);
+      defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 1800, clientHeight: 600 });
+      resize(placeholder);
+      vi.advanceTimersByTime(32);
+      expect(scroller.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+      expect(observe).toHaveBeenCalledWith(rows);
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+      scroller.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("finds the destination after pointer release and fades the dock with remaining route travel", () => {
     vi.useFakeTimers();
     const host = document.createElement("div");
