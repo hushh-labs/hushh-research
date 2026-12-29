@@ -87,9 +87,24 @@ Run a second delegation checkpoint during execution when new evidence reveals a 
 
 Use `--phase mid` with the router and record whether the parent spawned a new read-only evidence lane or kept the work local.
 
+## Split work into chunks
+
+The orchestrator on any host does this before a task with more than one part starts. Small, single-part work stays local.
+
+1. **Find the chunks.** A good chunk has one result, files no other chunk edits, a check that proves it alone, and no need for another unfinished chunk. It is larger than the cost of briefing and reviewing it. Split by owner and result, never by line count or to use every slot.
+2. **Merge what is not independent.** Two chunks that edit the same file, generated output, contract or migration are one chunk, or run one after the other in a stated order. A phone, browser, build or test lock is also shared: give it one owner and plan the turns.
+3. **Write a card for each chunk:** result, owner, the only files it may edit, what it must leave alone, what it waits for, the check that proves it, and what to hand back. If a short card cannot explain the chunk, it is not independent yet.
+4. **Start every ready chunk together** within verified capacity, on whichever host has room. Queue the rest behind the chunk they wait for. Keep the slowest dependent chain moving first.
+5. **Workers may write by default inside their card.** A worker edits only its listed files, in an isolated copy, and hands back a tested patch or local commit with its numbers and what is still unproven. It never pushes, opens or merges a pull request, deploys, or widens its own card. A cause found outside the card goes back to the orchestrator in one line. Named specialists in `.agents/subagents` stay read-only.
+6. **Read sensitive chunks twice.** Sign-in, vault, consent, encryption, money, account deletion, data access and migrations need a second read by someone who did not write the patch, before the orchestrator joins it.
+7. **Join in one place.** The main orchestrator reviews each patch, adds them one at a time in dependency order and runs the combined check. A passing chunk does not prove the whole.
+8. **Learn from each wave.** Note which chunks clashed, waited or were redone, and the time saved against the slowest chain. Change this section only when the same cause happens twice, through a reviewed pull request that removes or replaces a rule where it can.
+
+With several hosts, the main orchestrator keeps one list of chunks, owners and files. Work not on the list is not assigned.
+
 ## Asynchronous work
 
-1. Record the owner, goal, dependencies, isolated worktree, exact file set, focused verification and next UTC checkpoint in the [parallel change record](../../repo-operations/references/parallel-checkpoints.md). Keep specialists read-only. Explicit authorization for isolated worker edits covers only the assigned disjoint files. Include parent edits and generated outputs. Serialize overlapping work under one owner.
+1. Record the owner, goal, dependencies, isolated worktree, exact file set, focused verification and next UTC checkpoint in the [parallel change record](../../repo-operations/references/parallel-checkpoints.md). Keep specialists read-only. A worker edits only the files on its [chunk card](#split-work-into-chunks). Include parent edits and generated outputs. Serialize overlapping work under one owner.
 2. Launch ready independent lanes together within verified capacity. Continue separate parent work immediately. Queue dependent or excess work and wait only when the next step requires it. Reuse an eligible idle session before spawning. Supply one `--child-state` per retained session to see idle candidates separately from new slots. Verify its prior handoff first.
 3. At least every ten minutes and on blockers or handoff, report progress, checks, changed paths, blockers and next step. On a missed checkpoint, inspect live state and ask once for a compact update. A slow check with fresh progress can continue. If stalled, redirect or stop only the owned lane through supported controls. Keep working elsewhere.
 4. Before reassignment, verify the writer stopped, preserve and review partial changes, reconcile owned processes and temporary resources, then transfer ownership explicitly. Retain unresolved paths and count unclosed sessions. Record cleanup failures, retry safe cleanup and report outstanding ownership. Silence or a stop request cannot release a slot. Apply the close freeze circuit breaker below on management failure.
@@ -110,9 +125,9 @@ Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the las
 6. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
 7. Ask children for compact handoffs. If a wait result is too large or truncated, ask that child for a bounded summary instead of waiting again.
 8. Apply the close freeze circuit breaker: if a `close_agent` call hangs, freezes, or is interrupted in the current turn, stop all further close/spawn attempts, treat open child state as saturated, continue locally, and report the host-management gap.
-9. Keep wave-1 repo-scoped custom agents read-only by default.
+9. Keep wave-1 repo-scoped custom agents read-only.
 10. Use high reasoning as the minimum for repo-scoped specialist agents. Use extra-high reasoning for governor synthesis, reviewer regression review, security/consent/vault audits, and voice/action-runtime audits.
-11. Leave edits to the parent session or the built-in `worker`.
+11. Leave edits to the parent session or a worker with a [chunk card](#split-work-into-chunks).
 
 ## Pre-Authorized Evidence Lanes
 
@@ -213,7 +228,7 @@ per-host adapters, startup hooks or generated Markdown copies of those lanes.
 2. Use active host controls; repo files do not register tools on hosts that do not
    load them. Check state: `send_message` reaches running agents; use supported
    follow-up or resume for idle or completed agents, then verify they are running.
-3. Keep lanes read-only by default (unless explicit disjoint worker edits are authorized) and return file changes to the parent; select child model and thinking coordinates monotonically (`Carbon -> Neon -> Hydrogen`, defaulting domain workers to `Neon` and straightforward read-only leaf probes to `Hydrogen` when orchestrating from `Carbon`).
+3. Keep named lanes read-only. Workers with a [chunk card](#split-work-into-chunks) return patches to the parent; select child model and thinking coordinates monotonically (`Carbon -> Neon -> Hydrogen`, defaulting domain workers to `Neon` and straightforward read-only leaf probes to `Hydrogen` when orchestrating from `Carbon`).
 
 Verify child terminal state, cleanup and supported closure before reclaiming capacity;
 if closure is unavailable, report it. Preserve the close freeze circuit breaker.

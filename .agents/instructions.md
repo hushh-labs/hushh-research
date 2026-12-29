@@ -346,7 +346,9 @@ Do not repeat routing merely because the conversation continues on the same surf
 ## Project-Wide Delegation Checkpoint
 
 Standing Delegation Default: read-only parallel evidence work is pre-authorized for
-non-trivial multi-lane tasks. Use bounded specialist lanes when they materially improve
+non-trivial multi-lane tasks. Before a task with more than one part starts, [split it
+into independent chunks](skills/agent-orchestration-governance/references/delegation-contract.md#split-work-into-chunks)
+that workers on any host can run in parallel. Use bounded specialist lanes when they materially improve
 evidence and the parent can continue independent work. Reuse the routing decision above;
 children return evidence, while the parent retains final authority. Use independent,
 bounded lanes up to the verified effective host/repository budget when this
@@ -366,8 +368,9 @@ Detailed suitability and handoff requirements live in
 `.agents/skills/agent-orchestration-governance/references/delegation-contract.md`.
 
 Use at least high reasoning for curated repo specialists and extra-high for governor synthesis,
-regression review, security/consent/vault and voice/action audits. Keep children read-only
-unless the user explicitly authorizes worker changes with disjoint write sets. Reassess
+regression review, security/consent/vault and voice/action audits. Keep named
+specialists read-only. Workers may write by default, only the files on their chunk card, and
+hand back tested patches. Pushing, merging and deploying stay with the main orchestrator. Reassess
 only when new evidence changes the task's ownership or risk.
 
 Enforce N-level lexicographic monotonic lattice decay (`max_threads = 6`, `max_depth = 6`) across the
