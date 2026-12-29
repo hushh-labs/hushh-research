@@ -223,7 +223,7 @@ describe("Antigravity Chat Harness & Encrypted Run-Tree Action Log", () => {
       />,
     );
 
-    const summary = screen.getByRole("button", { name: /Used 5 tools · 1\.8s · Gmail, Google Calendar/i });
+    const summary = screen.getByRole("button", { name: /Checked 5 sources · 1\.8s · Gmail, Google Calendar/i });
     expect(summary).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summary);
 

@@ -32,7 +32,9 @@ import { HostedDocumentPanelBody } from "@/components/consent/hosted-document-pa
 import { approvedProtectedDocumentUrl, type HostedTermsProjection } from "@/lib/services/document-hosting-service";
 import { dismissTopmostOverlay } from "@/lib/navigation/back-layers";
 const requestId = "11111111-1111-4111-8111-111111111111";
-const terms = (extra: Partial<HostedTermsProjection> = {}) => ({ requestId, revision: 1, receiveThrough: "one", status: "ready_for_buyer", ownerUserId: "a", recipientUserId: "b", accessExpiresAt: "2027-01-01T00:00:00Z", amountCents: 100, currency: "usd", terms: { recipientKeyId: "key", revision: 1 }, termsDigest: "t", packageDigest: "d", files: [], hostedUrl: `/one/documents/open?ref=${requestId}`, ...extra });
+// The access limit moves with the clock. A fixed date here stops every run once it is near.
+const accessExpiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+const terms = (extra: Partial<HostedTermsProjection> = {}) => ({ requestId, revision: 1, receiveThrough: "one", status: "ready_for_buyer", ownerUserId: "a", recipientUserId: "b", accessExpiresAt, amountCents: 100, currency: "usd", terms: { recipientKeyId: "key", revision: 1 }, termsDigest: "t", packageDigest: "d", files: [], hostedUrl: `/one/documents/open?ref=${requestId}`, ...extra });
 const mount = (userId: string) => render(<HostedDocumentPanelBody session={{ userId, vaultKey: "vault", vaultOwnerToken: "owner", isCurrent: () => true }} requestId={requestId} getIdToken={async () => "one-id-token"} onChanged={() => undefined} />);
 beforeEach(() => { vi.clearAllMocks(); reported.capture.mockImplementation(() => ({ started: vi.fn(), settled: vi.fn() })); state.sourceSelection.mockReset().mockResolvedValue({ requestId, revision: 1, files: [] }); state.timeline.mockResolvedValue({ items: [], nextCursor: null }); state.payment.mockResolvedValue({ status: "awaiting_payment", paymentsReady: false, ownerPayoutAccountReady: false }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

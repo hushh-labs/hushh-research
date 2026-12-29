@@ -228,7 +228,7 @@ describe("Goals workspace", () => {
       const done = await screen.findByRole("button", { name: "Mark Draft agenda done" });
       expect(screen.getByRole("checkbox", { name: "Complete Draft agenda" })).not.toBeChecked();
       expect(mocks.setTaskStatus).not.toHaveBeenCalled();
-      expect(mocks.trackEvent.mock.calls.filter(call => call[1].action === "focus_step_prompted")).toHaveLength(1);
+      await waitFor(() => expect(mocks.trackEvent.mock.calls.filter(call => call[1].action === "focus_step_prompted")).toHaveLength(1));
       fireEvent.click(done);
       await waitFor(() => expect(mocks.trackEvent).toHaveBeenCalledWith("one_calendar_action",
         { route_id: "one_goals", action: "focus_step_completed", result: "success" }));

@@ -167,6 +167,9 @@ describe("helpers", () => {
       { kind: "notes", title: "Notes by Gemini", file_url: "https://docs.google.com/document/d/abc123/edit" },
       { kind: "recording", title: "Recording", file_url: "https://drive.google.com/file/d/vid456/view" },
       { kind: "transcript", title: "Transcript", file_url: "https://docs.google.com/document/d/tr789/edit" },
+      { kind: "notes", title: "Broken redirect", file_url: "https://docs.google.com/open?id=abc123" },
+      { kind: "notes", title: "Unsupported", file_url: "https://docs.google.com/document/d/abc123/invalid" },
+      { kind: "recording", title: "Empty ID", file_url: "https://drive.google.com/open?id=" },
       { kind: "notes", title: "Elsewhere", file_url: "https://docs.google.com.example.net/document/d/x/edit" },
       { kind: "notes", title: "Script", file_url: "javascript:alert(1)" },
     ] }, "owner@hushh.ai");

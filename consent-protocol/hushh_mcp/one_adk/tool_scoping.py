@@ -596,7 +596,7 @@ def _continuation_family(state: Any) -> list[str]:
             families.append(family)
     prepared_mail = state.get("hussh:mail_prepared_draft_proposals") if state is not None else None
     if isinstance(prepared_mail, Mapping) and prepared_mail:
-        families.append("mail_write")
+        families.append("gmail_write")
     return families
 
 

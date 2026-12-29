@@ -460,6 +460,12 @@ describe("PodAdkLiveClient", () => {
       }),
     );
 
+    // An email draft names no action, and is still passed on.
+    ws.emitMessage({ clientDirective: { kind: "prompt", payload: { kind: "gmail_email_draft", instruction: "Draft an email about lunch" } } });
+    expect(frames).toContainEqual(expect.objectContaining({
+      type: "client_step.request", kind: "continue_mail_draft_in_chat", payload: { request: "Draft an email about lunch" },
+    }));
+
     // 4. non-confirm navigation directive -> ui_directive -> uiSettled -> action_settled
     ws.emitMessage({
       clientDirective: {

@@ -1,5 +1,6 @@
 import type { PortfolioData } from "@/components/finance/types/portfolio";
-import { classifyHoldingAssetBucket } from "@/lib/finance/asset-classification";
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
+import { classifyHoldingAssetBucket, isCryptoHolding } from "@/lib/finance/asset-classification";
 import { groupHoldingPositions, type HoldingPosition } from "@/lib/finance/holding-positions";
 
 export type DashboardAssetBucket =
@@ -197,6 +198,16 @@ function classifyAssetBucket({
   isCashEquivalent?: boolean;
 }): DashboardAssetBucket {
   if (isCashEquivalent) return "cash_equivalent";
+  if (
+    isCryptoHolding({
+      symbol,
+      name,
+      sector,
+      asset_type: assetType,
+    })
+  ) {
+    return "other";
+  }
   const explicitAssetType = String(assetType || "").trim().toLowerCase();
   if (
     explicitAssetType === "equity" ||
@@ -384,7 +395,7 @@ export function buildDashboardPortfolioModel(portfolioData: PortfolioData): Dash
     equityPositions: positions.filter((position) => position.assetBucket === "equity").length,
   };
 
-  const allocationBuckets: DashboardAllocationBucket[] = (
+  const rawAllocationBuckets: DashboardAllocationBucket[] = (
     ["equity", "fixed_income", "cash_equivalent", "real_asset", "other"] as DashboardAssetBucket[]
   )
     .map((key) => {
@@ -400,9 +411,18 @@ export function buildDashboardPortfolioModel(portfolioData: PortfolioData): Dash
     })
     .filter((row) => row.value > 0);
   if (receivables > 0) {
-    allocationBuckets.push({ key: "receivables", label: "Receivables", value: receivables,
+    rawAllocationBuckets.push({ key: "receivables", label: "Receivables", value: receivables,
       pct: endingValue > 0 ? (receivables / endingValue) * 100 : 0 });
   }
+  const roundedAllocationPcts = allocateRoundedPercentages(
+    rawAllocationBuckets.map((row) => row.value),
+    1,
+    endingValue > 0 ? endingValue : undefined,
+  );
+  const allocationBuckets: DashboardAllocationBucket[] = rawAllocationBuckets.map((row, index) => ({
+    ...row,
+    pct: roundedAllocationPcts[index] ?? row.pct,
+  }));
 
   const sectorMap = new Map<string, { value: number; count: number }>();
   for (const position of positions) {

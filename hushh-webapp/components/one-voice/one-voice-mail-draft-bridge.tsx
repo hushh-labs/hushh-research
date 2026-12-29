@@ -32,6 +32,9 @@ import {
   rememberPendingEmailSendAction,
   type EmailDraft,
 } from "@/lib/services/email-delivery-service";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
+import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
+import { ROUTES } from "@/lib/navigation/routes";
 import { useVault } from "@/lib/vault/vault-context";
 
 /**
@@ -372,8 +375,23 @@ export function OneVoiceMailDraftBridge() {
         setMailDraft(next);
         return;
       }
-      if (step.kind !== "open_mail_draft" || handledStepsRef.current.has(step.stepId)) return;
+      if ((step.kind !== "open_mail_draft" && step.kind !== "continue_mail_draft_in_chat") || handledStepsRef.current.has(step.stepId)) return;
       handledStepsRef.current.add(step.stepId);
+      if (step.kind === "continue_mail_draft_in_chat") {
+        const request = step.payload.request;
+        if (!userId || !isVaultUnlocked || typeof request !== "string" || !request.trim()) {
+          report("failed", { reason: "draft_not_opened" });
+          return;
+        }
+        useOneConversationSession.getState().createHandoff({
+          reason: "user_requested", emailDraftInstruction: request,
+          fromMail: window.location.pathname.startsWith(ROUTES.GMAIL),
+        });
+        navigateToAgentChat();
+        report("ok");
+        voice?.stop("mail_draft_in_chat");
+        return;
+      }
       const parsed = parseOpenMailDraftStepPayload(step.payload);
       if (!parsed) {
         report("failed", { reason: "invalid_mail_draft" });

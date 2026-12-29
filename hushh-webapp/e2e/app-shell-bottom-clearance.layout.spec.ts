@@ -302,7 +302,7 @@ test.describe("app shell bottom clearance", () => {
     { name: "light-desktop", htmlClass: "", width: 1280 },
     { name: "dark-desktop", htmlClass: "dark", width: 1280 },
   ] as const) {
-    test(`bottom ambient mask mirrors Option A exponential canvas dissolve (${profile.name})`, async ({
+    test(`bottom ambient mask covers text behind the bars and fades out past them (${profile.name})`, async ({
       page,
     }) => {
       const css = await buildStylesheet(["app-page-shell"]);
@@ -346,7 +346,30 @@ test.describe("app shell bottom clearance", () => {
       expect(maskMetrics.opacity).toBeCloseTo(1, 2);
       expect(maskMetrics.height).toBeGreaterThan(150);
       expect(maskMetrics.bgImage).toContain("linear-gradient(to top");
+      expect(maskMetrics.bgImage.match(/(?<![.\d])0px\b/g)?.length).toBe(2);
+      expect(maskMetrics.bgImage.match(/(?<![.\d])112px\b/g)?.length).toBe(2);
       expect(maskMetrics.backdropFilter).toBe("none");
+
+      // Scroll-hide translates the bottom cover down by --bottom-nav-travel without resizing it.
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty("--bottom-chrome-progress", "1");
+        document.documentElement.style.setProperty("--bottom-nav-travel", "56px");
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              getComputedStyle(
+                document.querySelector<HTMLElement>("[data-bottom-mask]")!,
+                "::after",
+              ).transform,
+          ),
+        )
+        .toBe("matrix(1, 0, 0, 1, 0, 56)");
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty("--bottom-chrome-progress", "0");
+        document.documentElement.style.setProperty("--bottom-nav-travel", "0px");
+      });
 
       const proofDir = process.env.MOTION_LAYOUT_PROOF_DIR;
       if (proofDir) {

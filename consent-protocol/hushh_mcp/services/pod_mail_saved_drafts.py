@@ -9,6 +9,7 @@ A draft the window cannot hold completely is read only, and why is said. Nothing
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -24,6 +25,7 @@ from hushh_mcp.services.gmail_delivery_service import GmailReplyContext, Normali
 from hushh_mcp.services.gmail_mailbox_actions import _error
 from hushh_mcp.services.gmail_message_text import _html_to_text
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
+from hushh_mcp.services.google_provider_errors import RETRYABLE_403_REASONS
 from hushh_mcp.services.mail_attachment_staging import (
     MAX_MESSAGE_BYTES,
     MAX_MESSAGE_FILES,
@@ -35,6 +37,18 @@ BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 MAX_WORDS = 12_000  # What the mail window holds, and what a reviewed reply may carry.
 _LIST_PAGES = 4
 _NEWEST = 10
+# Gmail refuses a read when several pages ask at once. It answers again within about a second.
+_WAITS = (0.5, 1.5)
+
+
+def _busy(exc: GmailApiError) -> bool:
+    """Whether Gmail may answer this same read a moment later."""
+    if exc.provider_status_code == 403:
+        error = (exc.payload or {}).get("error")
+        rows = error.get("errors") if isinstance(error, dict) else None
+        reasons = {row.get("reason") for row in rows or [] if isinstance(row, dict)}
+        return bool(reasons) and reasons <= RETRYABLE_403_REASONS
+    return exc.provider_status_code in {429, 500, 502, 503, 504}
 
 
 def gone() -> GmailApiError:
@@ -231,6 +245,16 @@ class SavedDrafts:
         self._connection, self._token, self._address = connection, token, address
 
     async def _get(self, path: str, **params: Any) -> dict[str, Any]:
+        for wait in _WAITS:
+            try:
+                return await self._read(path, params)
+            except GmailApiError as exc:
+                if not _busy(exc):
+                    raise
+            await asyncio.sleep(wait)
+        return await self._read(path, params)
+
+    async def _read(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
         found: dict[str, Any] = await self._connection._http_get_json(
             f"{BASE}{path}", token=self._token, params=params
         )

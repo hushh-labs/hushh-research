@@ -31,6 +31,7 @@ Run only affected core tests on a pull request, and the full core set once on th
 | Deploy a commit that has its own passing check. | An owner merge commit has none, so the deploy refuses it. |
 | Combine your own protected pull requests into one before the owner merge. | The owner route needs the latest base branch in each one, so landing them one at a time repeats every check. |
 | Retry the same commit once after a GitHub read failure. | Short read failures look like refusals. |
+| Count how often a known flaky check fails. If it fails twice in a row, carry the fix instead of rerunning. | One test failed 3 of 4 tries on a release. Each try cost about 16 minutes, and the fix was two lines. |
 
 ## Waiting for a Mac
 
@@ -43,6 +44,12 @@ If `iOS Native (Xcode)` has no machine after five minutes, cancel the run, wait 
 | Do this | Because |
 | --- | --- |
 | Bring UAT and Main back into Dev first. | Work that landed directly on UAT is lost or conflicts later. |
+| Cut the UAT release branch from current UAT and merge Dev into it. Never push Dev itself as that branch. | The branch policy checks the order and refuses a Dev copy, even when the content is the same. |
+| Give every parametrized test a fixed name. Never put the current time in it. | Parallel workers collected different names on 28 December, so a full UAT check failed and had to be rerun. |
+| Start one full UAT check at a time, and tell the board before starting another. | A second run cancels the first. On 28 December this threw away a nearly finished check. |
+| Open the Main pull request while the UAT iPhone check runs. | Waiting for UAT to finish first adds a whole second check to the wait. |
+| Start TestFlight 12 minutes after the dark stage deploy, following the [launch steps](../releases/release-control-and-versioning.md#launch-the-dark-stage-and-testflight). Do not use `production_deploy_run_id` when the two use different commits. | TestFlight reads the stage server about 32 minutes in, and stage needs about 40. The join input accepts only one shared commit, so the upload would be refused. |
+| Look at the Main pull request's own check run. | It shares a commit with UAT, so UAT's green result is easy to mistake for Main's. On 28 December that led to a wrong status report. |
 | Start the UAT test run with `scope=all` and `uat_base_sha` set to the commit UAT serves. | The deploy refuses to start without that evidence. |
 | Compare each branch with the revision that is really serving. | A merged change is not a deployed change. |
 | Stage Production at 0% and keep public traffic a separate decision. | Staging proves the release without exposing anyone to it. |
@@ -60,6 +67,14 @@ If `iOS Native (Xcode)` has no machine after five minutes, cancel the run, wait 
 ## Testing a release on your own machine
 
 Follow the [local release rehearsal](../../../.agents/skills/reviewer-app-testing/references/local-release-rehearsal.md). An ordinary local backend also starts mail, push and agent upkeep jobs against the shared Dev database. The rehearsal starts request handling only.
+
+## Reviews that ask for changes
+
+| Do this | Because |
+| --- | --- |
+| Follow up on requested changes by age, not by a green check. | A pull request with a red check never looked ready, so nobody saw it again. On 28 December six were waiting, one of them for more than three days. |
+| After three hours without a commit, prepare the fix and offer it to the author. | The author keeps the pull request, and the work does not stop with the review. |
+| Confirm that handed-over work was claimed within 10 minutes. | A finished change sat unread for about four hours because its report went to a folder nobody was watching. |
 
 ## Working in parallel
 

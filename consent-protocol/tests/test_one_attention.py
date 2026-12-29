@@ -213,7 +213,10 @@ async def test_model_failure_retries_later_but_an_unreadable_source_does_not():
 def test_feed_push_is_a_bare_wake_up_with_no_personal_content():
     push = feed_attention_push("4812")
 
-    assert (push["title"], push["body"]) == ("Hussh One", "One has something for you")
+    assert (push["title"], push["body"]) == (
+        "Needs your attention",
+        "You have an important update waiting. Tap to check.",
+    )
     assert push["notification_type"] == "one_feed_attention"
     assert set(push["data"]) == {"feed_item_id", "message_id"}
     assert push["include_user_id"] is False

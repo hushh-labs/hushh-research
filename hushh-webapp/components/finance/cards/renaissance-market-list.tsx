@@ -35,6 +35,8 @@ import {
   inferListingCurrency,
 } from "@/lib/finance/market-value-format";
 import { formatMarketQuoteTime } from "@/lib/finance/market-quote-time";
+import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
+import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/finance/use-live-market-quotes";
 import {
@@ -298,16 +300,40 @@ export function RiaPicksList({
     return () => { active = false; };
   }, []);
 
+  const [portfolioRevision, setPortfolioRevision] = useState(0);
+
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeToPkmDomainChanges((change) => {
+      if (change.userId === userId && change.domain === "financial") {
+        setPortfolioRevision((rev) => rev + 1);
+      }
+    });
+  }, [userId]);
+
   const portfolioSearchRows = useMemo(() => {
+    void portfolioRevision;
     if (!userId) return [] as Array<{ symbol: string; company_name: string; sector: string }>;
     const cache = CacheService.getInstance();
-    const cached =
-      cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
-      cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const resourceEntry = cache.get<{ activePortfolio?: Record<string, unknown> | null }>(
+      CACHE_KEYS.KAI_FINANCIAL_RESOURCE(userId),
+    );
+    const domainEntry = cache.get<Record<string, unknown>>(
+      CACHE_KEYS.DOMAIN_DATA(userId, "financial"),
+    );
+    const domainActive = domainEntry
+      ? (getFinancialCompatibilityView(domainEntry).activePortfolio as Record<string, unknown> | null)
+      : null;
+    const fallbackCached = cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId));
     const portfolioObj =
-      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
-        ? (cached.portfolio as Record<string, unknown>)
-        : cached;
+      resourceEntry?.activePortfolio ??
+      domainActive ??
+      (fallbackCached &&
+      typeof fallbackCached === "object" &&
+      fallbackCached.portfolio &&
+      typeof fallbackCached.portfolio === "object"
+        ? (fallbackCached.portfolio as Record<string, unknown>)
+        : fallbackCached);
     const rawHoldings = portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : [];
     const seen = new Set<string>();
     const out: Array<{ symbol: string; company_name: string; sector: string }> = [];
@@ -329,7 +355,7 @@ export function RiaPicksList({
       out.push({ symbol: sym, company_name: name, sector });
     }
     return out;
-  }, [userId]);
+  }, [portfolioRevision, userId]);
 
   const filteredRows = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();

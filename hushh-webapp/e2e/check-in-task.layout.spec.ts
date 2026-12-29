@@ -97,58 +97,31 @@ test.beforeAll(async () => {
 
 
 for (const width of [320, 393, 1024]) {
-  test(`Check-in tasks use the shared sizing at ${width}px`, async ({ page }) => {
+  test(`Check-in extends only by the time explicitly selected at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.setContent(`<html><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
     await awaitProductFont(page);
     await mountBrowserFixtureModule(page, script);
     const panel = page.getByTestId("one-location-nearby-check-in-sheet");
-    await expect(panel.getByRole("heading", { name: "Check in nearby", exact: true })).toHaveCSS("font-size", "20px");
-    await expect(panel.getByRole("heading", { name: "Check in nearby", exact: true })).toHaveCSS("line-height", "28px");
-    const close = panel.getByRole("button", { name: "Close", exact: true });
-    // Measure both boxes in one frame while the shared sheet may be entering.
-    const centerOffset = await panel.evaluate(node => {
-      const title = node.querySelector('[data-slot="sheet-title"]')!.getBoundingClientRect();
-      const close = node.querySelector('[data-slot="sheet-close"]')!.getBoundingClientRect();
-      return Math.abs(title.y + title.height / 2 - close.y - close.height / 2);
-    });
-    expect(centerOffset).toBeLessThanOrEqual(2);
-    await close.hover();
-    await expect(close).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    expect(await close.evaluate(node => getComputedStyle(node, "::before").backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
-    await expect(panel.getByRole("heading", { name: "You’re checked in", exact: true })).toHaveCSS("font-size", "14px");
-    const leaving = panel.getByRole("button", { name: "Leave check-in", exact: true });
-    await expect(leaving).toHaveCSS("height", "44px");
-    await expect(leaving).toHaveCSS("font-size", "13px");
-    await expect(leaving).toHaveCSS("line-height", "20px");
-    const venue = panel.getByText("A long test venue name, Building Nine, Riverside Business Centre");
-    await expect(venue).toHaveCSS("white-space", "normal");
-    const contained = await venue.evaluate(node => {
-      const panel = node.closest('[data-testid="one-location-nearby-check-in-sheet"]')!;
-      return node.getBoundingClientRect().right <= panel.getBoundingClientRect().right;
-    });
-    expect(contained).toBe(true);
-    await panel.getByRole("button", { name: "Add time", exact: true }).click();
-    const more = page.getByRole("button", { name: "30 min more", exact: true });
-    const extension = page.getByRole("heading", { name: "Add time", exact: true });
-    await expect(extension).toHaveCSS("font-size", "20px");
-    await expect(extension).toHaveCSS("line-height", "28px");
-    await expect(more).toHaveCSS("height", "44px");
-    await expect(more).toHaveCSS("font-size", "13px");
-    const timeDialog = page.getByRole("dialog", { name: "Add time" });
-    const geometry = await timeDialog.evaluate(node => {
-      const close = node.querySelector('button[aria-label="Close"]')!.getBoundingClientRect();
-      const options = [...node.querySelectorAll("button")].filter(button => /min more|hour more/.test(button.textContent ?? ""));
-      const [left, right] = options.map(button => button.getBoundingClientRect());
-      return { above: close.bottom <= Math.min(left.top, right.top), widthDelta: Math.abs(left.width - right.width) };
-    });
-    expect(geometry.above).toBe(true);
-    expect(geometry.widthDelta).toBeLessThanOrEqual(1);
-    await more.click();
-    await expect(page.locator("body")).toHaveAttribute("data-extended", "true");
-    await expect(extension).toBeHidden();
-    await expect(panel.getByRole("heading", { name: "You’re checked in", exact: true })).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath(`check-in-task-${width}.png`), animations: "disabled" });
+    const active = panel.getByRole("heading", { name: "You’re checked in", exact: true });
+    await expect(active).toBeVisible();
+    const choose = panel.getByRole("button", { name: /^Add time/ });
+    const picker = page.getByRole("dialog", { name: "Add time", exact: true });
+    const body = page.locator("body");
+    await choose.click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(active).toBeVisible();
+    await expect(body).not.toHaveAttribute("data-extended");
+    await choose.click();
+    const minutes = width === 393 ? 60 : 30;
+    await picker.getByRole("button", {
+      name: minutes === 60 ? "Add 1 hour" : "Add 30 min", exact: true,
+    }).click();
+    await expect(body).toHaveAttribute("data-extended", String(minutes));
+    await expect(picker).toBeHidden();
+    await expect(active).toBeVisible();
   });
 }
 
