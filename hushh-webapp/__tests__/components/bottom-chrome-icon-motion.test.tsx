@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -129,9 +130,8 @@ describe("Bottom chrome 6-icon 720ms micro-motion engine", () => {
     "latches %s on desktop hover and touch finger-down with zero React rerenders and clears cleanly",
     (label, Icon, keyframeName) => {
       vi.useFakeTimers();
-      let renderCount = 0;
+      const onRender = vi.fn();
       function Harness() {
-        renderCount += 1;
         return (
           <button type="button" aria-label={label}>
             <Icon />
@@ -139,8 +139,8 @@ describe("Bottom chrome 6-icon 720ms micro-motion engine", () => {
         );
       }
 
-      render(<Harness />);
-      expect(renderCount).toBe(1);
+      render(<Profiler id="bar" onRender={onRender}><Harness /></Profiler>);
+      expect(onRender).toHaveBeenCalledTimes(1);
 
       const button = screen.getByRole("button", { name: label });
       const svg = button.querySelector("svg")!;
@@ -157,11 +157,11 @@ describe("Bottom chrome 6-icon 720ms micro-motion engine", () => {
       // Desktop mouse hover triggers a single cycle and clears on timeout.
       dispatchPointerEvent(button, "pointerenter", { pointerType: "mouse" });
       expect(button).toHaveAttribute(NAV_ICON_PLAYING_ATTR, "true");
-      expect(renderCount).toBe(1);
+      expect(onRender).toHaveBeenCalledTimes(1);
 
       vi.advanceTimersByTime(NAV_ICON_CYCLE_CLEAR_MS);
       expect(button).not.toHaveAttribute(NAV_ICON_PLAYING_ATTR);
-      expect(renderCount).toBe(1);
+      expect(onRender).toHaveBeenCalledTimes(1);
 
       // Touch finger-down triggers immediately and clears on animationend.
       dispatchPointerEvent(button, "pointerdown", { pointerType: "touch", button: 0 });
@@ -174,7 +174,7 @@ describe("Bottom chrome 6-icon 720ms micro-motion engine", () => {
       dispatchAnimationEvent(svg, "animationstart", keyframeName);
       dispatchAnimationEvent(svg, "animationend", keyframeName);
       expect(button).not.toHaveAttribute(NAV_ICON_PLAYING_ATTR);
-      expect(renderCount).toBe(1);
+      expect(onRender).toHaveBeenCalledTimes(1);
     },
   );
 

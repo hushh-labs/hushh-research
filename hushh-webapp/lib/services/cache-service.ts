@@ -454,17 +454,18 @@ class CacheService {
 }
 
 /** What a screen shows, kept sealed across a restart by `lib/cache/last-copy-store`.
- * Sessions, tokens, vault and admission facts are not here. */
+ * Sessions, tokens, vault and admission facts are not here. Neither is Location:
+ * who shares, where, and invite codes stay in memory and are read again after a restart. */
 const SCREEN_PREFIXES = [
-  "calendar_followups_", "calendar_insights_", "calendar_invitations_", "calendar_schedule_",
+  "calendar_insights_", "calendar_invitations_", "calendar_schedule_",
   "connect_directory_first_page_", "connections_first_page_", "connections_incoming_",
   "consent_audit_log_", "consent_center_",
   "direct_message_inbox_", "direct_message_threads_",
-  "feed_for_you_", "feed_list_", "feed_presentation_", "feed_unread_count_",
+  "feed_for_you_", "feed_list_", "feed_unread_count_",
   "goals_action_count_", "goals_view_", "todos_view_",
   "kai_financial_resource_", "kai_market_home_", "kai_market_news_", "kai_stock_history_",
   "mail_attention_count_", "mail_brief_", "mail_overview_",
-  "one_location_state_", "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
+  "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
 ] as const;
 
 export function isScreenCopy(key: string, ownerId: string): boolean {

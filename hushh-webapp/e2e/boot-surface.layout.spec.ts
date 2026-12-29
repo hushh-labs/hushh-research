@@ -233,12 +233,12 @@ async function measure(page: Page): Promise<Geometry> {
 const centreX = (b: Box) => b.left + b.width / 2;
 const centreY = (b: Box) => b.top + b.height / 2;
 
-function assertGrid(g: Geometry, label: string, native = false) {
+function assertGrid(g: Geometry, label: string) {
   expect.soft(g.surfaceCount, `${label}: one surface`).toBe(1);
   expect.soft(g.scrollWidth, `${label}: horizontal scroll`).toBeLessThanOrEqual(g.viewport.width);
 
-  // The mark: centred on the viewport to half a pixel, 96 pt on the web
-  // grid, the splash's 403/2732 of the screen height on a phone shell.
+  // The mark: centred on the viewport to half a pixel, 96 pt
+  // everywhere, the same size as the phone's launch screen.
   expect.soft(Math.abs(centreX(g.mark) - g.viewport.width / 2), `${label}: mark centre x`).toBeLessThanOrEqual(HALF_PX);
   expect.soft(Math.abs(centreY(g.mark) - g.viewport.height / 2), `${label}: mark centre y`).toBeLessThanOrEqual(HALF_PX);
   const markSize = 96;
@@ -609,7 +609,7 @@ for (const dark of [false, true])
       dark ? "rgb(17, 17, 17)" : "rgb(255, 255, 255)",
     );
     const g = await measure(page);
-    assertGrid(g, `ios launch ${dark ? "dark" : "light"}`, true);
+    assertGrid(g, `ios launch ${dark ? "dark" : "light"}`);
     await shot(page, `ios-launch-session-393-${dark ? "dark" : "light"}`);
 
     // The canonical brand image continues the native splash on every engine.

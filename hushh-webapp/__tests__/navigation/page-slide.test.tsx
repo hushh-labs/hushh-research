@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { Activity } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PreviousPageKeeper } from "@/components/app-ui/previous-page-keeper";
 import { openPageSlide, resetPageSlideForTest, slidePageAway } from "@/lib/navigation/page-slide";
 
 // Guards private data on screen: a signed-in tab is visible under a leaving
@@ -75,4 +76,26 @@ it("brings the page back when the new route never arrives", () => {
   act(() => { vi.advanceTimersByTime(4000); });
   expect(asleep(view.getByTestId("private"))).toBe(true);
   expect(view.container.querySelector("[data-page-slide]")).toBeNull();
+});
+
+it("shows the page before this one only while its owner stays unlocked", () => {
+  const App = ({ path, owner }: { path: string; owner: string | null }) => (
+    <div>
+      <PreviousPageKeeper pathname={path} search="" owner={owner} />
+      <main data-retained-tab-deck="" hidden />
+      <div data-app-route-stage="">
+        <div data-app-scroll-root="true"><div data-app-shell-content="true"><p key={path}>{path}</p></div></div>
+      </div>
+    </div>
+  );
+  const view = render(<App path="/one/pkm" owner="a" />);
+  view.rerender(<App path="/one/vault" owner="a" />);
+  const slide = openPageSlide("/one/pkm");
+  expect(view.container.querySelector("[data-page-slide-kept]")).toHaveTextContent("/one/pkm");
+  slide!.cancel();
+  act(() => { vi.advanceTimersByTime(1500); });
+  view.rerender(<App path="/one/vault" owner={null} />);
+  view.rerender(<App path="/one/vault" owner="a" />);
+  expect(openPageSlide("/one/pkm")).toBeNull();
+  expect(view.container.querySelector("[data-page-slide-kept]")).toBeNull();
 });

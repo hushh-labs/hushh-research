@@ -66,9 +66,10 @@ describe("last copies", () => {
     expect(copies()).toEqual([]);
   });
 
-  it("does not seal sessions, tokens or data it cannot give back unchanged", async () => {
+  it("does not seal sessions, tokens, Location or data it cannot give back unchanged", async () => {
     await startLastCopies("owner-a", "key-a");
     cache().set("vault_status_owner-a", { unlocked: true });
+    cache().set("one_location_state_owner-a", { receivedGrants: [] });
     cache().set(KEY, { when: new Date() });
     await flush();
     expect(copies()).toEqual([]);
