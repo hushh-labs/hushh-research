@@ -25,6 +25,7 @@ import {
   RetainedTabActiveProvider,
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
+import { OwnTabAddress } from "@/components/app-ui/own-tab-address";
 import { holdExtensionHeight } from "@/components/app-ui/top-bar-route-extension";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
@@ -438,6 +439,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   );
 });
 
+// Chat is the one tab that keeps the live address: it stops sharing location
+// and gives up the message bar when the address is no longer its own.
 // Keep changing chrome state local to the prompt, outside workspace props.
 const NotificationDialogEnabled = createContext(false);
 const ChatEntryContext = createContext<{ ownerId: string | null; returnTo: string | null }>({
@@ -476,6 +479,7 @@ const RetainedChatSlotBody = memo(function RetainedChatSlotBody() {
 
 const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody() {
   return (
+    <OwnTabAddress pathname={ROUTES.ONE_HOME}>
     <OnboardingJourneyGuard>
       <RetainedSlotNotification pathname={ROUTES.ONE_HOME} />
       <LocationFunnelObserver />
@@ -486,11 +490,13 @@ const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody() {
         </PhoneMandateGuard>
       </VaultLockGuard>
     </OnboardingJourneyGuard>
+    </OwnTabAddress>
   );
 });
 
 const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody() {
   return (
+    <OwnTabAddress pathname={ROUTES.CONNECT}>
     <OnboardingJourneyGuard>
       <RetainedSlotNotification pathname={ROUTES.CONNECT} />
       <LocationFunnelObserver />
@@ -501,11 +507,13 @@ const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody() {
         </PhoneMandateGuard>
       </VaultLockGuard>
     </OnboardingJourneyGuard>
+    </OwnTabAddress>
   );
 });
 
 const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody() {
   return (
+    <OwnTabAddress pathname={ROUTES.ONE_FEED}>
     <OnboardingJourneyGuard>
       <RetainedSlotNotification pathname={ROUTES.ONE_FEED} />
       <LocationFunnelObserver />
@@ -516,6 +524,7 @@ const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody() {
         </PhoneMandateGuard>
       </VaultLockGuard>
     </OnboardingJourneyGuard>
+    </OwnTabAddress>
   );
 });
 

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -240,12 +241,15 @@ export function useGoogleContactSyncSession(
   const valid =
     identity.current.owner === owner && identity.current.scope === scope;
   const state = valid ? snapshot : EMPTY;
-  return {
-    ...state,
-    busy: state.phase === "authorizing" || state.phase === "syncing",
-    run,
-    clear,
-  };
+  return useMemo(
+    () => ({
+      ...state,
+      busy: state.phase === "authorizing" || state.phase === "syncing",
+      run,
+      clear,
+    }),
+    [state, run, clear],
+  );
 }
 
 export type GoogleContactSyncController = ReturnType<
