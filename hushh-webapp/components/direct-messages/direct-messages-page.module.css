@@ -2104,13 +2104,36 @@ article[data-message-role] .messageActions .messageActionButton {
   box-shadow: none;
 }
 :global([data-task-surface="confirmation"]) .deleteChatFooter { border-top: 0; padding-top: 8px; }
+/* Radix portals DropdownMenuContent outside .page[data-theme], so define palette tokens directly. */
+.inboxOverflowMenu,
+.attachmentMenu {
+  --chat-surface: #ffffff;
+  --chat-surface-2: #f2f2f7;
+  --chat-line: #e7e7ec;
+  --chat-text: #17181c;
+  --chat-muted: #7a7d88;
+  --chat-accent: var(--app-accent, #007aff);
+  --chat-accent-ink: #007aff;
+  --chat-blue-tint: rgba(0, 122, 255, 0.09);
+  background: var(--chat-surface) !important;
+  color: var(--chat-text);
+  border: 1px solid var(--chat-line);
+}
+:global(.dark) .inboxOverflowMenu,
+:global(.dark) .attachmentMenu {
+  --chat-surface: #14161b;
+  --chat-surface-2: #202329;
+  --chat-line: rgba(255, 255, 255, 0.12);
+  --chat-text: #f5f7fb;
+  --chat-muted: #98a2b3;
+  --chat-accent: var(--app-accent, #0a84ff);
+  --chat-accent-ink: color-mix(in srgb, var(--chat-accent) 52%, #ffffff);
+  --chat-blue-tint: rgba(10, 132, 255, 0.18);
+}
 .inboxOverflowMenu {
   min-width: 210px;
   padding: 6px;
   border-radius: 18px;
-  border: 1px solid var(--chat-line);
-  background: var(--chat-surface);
-  color: var(--chat-text);
   box-shadow: none;
 }
 .inboxOverflowMenu [role="menuitem"] {

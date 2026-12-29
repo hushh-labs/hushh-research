@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -377,3 +379,379 @@ def test_blocker3_stage1_early_agent_complete_preserves_metrics_targets_sources_
     assert val_ev["sources"] == ["Yahoo Finance"]
     assert val_ev["recommendation"] == "undervalued"
     assert val_ev["confidence"] == pytest.approx(0.78)
+
+
+def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_public_buy() -> (
+    None
+):
+    from api.routes.one.agent_context import sanitize_agent_context
+    from hushh_mcp.one_adk import live_portfolio_valuation as lpv
+    from hushh_mcp.one_adk.agent_tree import _reconcile_cached_verdict_with_owner_analysis
+
+    sanitized = sanitize_agent_context(
+        {
+            "route_family": "/one/chat",
+            "saved_stock_verdicts": {
+                "amzn": {
+                    "decision": "hold",
+                    "summary": "Balanced valuation after recent run-up.",
+                    "updated_at": "2026-12-29T07:10:00Z",
+                },
+                "nvda": {
+                    "decision": "buy",
+                    "summary": "Strong datacenter demand and margin expansion.",
+                    "updated_at": "2026-12-29T07:12:00Z",
+                },
+                "tsla": {
+                    "decision": "reduce",
+                    "summary": "Contact owner@example.com for details",
+                    "updated_at": "2026-12-29T07:11:00Z",
+                },
+                "INVALID TICKER!": {"decision": "BUY"},
+            },
+        }
+    )
+    verdicts = sanitized.get("saved_stock_verdicts")
+    assert isinstance(verdicts, dict)
+    assert verdicts["AMZN"]["decision"] == "HOLD"
+    assert verdicts["AMZN"]["summary"] == "Balanced valuation after recent run-up."
+    assert verdicts["NVDA"]["decision"] == "BUY"
+    assert verdicts["TSLA"]["decision"] == "SELL"
+    assert "summary" not in verdicts["TSLA"]  # PII email stripped
+    assert "INVALID TICKER!" not in verdicts
+
+    ctx = SimpleNamespace(
+        user_id="owner-amzn-retest",
+        state={
+            "hussh:user_id": "owner-amzn-retest",
+            "hussh:voice_context": sanitized,
+        },
+    )
+
+    # 1. HOLD verdict: forbids Buy/Sell phrases, never forbids Hold, shows saved date.
+    tool_resp = {
+        "status": "ok",
+        "ticker": "AMZN",
+        "screening": {
+            "is_investable": True,
+            "is_avoid": False,
+            "recommendation_bias": "BUY",
+        },
+        "preliminary_decision": {
+            "stance": "BUY",
+            "action_headline": "Buy AMZN. Strong business and cash-flow profile.",
+            "basis": "preliminary_public_research",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, tool_resp)
+    assert tool_resp["preliminary_decision"]["stance"] == "HOLD"
+    assert tool_resp["preliminary_decision"]["basis"] == "recent_finance_analysis"
+    assert tool_resp["preliminary_decision"]["saved_verdict_date"] == "2026-12-29"
+    assert tool_resp["preliminary_decision"]["action_headline"].startswith(
+        "Hold AMZN (saved 2026-12-29)."
+    )
+    assert "Buy AMZN" not in tool_resp["preliminary_decision"]["action_headline"]
+    hold_rule = tool_resp["preliminary_decision"]["plain_wording_rule"]
+    assert "NEVER write 'Buy AMZN', 'Why It Is a Buy', 'Sell AMZN', 'Why It Is a Sell'" in hold_rule
+    assert "'Hold AMZN'" in hold_rule.split("NEVER write")[0]
+    assert "'Hold AMZN'" not in hold_rule.split("NEVER write")[1]
+    assert tool_resp["screening"]["recommendation_bias"] == "HOLD"
+
+    # 2. BUY verdict: leads with Buy NVDA and forbids Hold/Sell, NEVER forbids Buy NVDA;
+    #    when live screening raises is_avoid=True, the live avoid flag MUST STAY True with saved date shown.
+    nvda_resp = {
+        "status": "ok",
+        "ticker": "NVDA",
+        "screening": {
+            "recommendation_bias": "HOLD",
+            "is_avoid": True,
+            "avoid_reason": "Active SEC accounting inquiry",
+        },
+        "preliminary_decision": {
+            "stance": "HOLD",
+            "action_headline": "Hold NVDA. Wait for pullback.",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, nvda_resp)
+    assert nvda_resp["preliminary_decision"]["stance"] == "BUY"
+    assert nvda_resp["preliminary_decision"]["saved_verdict_date"] == "2026-12-29"
+    assert nvda_resp["preliminary_decision"]["action_headline"].startswith(
+        "Buy NVDA (saved 2026-12-29)."
+    )
+    assert nvda_resp["screening"]["recommendation_bias"] == "BUY"
+    assert nvda_resp["screening"]["is_avoid"] is True
+    assert (
+        "Active SEC accounting inquiry"
+        in nvda_resp["preliminary_decision"]["live_screening_warning"]
+    )
+    buy_rule = nvda_resp["preliminary_decision"]["plain_wording_rule"]
+    buy_forbidden = buy_rule.split("NEVER write")[1]
+    assert "'Hold NVDA'" in buy_forbidden and "'Sell NVDA'" in buy_forbidden
+    assert "'Buy NVDA'" not in buy_forbidden
+    assert "'Why It Is a Buy'" not in buy_forbidden
+    assert "IMPORTANT LIVE WARNING" in buy_rule and "saved 2026-12-29" in buy_rule
+
+    # 3. SELL (from REDUCE) with empty summary: leads with Sell TSLA and forbids Buy/Hold, NEVER forbids Sell TSLA.
+    tsla_resp = {
+        "status": "ok",
+        "ticker": "TSLA",
+        "screening": {"recommendation_bias": "BUY", "is_avoid": False},
+        "preliminary_decision": {
+            "stance": "BUY",
+            "action_headline": "Buy TSLA. Strong momentum.",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, tsla_resp)
+    assert tsla_resp["preliminary_decision"]["stance"] == "SELL"
+    assert tsla_resp["preliminary_decision"]["action_headline"].startswith("Sell TSLA")
+    assert tsla_resp["screening"]["recommendation_bias"] == "SELL"
+    sell_rule = tsla_resp["preliminary_decision"]["plain_wording_rule"]
+    sell_forbidden = sell_rule.split("NEVER write")[1]
+    assert "'Buy TSLA'" in sell_forbidden and "'Why It Is a Buy'" in sell_forbidden
+    assert "'Hold TSLA'" in sell_forbidden
+    assert "'Sell TSLA'" not in sell_forbidden
+    assert "'Why It Is a Sell'" not in sell_forbidden
+
+    # 4. Stale saved_stock_verdicts timestamp must NOT overwrite a newer in-pod committee verdict or reset TTL.
+    stale_owner = "owner-stale-verdict-guard"
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="SELL",
+        summary="Fresh completed in-pod analysis",
+        updated_at="2026-12-29T09:00:00Z",
+    )
+    ts_before = lpv._RECENT_COMMITTEE_VERDICTS[(stale_owner, "MSFT")][0]
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="BUY",
+        summary="Older stale-first PKM snapshot",
+        updated_at="2026-12-20T10:00:00Z",
+    )
+    ts_after = lpv._RECENT_COMMITTEE_VERDICTS[(stale_owner, "MSFT")][0]
+    cached = lpv.get_recent_committee_verdict(owner_id=stale_owner, ticker="MSFT")
+    assert cached is not None
+    assert cached["stance"] == "SELL"
+    assert cached["summary"] == "Fresh completed in-pod analysis"
+    assert ts_after == ts_before
+
+    # Undated stale client entry must also not overwrite a newer timestamped committee verdict.
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="BUY",
+        summary="Undated stale entry",
+        updated_at="",
+    )
+    cached_after_undated = lpv.get_recent_committee_verdict(owner_id=stale_owner, ticker="MSFT")
+    assert cached_after_undated is not None and cached_after_undated["stance"] == "SELL"
+
+    # resolve_owner_stock_verdict also chooses the newer in-pod verdict over a stale turn entry.
+    stale_ctx = SimpleNamespace(
+        user_id=stale_owner,
+        state={
+            "hussh:user_id": stale_owner,
+            "hussh:voice_context": {
+                "saved_stock_verdicts": {
+                    "MSFT": {
+                        "decision": "BUY",
+                        "summary": "Older stale-first PKM snapshot",
+                        "updated_at": "2026-12-20T10:00:00Z",
+                    }
+                }
+            },
+        },
+    )
+    chosen = lpv.resolve_owner_stock_verdict(stale_ctx, owner_id=stale_owner, ticker="MSFT")
+    assert chosen is not None and chosen["stance"] == "SELL"
+
+
+def test_residual_bug05_live_voice_pod_handle_authorizes_owner_and_bridges_mirror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        cache_ephemeral_portfolio_mirror,
+        get_latest_ephemeral_portfolio_mirror_for_owner,
+    )
+
+    monkeypatch.setenv("HUSSH_ID", "ha1_live_voice_pod_owner")
+    monkeypatch.setattr(fdt, "pod_mode", lambda: True)
+
+    # Live Voice binds ADK session.user_id to HUSSH_ID (ha1_...) while STATE_USER_ID
+    # and temp:one_authenticated_pod_owner hold the verified Firebase UID.
+    voice_ctx = SimpleNamespace(
+        user_id="ha1_live_voice_pod_owner",
+        state={
+            "hussh:user_id": "email_voice_owner_1",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_1",
+        },
+    )
+    resolved_uid, err = fdt._resolve_owner_authority(voice_ctx)
+    assert err is None
+    assert resolved_uid == "email_voice_owner_1"
+
+    # Foreign / spoofed user_id must still fail closed.
+    spoofed_ctx = SimpleNamespace(
+        user_id="email_attacker_999",
+        state={
+            "hussh:user_id": "email_voice_owner_1",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_1",
+        },
+    )
+    bad_uid, bad_err = fdt._resolve_owner_authority(spoofed_ctx)
+    assert bad_uid is None
+    assert bad_err == "pod_owner_mismatch"
+
+    # Owner-scoped ephemeral mirror bridges chat -> voice on the same pod without leaking cross-user.
+    cache_ephemeral_portfolio_mirror(
+        "email_voice_owner_1",
+        "conv_chat_thread_1",
+        {
+            "status": "ok",
+            "total_value": 1752848.73,
+            "holdings": {"positions": [{"ticker": "AMZN", "market_value": 164460.0}]},
+        },
+    )
+    bridged = get_latest_ephemeral_portfolio_mirror_for_owner("email_voice_owner_1")
+    assert bridged is not None
+    assert bridged["total_value"] == pytest.approx(1752848.73)
+    assert get_latest_ephemeral_portfolio_mirror_for_owner("email_other_owner_2") is None
+
+
+@pytest.mark.asyncio
+async def test_kushal_blocker1_real_adk_create_session_and_live_plugin_reads_owner_in_finance_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proves real ADK 2.15 InMemorySessionService.create_session drops temp: keys and
+    LiveOwnerFinanceStatePlugin restores them per invocation so read_portfolio_snapshot
+    resolves the owner cleanly inside a real ToolContext."""
+    from google.adk.agents import LlmAgent
+    from google.adk.agents.invocation_context import InvocationContext
+    from google.adk.sessions import InMemorySessionService
+    from google.adk.tools.tool_context import ToolContext
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, STATE_USER_ID
+    from hushh_mcp.operons.voice import LiveOwnerFinanceStatePlugin
+
+    monkeypatch.setenv("HUSSH_ID", "ha1_live_voice_pod_owner")
+    monkeypatch.setattr(fdt, "pod_mode", lambda: True)
+
+    async def _passthrough_live(mirror: dict) -> dict:
+        return mirror
+
+    monkeypatch.setattr(fdt, "mark_mirror_live", _passthrough_live)
+
+    session_service = InMemorySessionService()
+    # Negative control: ADK 2.15 create_session strips temp: keys from initial state.
+    probe_session = await session_service.create_session(
+        app_name=ONE_APP_NAME,
+        user_id="ha1_live_voice_pod_owner",
+        session_id="voice_drop_probe",
+        state={
+            STATE_USER_ID: "email_voice_owner_real",
+            "temp:one_authenticated_pod_owner": "email_voice_owner_real",
+        },
+    )
+    assert "temp:one_authenticated_pod_owner" not in probe_session.state
+    probe_inv = InvocationContext(
+        invocation_id="inv_voice_drop_probe",
+        agent=LlmAgent(name="voice_probe_agent", model="gemini-2.0-flash"),
+        session=probe_session,
+        session_service=session_service,
+    )
+    probe_snapshot = await fdt.read_portfolio_snapshot(ToolContext(invocation_context=probe_inv))
+    assert probe_snapshot["status"] == "owner_mismatch"
+
+    # Real flow: create_session holds only persistent session state; LiveOwnerFinanceStatePlugin
+    # injects temp: pod owner, thread id, and portfolio mirror per invocation.
+    session = await session_service.create_session(
+        app_name=ONE_APP_NAME,
+        user_id="ha1_live_voice_pod_owner",
+        session_id="voice_live_real_1",
+        state={STATE_USER_ID: "email_voice_owner_real"},
+    )
+    plugin = LiveOwnerFinanceStatePlugin(
+        owner_user_id="email_voice_owner_real",
+        session_id="voice_live_real_1",
+        portfolio_mirror={
+            "status": "ok",
+            "currency": "USD",
+            "total_value": 1752848.73,
+            "cash_value": 900226.92,
+            "holdings": {
+                "positions": [
+                    {
+                        "ticker": "AMZN",
+                        "name": "Amazon.com Inc.",
+                        "quantity": 600,
+                        "market_value": 164460.0,
+                        "cost_basis": 118500.0,
+                        "sector": "Consumer Discretionary",
+                    }
+                ]
+            },
+        },
+    )
+    inv_ctx = InvocationContext(
+        invocation_id="inv_voice_real_1",
+        agent=LlmAgent(name="voice_test_agent", model="gemini-2.0-flash"),
+        session=session,
+        session_service=session_service,
+    )
+    await plugin.before_run_callback(invocation_context=inv_ctx)
+    tool_ctx = ToolContext(invocation_context=inv_ctx)
+    await plugin.before_tool_callback(
+        tool=SimpleNamespace(name="read_portfolio_snapshot"),
+        tool_args={},
+        tool_context=tool_ctx,
+    )
+
+    snapshot = await fdt.read_portfolio_snapshot(tool_ctx)
+    assert snapshot["status"] == "ok", snapshot
+    assert snapshot["total_value"] == pytest.approx(1752848.73)
+    assert any(row.get("symbol") == "AMZN" for row in snapshot.get("top_holdings", []))
+
+
+def test_kushal_blocker2_old_saved_buy_never_suppresses_live_avoid_warning() -> None:
+    """Proves a year-old saved Buy preserves live screening is_avoid=True and shows saved date."""
+    from hushh_mcp.one_adk.live_portfolio_valuation import (
+        apply_owner_verdict_to_cached_stock_response,
+    )
+
+    resp = {
+        "status": "ok",
+        "ticker": "XYZ",
+        "screening": {
+            "is_investable": False,
+            "is_avoid": True,
+            "avoid_reason": "Material restatement warning issued this week",
+            "recommendation_bias": "AVOID",
+        },
+        "preliminary_decision": {
+            "stance": "AVOID",
+            "action_headline": "Sell XYZ.",
+        },
+    }
+    applied = apply_owner_verdict_to_cached_stock_response(
+        resp,
+        {
+            "ticker": "XYZ",
+            "stance": "BUY",
+            "summary": "Prior strong margin expansion.",
+            "updated_at": "2025-12-01T10:00:00Z",
+        },
+    )
+    assert applied is True
+    assert resp["screening"]["is_avoid"] is True
+    assert resp["screening"]["avoid_reason"] == "Material restatement warning issued this week"
+    assert resp["preliminary_decision"]["saved_verdict_date"] == "2025-12-01"
+    assert "saved 2025-12-01" in resp["preliminary_decision"]["action_headline"]
+    assert "saved 2025-12-01" in resp["preliminary_decision"]["disclaimer"]
+    assert (
+        resp["preliminary_decision"]["live_screening_warning"]
+        == "Material restatement warning issued this week"
+    )
+    assert "IMPORTANT LIVE WARNING" in resp["preliminary_decision"]["plain_wording_rule"]

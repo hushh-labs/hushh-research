@@ -2835,8 +2835,14 @@ async function streamAgentChatAttempt(input: {
               nwsReport: null,
               plaidPosture: "",
               investorPersona: null,
+              savedStockVerdicts: {},
             }))
-          : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
+          : Promise.resolve({
+              nwsReport: null,
+              plaidPosture: "",
+              investorPersona: null,
+              savedStockVerdicts: {},
+            });
       const { userId, vaultKey, vaultOwnerToken } = input;
       const [connectors, turnLocation, nativeFin, mailChoices] = await Promise.all([
         connectorProjection(),
@@ -2900,9 +2906,17 @@ async function streamAgentChatAttempt(input: {
             }),
         forwardedProps: {
           ...connectors, timezone, turnLocation, communicationPreferences,
-          screenContext: nativeFin.investorPersona
-            ? { ...(input.screenContext || {}), investor_persona: nativeFin.investorPersona }
-            : input.screenContext,
+          screenContext:
+            nativeFin.investorPersona ||
+            (nativeFin.savedStockVerdicts && Object.keys(nativeFin.savedStockVerdicts).length > 0)
+              ? {
+                  ...(input.screenContext || {}),
+                  ...(nativeFin.investorPersona ? { investor_persona: nativeFin.investorPersona } : {}),
+                  ...(nativeFin.savedStockVerdicts && Object.keys(nativeFin.savedStockVerdicts).length > 0
+                    ? { saved_stock_verdicts: nativeFin.savedStockVerdicts }
+                    : {}),
+                }
+              : input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
           emailDraftContract: 2,
           calendarReviewContract: 1,
@@ -3051,7 +3065,12 @@ async function streamAgentChatAttempt(input: {
     (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance") &&
     !input.consentContinuation && !input.financeShare && !input.feedAttention && !recovered
     ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
-    : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
+    : Promise.resolve({
+        nwsReport: null,
+        plaidPosture: "",
+        investorPersona: null,
+        savedStockVerdicts: {},
+      });
   void initialConnectorProjection.catch(() => undefined);
   const availableActionIds = (() => {
     const screen = input.screenContext || {};
@@ -4676,13 +4695,21 @@ async function streamAgentChatAttempt(input: {
   });
   const unsubscribeReceiptReset = subscribeDurableOwnerReset(owner => { if (owner === input.userId) receiptReset = true; });
   try {
-    const [connectors, { nwsReport, plaidPosture, investorPersona }] = await Promise.all([
-      initialConnectorProjection,
-      financialProjection,
-    ]);
-    const effectiveScreenContext = investorPersona
-      ? { ...(input.screenContext || {}), investor_persona: investorPersona }
-      : input.screenContext;
+    const [connectors, { nwsReport, plaidPosture, investorPersona, savedStockVerdicts }] =
+      await Promise.all([
+        initialConnectorProjection,
+        financialProjection,
+      ]);
+    const effectiveScreenContext =
+      investorPersona || (savedStockVerdicts && Object.keys(savedStockVerdicts).length > 0)
+        ? {
+            ...(input.screenContext || {}),
+            ...(investorPersona ? { investor_persona: investorPersona } : {}),
+            ...(savedStockVerdicts && Object.keys(savedStockVerdicts).length > 0
+              ? { saved_stock_verdicts: savedStockVerdicts }
+              : {}),
+          }
+        : input.screenContext;
     assertTurnSessionCurrent();
     await runUntilTerminal({
       tools,
