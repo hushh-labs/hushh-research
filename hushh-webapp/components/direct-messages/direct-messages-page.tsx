@@ -3097,7 +3097,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             }
           : current,
       );
-      dispatchDirectMessagesUpdated({ userId, source: "read" });
+      dispatchDirectMessagesUpdated({ userId, conversationId: null, messageId: null, source: "read" });
       toast.success("Marked all chats as read.");
     } catch {
       toast.error("Couldn’t mark all chats as read.");
