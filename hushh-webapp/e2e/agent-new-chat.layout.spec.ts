@@ -85,7 +85,7 @@ for (const width of [375, 1440]) {
       const canvas = await header.evaluate(el => {
         const probe = document.createElement("i");
         probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
-        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 95%, transparent)`;
+        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 98%, transparent)`;
         el.append(probe);
         const color = getComputedStyle(probe).backgroundColor;
         probe.remove();

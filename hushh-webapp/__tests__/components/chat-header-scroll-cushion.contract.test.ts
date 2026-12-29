@@ -109,8 +109,8 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     const shared = sharedDim();
     expect(styles).toContain("--top-veil-dim: 0.04;");
     expect(styles).toContain("--top-veil-dim-dark: 0.42;");
-    expect(styles).toContain("--top-veil-matte: 95%;");
-    expect(styles).toContain("--top-veil-matte-dark: 95%;");
+    expect(styles).toContain("--top-veil-matte: 98%;");
+    expect(styles).toContain("--top-veil-matte-dark: 98%;");
     expect(styles).not.toContain("--top-veil-blur");
     expect(shared).not.toContain("backdrop-filter");
     expect(shared).not.toContain("mask-image");
@@ -127,7 +127,7 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     expectGradualFade(dimStops(shared), "dim");
     expectGradualFade(matte, "matte");
     // Below this, text behind the bars can be read on a phone.
-    expect(matte.find((stop) => stop.at === 0)!.strength).toBeGreaterThanOrEqual(0.85);
+    expect(matte.find((stop) => stop.at === 0)!.strength).toBeGreaterThanOrEqual(0.95);
   });
 
   it("sizes the extended feather from the chrome, 52 to 72px", () => {

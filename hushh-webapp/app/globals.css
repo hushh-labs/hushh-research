@@ -1040,13 +1040,12 @@ html.native-keyboard-inset.kb-open
   --top-systembar-row-gap: 4px;
   /* One top veil for every scrolled surface, matched to a native feel: a soft
    * tint plus a light progressive blur that ends just below the floating bar. */
-  /* Top and bottom edge veil: strong enough behind the bars that text there
-   * cannot be read, easing slightly toward their edge so it never looks like a
-   * solid block, then fading out inside the feather. No blur. */
+  /* Top and bottom edge veil: the page color covers text behind the bars, then
+   * fades out inside the feather, so there is no line where it ends. No blur. */
   --top-veil-dim: 0.04;
   --top-veil-dim-dark: 0.42;
-  --top-veil-matte: 95%;
-  --top-veil-matte-dark: 95%;
+  --top-veil-matte: 98%;
+  --top-veil-matte-dark: 98%;
   --top-veil-skirt: 12px;
   --top-veil-feather-min: 52px;
   --top-veil-feather-max: 72px;
@@ -7451,9 +7450,9 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 /* Edge-to-edge top cover: ONE definition for the app top bar
  * (.ambient-chrome-mask--top::after) and Agent Chat
  * (.agent-chat-header::before). Nothing at rest (scrollTop = 0); once content
- * scrolls under the chrome, the canvas matte + neutral dim stays
- * strong from y = 0 through --top-veil-chrome-bottom, easing slightly so there
- * is no solid block, and fades out inside --top-veil-feather. No blur. */
+ * scrolls under the chrome, the page color covers it from y = 0
+ * through --top-veil-chrome-bottom, so no text shows behind the bars, and
+ * fades out inside --top-veil-feather. No blur. */
 .ambient-chrome-mask--top::after,
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
   content: "";
@@ -7471,25 +7470,24 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
     var(--top-veil-feather-max, 72px)
   );
   --top-chrome-dim: var(--top-veil-dim, 0.04);
-  --top-chrome-matte: var(--top-veil-matte, 95%);
+  --top-chrome-matte: var(--top-veil-matte, 98%);
   --top-veil-matte-color: color-mix(
     in srgb,
     var(--top-veil-surface) var(--top-chrome-matte),
     transparent
   );
-  /* Strong behind the bars, so text there cannot be read. Content just past
-   * the bars stays clear. */
+  /* Covers text behind the bars and fades out just past them. */
   background:
     linear-gradient(
       to bottom,
       var(--top-veil-matte-color) 0px,
-      color-mix(in srgb, var(--top-veil-matte-color) 93%, transparent) calc(var(--top-veil-chrome-bottom) * 0.5),
-      color-mix(in srgb, var(--top-veil-matte-color) 86%, transparent) var(--top-veil-chrome-bottom),
-      color-mix(in srgb, var(--top-veil-matte-color) 76%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.12),
-      color-mix(in srgb, var(--top-veil-matte-color) 62%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.26),
-      color-mix(in srgb, var(--top-veil-matte-color) 45%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
-      color-mix(in srgb, var(--top-veil-matte-color) 27%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.6),
-      color-mix(in srgb, var(--top-veil-matte-color) 11%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.78),
+      color-mix(in srgb, var(--top-veil-matte-color) 99%, transparent) calc(var(--top-veil-chrome-bottom) * 0.5),
+      color-mix(in srgb, var(--top-veil-matte-color) 98%, transparent) var(--top-veil-chrome-bottom),
+      color-mix(in srgb, var(--top-veil-matte-color) 90%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.12),
+      color-mix(in srgb, var(--top-veil-matte-color) 74%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.26),
+      color-mix(in srgb, var(--top-veil-matte-color) 53%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
+      color-mix(in srgb, var(--top-veil-matte-color) 31%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.6),
+      color-mix(in srgb, var(--top-veil-matte-color) 13%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.78),
       color-mix(in srgb, var(--top-veil-matte-color) 4%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.9),
       transparent calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
     ),
@@ -7506,7 +7504,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .dark .ambient-chrome-mask--top::after,
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
   --top-chrome-dim: var(--top-veil-dim-dark, 0.42);
-  --top-chrome-matte: var(--top-veil-matte-dark, 95%);
+  --top-chrome-matte: var(--top-veil-matte-dark, 98%);
 }
 
 /* App top bar input: the chrome ends at the mask's solid edge (status bar +
@@ -7655,7 +7653,7 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     var(--top-veil-feather-max, 72px)
   );
   --bottom-chrome-dim: var(--top-veil-dim, 0.04);
-  --bottom-chrome-matte: var(--top-veil-matte, 95%);
+  --bottom-chrome-matte: var(--top-veil-matte, 98%);
   --bottom-veil-matte-color: color-mix(
     in srgb,
     var(--bottom-veil-surface) var(--bottom-chrome-matte),
@@ -7665,13 +7663,13 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     linear-gradient(
       to top,
       var(--bottom-veil-matte-color) 0px,
-      color-mix(in srgb, var(--bottom-veil-matte-color) 93%, transparent) calc(var(--bottom-veil-chrome-height) * 0.5),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 86%, transparent) var(--bottom-veil-chrome-height),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 76%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.12),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 62%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.26),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 45%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.42),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 27%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.6),
-      color-mix(in srgb, var(--bottom-veil-matte-color) 11%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.78),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 99%, transparent) calc(var(--bottom-veil-chrome-height) * 0.5),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 98%, transparent) var(--bottom-veil-chrome-height),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 90%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.12),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 74%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.26),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 53%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.42),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 31%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.6),
+      color-mix(in srgb, var(--bottom-veil-matte-color) 13%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.78),
       color-mix(in srgb, var(--bottom-veil-matte-color) 4%, transparent) calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather) * 0.9),
       transparent calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather))
     ),
@@ -7694,7 +7692,7 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
 .dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 .dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   --bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);
-  --bottom-chrome-matte: var(--top-veil-matte-dark, 95%);
+  --bottom-chrome-matte: var(--top-veil-matte-dark, 98%);
 }
 
 :root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
