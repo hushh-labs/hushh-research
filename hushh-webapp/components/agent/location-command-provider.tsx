@@ -72,6 +72,9 @@ function isPrivateAgentConnectionError(error: unknown): boolean {
 }
 
 function formatLocationCommandError(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message === "PRIVATE_AGENT_SIGN_IN_REQUIRED") {
+    return "Sign in again to use location commands.";
+  }
   if (isPrivateAgentConnectionError(error)) return OWNER_POD_UNVERIFIED_MESSAGE;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;

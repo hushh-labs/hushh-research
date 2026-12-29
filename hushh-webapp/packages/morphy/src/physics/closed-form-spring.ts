@@ -88,6 +88,47 @@ export function sampleClosedFormSpring(
   };
 }
 
+// One owner per live motion, independent of frame rate or number of tracks.
+let activeMotions = 0;
+const idleTasks = new Set<() => void>();
+
+export function isMotionActive(): boolean {
+  return activeMotions > 0;
+}
+
+export function beginMotion(): () => void {
+  activeMotions++;
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    activeMotions--;
+    for (const run of idleTasks) {
+      if (isMotionActive()) break; // A preceding task may start another motion.
+      run();
+    }
+  };
+}
+
+/** Let motion settle first, without starving work during a long gesture. */
+export function afterMotion(task: () => void): () => void {
+  if (!isMotionActive()) {
+    task();
+    return () => {};
+  }
+  const cancel = () => {
+    idleTasks.delete(run);
+    clearTimeout(timer);
+  };
+  const run = () => {
+    cancel();
+    task();
+  };
+  const timer = setTimeout(run, 120);
+  idleTasks.add(run);
+  return cancel;
+}
+
 export type SpringDriverHandle = {
   cancel: () => void;
   getState: () => { value: number; velocity: number; running: boolean };
@@ -101,10 +142,7 @@ export function runClosedFormSpring(params: {
   onComplete?: () => void;
 }): SpringDriverHandle {
   const { from, to, options, onUpdate, onComplete } = params;
-  const reduced =
-    typeof window === "undefined" ||
-    (typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const reduced = prefersReducedMotion();
 
   let currentValue = from;
   let currentVelocity = options?.initialVelocity ?? 0;
@@ -130,22 +168,37 @@ export function runClosedFormSpring(params: {
     const sample = sampleClosedFormSpring(from, to, elapsed, options);
     currentValue = sample.value;
     currentVelocity = sample.velocity;
-    onUpdate(sample.value, sample.velocity);
-    if (sample.done) {
+    try {
+      onUpdate(sample.value, sample.velocity);
+      if (!running) return;
+      if (sample.done) {
+        running = false;
+        onComplete?.();
+      } else {
+        rafId = window.requestAnimationFrame(step);
+      }
+    } catch (error) {
       running = false;
-      onComplete?.();
-      return;
+      throw error;
+    } finally {
+      if (!running) endMotion();
     }
-    rafId = window.requestAnimationFrame(step);
   };
 
-  rafId = window.requestAnimationFrame(step);
+  const endMotion = beginMotion();
+  try {
+    rafId = window.requestAnimationFrame(step);
+  } catch (error) {
+    endMotion();
+    throw error;
+  }
 
   return {
     cancel: () => {
       if (!running) return;
       running = false;
       window.cancelAnimationFrame(rafId);
+      endMotion();
     },
     getState: () => ({ value: currentValue, velocity: currentVelocity, running }),
   };
@@ -323,18 +376,23 @@ export function runCompositorSpring(params: {
   };
 
   const lead = animations[0]!;
+  const endMotion = beginMotion();
   lead.onfinish = () => {
     if (!running) return;
     running = false;
-    onUpdate?.(to, 0);
-    onComplete?.();
+    try {
+      onUpdate?.(to, 0);
+      onComplete?.();
+    } finally {
+      endMotion();
+    }
   };
 
-  return {
-    cancel: () => {
-      if (!running) return;
-      const snap = readCurrentSample();
-      running = false;
+  const cancel = () => {
+    if (!running) return;
+    const snap = readCurrentSample();
+    running = false;
+    try {
       settledValue = snap.value;
       settledVelocity = snap.velocity;
       writeAll(snap.value, snap.velocity);
@@ -346,7 +404,14 @@ export function runCompositorSpring(params: {
         }
       }
       onUpdate?.(snap.value, snap.velocity);
-    },
+    } finally {
+      endMotion();
+    }
+  };
+  lead.oncancel = cancel;
+
+  return {
+    cancel,
     getState: () => {
       const snap = readCurrentSample();
       return { value: snap.value, velocity: snap.velocity, running };

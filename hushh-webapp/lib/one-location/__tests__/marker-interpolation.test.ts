@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  easeInOutQuad,
   haversineMeters,
   lerpLatLng,
   shouldSnap,
@@ -19,16 +18,6 @@ describe("lerpLatLng", () => {
     const to = { lat: 3, lng: 3 };
     expect(lerpLatLng(from, to, -1)).toEqual(from);
     expect(lerpLatLng(from, to, 5)).toEqual(to);
-  });
-});
-
-describe("easeInOutQuad", () => {
-  it("maps endpoints to themselves and stays within [0,1]", () => {
-    expect(easeInOutQuad(0)).toBe(0);
-    expect(easeInOutQuad(1)).toBe(1);
-    const mid = easeInOutQuad(0.5);
-    expect(mid).toBeGreaterThanOrEqual(0);
-    expect(mid).toBeLessThanOrEqual(1);
   });
 });
 

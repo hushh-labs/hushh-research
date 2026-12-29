@@ -13,6 +13,8 @@
  *     and Android WebView.
  */
 
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
 export const INFINITY_SCROLL_STAGE_ATTR = "data-infinity-scroll-stage";
 export const INFINITY_SCROLL_ACTIVE_ATTR = "data-infinity-scroll-active";
 export const INFINITY_SCROLL_SELF_ATTR = "data-infinity-scroll-self";
@@ -31,6 +33,7 @@ type CachedEdgeState = {
 
 const cachedStates = new WeakMap<HTMLElement, CachedEdgeState>();
 let activeScanRaf: number | null = null;
+let cancelDeferredScan: (() => void) | null = null;
 const pendingScanRoots = new Set<ParentNode | "activePane">();
 let observedContainers = new WeakSet<HTMLElement>();
 let sharedResizeObserver: ResizeObserver | null = null;
@@ -333,8 +336,8 @@ export function requestInfinityScrollScan(root?: ParentNode | null): void {
 function scheduleInfinityScan(root: ParentNode | "activePane"): void {
   if (typeof window === "undefined") return;
   pendingScanRoots.add(root);
-  if (activeScanRaf !== null) return;
-  activeScanRaf = window.requestAnimationFrame(() => {
+  if (activeScanRaf !== null || cancelDeferredScan) return;
+  const flush = () => {
     activeScanRaf = null;
     // pointerup precedes click. Resolve the destination after the tab commit.
     if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
@@ -345,6 +348,16 @@ function scheduleInfinityScan(root: ParentNode | "activePane"): void {
     for (const scope of roots) {
       if (scope !== "activePane") scanInfinityScrollContainers(scope);
     }
+  };
+  activeScanRaf = window.requestAnimationFrame(() => {
+    if (!isMotionActive()) return flush();
+    // Only defer discovery. Live scroll edge updates still follow the finger.
+    // Resolve the destination at flush, even after a rapid second selection.
+    activeScanRaf = null;
+    cancelDeferredScan = afterMotion(() => {
+      cancelDeferredScan = null;
+      activeScanRaf = window.requestAnimationFrame(flush);
+    });
   });
 }
 
@@ -412,8 +425,10 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     if (activeScanRaf !== null) {
       window.cancelAnimationFrame(activeScanRaf);
       activeScanRaf = null;
-      pendingScanRoots.clear();
     }
+    cancelDeferredScan?.();
+    cancelDeferredScan = null;
+    pendingScanRoots.clear();
     releaseDock();
     sharedResizeObserver?.disconnect();
     sharedResizeObserver = null;

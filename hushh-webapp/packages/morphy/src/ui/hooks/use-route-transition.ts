@@ -1,5 +1,6 @@
 "use client";
 
+import { beginMotion } from "../../physics/motion-activity";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -682,7 +683,16 @@ function canUseRetainedPeerTabFastPath(href: string): boolean {
   }
 }
 
+let releaseEntry: (() => void) | undefined;
+
 function setRouteState(state: RouteTransitionState) {
+  // Navigation can be pending for seconds. Only the visual enter owns motion.
+  if (state === "entering") {
+    releaseEntry ??= beginMotion();
+  } else {
+    releaseEntry?.();
+    releaseEntry = undefined;
+  }
   const root = document.documentElement;
   root.dataset.routeTransition = state;
   if (state === "pending") {
@@ -799,6 +809,8 @@ export function useRouteTransition() {
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("popstate", onPopState);
       restoreHistory();
+      releaseEntry?.();
+      releaseEntry = undefined;
       delete document.documentElement.dataset.routeTransition;
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.routeClass;

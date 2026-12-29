@@ -606,6 +606,18 @@ describe("mounted command bar", () => {
     expect(harness.transcribe).not.toHaveBeenCalled();
   });
 
+  it("offers sign-in recovery when a location command loses its owner session", async () => {
+    harness.submit.mockRejectedValueOnce(new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED"));
+    render(<App />);
+    down();
+    up();
+    await flush();
+    fireEvent.click(screen.getByLabelText("Send recording"));
+    await flush();
+    expect(screen.queryByText(/PRIVATE_AGENT_SIGN_IN_REQUIRED/)).toBeNull();
+    expect(screen.getByText("Sign in again to use location commands.")).toBeInTheDocument();
+  });
+
   it("ignores passive OwnerPodError recovery failures on unlock and sanitizes active command pod errors", async () => {
     harness.recover.mockRejectedValueOnce(new OwnerPodError("SELF_ENROLL_FAILED:403"));
     const app = render(<App />);

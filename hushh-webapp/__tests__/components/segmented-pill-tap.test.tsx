@@ -1,3 +1,4 @@
+import { isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +44,20 @@ afterEach(() => {
 });
 
 describe("SegmentedPill liquid glide", () => {
+  it("releases motion when the pointer leaves the dock and a glide is cancelled", () => {
+    const { pointer, indicator } = setup();
+    pointer("pointerdown", 155, 0);
+    expect(isMotionActive()).toBe(true);
+    fireEvent(window, new Event("blur"));
+    expect(isMotionActive()).toBe(false);
+    const emit = (type: string) => fireEvent(indicator,
+      Object.assign(new Event(type), { propertyName: "transform" }));
+    emit("transitionrun");
+    expect(isMotionActive()).toBe(true);
+    emit("transitioncancel");
+    expect(isMotionActive()).toBe(false);
+  });
+
   it("retargets taps with the CSS press curve and no animation allocation or stretch", () => {
     const { indicator, animate, pointer } = setup();
     pointer("pointerdown", 155, 0);
@@ -51,12 +66,18 @@ describe("SegmentedPill liquid glide", () => {
     expect(screen.getByRole("radiogroup").getBoundingClientRect).not.toHaveBeenCalled();
     expect(indicator.className).toContain("motion-safe:[transition:transform_var(--morphy-spring-press-duration");
     expect(indicator.className).toContain("var(--morphy-spring-press-ease");
+    // Replacing even a transparent child invalidates ancestor :has() selectors.
+    const observer = new MutationObserver(() => {});
+    observer.observe(indicator, { childList: true, subtree: true });
     for (const [index, name] of ["Feed", "Connect"].entries()) {
       fireEvent.click(screen.getByRole("radio", { name }));
       expect(indicator.style.transform).toBe(
         `translate3d(calc(${(index + 1) * 100}% + var(--segment-drag-x, 0px)), 0, 0)`,
       );
     }
+    const changes = observer.takeRecords();
+    observer.disconnect();
+    expect(changes).toHaveLength(0);
     expect(animate).not.toHaveBeenCalled();
   });
 

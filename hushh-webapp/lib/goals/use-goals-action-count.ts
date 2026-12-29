@@ -85,12 +85,14 @@ export function useGoalsActionCount(userId: string | null): number | null {
         const count =
           domainData === null ? 0 : countGoalsActionsFromDomain(domainData);
         if (count === null) return;
-        CacheService.getInstance().set(
+        CacheService.getInstance().setIfChanged(
           CACHE_KEYS.GOALS_ACTION_COUNT(session.userId),
           count,
           CACHE_TTL.SESSION,
         );
-        setSnapshot({ session, count });
+        setSnapshot((previous) =>
+          previous?.session === session && previous.count === count ? previous : { session, count },
+        );
       })
       .catch(() => {
         // Keep the last verified count for this session; an unavailable read is not empty.

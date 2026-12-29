@@ -301,6 +301,41 @@ describe("ambient chrome", () => {
     expect(spring.settled).toBe(true);
   });
 
+  it("samples late retained content once after movement and cancels on exit", () => {
+    vi.useFakeTimers();
+    const root = document.documentElement;
+    const previous = root.dataset.ambientChromePrimed;
+    root.dataset.ambientChromePrimed = "true";
+    document.body.innerHTML = '<div data-retained-tab-pane="feed"></div><div data-ambient-chrome-mask="top"></div>';
+    const mask = document.querySelector("[data-ambient-chrome-mask]")!;
+    const measure = vi.spyOn(mask, "getBoundingClientRect").mockReturnValue(
+      { top: 0, bottom: 80, height: 80, width: 400 } as DOMRect,
+    );
+    const surface = document.createElement("main");
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true, value: () => [surface],
+    });
+    let stop = createAmbientChromeEngine();
+    try {
+      vi.advanceTimersByTime(150);
+      expect(measure).not.toHaveBeenCalled();
+      surface.style.backgroundColor = "rgb(18, 24, 36)";
+      document.body.append(surface);
+      vi.advanceTimersByTime(300);
+      expect(measure).toHaveBeenCalledOnce();
+      expect(root.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("dark");
+      stop();
+      stop = createAmbientChromeEngine();
+      stop();
+      vi.advanceTimersByTime(400);
+      expect(measure).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      if (previous === undefined) delete root.dataset.ambientChromePrimed;
+      else root.dataset.ambientChromePrimed = previous;
+    }
+  });
+
   it("samples each point once and cancels pending work when the shell unmounts", () => {
     vi.useFakeTimers();
     document.body.innerHTML = `

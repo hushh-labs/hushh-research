@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,6 +34,33 @@ function defineScrollGeometry(
 }
 
 describe("Infinity Display scroll-edge alpha mask engine", () => {
+  it("coalesces discovery through movement and cancels a deferred scan on disposal", () => {
+    vi.useFakeTimers();
+    const stop = createInfinityScrollEdgeEngine();
+    const full = vi.spyOn(document, "querySelectorAll");
+    const end = beginMotion();
+    try {
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      expect(full).not.toHaveBeenCalled();
+      requestInfinityScrollScan();
+      end();
+      vi.advanceTimersByTime(32);
+      expect(full).toHaveBeenCalledOnce();
+      const next = beginMotion();
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      stop();
+      next();
+      vi.advanceTimersByTime(200);
+      expect(full).toHaveBeenCalledOnce();
+    } finally {
+      end();
+      full.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("scans only requested panes and coalesces full scans without losing a null fallback", () => {
     vi.useFakeTimers();
     const panes = [0, 1, 2].map(() => {
