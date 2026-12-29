@@ -10,14 +10,14 @@
     "cache_reference": "../docs/development/contracts/cache-coherence.md"
   },
   "summary": {
-    "total_screens": 183,
-    "physical_page_count": 182,
-    "route_contract_count": 183,
-    "surface_map_count": 183,
+    "total_screens": 184,
+    "physical_page_count": 183,
+    "route_contract_count": 184,
+    "surface_map_count": 184,
     "class_counts": {
       "public/auth-split": 1,
       "redirect/alias": 61,
-      "vault-backed": 68,
+      "vault-backed": 69,
       "hidden flow": 25,
       "auth/pre-vault": 7,
       "RIA/provider": 8,
@@ -6796,6 +6796,51 @@
       ]
     },
     {
+      "route": "/one/shopping",
+      "page_file": "app/one/shopping/page.tsx",
+      "route_contract_mode": "standard",
+      "screen_class": "vault-backed",
+      "cache_policy": "memory-only",
+      "cache_keys": [],
+      "resource_classes": [
+        "unknown"
+      ],
+      "sensitivity_class": "app-metadata",
+      "ttl_class": "CACHE_TTL.MEDIUM",
+      "warm_source": "Route-local resource loader",
+      "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+      "mutation_invalidator": "CacheSyncService user/session invalidation",
+      "best_available_ux_path": [
+        "fresh memory",
+        "cold loader"
+      ],
+      "readiness_kpis": [
+        "route_readiness_completed",
+        "cache_resource_resolved",
+        "route_refresh_completed"
+      ],
+      "realtime_policy": "not realtime",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fshopping",
+      "surface_map_present": true,
+      "route_contract_present": true,
+      "evidence": {
+        "cache_service": false,
+        "use_stale_resource": false,
+        "device_cache": false,
+        "secure_cache": false,
+        "cache_sync": false,
+        "resource_wrapper": false,
+        "direct_fetch": false,
+        "api_service": false,
+        "hushh_loader": false,
+        "sse_or_streaming": false,
+        "native_beacon": true
+      },
+      "findings": [
+        "no local cache primitive detected in page/contract source"
+      ]
+    },
+    {
       "route": "/one/tasks",
       "page_file": "app/one/tasks/page.tsx",
       "route_contract_mode": "standard",
@@ -8234,5 +8279,5 @@
       ]
     }
   ],
-  "content_sha256": "1a57b85884ec6844dc432df25ef69a4ae5873a25e77e1b60a1fc567fa6566d9b"
+  "content_sha256": "93c0a40cee0ed8aa5bf11f02052e370ce293fbb88bdbed714d6f1efd3bb5e994"
 }

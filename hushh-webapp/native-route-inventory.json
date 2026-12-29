@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 173,
-  "native_required_routes": 135,
+  "total_routes": 174,
+  "native_required_routes": 136,
   "excluded_routes": 38,
   "routes": [
     {
@@ -1610,6 +1610,20 @@
       "initialRoute": "/login?redirect=%2Fone%2Fsetup%2Fria",
       "expectedMarker": "native-route-ria-onboarding",
       "expectedRoute": "/ria/onboarding",
+      "autoReviewerLogin": true,
+      "expectedAuth": "authenticated",
+      "allowedDataStates": [
+        "loaded",
+        "empty-valid",
+        "unavailable-valid"
+      ]
+    },
+    {
+      "route": "/one/shopping",
+      "classification": "native-required-functional",
+      "initialRoute": "/login?redirect=%2Fone%2Fshopping",
+      "expectedMarker": "native-route-one-shopping",
+      "expectedRoute": "/one/shopping",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [

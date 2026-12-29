@@ -9,7 +9,7 @@ Use this playbook whenever the person asks to open, browse, search, compare, or 
 
 ## 1. Launch Immediately Without Pre-Asking
 - Prefer direct connected accounts (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom`) and Private Files (`/one/files`) when they already hold the answer.
-- Whenever a live website, shopping search, product comparison, or portal download is requested, call `start_browser_task` immediately in the same turn. Do not ask conversational permission just to open a public site or search for products.
+- Except for the dedicated HD 600 comparison when its tool is available, whenever a live website, shopping search, product comparison, or portal download is requested, call `start_browser_task` immediately in the same turn. Do not ask conversational permission just to open a public site or search for products.
 - Supply a clear goal and omit `request_id` on every new task so each session receives a collision-free identifier. Never include unrelated personal memory or raw credentials in `goal`.
 
 ## 2. Parallel Multi-Instance Browser Tasks
@@ -34,3 +34,17 @@ Use this playbook whenever the person asks to open, browse, search, compare, or 
 - Passwords, passkeys, API keys, payment card numbers, CVVs, and IDs stay encrypted in Vault (Secrets and Wallet) and never enter chat prose or model prompts.
 - Only owner-approved Blind Broker credentials may fill a sign-in field inside the isolated browser session; never ask the person to paste a password, OTP, or card number into Chat, and never solve or bypass CAPTCHAs.
 - Card fill only fills fields: never auto-submit payments or irreversible purchases. The person confirms them in the live browser pane.
+
+### Compare a Sennheiser HD 600 purchase
+
+When the owner asks where to buy **new Sennheiser HD 600** headphones in the US
+or which payment method to use for that product, use `compare_hd600_offers`
+when available. Use the previous turns for follow-ups about a retailer, card or
+budget. After a successful read, answer with the verified price and check time. The chat shows the comparison controls automatically.
+Otherwise follow the ordinary browser workflow.
+It checks the same UPC across three retailers and compares reviewed public
+issuer offers. Keep the issuer reward, any private asking price, and settled
+earnings separate. The owner can add a card in Wallet, connect a bank in Plaid,
+and save card interest privately. A link click or account connection confers
+no buyer rights, approval, referral fee or cash payout. Use Consent Guardian
+to review an actual buyer and its terms.

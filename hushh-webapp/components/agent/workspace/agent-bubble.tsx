@@ -2,8 +2,10 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isValidElement, lazy, Suspense, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import dynamic from "next/dynamic";
+import { shoppingComparisonEnabled } from "@/lib/shopping-availability";
+import { StructuredExperienceErrorBoundary } from "@/components/agent/chat-render-error-boundary";
 import {
   ChevronDown,
   Loader2,
@@ -127,6 +129,9 @@ import {
   extractStructuredChatExport,
 } from "./chat-list-export-bar";
 
+const InlineShoppingAnswer = lazy(() =>
+  import("@/components/shopping/connected-shopping-answer").then((module) => ({ default: module.ConnectedShoppingAnswer })),
+);
 const InlineAdvisorRequestFlow = dynamic(() =>
   import("@/components/finance/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
 );
@@ -1429,6 +1434,13 @@ export const AgentBubble = memo(function AgentBubble({
         ) : null}
         {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} besideCard={exportBesideCard} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
+        {!isUser && !isStreaming && !isError && message.shoppingChecked && shoppingComparisonEnabled() ? (
+          <StructuredExperienceErrorBoundary experienceType="shopping-comparison" resetKey={message.id}>
+          <Suspense fallback={null}>
+            <InlineShoppingAnswer key={`shopping-${authSessionGeneration}-${vaultSessionEpoch}`} token={vaultOwnerToken} />
+          </Suspense>
+          </StructuredExperienceErrorBoundary>
+        ) : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
         {!isUser ? calendarNote : null}
         {!isUser && followUpsSection ? (

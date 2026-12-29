@@ -7217,6 +7217,29 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-one-shopping",
+      "page_file": "app/one/shopping/page.tsx",
+      "pathname": "/one/shopping",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.shopping"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
         "policy": "secure-resource",
         "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
         "resource_classes": [
@@ -8102,14 +8125,14 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "bbbd8395a6f474a71172cc617fad5a2eb88ba7b75af724e6a927423c076fb378",
-    "agent_registry": "0762cf02bd93166f1e016aa70794f86a535e0eff2b405757c4cac98105e281fa",
-    "cache_manifest": "81c1882b922de7dbee929811503561f3754cd24b76fa29d2edaf5f92f71d117f",
+    "agent_registry": "cfbf5753b1977da0f6fc6718be9e6581c4cbb55534c789b08a85dcf08c0dbace",
+    "cache_manifest": "6bdb3c080af83d7909e990b46504dbcb1bd122f8c661ea54e82af40bcb09bea8",
     "data_plane": "9e79713d2b3e084e105e379ee00abe16681f7edb9e883e3e015fc362b8db302e",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "b3db696270d4204bc972b4c6add0f3eeb907aff04478c3fef84f89f3d8282045",
-    "route_index": "8ae4da7f8285eaffc2749b99380820d94555f655d2ca970a1f23193520c48997",
-    "route_layout": "824ffcebe1bc8303a0198250e66a19f990bfae7c539e78a26c312e94109d50a5",
-    "surface_map": "2515c0fd48254e349aae78acc70c5b8fac0370687f5a9f651bb5dd346de7018d",
+    "route_index": "98038f584b93757c19c20fda55c13041b3692f787bd8a566cbe89c585927e9fb",
+    "route_layout": "b3daaa0307f4261769985196268a27d8937c1537374c47373fbc58d6a1ab6d2c",
+    "surface_map": "a68f5cddb756bb0530d7a2dd95a2ad98fdccdb8c7667632cc0c65816449786f2",
     "topology_contract": "5802b6a77c34e09cb0badca660609fb4c6f252a0ee88b6f51f111371eb6bdd3c",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
@@ -8121,7 +8144,7 @@
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 183,
+    "physical_routes": 184,
     "semantic_routes": 20,
     "table_families": 155
   }

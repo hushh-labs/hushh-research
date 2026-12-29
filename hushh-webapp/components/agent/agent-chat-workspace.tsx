@@ -12815,6 +12815,7 @@ export function AgentChatWorkspace({
               text: outputText,
               textSettled: !output.partialText,
               ...(output.fileOffered ? { fileOffered: true as const } : {}),
+              ...(output.shoppingChecked ? { shoppingChecked: true as const } : {}),
               ...(output.surfaces.size > 0
                 ? { nativeSurfaces: new Map(output.surfaces) }
                 : {}),
@@ -17749,6 +17750,7 @@ export function AgentChatWorkspace({
                   text: outputText,
                   textSettled: !output.partialText,
                   ...(output.fileOffered ? { fileOffered: true as const } : {}),
+                  ...(output.shoppingChecked ? { shoppingChecked: true as const } : {}),
                 }));
               },
               onLocationProposal: (proposal) => {
