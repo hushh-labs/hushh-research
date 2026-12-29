@@ -370,6 +370,15 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   }, [active, paneId, resolveGlideDirection, scrollMode]);
 
   const painted = active || leaving;
+  // inert and pointer-events pass down, so setting them on a screen that is
+  // still sliding away restyles all of it in the frame the next one opens. A
+  // clear sheet blocks touch until it is hidden, when both cost nothing.
+  const sliding = leaving && !active;
+  const paneRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (sliding && focused instanceof HTMLElement && paneRef.current?.contains(focused)) focused.blur();
+  }, [sliding]);
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
@@ -378,19 +387,20 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
       display: "flex",
       visibility: painted ? "visible" : "hidden",
       contentVisibility: painted ? "visible" : "hidden",
-      pointerEvents: active ? "auto" : "none",
+      pointerEvents: painted ? "auto" : "none",
       contain: painted ? baseStyle.contain : "strict",
     }),
-    [active, baseStyle, painted],
+    [baseStyle, painted],
   );
 
   return (
     <VoiceSurfaceActivityBoundary active={active}>
       <div
+        ref={paneRef}
         className="flex flex-col flex-1 min-h-0"
         style={combinedStyle}
         hidden={!active}
-        inert={!active}
+        inert={!painted}
         aria-hidden={!active || undefined}
         suppressHydrationWarning
         data-retained-tab-pane={paneId}
@@ -435,6 +445,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
             </RetainedTabActiveProvider>
           </div>
         </div>
+        {sliding ? <div data-retained-tab-shield="" className="absolute inset-0" style={{ zIndex: 2147483647 }} /> : null}
       </div>
     </VoiceSurfaceActivityBoundary>
   );

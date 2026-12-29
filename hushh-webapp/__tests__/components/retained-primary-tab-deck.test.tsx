@@ -198,6 +198,29 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
   });
 
+  it("covers a tab while it slides away, takes its focus, and makes it inert once hidden", async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {},
+    })) as unknown as typeof window.matchMedia;
+    const deck = (activeSlot: "chat" | "feed") => (
+      <RetainedPrimaryTabDeck enabled activeSlot={activeSlot} showNotificationPermissionDialog={false} />
+    );
+    try {
+      const view = render(deck("chat"));
+      const chat = (await screen.findByTestId("retained-chat-surface")).closest("[data-retained-tab-pane]")!;
+      const draft = screen.getByRole("button", { name: "Mutate draft" });
+      draft.focus();
+      view.rerender(deck("feed"));
+      expect(chat.querySelector(":scope > [data-retained-tab-shield]")).not.toBeNull();
+      expect(chat).toHaveAttribute("aria-hidden", "true");
+      expect(chat).not.toHaveAttribute("inert");
+      expect(document.activeElement).not.toBe(draft);
+      await waitFor(() => expect(chat).toHaveAttribute("inert"), { timeout: 3000 });
+      expect(chat.querySelector("[data-retained-tab-shield]")).toBeNull();
+    } finally { window.matchMedia = real; }
+  });
+
   it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
     const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (
       <RetainedPrimaryTabDeck
