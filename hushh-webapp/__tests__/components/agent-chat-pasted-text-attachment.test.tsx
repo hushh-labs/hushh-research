@@ -97,6 +97,13 @@ describe("sent user bubble with a pasted attachment", () => {
   });
 });
 
+/** A new width comes with a new media query, as after a real resize. */
+function setViewport(width: number) {
+  const matchMedia = window.matchMedia.bind(window);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  window.matchMedia = (query) => matchMedia(query);
+}
+
 /**
  * Founder ask (2026-09-27): read a long paste in a real viewer inside the
  * app, without interrupting the chat. Desktop is a non-modal panel beside the
@@ -106,13 +113,9 @@ describe("sent user bubble with a pasted attachment", () => {
 describe("text attachment viewer", () => {
   const originalWidth = window.innerWidth;
   afterEach(() => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+    setViewport(originalWidth);
     vi.restoreAllMocks();
   });
-
-  function setViewport(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
 
   /** The chat around a sent chip: a composer holding an unsent draft. */
   function ChatHarness() {
@@ -542,7 +545,7 @@ describe("pasted text editor", () => {
   });
 
   it("is the modal bottom sheet with no swipe-to-dismiss on a phone", async () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    setViewport(390);
     try {
       render(<ComposerHarness />);
       const { editor, textarea } = await openComposerEditor();
@@ -552,7 +555,7 @@ describe("pasted text editor", () => {
       // The keyboard stays down until the person taps into the text.
       expect(document.activeElement).not.toBe(textarea);
     } finally {
-      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+      setViewport(1024);
     }
   });
 

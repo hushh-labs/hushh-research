@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Activity } from "react";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -50,13 +51,88 @@ function reveal(cost: number, hz: number) {
   return { paints, shown, settled };
 }
 
+function TranscriptRow({ text, active }: { text: string; active: boolean }) {
+  const { displayedText, tailSettling } = useAnimatedStreamText(text, active);
+  return <p data-settling={tailSettling}>{displayedText}</p>;
+}
+
+function row(mode: "visible" | "hidden", text: string, active: boolean) {
+  return <Activity mode={mode}><TranscriptRow text={text} active={active} /></Activity>;
+}
+
 describe("useAnimatedStreamText", () => {
   beforeEach(() => {
+    queue = [];
+    now = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => queue.push(callback));
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(id => { delete queue[id - 1]; });
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("skips motion queries and frames for settled history, including Activity reconnect", () => {
+    const media = vi.spyOn(window, "matchMedia").mockClear();
+    const view = render(row("visible", TEXT, false));
+    view.rerender(row("hidden", TEXT, false));
+    view.rerender(row("visible", TEXT, false));
+    expect(view.container.textContent).toBe(TEXT);
+    expect(media).not.toHaveBeenCalled();
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+    view.rerender(row("visible", "Edited reply", false));
+    expect(view.container.textContent).toBe("Edited reply");
+  });
+
+  it.each([true, false])("catches up interrupted text on return (still streaming: %s), then animates new chunks", active => {
+    const view = render(row("visible", TEXT, true));
+    run(60, 60);
+    expect(view.container.textContent!.length).toBeLessThan(TEXT.length);
+    view.rerender(row("hidden", TEXT, true));
+    expect(window.cancelAnimationFrame).toHaveBeenCalled();
+    const updated = TEXT + "Added while away.";
+    view.rerender(row("hidden", updated, active));
+    view.rerender(row("visible", updated, active));
+    expect(view.container.textContent).toBe(updated);
+    expect(view.container.firstElementChild).toHaveAttribute("data-settling", "false");
+    view.rerender(row("visible", updated + TEXT, true));
+    expect(view.container.textContent).toBe(updated);
+    run(60, 60);
+    expect(view.container.textContent!.length).toBeGreaterThan(updated.length);
+    expect(view.container.textContent!.length).toBeLessThan(updated.length + TEXT.length);
+  });
+
+  it("finishes a buffered stream even when its target does not change while hidden", () => {
+    const view = render(row("visible", TEXT, true));
+    expect(view.container.textContent).not.toBe(TEXT);
+    view.rerender(row("hidden", TEXT, true));
+    view.rerender(row("visible", TEXT, true));
+    expect(view.container.textContent).toBe(TEXT);
+    expect(queue.filter(Boolean)).toHaveLength(0);
+  });
+
+  it("retires a pending tail when Activity interrupts its timer", () => {
+    const view = render(row("visible", TEXT, true));
+    view.rerender(row("visible", TEXT, false));
+    expect(view.container.firstElementChild).toHaveAttribute("data-settling", "true");
+    view.rerender(row("hidden", TEXT, false));
+    view.rerender(row("visible", TEXT, false));
+    expect(view.container.firstElementChild).toHaveAttribute("data-settling", "false");
+    expect(view.container.textContent).toBe(TEXT);
+  });
+
+  it("honors reduced motion on a new stream and replacement text without a settling tail", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+    const view = render(row("visible", "", false));
+    view.rerender(row("visible", TEXT, true));
+    expect(view.container.textContent).toBe(TEXT);
+    view.rerender(row("visible", "Replacement", true));
+    expect(view.container.textContent).toBe("Replacement");
+    view.rerender(row("visible", TEXT, false));
+    expect(view.container.firstElementChild).toHaveAttribute("data-settling", "false");
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+  });
 
   it("paints ordinary text on every 60 Hz frame", () => {
     expect(reveal(0.5, 60).paints).toBeGreaterThanOrEqual(34);

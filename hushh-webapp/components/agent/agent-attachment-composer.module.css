@@ -1,0 +1,50 @@
+.menu {
+  --anchor-x: 50%;
+  --anchor-distance: calc(10px + var(--radix-popover-trigger-height, 2.75rem) / 2);
+  transform-origin: var(--anchor-x) calc(100% + var(--anchor-distance));
+  transform: scale(1);
+  animation: none;
+}
+
+.menu[data-align="end"] {
+  --anchor-x: calc(100% - var(--radix-popover-trigger-width, 2.75rem) / 2);
+}
+
+.menu[data-align="start"] {
+  --anchor-x: calc(var(--radix-popover-trigger-width, 2.75rem) / 2);
+}
+
+.menu[data-side="bottom"] {
+  transform-origin: var(--anchor-x) calc(-1 * var(--anchor-distance));
+}
+
+button[aria-expanded="true"] .plus {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .plus,
+  .menu {
+    transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+      opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  }
+
+  @starting-style {
+    .menu {
+      transform: scale(0.08);
+      opacity: 0;
+    }
+  }
+
+  .menu[data-state="closed"] {
+    transform: scale(0.08);
+    opacity: 0;
+    pointer-events: none;
+    /* Radix waits for animationend. Let the reversible transitions own every frame. */
+    animation: releaseMenu 0s var(--morphy-spring-default-duration);
+  }
+}
+
+@keyframes releaseMenu {
+  to { opacity: 0; }
+}

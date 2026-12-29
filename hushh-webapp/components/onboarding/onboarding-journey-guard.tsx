@@ -484,8 +484,10 @@ export function OnboardingJourneyGuard({
       />
     );
   }
-  if (passThrough) return <>{children}</>;
-  if (error && !loaderActive) {
+  // Profile opening over the Dashboard keeps the shape below: another shape
+  // would build the whole page again on every open and close.
+  if (passThrough && !profilePaneEscape) return <>{children}</>;
+  if (error && !loaderActive && !passThrough) {
     return (
       <SessionVerificationRecovery
         onRetry={() => {

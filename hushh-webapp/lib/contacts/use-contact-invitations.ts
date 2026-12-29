@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -17,6 +18,8 @@ import {
   type InvitationShare,
 } from "@/lib/services/contact-invitations-service";
 import { useInvitationQueue } from "./use-invitation-queue";
+
+const NO_CANDIDATES: InviteCandidate[] = [];
 
 /** Owned by the account/route invitation session, never persisted. */
 export function useContactInvitationSession(
@@ -32,6 +35,7 @@ export function useContactInvitationSession(
     null,
   );
   const pendingPreparation = useRef<object | null>(null);
+  const used = useRef(false);
   const [candidates, setCandidates] = useState<InviteCandidate[]>([]);
   const [active, setActive] = useState(false);
   const [share, setShare] = useState<InvitationShare | null>(null);
@@ -54,8 +58,11 @@ export function useContactInvitationSession(
     generation.current += 1;
     prepareRef.current = null;
     pendingPreparation.current = null;
+    // Every move in the app clears the session. Redraw only if it held something.
+    if (!used.current) return;
+    used.current = false;
     setVersion(generation.current);
-    setCandidates([]);
+    setCandidates(NO_CANDIDATES);
     setActive(false);
     setShare(null);
     setPreparing(false);
@@ -75,6 +82,7 @@ export function useContactInvitationSession(
   const beginSync = useCallback(() => {
     clear();
     if (!enabled || !ownerRef.current) return undefined;
+    used.current = true;
     const token = generation.current;
     const initiatingOwner = ownerRef.current;
     return (next: InviteCandidate[]) => {
@@ -136,21 +144,31 @@ export function useContactInvitationSession(
   }, [open]);
 
   const currentOwner = ownerRef.current === owner && scopeRef.current === scope;
-  return {
-    enabled,
-    version,
-    clear,
-    beginSync,
-    open,
-    retryPreparation,
-    captureSession,
-    candidates: currentOwner ? candidates : [],
-    active: currentOwner && active,
-    share: currentOwner ? share : null,
-    preparing,
-    error,
-    draft,
-  };
+  const currentCandidates = currentOwner ? candidates : NO_CANDIDATES;
+  const currentActive = currentOwner && active;
+  const currentShare = currentOwner ? share : null;
+  // Every screen under the provider reads this: one object per real change.
+  return useMemo(
+    () => ({
+      enabled,
+      version,
+      clear,
+      beginSync,
+      open,
+      retryPreparation,
+      captureSession,
+      candidates: currentCandidates,
+      active: currentActive,
+      share: currentShare,
+      preparing,
+      error,
+      draft,
+    }),
+    [
+      enabled, version, clear, beginSync, open, retryPreparation, captureSession,
+      currentCandidates, currentActive, currentShare, preparing, error, draft,
+    ],
+  );
 }
 
 export type ContactInvitationController = ReturnType<

@@ -79,12 +79,12 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
       <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu} ${own.menu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
-          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
+          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={disabled} className={RADIO}>
             <span className={own.slot} data-tone="all" aria-hidden="true"><Users size={16} strokeWidth={1.75} /></span>
             <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
             {all ? <span className={`${styles.accountMeta} ${own.accessory}`}>{checked}</span> : null}
           </DropdownMenuRadioItem> : null}
-          {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>
+          {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={disabled} className={RADIO}>
             <span className={own.slot} style={dotOf(account.account_id)}>
               <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
                 photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />

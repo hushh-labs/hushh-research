@@ -1,13 +1,14 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { NativeConnectWorkspace, type NativeConnectModel, type NativeConnectPerson } from "@/components/connect/native-connect-workspace";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -32,10 +33,13 @@ import {
   AppPageContentRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
+import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
 import { NearbyDirectories } from "@/components/connect/nearby-directories";
 import { MutualConnectionsList } from "@/components/connect/mutual-connections-list";
 import { openPersonProfilePreview, PERSON_PROFILE_PREVIEW_EVENT } from "@/lib/connections/person-profile-preview";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { markFeedRequestSettled } from "@/lib/feed/settled-requests";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { preloadNetworkDiscovery } from "@/lib/connect/network-page-cache";
 import { loadNetworkPreviewList } from "@/components/connect/network-preview-list-loader";
 import { readConnectListMemory, saveConnectListMemory, connectListScrollTop, restoreConnectListScroll } from "@/lib/connect/connect-list-memory";
@@ -124,6 +128,7 @@ import {
 } from "@/lib/navigation/routes";
 import {
   CONNECT_CONNECTION_VIEW_PARAM,
+  CONNECT_CONNECTIONS_LIST_HREF,
   CONNECT_DIRECTORY_PARAM,
   CONNECT_MUTUALS_PARAM,
   connectDirectoryReturnHref,
@@ -162,6 +167,7 @@ import { FilterChip, FilterChipRow } from "@hushh/morphy/ui/filter-chip";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import {
   ConnectionsService,
+  ConnectionsServiceRequestError,
   type ConnectionAudience,
   type ConnectionPage,
   type ConnectionRelationship,
@@ -606,11 +612,181 @@ function findClosePeopleMatches(
     .map((entry) => entry.person);
 }
 
+const EMPTY_REQUEST_IDS: Record<string, string> = {};
+
+function refreshAfterMotion(refresh: () => void) {
+  let cancel: (() => void) | undefined;
+  const resume = () => {
+    if (isMotionActive()) cancel = afterMotion(resume);
+    else refresh();
+  };
+  resume();
+  return () => cancel?.();
+}
+
+function connectAccessEnded(error: unknown): boolean {
+  return error instanceof ConnectionsServiceRequestError && [401, 403, 410].includes(error.status);
+}
+
+/** Ended access answers with nothing. Any other failure has no answer. */
+function requestsAfterFailure(error: unknown): ConnectionRequest[] | null {
+  return connectAccessEnded(error) ? [] : null;
+}
+
+// A cached ConnectionPage is plain owner/audience-scoped JSON. It can
+// paint the roster, but only a live result enables actions and pagination.
+function readRosterPreview(key: string | null) {
+  return key ? CacheService.getInstance().peek<ConnectionPage>(key)?.data ?? null : null;
+}
+
+type SavedConnectionActions = {
+  preview: boolean;
+  savedProfileHref: (personRef: string) => string;
+  blockingConnection: boolean;
+  onRemove: (connection: ConnectionSummaryEntry) => void;
+  handleBlockConnection: (connection: ConnectionSummaryEntry) => Promise<void>;
+};
+
+// A route reveal reconnects the toolbar, directory and request effects
+// independently. Only a changed person or action needs a new row and menu.
+const SavedConnections = memo(function SavedConnections({
+  sortedConnections, ...actions
+}: SavedConnectionActions & { sortedConnections: readonly ConnectionSummaryEntry[] }) {
+  return sortedConnections.map((connection) => (
+    <SavedConnectionRow {...connection} {...actions} key={connection.connectionId} />
+  ));
+});
+
+// Summary entries contain scalar fields. Compare the values through React.memo
+// so a fresh page object does not invalidate every unchanged row.
+const SavedConnectionRow = memo(function SavedConnectionRow({
+  preview, savedProfileHref, blockingConnection, onRemove, handleBlockConnection, ...connection
+}: SavedConnectionActions & ConnectionSummaryEntry) {
+  const router = useRouter();
+  const connectionName = connectPersonName(connection);
+  return (
+    <ConnectPersonRow
+      leading={
+        <ConnectionPersonAvatar
+          size="compact"
+          className="!size-9 max-[350px]:!size-8"
+          fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(connection.userId))}
+          photoUrl={connection.photoUrl ?? null}
+          label={connectionName}
+          verified={connection.isRia === true}
+          fromContacts={connection.connectedFromContacts === true}
+          showBadgeDetails
+        />
+      }
+      leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
+      title={connectionName}
+      description={
+        connection.createdAt &&
+        !Number.isNaN(
+          Date.parse(connection.createdAt),
+        )
+          ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
+          : undefined
+      }
+      voiceLabel={connectionName}
+      openLabel={`Open ${connectionName}'s profile`}
+      onOpen={
+        !preview && connection.publicPersonRef
+          ? () => router.push(savedProfileHref(connection.publicPersonRef!))
+          : undefined
+      }
+      trailing={
+        <span className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
+          {connection.publicPersonRef ? (
+            <Button
+              type="button"
+              variant="plain"
+              size="icon-touch"
+              className="size-11 disabled:opacity-100"
+              disabled={preview}
+              aria-label={`Message ${connectionName}`}
+              title={`Message ${connectionName}`}
+              onClick={() => {
+                void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
+              }}
+            >
+              <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
+            </Button>
+          ) : <span className="size-11 shrink-0" aria-hidden="true" />}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={preview}>
+              <Button
+                type="button"
+                variant="plain"
+                size="icon-touch"
+                className="size-11 disabled:opacity-100"
+                aria-label={`Options for ${connectionName}`}
+              >
+                <MoreHorizontal aria-hidden="true" className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              data-testid="connect-row-options-menu"
+            >
+              {connection.publicPersonRef ? (
+                <DropdownMenuItem
+                  className="min-h-11 px-3"
+                  onSelect={() => router.push(savedProfileHref(connection.publicPersonRef!))}
+                >
+                  View profile
+                </DropdownMenuItem>
+              ) : null}
+              {connection.publicPersonRef ? (
+                <DropdownMenuItem
+                  className="min-h-11 px-3"
+                  onSelect={() => {
+                    void navigateDirectMessage(router, {
+                      personRef: connection.publicPersonRef,
+                    });
+                  }}
+                >
+                  Message
+                </DropdownMenuItem>
+              ) : null}
+              {connection.publicPersonRef ? (
+                <DropdownMenuSeparator />
+              ) : null}
+              <DropdownMenuItem
+                className="min-h-11 px-3"
+                variant="destructive"
+                onSelect={() => onRemove(connection)}
+              >
+                Remove connection
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11 px-3"
+                variant="destructive"
+                disabled={blockingConnection}
+                onSelect={() => {
+                  void handleBlockConnection(connection);
+                }}
+              >
+                Block user
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      }
+    />
+  );
+});
+
 export default function ConnectPageClient() {
   useInterfaceRevision();
-  const { user, userId, phoneNumber, resolveVerifiedPhoneNumber } = useRequireAuth();
+  const { user: owner, userId, loading: authLoading, sessionVerificationRequired, phoneNumber, resolveVerifiedPhoneNumber } = useRequireAuth();
+  const rechecking = authLoading || sessionVerificationRequired;
+  const user = rechecking ? null : owner;
   const vault = useContext(VaultContext);
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
+  const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, getAuthSessionGeneration);
+  const unlockGeneration = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultUnlockGeneration, snapshotVaultUnlockGeneration);
+  const locked = vault?.isVaultUnlocked === false || !userId || !snapshotValidatedAuthSessionOwner();
   const router = useRouter();
 
   const searchParams = useSearchParams();
@@ -721,6 +897,7 @@ export default function ConnectPageClient() {
   // Circle flow opened after it. The Location hub hit this and fixed it the
   // same way.
   useScrollReset(`${surface}:${connectionView}:${circleFlowAction ?? ""}:${circleFlowId}:${mutualPersonRef ?? ""}`, {
+    afterLayout: true,
     behavior: "auto",
   });
 
@@ -730,7 +907,11 @@ export default function ConnectPageClient() {
   useEffect(() => { if (directoryEntry) setTab(entryDirectory); }, [directoryEntry, entryDirectory]);
   const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam.slice(0, CONNECT_SEARCH_MAX_LENGTH) : "" });
   const connectionsQuery = connectionsSearchDraft.ownerId === userId ? connectionsSearchDraft.query : "";
-  const setConnectionsQuery = useCallback((value: string) => setConnectionsSearchDraft({ ownerId: userId, query: value.slice(0, CONNECT_SEARCH_MAX_LENGTH) }), [userId]);
+  const setConnectionsQuery = useCallback((value: string) => {
+    const query = value.slice(0, CONNECT_SEARCH_MAX_LENGTH);
+    setConnectionsSearchDraft(current =>
+      current.ownerId === userId && current.query === query ? current : { ownerId: userId, query });
+  }, [userId]);
   const debouncedConnectionsDraft = useDebouncedValue(connectionsSearchDraft, 300);
   const debouncedConnectionsQuery = debouncedConnectionsDraft.ownerId === userId ? debouncedConnectionsDraft.query : "";
   useEffect(() => {
@@ -752,6 +933,14 @@ export default function ConnectPageClient() {
   const [circlesState, setCirclesState] = useState<ConnectCirclesSnapshot>(
     EMPTY_CIRCLES_SNAPSHOT,
   );
+  const updateCircles = useCallback((next: ConnectCirclesSnapshot) => {
+    setCirclesState(current =>
+      current.ownerId === next.ownerId && current.available === next.available &&
+      current.loading === next.loading && current.error === next.error &&
+      current.count === next.count && (!next.count || current.circles === next.circles)
+        ? current : next,
+    );
+  }, []);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
@@ -807,20 +996,23 @@ export default function ConnectPageClient() {
   // people already known are never swapped for an error. Browse only: a typed
   // search is a different result set.
   const [initialDirectory] = useState(() => {
+    if (locked) return null;
     if (directoryMemory?.tab === tab && directoryMemory.query === trimmedQuery && directoryMemory.searchFilter === searchFilterMode) return directoryMemory;
     if (trimmedQuery || tab === "nearby") return null;
     const saved = readSavedDirectoryFirstPage(userId, CONNECT_TAB_AUDIENCE[tab]);
     return saved ? { people: saved.items, page: saved.page, hasMore: saved.hasMore } : null;
   });
   const restoreDirectoryReadRef = useRef((initialDirectory?.page ?? 1) > 1);
+  const [directoryPreview, setDirectoryPreview] = useState(Boolean(initialDirectory));
   const [directoryResolved, setDirectoryResolved] = useState(Boolean(initialDirectory));
   const [people, setPeople] = useState<DirectoryPerson[]>(initialDirectory?.people ?? []);
   const knownDirectoryPeopleRef = useRef<DirectoryPerson[]>(
     tab === "advisors" ? [] : (initialDirectory?.people ?? []),
   );
-  useEffect(() => {
-    knownDirectoryPeopleRef.current = [];
-  }, [userId, user, vaultOwnerToken]);
+  const listScope = JSON.stringify([userId, authGeneration, unlockGeneration, locked]);
+  const [listSession, setListSession] = useState(listScope);
+  const sessionChanged = listSession !== listScope;
+  if (sessionChanged) setListSession(listScope);
   const peopleCountRef = useRef(people.length);
   peopleCountRef.current = people.length;
   // When the directory was last read, for any reason. Passive triggers (focus,
@@ -831,33 +1023,23 @@ export default function ConnectPageClient() {
   // replaced by the refresh below. Until either exists the list is unknown,
   // not empty: it opened on "My connections (0) · No connections yet" and
   // then jumped when nine connections landed (Galaxy S24 Ultra, 2026-09-22).
-  const [initialFirstPage] = useState<ConnectionPage | null>(() =>
-    userId
-      ? CacheService.getInstance().get<ConnectionPage>(
-          CACHE_KEYS.CONNECTIONS_FIRST_PAGE(userId, tab === "advisors" ? "ria" : "all"),
-        )
-      : null,
-  );
-  const verifiedConnectionsFirstPage = useRef(initialFirstPage);
-  const [connections, setConnections] = useState<ConnectionSummaryEntry[]>(
-    () => initialFirstPage?.items ?? [],
-  );
-  const [connectionsPage, setConnectionsPage] = useState(
-    () => initialFirstPage?.page ?? 1,
-  );
-  const [connectionsHasMore, setConnectionsHasMore] = useState(
-    () => initialFirstPage?.hasMore ?? false,
-  );
-  const [connectionsTotalCount, setConnectionsTotalCount] = useState(
-    () => initialFirstPage?.totalCount ?? 0,
-  );
-  const [connectionsLoaded, setConnectionsLoaded] = useState(
-    () => initialFirstPage !== null,
-  );
-  // Whose rows are on screen, as "uid:audience"; null when there are none.
-  const connectionsListOwnerRef = useRef<string | null>(
-    initialFirstPage && userId ? `${userId}:${tab === "advisors" ? "ria" : "all"}` : null,
-  );
+  const directoryAudience = CONNECT_TAB_AUDIENCE[tab];
+  const connectionAudience: ConnectionAudience = tab === "advisors" ? "ria" : "all";
+  const rosterKey = userId && !locked ? CACHE_KEYS.CONNECTIONS_FIRST_PAGE(userId, connectionAudience) : null;
+  const [rosterState, setRosterState] = useState(() => ({
+    key: rosterKey, page: readRosterPreview(rosterKey), live: false, error: false,
+  }));
+  // Reset on the render that switches owners or audiences, before paint.
+  if (rosterState.key !== rosterKey || sessionChanged) {
+    setRosterState({ key: rosterKey, page: sessionChanged ? null : readRosterPreview(rosterKey), live: false, error: false });
+  }
+  const verifiedConnectionsFirstPage = useRef<ConnectionPage | null>(null);
+  const connections = useMemo(() => rosterState.page?.items ?? [], [rosterState.page]);
+  const connectionsPage = rosterState.page?.page ?? 1;
+  const connectionsHasMore = rosterState.live && Boolean(rosterState.page?.hasMore);
+  const connectionsTotalCount = rosterState.page?.totalCount ?? 0;
+  const connectionsRefreshError = rosterState.error;
+  const connectionsLoaded = Boolean(rosterState.page) || connectionsRefreshError;
   // Open by default: My connections is the first thing a person opens
   // Connect to see, and a collapsed panel hid the list (and its only retry
   // affordance on refresh failure) behind one more tap.
@@ -874,7 +1056,7 @@ export default function ConnectPageClient() {
   const suppressNextLocalGraphEventRef = useRef(false);
   const [outgoingRequestIds, setOutgoingRequestIds] = useState<
     Record<string, string>
-  >({});
+  >(EMPTY_REQUEST_IDS);
   const [outgoingRequests, setOutgoingRequests] = useState<ConnectionRequest[]>(
     [],
   );
@@ -908,7 +1090,14 @@ export default function ConnectPageClient() {
   const [directoryRefused, setDirectoryRefused] = useState(false);
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const tabActive = useRetainedTabActive();
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
+  if (!tabActive && pendingRemoveTarget) setPendingRemoveTarget(null);
+  const requestRemoval = useCallback((connection: ConnectionSummaryEntry) => {
+    setPendingRemoveTarget(userId
+      ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection }
+      : null);
+  }, [userId]);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   // The Circles search sticks beneath the header. Observe its actual portal
@@ -981,7 +1170,7 @@ export default function ConnectPageClient() {
     setBatchConnectDraft(null);
     setBusyId(null);
     setPendingRemoveTarget(null);
-    setSelectedPeople(new Map());
+    setSelectedPeople(current => current.size ? new Map() : current);
     setIsConnectingMultiple(false);
     batchSendingRef.current = false;
     openedCommandReview.current = null;
@@ -1017,7 +1206,6 @@ export default function ConnectPageClient() {
     [user],
   );
 
-  const connectionAudience: ConnectionAudience = tab === "advisors" ? "ria" : "all";
   const connectionAudienceRef = useRef(connectionAudience);
   connectionAudienceRef.current = connectionAudience;
 
@@ -1029,6 +1217,7 @@ export default function ConnectPageClient() {
       accountCheck?: "observe" | "reconcile",
     ): Promise<ConnectionPage | null> => {
       if (!user) return null;
+      const requestId = connectionsRequestRef.current;
       try {
         const idToken = await user.getIdToken();
         return await ConnectionsService.listConnectionsPage({
@@ -1039,57 +1228,72 @@ export default function ConnectPageClient() {
           audience,
           ...(accountCheck ? { accountCheck } : {}),
         });
-      } catch {
+      } catch (error) {
+        if (userId && requestId === connectionsRequestRef.current &&
+            connectAccessEnded(error)) {
+          // A denied read supersedes pending refreshes and append requests.
+          ++connectionsRequestRef.current;
+          verifiedConnectionsFirstPage.current = null;
+          const key = CACHE_KEYS.CONNECTIONS_FIRST_PAGE(userId, audience);
+          CacheService.getInstance().invalidate(key);
+          setRosterState({ key, page: null, live: false, error: true });
+          setPendingRemoveTarget(null);
+          setConnectionsLoadingMore(false);
+        }
         // Non-fatal: the directory below remains available.
         return null;
       }
     },
-    [user],
+    [user, userId],
   );
 
-  const [connectionsRefreshError, setConnectionsRefreshError] = useState(false);
+  const requestsGeneration = useRef(0);
+  const clearRequests = useCallback(() => {
+    ++requestsGeneration.current;
+    setIncomingRequests(current => current.length ? [] : current);
+    setOutgoingRequests(current => current.length ? [] : current);
+    setOutgoingRequestIds(EMPTY_REQUEST_IDS);
+  }, []);
 
   const loadOutgoingRequestIds = useCallback(async () => {
-    if (!user) return;
-    try {
-      const idToken = await user.getIdToken();
-      const [requests, incoming] = await Promise.all([
-        ConnectionsService.listRequests({
-          idToken,
-          direction: "outgoing",
-        }),
-        typeof ConnectionsService.listIncomingRequests === "function"
-          ? ConnectionsService.listIncomingRequests({ idToken }).catch(() => [])
-          : Promise.resolve([] as ConnectionRequest[]),
-      ]);
-      setOutgoingRequests(requests);
-      setIncomingRequests(incoming);
-      setOutgoingRequestIds(
-        Object.fromEntries(
-          requests.map((request) => [request.counterpartUserId, request.id]),
-        ),
-      );
-    } catch {
-      // Keep discovery available when the auxiliary request list is unavailable.
-    }
-  }, [user]);
+    if (!user || locked) return;
+    const generation = ++requestsGeneration.current;
+    const idToken = await user.getIdToken().catch(() => null);
+    if (!idToken) return;
+    // Each direction settles alone. A bad network keeps its last answer, so
+    // Requested never turns back into Connect. Only ended access clears it.
+    const [outgoing, incoming] = await Promise.all([
+      ConnectionsService.listRequests({ idToken, direction: "outgoing" }).catch(requestsAfterFailure),
+      typeof ConnectionsService.listIncomingRequests === "function"
+        ? ConnectionsService.listIncomingRequests({ idToken }).catch(requestsAfterFailure)
+        : null,
+    ]);
+    if (generation !== requestsGeneration.current) return;
+    if (incoming) setIncomingRequests(current => incoming.length || current.length ? incoming : current);
+    if (!outgoing) return;
+    setOutgoingRequests(current => outgoing.length || current.length ? outgoing : current);
+    setOutgoingRequestIds(outgoing.length
+      ? Object.fromEntries(outgoing.map(request => [request.counterpartUserId, request.id]))
+      : EMPTY_REQUEST_IDS);
+  }, [user, locked]);
 
   const refreshConnectionsFirstPage = useCallback(
     async ({
       audience,
-      clearBeforeLoad = false,
       removedConnection = false,
       background = false,
       quiet = false,
+      restoreThrough = 1,
       accountCheck = background ? "observe" : undefined,
     }: {
       audience: ConnectionAudience;
-      clearBeforeLoad?: boolean;
       removedConnection?: boolean;
       background?: boolean;
       quiet?: boolean;
+      restoreThrough?: number;
       accountCheck?: "observe" | "reconcile";
     }) => {
+      if (locked || rechecking) return false;
       const requestId = background
         ? connectionsRequestRef.current
         : ++connectionsRequestRef.current;
@@ -1102,37 +1306,41 @@ export default function ConnectPageClient() {
       const cacheKey = userId
         ? CACHE_KEYS.CONNECTIONS_FIRST_PAGE(userId, audience)
         : null;
-      if (clearBeforeLoad) {
-        const saved = cacheKey ? CacheService.getInstance().get<ConnectionPage>(cacheKey) : null;
-        verifiedConnectionsFirstPage.current = saved;
-        setConnections(saved?.items ?? []);
-        setConnectionsTotalCount(saved?.totalCount ?? 0);
-        setConnectionsPage(saved?.page ?? 1);
-        setConnectionsHasMore(saved?.hasMore ?? false);
-        setConnectionsLoaded(Boolean(saved));
-      }
-
       try {
         const result = await loadConnectionsPage(1, audience, "", accountCheck);
         if (requestId !== connectionsRequestRef.current) return false;
+        if (result && (background || quiet) &&
+            JSON.stringify(result) === JSON.stringify(verifiedConnectionsFirstPage.current)) {
+          // An unchanged first page does not invalidate later pages on reveal.
+          setRosterState(current => current.error ? { ...current, error: false } : current);
+          if (cacheKey && !background) CacheService.getInstance().set(cacheKey, result, CACHE_TTL.MEDIUM);
+          return true;
+        }
         if (background) {
           if (!result) return false;
-          if (JSON.stringify(result) === JSON.stringify(verifiedConnectionsFirstPage.current)) {
-            setConnectionsRefreshError(false);
-            return true;
-          }
           ++connectionsRequestRef.current;
           setConnectionsLoadingMore(false);
           setDirectoryRefreshNonce((nonce) => nonce + 1);
         }
 
         if (result) {
+          // A changed first page shifts offsets. Re-read only the depth already
+          // visible to this owner, then swap once so the scroll range never
+          // collapses between pages. A failed continuation remains retryable.
+          let last = result;
+          const items = restoreThrough > 1 && result.hasMore
+            ? new Map(result.items.map(row => [row.connectionId, row]))
+            : null;
+          for (let page = 2; items && page <= restoreThrough && last.hasMore; page++) {
+            const next = await loadConnectionsPage(page, audience);
+            if (requestId !== connectionsRequestRef.current) return false;
+            if (!next || next.page !== page) break;
+            for (const row of next.items) items.set(row.connectionId, row);
+            last = next;
+          }
           verifiedConnectionsFirstPage.current = result;
-          setConnectionsRefreshError(false);
-          setConnections(result.items);
-          setConnectionsPage(result.page);
-          setConnectionsHasMore(result.hasMore);
-          setConnectionsTotalCount(result.totalCount);
+          setRosterState({ key: cacheKey, live: true, error: false,
+            page: items ? { ...last, items: Array.from(items.values()) } : result });
           if (cacheKey) {
             CacheService.getInstance().set(cacheKey, result, CACHE_TTL.MEDIUM);
           }
@@ -1144,26 +1352,20 @@ export default function ConnectPageClient() {
           // offset would skip the row that moved across the boundary. This
           // fallback is generation-guarded above, so a superseded removal read
           // cannot erase a newer audience or mutation refresh.
-          setConnections([]);
-          setConnectionsPage(0);
-          setConnectionsHasMore(true);
-          setConnectionsTotalCount((current) => Math.max(0, current - 1));
-        }
-        if (!result) {
-          setConnectionsRefreshError(true);
-          // A collapsed panel must not conceal its only retry affordance.
+          setRosterState(current => ({ key: cacheKey, live: true, error: true,
+            page: { items: [], page: 0, hasMore: true, audience, totalCount: Math.max(0, (current.page?.totalCount ?? 0) - 1) } }));
+        } else {
+          setRosterState(current => ({ ...current, error: true }));
         }
         return true;
       } finally {
         if (!background && connectionsFirstPageRequestRef.current === requestId) {
           connectionsFirstPageRequestRef.current = null;
           setConnectionsRefreshingFirstPage(false);
-          // Answered, even if the answer was an error: the retry row shows.
-          setConnectionsLoaded(true);
         }
       }
     },
-    [loadConnectionsPage, userId],
+    [loadConnectionsPage, userId, locked, rechecking],
   );
 
   const reconcileConnectionSurfaces = useCallback(
@@ -1225,7 +1427,7 @@ export default function ConnectPageClient() {
       if (connectionsLoadingMore || connectionsFirstPageRequestRef.current !== null) return;
       await refreshConnectionsFirstPage({ audience: connectionAudience, background: true });
     },
-    { enabled: Boolean(userId && surface === "all" && !mutualPersonRef) },
+    { enabled: Boolean(user && userId && surface === "all" && !mutualPersonRef) },
   );
 
   // The same contact sync the One Location agent offers, on the screen whose
@@ -1270,29 +1472,72 @@ export default function ConnectPageClient() {
     },
   });
 
-  useEffect(() => {
-    // Audience is part of the server-side truth for this list. Clear the
-    // previous audience before loading so a failed RIAs request cannot leave
-    // ordinary People rows displayed under the RIAs heading (or vice versa).
-    // Only when the rows on screen belong to someone or something else: the
-    // first run would otherwise wipe this person's cached page for the same
-    // audience, which is exactly what the seed is for.
-    const listOwner = `${userId ?? ""}:${connectionAudience}`;
-    const clearBeforeLoad = connectionsListOwnerRef.current !== listOwner;
-    connectionsListOwnerRef.current = listOwner;
-    void refreshConnectionsFirstPage({
-      audience: connectionAudience,
-      clearBeforeLoad,
-      quiet: true,
-    });
-    return () => {
-      connectionsRequestRef.current += 1;
-    };
-  }, [connectionAudience, refreshConnectionsFirstPage, userId]);
+  const clearLists = useCallback((roster: boolean, directory: boolean) => {
+    if (roster) {
+      clearRequests();
+      ++connectionsRequestRef.current;
+      verifiedConnectionsFirstPage.current = null;
+      setRosterState({ key: rosterKey, page: null, live: false, error: false });
+      setPendingRemoveTarget(null);
+      setConnectionsLoadingMore(false);
+    }
+    if (directory) {
+      ++directoryReadGenerationRef.current;
+      directoryRequestPendingRef.current = false;
+      knownDirectoryPeopleRef.current = [];
+      setPeople([]);
+      setDirectoryResolved(false);
+      setLoading(false);
+      setHasMore(false);
+      setSelectedPeople(new Map());
+      saveConnectListMemory(userId, "directory", null);
+    }
+  }, [clearRequests, rosterKey, userId]);
 
   useEffect(() => {
-    void loadOutgoingRequestIds();
-  }, [loadOutgoingRequestIds]);
+    if (!rosterKey || !userId) return;
+    const directoryKey = CACHE_KEYS.CONNECT_DIRECTORY_FIRST_PAGE(userId, directoryAudience);
+    return CacheService.getInstance().subscribeRemoval(matches => {
+      if (!suppressNextLocalGraphEventRef.current) clearLists(matches(rosterKey), matches(directoryKey));
+    });
+  }, [clearLists, directoryAudience, rosterKey, userId]);
+
+  // Appending a page must not trigger a new first-page request.
+  const visibleConnectionDepth = useEffectEvent(() => connectionsPage);
+  const rosterScope = listScope + connectionAudience;
+  const verifiedRosterKey = useRef(rosterScope);
+  useEffect(() => {
+    // Coming back to the same list keeps the pages already read.
+    if (verifiedRosterKey.current !== rosterScope) verifiedConnectionsFirstPage.current = null;
+    verifiedRosterKey.current = rosterScope;
+    if (!rosterKey || rechecking) return;
+    const generation = connectionsRequestRef.current;
+    const cancel = refreshAfterMotion(() => {
+      if (generation !== connectionsRequestRef.current) return;
+      void refreshConnectionsFirstPage({
+        audience: connectionAudience,
+        quiet: true,
+        restoreThrough: visibleConnectionDepth(),
+      });
+    });
+    return () => {
+      cancel();
+      connectionsRequestRef.current += 1;
+    };
+  }, [connectionAudience, refreshConnectionsFirstPage, rosterKey, rosterScope, rechecking]);
+
+  useEffect(() => {
+    if (!userId || locked || rechecking) return;
+    const requests = requestsGeneration;
+    const generation = requests.current;
+    const cancel = refreshAfterMotion(() => {
+      if (generation === requestsGeneration.current) void loadOutgoingRequestIds();
+    });
+    return () => {
+      cancel();
+      ++requests.current;
+    };
+  }, [loadOutgoingRequestIds, userId, locked, listScope, rechecking]);
 
   useEffect(() => {
     const handleStateChanged = (event: Event) => {
@@ -1387,8 +1632,8 @@ export default function ConnectPageClient() {
     };
   }, [reconcileConnectionSurfaces, userId]);
 
-  useEffect(() => {
-    if (!userId || surface === "circles") return;
+  useLayoutEffect(() => {
+    if (!tabActive || !userId || surface === "circles") return;
     // A remote graph push is the immediate path. Keep a bounded repair read
     // while Connect remains visible, since FCM and SSE are best-effort.
     const timer = window.setInterval(() => {
@@ -1403,7 +1648,7 @@ export default function ConnectPageClient() {
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [reconcileConnectionSurfaces, surface, userId]);
+  }, [reconcileConnectionSurfaces, surface, tabActive, userId]);
 
   // Push is the primary "your request was accepted" signal, but native has no
   // SSE fallback. While a sent request is pending and this screen is visible,
@@ -1454,7 +1699,6 @@ export default function ConnectPageClient() {
   // The audience is part of the key: switching People <-> Advisors is a new
   // result set, and asking for page 3 of a list the reader has just swapped is
   // the same mistake as asking for page 3 of a query they just retyped.
-  const directoryAudience = CONNECT_TAB_AUDIENCE[tab];
   const isAdvisorTab = tab === "advisors";
   // No count until the list has answered: "(0)" is a claim, not a placeholder.
   const connectionsHeadingLabel = isAdvisorTab ? "My RIAs" : "My connections";
@@ -1526,32 +1770,33 @@ export default function ConnectPageClient() {
     if (Date.now() - lastDirectoryReadAtRef.current < DIRECTORY_PASSIVE_REFRESH_AFTER_MS) return;
     ++directoryReadGenerationRef.current;
     setDirectoryRefreshNonce((nonce) => nonce + 1);
-  }, { enabled: Boolean(userId && surface === "all" && connectionView === "discover" && !mutualPersonRef && tab !== "nearby") });
+  }, { enabled: Boolean(user && userId && surface === "all" && connectionView === "discover" && !mutualPersonRef && tab !== "nearby") });
   const directorySearchFilter = trimmedQuery ? searchFilterMode : "all";
-  const directoryScopeKey = `${userId ?? ""}:${directoryAudience}:${pageSize}:${directorySearchFilter}:${trimmedQuery}`;
+  const directoryScopeKey = `${locked ? "" : userId ?? ""}:${directoryAudience}:${pageSize}:${directorySearchFilter}:${trimmedQuery}`;
   const resultSetKey = `${directoryScopeKey}:${directoryRefreshNonce}`;
   const [renderedDirectoryScopeKey, setRenderedDirectoryScopeKey] =
     useState(directoryScopeKey);
   const [renderedResultSetKey, setRenderedResultSetKey] =
     useState(resultSetKey);
-  if (renderedResultSetKey !== resultSetKey) {
+  if (renderedResultSetKey !== resultSetKey || sessionChanged) {
     setRenderedResultSetKey(resultSetKey);
     if (mutualPersonRef && renderedDirectoryScopeKey === directoryScopeKey) {
       restoreDirectoryReadRef.current = true;
     } else setCurrentPage(1);
     // Background graph refresh keeps useful cards visible until replacements
     // arrive. A different owner, audience, or search must clear stale results.
-    if (renderedDirectoryScopeKey !== directoryScopeKey) {
+    if (renderedDirectoryScopeKey !== directoryScopeKey || sessionChanged) {
       setRenderedDirectoryScopeKey(directoryScopeKey);
       restoreDirectoryReadRef.current = false;
       // The saved list for the new audience, when there is one; otherwise
       // empty, so rows from the old audience never sit under the new heading.
-      const saved = trimmedQuery ? null : readSavedDirectoryFirstPage(userId, directoryAudience);
+      const saved = sessionChanged || locked || trimmedQuery ? null : readSavedDirectoryFirstPage(userId, directoryAudience);
       setPeople(
         (saved?.items ?? []).filter(
           (person) => person.relationship !== "connected",
         ),
       );
+      setDirectoryPreview(Boolean(saved));
       setDirectoryResolved(Boolean(saved));
       setHasMore(saved?.hasMore ?? false);
     }
@@ -1560,15 +1805,35 @@ export default function ConnectPageClient() {
     setLoading(true);
   }
 
+  // Activity disconnects subscriptions while hidden. Catch missed removals before paint.
+  const lastListScope = useRef(listScope);
+  const resumeLists = useEffectEvent(() => {
+    const lostRoster = Boolean(rosterState.page && !readRosterPreview(rosterKey));
+    const lostDirectory = directoryResolved && !readSavedDirectoryFirstPage(userId, directoryAudience);
+    if (lostRoster || lostDirectory) clearLists(lostRoster, lostDirectory);
+    if (!lostDirectory && directoryResolved) restoreDirectoryReadRef.current = currentPage > 1;
+  });
+  useLayoutEffect(() => {
+    if (lastListScope.current !== listScope) {
+      lastListScope.current = listScope;
+      knownDirectoryPeopleRef.current = [];
+      clearRequests();
+    }
+    resumeLists();
+  }, [clearRequests, listScope]);
+
+  const needsDirectoryLoading = useEffectEvent(() =>
+    !directoryResolved || (currentPage > 1 && !restoreDirectoryReadRef.current),
+  );
   useEffect(() => {
     let cancelled = false;
     const generation = ++directoryReadGenerationRef.current;
     const isCurrent = () => !cancelled && generation === directoryReadGenerationRef.current;
-    async function run() {
-      if (!user || !userId || isFocusedCircleTask || tab === "nearby" || mutualPersonRef) return;
+    if (locked || !user || !userId || isFocusedCircleTask || tab === "nearby" || mutualPersonRef) return;
+    directoryRequestPendingRef.current = true;
+    const run = async () => {
       try {
-        directoryRequestPendingRef.current = true;
-        setLoading(true);
+        if (needsDirectoryLoading()) setLoading(true);
         setError(null);
         setErrorRateLimited(false);
         setDirectoryRefused(false);
@@ -1599,6 +1864,7 @@ export default function ConnectPageClient() {
         );
         if (isCurrent()) {
           restoreDirectoryReadRef.current = false;
+          setDirectoryPreview(false);
           setDirectoryResolved(true);
           if (!trimmedQuery && tab !== "advisors" && restoredPeople.length > 0) {
             knownDirectoryPeopleRef.current = [
@@ -1642,6 +1908,17 @@ export default function ConnectPageClient() {
         }
       } catch (loadError) {
         if (isCurrent()) {
+          if (connectAccessEnded(loadError)) {
+            CacheService.getInstance().invalidate(CACHE_KEYS.CONNECT_DIRECTORY_FIRST_PAGE(userId, directoryAudience));
+            saveConnectListMemory(userId, "directory", null);
+            knownDirectoryPeopleRef.current = [];
+            setPeople([]);
+            setHasMore(false);
+            setSelectedPeople(new Map());
+            setDirectoryResolved(false);
+            setError("People are unavailable.");
+            return;
+          }
           // A refused or failed refresh of a list that is already on screen
           // changes nothing the person can see: the people they were shown are
           // still the best answer, and an error row (or a retry button to
@@ -1671,17 +1948,21 @@ export default function ConnectPageClient() {
           setLoading(false);
         }
       }
-    }
-    void run();
+    };
+    const cancel = refreshAfterMotion(() => { if (isCurrent()) void run(); });
     return () => {
       cancelled = true;
+      cancel();
+      directoryRequestPendingRef.current = false;
     };
   }, [
     user,
     userId,
+    listScope,
     trimmedQuery,
     currentPage,
     pageSize,
+    locked,
     directoryAudience,
     directorySearchFilter,
     // A contact sync can connect people who are sitting in this list right
@@ -1815,6 +2096,7 @@ export default function ConnectPageClient() {
     ): Promise<boolean> => {
       if (!user || !userId) return false;
       const ownerId = userId;
+      const directoryRead = directoryReadGenerationRef.current;
       const generation = batchDraftGenerationRef.current;
       const isCurrent = () =>
         connectOwnerRef.current === ownerId &&
@@ -1834,6 +2116,13 @@ export default function ConnectPageClient() {
           throw new Error(
             "The request state changed. Refresh Connect before trying again.",
           );
+        // A return read started before this send cannot undo the confirmed request.
+        ++requestsGeneration.current;
+        if (directoryRequestPendingRef.current && directoryReadGenerationRef.current === directoryRead) {
+          ++directoryReadGenerationRef.current;
+          directoryRequestPendingRef.current = false;
+          setLoading(false);
+        }
         const outgoing = request.requesterUserId === ownerId;
         setPeople((prev) =>
           prev.map((p) =>
@@ -1981,18 +2270,11 @@ export default function ConnectPageClient() {
         connectionAudience,
       );
       if (requestId !== connectionsRequestRef.current || !result) return;
-      setConnections((current) => {
-        const merged = new Map(
-          current.map((connection) => [connection.connectionId, connection]),
-        );
-        for (const connection of result.items) {
-          merged.set(connection.connectionId, connection);
-        }
-        return Array.from(merged.values());
+      setRosterState(current => {
+        const merged = new Map((current.page?.items ?? []).map(row => [row.connectionId, row]));
+        for (const row of result.items) merged.set(row.connectionId, row);
+        return { ...current, page: { ...result, items: Array.from(merged.values()) } };
       });
-      setConnectionsPage(result.page);
-      setConnectionsHasMore(result.hasMore);
-      setConnectionsTotalCount(result.totalCount);
     } finally {
       if (requestId === connectionsRequestRef.current) {
         setConnectionsLoadingMore(false);
@@ -2410,18 +2692,26 @@ export default function ConnectPageClient() {
   const handleRespondIncoming = useCallback(
     async (request: ConnectionRequest, decision: "accept" | "reject") => {
       if (!user || !userId || pendingActionId) return;
+      // A lock or another account while this waits ends it.
+      const current = () => authGeneration === getAuthSessionGeneration() &&
+        unlockGeneration === snapshotVaultUnlockGeneration();
       try {
         setPendingActionId(request.id);
         const idToken = await user.getIdToken();
+        if (!current()) return;
         if (decision === "accept") {
           await ConnectionsService.accept({ idToken, requestId: request.id });
+          if (!current()) return;
           toast.success(
             `Connected with ${connectPersonName({ displayName: request.counterpartDisplayName }, "Connection")}`,
             { className: connectTypography.toast },
           );
         } else {
           await ConnectionsService.reject({ idToken, requestId: request.id });
+          if (!current()) return;
         }
+        // A hidden Feed must not offer this again while it reads.
+        markFeedRequestSettled(userId, request.id);
         setIncomingRequests((current) => current.filter((item) => item.id !== request.id));
         CacheSyncService.onConnectionGraphMutated(userId);
         void loadOutgoingRequestIds();
@@ -2434,7 +2724,7 @@ export default function ConnectPageClient() {
         setPendingActionId(null);
       }
     },
-    [loadOutgoingRequestIds, pendingActionId, user, userId],
+    [authGeneration, loadOutgoingRequestIds, pendingActionId, unlockGeneration, user, userId],
   );
 
   const handleCancelPendingOutgoing = useCallback(
@@ -2531,7 +2821,8 @@ export default function ConnectPageClient() {
   // Filter before sort, and read `isRia` rather than the tab: a row says what
   // it is, so a connection the server has not annotated is simply not an
   // advisor, instead of becoming one by sitting under the advisor tab.
-  const connectionSearch = useConnectionSearch({ ownerId: userId, query: debouncedConnectionsQuery, audience: connectionAudience, loadPage: loadConnectionsPage, revision: connections });
+  const connectionSearch = useConnectionSearch({ ownerId: rosterState.live && userId && !locked ? listScope : null, query: debouncedConnectionsQuery, audience: connectionAudience, loadPage: loadConnectionsPage, revision: connections });
+  const rosterPreview = !connectionSearch.active && !rosterState.live;
   const sortedConnections = useMemo(() => {
     if (connectionSearch.active) return connectionSearch.items;
     return [...connections].sort((a, b) => {
@@ -2604,12 +2895,18 @@ export default function ConnectPageClient() {
     setConnectionView(value === "discover" ? "discover" : "connections");
     setSurface("all");
   }, []);
-  // Profile Back returns to the authored local view, directory and search.
-  const connectReturnParams = new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all",
-    [CONNECT_CONNECTION_VIEW_PARAM]: connectionView, [CONNECT_DIRECTORY_PARAM]: tab });
-  const returnQuery = connectionView === "connections" ? connectionsQuery : query;
-  if (returnQuery.trim()) connectReturnParams.set(CONNECT_SEARCH_QUERY_PARAM, returnQuery.trim());
-  const connectReturnHref = `${ROUTES.CONNECT}?${connectReturnParams.toString()}`;
+
+  const rosterOrigin = useRef({ tab, connectionsQuery });
+  useLayoutEffect(() => {
+    rosterOrigin.current = { tab, connectionsQuery };
+  }, [tab, connectionsQuery]);
+  const savedProfileHref = useCallback((personRef: string) => {
+    const { tab, connectionsQuery } = rosterOrigin.current;
+    const params = new URLSearchParams({ [CONNECT_DIRECTORY_PARAM]: tab });
+    const search = connectionsQuery.trim();
+    if (search) params.set(CONNECT_SEARCH_QUERY_PARAM, search);
+    return buildPersonProfileRoute(personRef, { from: `${CONNECT_CONNECTIONS_LIST_HREF}&${params}` });
+  }, []);
 
   // Voice surface for Connect. Until this existed the route derived the
   // generic "app" screen, so One knew a person was somewhere in the app and
@@ -3538,7 +3835,7 @@ export default function ConnectPageClient() {
 
   if (mutualPersonRef) return <MutualConnectionsList key={`${userId}:${mutualPersonRef}`} personRef={mutualPersonRef} href={`${ROUTES.CONNECT}?${searchParams.toString()}`} />;
 
-  const rememberDirectory = () => directoryResolved && !directoryQueryPending && saveConnectListMemory(userId, "directory", {
+  const rememberDirectory = () => !directoryPreview && directoryResolved && !directoryQueryPending && saveConnectListMemory(userId, "directory", {
     query: trimmedQuery, tab, searchFilter: searchFilterMode, people, page: currentPage, hasMore, scrollTop: connectListScrollTop(),
   } satisfies DirectoryNavigationSnapshot);
 
@@ -3580,7 +3877,7 @@ export default function ConnectPageClient() {
       nativeTest={{
         routeId: "/one/connect",
         marker: "native-route-connect",
-        authState: user ? "authenticated" : "pending",
+        authState: owner ? "authenticated" : "pending",
         dataState:
           surface === "circles"
             ? circlesState.error
@@ -3621,7 +3918,7 @@ export default function ConnectPageClient() {
           <AppPageContentRegion className={CONNECT_PAGE_CONTENT_CLASSNAME}>
             <div className={cn("mx-auto w-full", circleFlowAction !== "circle-detail" && "max-w-[560px]")}>
               {circleBody ?? <ConnectCirclesTab
-                onStateChange={setCirclesState}
+                onStateChange={updateCircles}
                 currentUserId={userId}
                 isActive={surface === "circles"}
                 onRequestConnection={sendConnectRequest}
@@ -3672,7 +3969,11 @@ export default function ConnectPageClient() {
                           />
                         )}
                       </div>
-                      <div ref={setCircleSearchHost} hidden={activeUnifiedConnectTab !== "circles" || !vaultOwnerToken} />
+                      {/* Activity detaches refs when Connect hides. Only own a portal
+                          while the Circles field can actually use it. */}
+                      {activeUnifiedConnectTab === "circles" && vaultOwnerToken && !circleBody ? (
+                        <div ref={setCircleSearchHost} />
+                      ) : null}
                       <div
                         data-testid="connect-search-row"
                         data-top-chrome-collapse-consumer=""
@@ -3919,7 +4220,8 @@ export default function ConnectPageClient() {
                           <SettingsRow
                             title="Could not refresh connections"
                             description="Your list may be out of date. Tap to retry."
-                            onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
+                            // Search has no owner until the list itself is live again.
+                            onClick={connectionSearch.active && rosterState.live ? connectionSearch.retry : handleRefreshConnections}
                             disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
                             density="compact"
                           />
@@ -4029,7 +4331,7 @@ export default function ConnectPageClient() {
                                             variant="muted"
                                             size="compact"
                                             className="min-h-11 shrink-0"
-                                            disabled={cta.disabled || busyId === person.userId}
+                                            disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                             onClick={() => void handleConnect(person)}
                                           >
                                             {busyId === person.userId ? "Sending…" : cta.label}
@@ -4077,7 +4379,7 @@ export default function ConnectPageClient() {
                                                     variant="muted"
                                                     size="compact"
                                                     className="min-h-11 shrink-0"
-                                                    disabled={cta.disabled || busyId === person.userId}
+                                                    disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                     onClick={() => void handleConnect(person)}
                                                   >
                                                     {busyId === person.userId ? "Sending…" : cta.label}
@@ -4162,7 +4464,7 @@ export default function ConnectPageClient() {
                                           variant="muted"
                                           size="compact"
                                           className="min-h-11 shrink-0"
-                                          disabled={cta.disabled || busyId === person.userId}
+                                          disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                           onClick={() => void handleConnect(person)}
                                         >
                                           {busyId === person.userId ? "Sending…" : cta.label}
@@ -4218,143 +4520,14 @@ export default function ConnectPageClient() {
                             />
                           )
                         ) : (
-                          sortedConnections.map((connection) => {
-                            const connectionName = connectPersonName(connection);
-                            return (
-                              <ConnectPersonRow
-                                key={connection.connectionId}
-                                leading={
-                                  <ConnectionPersonAvatar
-                                    size="compact"
-                                    className="!size-9 max-[350px]:!size-8"
-                                    fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(connection.userId))}
-                                    photoUrl={connection.photoUrl ?? null}
-                                    label={connectionName}
-                                    verified={connection.isRia === true}
-                                    fromContacts={connection.connectedFromContacts === true}
-                                    showBadgeDetails
-                                  />
-                                }
-                                leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
-                                title={connectionName}
-                                description={
-                                  connection.createdAt &&
-                                  !Number.isNaN(
-                                    Date.parse(connection.createdAt),
-                                  )
-                                    ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
-                                    : undefined
-                                }
-                                voiceLabel={connectionName}
-                                openLabel={`Open ${connectionName}'s profile`}
-                                onOpen={
-                                  connection.publicPersonRef
-                                    ? () =>
-                                        router.push(
-                                          buildPersonProfileRoute(
-                                            connection.publicPersonRef!,
-                                            { from: connectReturnHref },
-                                          ),
-                                        )
-                                    : undefined
-                                }
-                                trailing={
-                                  <span className="flex shrink-0 items-center justify-end gap-1 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
-                                    {connection.publicPersonRef ? (
-                                      <Button
-                                        type="button"
-                                        variant="plain"
-                                        size="icon-touch"
-                                      className="size-11"
-                                        aria-label={`Message ${connectionName}`}
-                                        title={`Message ${connectionName}`}
-                                        onClick={() => {
-                                          void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
-                                        }}
-                                      >
-                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
-                                      </Button>
-                                    ) : <span className="size-11 shrink-0" aria-hidden="true" />}
-                                    <DropdownMenu>
-                                      <DropdownMenuTrigger asChild>
-                                        <Button
-                                          type="button"
-                                          variant="plain"
-                                          size="icon-touch"
-                                          className="size-11"
-                                          aria-label={`Options for ${connectionName}`}
-                                        >
-                                          <MoreHorizontal aria-hidden="true" className="size-5" />
-                                        </Button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuContent
-                                        align="end"
-                                        data-testid="connect-row-options-menu"
-                                      >
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuItem
-                                            className="min-h-11 px-3"
-                                            onSelect={() =>
-                                              router.push(
-                                                buildPersonProfileRoute(
-                                                  connection.publicPersonRef!,
-                                                  { from: connectReturnHref },
-                                                ),
-                                              )
-                                            }
-                                          >
-                                            View profile
-                                          </DropdownMenuItem>
-                                        ) : null}
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuItem
-                                            className="min-h-11 px-3"
-                                            onSelect={() => {
-                                              void navigateDirectMessage(router, {
-                                                personRef: connection.publicPersonRef,
-                                              });
-                                            }}
-                                          >
-                                            Message
-                                          </DropdownMenuItem>
-                                        ) : null}
-                                        {connection.publicPersonRef ? (
-                                          <DropdownMenuSeparator />
-                                        ) : null}
-                                        <DropdownMenuItem
-                                          className="min-h-11 px-3"
-                                          variant="destructive"
-                                          onSelect={() =>
-                                            setPendingRemoveTarget(
-                                              userId
-                                                ? {
-                                                    ownerId: userId,
-                                                    generation: batchDraftGenerationRef.current,
-                                                    connection,
-                                                  }
-                                                : null,
-                                            )
-                                          }
-                                        >
-                                          Remove connection
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          className="min-h-11 px-3"
-                                          variant="destructive"
-                                          disabled={blockingConnection}
-                                          onSelect={() => {
-                                            void handleBlockConnection(connection);
-                                          }}
-                                        >
-                                          Block user
-                                        </DropdownMenuItem>
-                                      </DropdownMenuContent>
-                                    </DropdownMenu>
-                                  </span>
-                                }
-                              />
-                            );
-                          })
+                          <SavedConnections
+                            preview={rosterPreview}
+                            sortedConnections={sortedConnections}
+                            savedProfileHref={savedProfileHref}
+                            blockingConnection={blockingConnection}
+                            onRemove={requestRemoval}
+                            handleBlockConnection={handleBlockConnection}
+                          />
                         )}
                       </SettingsGroup>
                       {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (
@@ -4490,7 +4663,7 @@ export default function ConnectPageClient() {
                                                         variant="muted"
                                                         size="compact"
                                                         className="min-h-11 shrink-0"
-                                                        disabled={cta.disabled || busyId === person.userId}
+                                                        disabled={directoryPreview || cta.disabled || busyId === person.userId}
                                                         onClick={() => void handleConnect(person)}
                                                       >
                                                         {busyId === person.userId ? "Sending…" : cta.label}
@@ -4629,9 +4802,7 @@ export default function ConnectPageClient() {
                                             <Checkbox
                                               checked={isSelected}
                                               disabled={
-                                                !isSelected &&
-                                                selectedPeople.size >=
-                                                  MAX_BULK_CONNECTION_REQUESTS
+                                                directoryPreview || (!isSelected && selectedPeople.size >= MAX_BULK_CONNECTION_REQUESTS)
                                               }
                                               // The default unchecked border (border-input)
                                               // reads as near-invisible on this row's light
@@ -4697,6 +4868,7 @@ export default function ConnectPageClient() {
                                             data-profile-role="action"
                                             data-relationship={person.relationship}
                                             className={CONNECT_ROW_ACTION_CLASSNAME}
+                                            disabled={directoryPreview}
                                             loading={busyId === person.userId}
                                             aria-label={`Cancel your request to ${title}`}
                                             onClick={(event) => {
@@ -4728,7 +4900,7 @@ export default function ConnectPageClient() {
                                             data-relationship={person.relationship}
                                             className={CONNECT_ROW_ACTION_CLASSNAME}
                                             disabled={
-                                              cta.disabled ||
+                                              directoryPreview || cta.disabled ||
                                               busyId === person.userId
                                             }
                                             onClick={(event) => {
@@ -4828,7 +5000,7 @@ export default function ConnectPageClient() {
                         onSearchActiveChange={setCircleSearchActive}
                         createDialogOpen={createCircleDialogOpen}
                         onCreateDialogOpenChange={setCreateCircleDialogOpen}
-                        onStateChange={setCirclesState}
+                        onStateChange={updateCircles}
                         currentUserId={userId}
                         isActive={surface === "circles"}
                         // Use the existing exact-person, no-scope connection action.
@@ -5206,9 +5378,9 @@ export default function ConnectPageClient() {
   const nativePeople: NativeConnectPerson[] = roster ? sortedConnections.map(connection => ({
     key: `connection:${connection.connectionId}`, label: connectPersonName(connection),
     photoUrl: connection.photoUrl, verified: connection.isRia,
-    ...(connection.publicPersonRef ? { primary: { key: `profile:${connection.connectionId}`, label: "Open profile", run: () => router.push(buildPersonProfileRoute(connection.publicPersonRef!, { from: connectReturnHref })) } } : {}),
+    ...(!rosterPreview && connection.publicPersonRef ? { primary: { key: `profile:${connection.connectionId}`, label: "Open profile", run: () => router.push(savedProfileHref(connection.publicPersonRef!)) } } : {}),
     detail: [connection.createdAt && !Number.isNaN(Date.parse(connection.createdAt)) ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}` : "Connected", connection.isRia ? "Verified RIA" : null, connection.connectedFromContacts ? "From contacts" : null].filter(Boolean).join(" · "),
-    actions: [
+    actions: rosterPreview ? [] : [
       ...(connection.publicPersonRef ? [
         { key: `message:${connection.connectionId}`, label: "Message", run: () => navigateDirectMessage(router, { personRef: connection.publicPersonRef! }) },
       ] : []),
@@ -5227,7 +5399,7 @@ export default function ConnectPageClient() {
       } } } : {}),
       ...(isSelectionMode ? { enabled: person.relationship === "none" && !isConnectingMultiple && (selectedPeople.has(person.userId) || selectedPeople.size < MAX_BULK_CONNECTION_REQUESTS) } : {}),
       detail: [isSelectionMode || cta.disabled ? cta.label : null, person.isRia ? "Verified RIA" : null, count ? `${count} mutual ${count === 1 ? "connection" : "connections"}` : null].filter(Boolean).join(" · ") || undefined,
-      ...(isSelectionMode && person.relationship === "none" ? {
+      ...(!directoryPreview && isSelectionMode && person.relationship === "none" ? {
         selected: selectedPeople.has(person.userId), toggle: () => setSelectedPeople(current => {
           const next = new Map(current);
           if (next.has(person.userId)) next.delete(person.userId);
@@ -5236,7 +5408,7 @@ export default function ConnectPageClient() {
           return next;
         }),
       } : {}),
-      actions: isSelectionMode ? [] : [
+      actions: directoryPreview || isSelectionMode ? [] : [
         ...(count > 0 && person.publicPersonRef ? [{ key: `mutual:${person.userId}`, label: count > 1 ? `View all ${count} mutual connections` : "View mutual connection", web: true, run: () => openDirectoryMutual(person) }] : []),
         ...(person.relationship === "pending_outgoing" ? [{ key: `cancel:${person.userId}`, label: "Cancel request", enabled: !isSelectionMode && busyId !== person.userId, pending: busyId === person.userId, run: () => cancelConnectionRequest(person) }] : cta.disabled ? [] : [
           { key: `connect:${person.userId}`, label: cta.label, enabled: !isSelectionMode && !cta.disabled && busyId !== person.userId, pending: busyId === person.userId, run: () => handleConnect(person) },
@@ -5280,7 +5452,7 @@ export default function ConnectPageClient() {
   return <ConnectCirclesTab
     currentUserId={userId}
     isActive={surface === "circles"}
-    onStateChange={setCirclesState}
+    onStateChange={updateCircles}
     onSearchActiveChange={setCircleSearchActive}
     onRequestConnection={sendConnectRequest}
     onCancelConnectionRequest={cancelConnectionRequest}

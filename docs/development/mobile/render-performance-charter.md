@@ -34,6 +34,7 @@ Measured on a real phone with the gestures below, three runs, median.
 |---|---|---|---|
 | Hitch time ratio per gesture | Instruments *Animation Hitches* (`xctrace`) | ≤ 5 ms/s (Apple's "good") | ≤ 10 ms/s |
 | p95 / p99 frame interval at native display rate (`16.67 ms` at `60 Hz`; `8.33 ms` at `120 Hz` ProMotion/LTPO) | in-app probe | ≤ native VSync budget / ≤ 2× budget (0 dropped frames) | p99 ≤ 50 ms |
+| Touch to paint (the `0ms` start): finger down until the first frame that can show its effect is done | in-app probe, `input_to_paint_ms` | ≤ 2 frame budgets (`33.3 ms` at `60 Hz`, `16.7 ms` at `120 Hz`): no frame missed | ≤ 50 ms |
 | Frames over 50 ms during any gesture | in-app probe | 0 | ≤ 1 per gesture |
 | Forced synchronous layouts per second of scroll | Web Inspector (iOS), CDP tracing (Android, CI) | 0 | 0 |
 | Tab switch, tap to settled | probe `→route` window + the 150ms token | ≤ 150 ms and no frame over 33 ms | |
@@ -53,6 +54,12 @@ as 102 Hz and judged it against a 90 Hz budget. The export keeps the mean as
 `raf_hz.mean` for comparison, and a summary takes the rate most launches
 agreed on.
 
+**What `0ms` means.** No display can change sooner than its next frame. A `0ms`
+start is a visible response on the first frame after the finger lands, with no
+timer, network reply or route load in front of it. The probe times that frame;
+it cannot see whether anything moved, so a new shared part also needs one
+screen recording.
+
 **Before believing a card, read its window kinds.** A flick, swipe, pan, tab
 switch or pane opens `scroll`, `pager` or route windows. When every window
 of such a gesture is a plain `tap`, the finger landed on a screen that does
@@ -70,6 +77,10 @@ cost on a phone is JavaScript and compositing:
 2. **Custom-property writes on `<html>` per frame.** Each one invalidates
    style for the whole document. Per-frame writers write on the element that
    consumes the value (the pattern in `hushh-webapp/lib/navigation/top-shell-tab-swipe-progress.ts`).
+   The same holds for a one-time write, and for any large container: a custom
+   property is inherited, so one value on the chat restyled every message. If
+   it must sit high in the tree, register it with `@property` and
+   `inherits: false`.
 3. **Body-wide subtree `MutationObserver`s.** They wake on every streamed
    token and every marker move. Observe the owning element or use explicit
    triggers (route settle, theme flip, resize, scroll idle).
@@ -105,6 +116,30 @@ cost on a phone is JavaScript and compositing:
     transcript items, structured cards, and dynamic chunks render inside bounded
     error boundaries with guarded `ChunkLoadError` recovery so no malformed
     record or rollout skew wedges `GlobalError`.
+11. **Selectors that make every small change recheck the page.** Tailwind's
+    `group-has-*`, `peer-has-*` and `group-last` helpers, a page-wide `:has()`,
+    and `[class~="..."]` leave the browser unable to tell what changed, so it
+    restyles everything below. On an S24 a short chat reply caused 11 rounds of
+    5,100 to 6,470 elements, 66 to 99 ms each. Use a plain class or a data
+    attribute on the element itself; page state goes through
+    `hushh-webapp/lib/ui/page-marks.ts`. After removing them, a class change on
+    `<html>` touched 5 elements instead of 1,123 in a local browser.
+12. **Starting work inside a gesture.** Saving, loading or mounting while
+    something moves costs frames. Pass it to `afterMotion` from the shared
+    `motion-activity` module, which runs it once nothing is moving.
+
+To find the cause of a slow frame, record a Chrome trace with
+`disabled-by-default-devtools.timeline.invalidationTracking` and its `.stack`
+category. It names the element, the selector and the function that caused each
+restyle. The first long task in a trace is the recording starting.
+
+**Leaving and coming back.** A screen that slides away keeps its own header
+height and top space until it is gone, or its content jumps. The way back uses
+the same spring as the way in. A screen seen before opens on its last saved
+copy and refreshes behind it, with one loading sign: the edge of the title on
+Chat, Dashboard, Connect and Feed, the thin line at the top everywhere else. A
+saved copy only paints. It never answers a permission, a balance or free time,
+and it never enables a button.
 
 Load-bearing settings this program never touches: the Keyboard
 `resize: "none"` contract and `--kb-height`, `ios.scrollEnabled: false` and
@@ -423,6 +458,8 @@ table lives in the baseline report and re-ranks the remaining work.
   `hushh-webapp/__tests__/lib/ambient-chrome.test.ts` (no `<html>` writes, no body
   observer), `hushh-webapp/__tests__/components/agent-voice-edge-glow.test.tsx` (idle
   glow does nothing) each hold one fix in place.
+- `hushh-webapp/__tests__/lib/ui/page-marks.test.ts` refuses the selectors in
+  point 11.
 - Any change to the shell scroll engines, sheets, streaming or the masks
   ships with before/after probe numbers in the commit message.
 

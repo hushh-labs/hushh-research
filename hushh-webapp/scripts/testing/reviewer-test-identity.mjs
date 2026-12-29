@@ -7,7 +7,10 @@ const CANONICAL_PASSPHRASE_KEY = "REVIEWER_VAULT_PASSPHRASE";
 // Second non-production fixture for two-person proofs. No deprecated aliases.
 const COUNTERPART_UID_KEY = "REVIEWER_COUNTERPART_UID";
 const COUNTERPART_PASSPHRASE_KEY = "REVIEWER_COUNTERPART_VAULT_PASSPHRASE";
-// Optional local operator counterpart keys for two-account device/browser tests.
+// Optional local operator keys for two-account device/browser tests. The primary
+// pair stands in for the reviewer pair only when neither half of that is set.
+const OPERATOR_PRIMARY_UID_KEY = "HUSHH_OPERATOR_PRIMARY_UID";
+const OPERATOR_PRIMARY_PASSPHRASE_KEY = "HUSHH_OPERATOR_PRIMARY_VAULT_PASSPHRASE";
 const OPERATOR_COUNTERPART_UID_KEY = "HUSHH_OPERATOR_COUNTERPART_UID";
 const OPERATOR_COUNTERPART_EMAIL_KEY = "HUSHH_OPERATOR_COUNTERPART_EMAIL";
 const OPERATOR_COUNTERPART_PASSPHRASE_KEY = "HUSHH_OPERATOR_COUNTERPART_VAULT_PASSPHRASE";
@@ -115,14 +118,18 @@ export function resolveReviewerTestIdentity({
   requireVaultPassphrase = true,
 } = {}) {
   const sources = buildSources(envFiles);
-  const uidMatch = lookupValue({
+  let uidMatch = lookupValue({
     sources,
     keys: [CANONICAL_UID_KEY, ...DEPRECATED_UID_KEYS],
   });
-  const passphraseMatch = lookupValue({
+  let passphraseMatch = lookupValue({
     sources,
     keys: [CANONICAL_PASSPHRASE_KEY, ...DEPRECATED_PASSPHRASE_KEYS],
   });
+  if (!uidMatch && !passphraseMatch) {
+    uidMatch = lookupValue({ sources, keys: [OPERATOR_PRIMARY_UID_KEY] });
+    passphraseMatch = lookupValue({ sources, keys: [OPERATOR_PRIMARY_PASSPHRASE_KEY] });
+  }
 
   const missing = [];
   if (!uidMatch) missing.push(CANONICAL_UID_KEY);

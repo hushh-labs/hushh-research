@@ -288,7 +288,7 @@ describe("AgentHistorySidebar", () => {
         expect(element).toHaveClass("opacity-0");
         expect(element).toHaveClass("group-hover:opacity-100");
         expect(element).toHaveClass("group-focus-within:opacity-100");
-        expect(element).toHaveClass("group-has-[[data-state=open]]:opacity-100");
+        expect(element).toHaveClass("agent-history-reveal");
         expect(element).toHaveClass("motion-reduce:transition-none");
       }
       expect(actions.parentElement).toHaveClass("w-8", "shrink-0");

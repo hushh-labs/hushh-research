@@ -1074,8 +1074,8 @@ export class CacheSyncService {
         )
         .catch(() => undefined);
       void import("@/lib/storage/encrypted-owner-ui-cache")
-        .then(({ deleteEncryptedOwnerUiRecords }) =>
-          deleteEncryptedOwnerUiRecords(userId),
+        .then(({ purgeEncryptedOwnerUiRecords }) =>
+          purgeEncryptedOwnerUiRecords(userId),
         )
         .catch(() => undefined);
       return;
@@ -1097,8 +1097,8 @@ export class CacheSyncService {
       )
       .catch(() => undefined);
     void import("@/lib/storage/encrypted-owner-ui-cache")
-      .then(({ deleteEncryptedOwnerUiRecords }) =>
-        deleteEncryptedOwnerUiRecords(),
+      .then(({ purgeEncryptedOwnerUiRecords }) =>
+        purgeEncryptedOwnerUiRecords(),
       )
       .catch(() => undefined);
   }

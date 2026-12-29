@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import { measureTabSelection } from "./fixtures/tab-motion";
 import { openWalletSharingReview } from "./fixtures/wallet-sharing-review";

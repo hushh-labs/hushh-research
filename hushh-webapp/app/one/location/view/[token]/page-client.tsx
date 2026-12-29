@@ -292,7 +292,7 @@ function PublicLocationMap({
           // No backdrop blur: the fill is opaque, so there is nothing behind it
           // to blur, and a solid pill is what stays legible over map imagery
           // this page cannot predict.
-          className="pointer-events-none absolute left-3 top-3 inline-flex peer-has-[[aria-label='Loading_map_preview']]/map:hidden peer-has-[>[role=region]]/map:hidden items-center gap-2 rounded-full border border-white/70 bg-white/90 px-3 py-1.5 text-[color:var(--app-success)] shadow-[0_4px_16px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-white/15 dark:bg-black/70"
+          className="pointer-events-none absolute left-3 top-3 live-map-pill inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/90 px-3 py-1.5 text-[color:var(--app-success)] shadow-[0_4px_16px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-white/15 dark:bg-black/70"
         >
           {/* Same foreground as the label beside it: the live dot reads as
               part of the chip, not as a second location colour. */}

@@ -547,13 +547,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const cacheSession = useRef<object | null>(null);
   const [storedInbox, setInbox] = useState<{
     ownerId: string;
+    previewOnly?: boolean;
     items: InboxConversation[];
     nextCursor: string | null;
   } | null>(() => {
     if (!userId) return null;
     const cached = DirectMessagesResourceService.readInbox(userId);
     return cached
-      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor }
+      ? { ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true }
       : null;
   });
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
@@ -578,6 +579,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const inboxFilter = filterChoice.ownerId === userId ? filterChoice.value : "all";
   const filterBar = useRef<HTMLDivElement | null>(null);
   const isFilteredInbox = lane === "people" && inboxFilter !== "all";
+  // The last saved list paints first. Changing chats waits for the live one.
+  const inboxIsPreview = !isFilteredInbox && Boolean(storedInbox?.previewOnly);
   const [circleThreadOpen, setCircleThreadOpen] = useState(false);
   const circleCountScope = useMemo(() => ({ userId, token: vault?.vaultOwnerToken, key: vault?.vaultKey }),
     [userId, vault?.vaultOwnerToken, vault?.vaultKey]);
@@ -676,7 +679,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const forwardFeedbackCleanup = useRef<() => void>(() => {});
   useEffect(() => () => forwardFeedbackCleanup.current(), []);
-  const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
+  const forwardVisit = useRef(0);
+  const [forwardRequest, setForwardRequest] = useState<{ visit: number; closing?: boolean; message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -756,7 +760,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? JSON.stringify([userId, selectedRouteKey]) : null;
   const messageSearchOpen = readScope !== null && messageSearchScope === readScope;
   const setMessageSearchOpen = useCallback((open: boolean) => setMessageSearchScope(open ? readScope : null), [readScope]);
-  const isCurrentRead = readScope !== null && settledReadScopes.includes(readScope);
+  const isCurrentRead = !resolvingSelection && readScope !== null && settledReadScopes.includes(readScope);
   const messageDialogScope = useMemo(() => ({ readScope, userId, lane, admitted: isCurrentRead, loadingThread, resolvingSelection,
     key: vault?.vaultKey, token: vault?.vaultOwnerToken, unlocked: vault?.isVaultUnlocked }),
   [readScope, userId, lane, isCurrentRead, loadingThread, resolvingSelection, vault?.vaultKey, vault?.vaultOwnerToken, vault?.isVaultUnlocked]);
@@ -774,7 +778,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const thread = isCurrentRead ? storedThread : EMPTY_THREAD;
   // Presentation is separate from read admission: a warm snapshot cannot
   // authorize receipts, message actions, attachment reads or sending.
-  const hasPresentation = !resolvingSelection && readScope !== null && presentedScope === readScope;
+  const hasPresentation = (!resolvingSelection || presentedFromCache) && readScope !== null && presentedScope === readScope;
   const displayThread = isCurrentRead || hasPresentation ? storedThread : EMPTY_THREAD;
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
@@ -938,7 +942,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setInboxError(null);
     if (cached && userId) {
       successfulInboxOwner.current = userId;
-      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor });
+      setInbox({ ownerId: userId, items: cached.items, nextCursor: cached.nextCursor, previewOnly: true });
       setLoadingInbox(false);
     } else {
       successfulInboxOwner.current = null;
@@ -1048,6 +1052,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return Boolean(latest && !latest.deletedForEveryoneAt && latest.content === request.message.content &&
       latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
   }, []);
+  const forwardAdmitted = Boolean(forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent());
+  useLayoutEffect(() => {
+    if (forwardRequest && !forwardAdmitted) {
+      forwardBusy.current = false;
+      setForwardRequest(null);
+    }
+  }, [forwardAdmitted, forwardRequest]);
   useEffect(() => subscribeAuthSessionGeneration(() => {
     forwardFeedbackCleanup.current();
     forwardFocus.current = null;
@@ -1174,7 +1185,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageActionError(null); setComposerError(null); setOpenMessageMenu(null); reactionPickerTarget.current = null; setOpenReactionPicker(null); setActiveMessageActions(null);
     setShareDialogMode(null);
     cacheSession.current = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
-    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.readThread(ownerId, selectedRouteKey) : null;
+    const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.peekThread(ownerId, selectedRouteKey) : null;
     const known = inboxRef.current.find((item) => requestedConversationId ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef);
     setLoadingOlder(false); setPresentedScope(readScope); setPresentedFromCache(Boolean(cached)); setThreadError(null);
     // An accepted send admits only this owner's exact destination before
@@ -1268,12 +1279,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // exhausted search or discarding the loaded tail's continuation.
         if (!preserveSnapshot) inboxCursors.current = new Set();
         setInbox(current => {
+          // The first live response replaces the cached page, including
+          // removals. Later head refreshes retain pages loaded in this visit.
+          const retainPages = preserveSnapshot && current?.ownerId === userId && !current.previewOnly;
           const next = {
             ownerId: userId,
-            items: preserveSnapshot && current?.ownerId === userId
+            items: retainPages
               ? [...inbox.items, ...current.items.filter(item => !inbox.items.some(fresh => fresh.id === item.id))]
               : inbox.items,
-            nextCursor: preserveSnapshot && current?.ownerId === userId ? current.nextCursor : inbox.nextCursor ?? null,
+            nextCursor: retainPages ? current.nextCursor : inbox.nextCursor ?? null,
           };
           DirectMessagesResourceService.writeInbox(userId, requestSession, {
             items: next.items,
@@ -1304,8 +1318,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-      } catch {
+      } catch (error) {
         if (generation !== inboxLoadGeneration.current) return;
+        const revoked = error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status);
+        if (revoked) CacheSyncService.onDirectMessagesMutated(userId);
         const durationMs = Math.max(0, performance.now() - startedAt);
         if (preserveSnapshot) {
           trackRouteRefreshCompleted({
@@ -1327,7 +1343,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             staleRendered: false,
           });
         }
-        if (!preserveSnapshot) {
+        if (!preserveSnapshot || revoked) {
           successfulInboxOwner.current = null;
           setInbox({ ownerId: userId, items: [], nextCursor: null });
           setInboxError("Conversations could not be loaded. Check your connection and try again.");
@@ -1402,7 +1418,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       try {
         const idToken = await user.getIdToken();
         if (generation !== loadGeneration.current) return;
-        const snapshot = messagesRef.current;
+        // A restored preview can be shorter than a page. Only a live read
+        // may constrain the refreshed window or retain its pagination cursor.
+        const admitted = readAdmission.current;
+        const snapshot = admitted.admitted && admitted.scope === requestScope
+          ? messagesRef.current : [];
         const snapshotIds = new Set(snapshot.map((message) => message.id));
         let refreshedFrom: DirectMessage | undefined;
         let refreshedToStart = false;
@@ -1558,6 +1578,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if (generation !== loadGeneration.current) return;
         if (error instanceof DirectMessagesServiceRequestError && [401, 403, 404].includes(error.status)) {
           CacheSyncService.onDirectMessagesMutated(userId);
+          setInbox(current => current?.ownerId === userId ? {
+            ...current,
+            items: current.items.filter(item => requestedConversationId
+              ? item.id !== requestedConversationId : item.peerPersonRef !== requestedPersonRef),
+          } : current);
           invalidateOperations(); setPresentedScope(null); setLoadingOlder(false);
           prependPosition.current = null; jumping.current = false; setJumpTarget(null);
           setThread(EMPTY_THREAD); setMessages([]); settleReadScope(null);
@@ -2345,8 +2370,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(false);
     return true;
   });
-  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest ? 3 : 0, () => {
-    if (!forwardBusy.current) setForwardRequest(null);
+  const closeForward = useCallback(() => {
+    setForwardRequest(request => request && !request.closing ? { ...request, closing: true } : request);
+  }, []);
+  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest && !forwardRequest.closing ? 3 : 0, () => {
+    if (!forwardBusy.current) closeForward();
     return true;
   });
 
@@ -3199,7 +3227,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const archiveSelectedChats = async () => {
-    if (!user || !userId || bulkActionBusy || selectedChatIds.length === 0) return;
+    if (!user || !userId || inboxIsPreview || bulkActionBusy || selectedChatIds.length === 0) return;
     const ownerSnapshot = userId;
     const selectedSet = new Set(selectedChatIds);
     const targets = inboxItems.filter((item) => selectedSet.has(item.id));
@@ -3278,7 +3306,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const confirmDeleteSelectedChats = async () => {
-    if (!user || !userId || bulkActionBusy || selectedChatIds.length === 0) return;
+    if (!user || !userId || inboxIsPreview || bulkActionBusy || selectedChatIds.length === 0) return;
     const ownerSnapshot = userId;
     const selectedSet = new Set(selectedChatIds);
     const targets = inboxItems.filter((item) => selectedSet.has(item.id));
@@ -3467,7 +3495,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       className={styles.refreshButton}
                       aria-label={showArchivedChats ? "Unarchive selected" : "Archive selected"}
                       title={showArchivedChats ? "Unarchive selected" : "Archive selected"}
-                      disabled={bulkActionBusy}
+                      disabled={bulkActionBusy || inboxIsPreview}
                       onClick={() => void archiveSelectedChats()}
                     >
                       <Archive className="h-5 w-5" aria-hidden="true" />
@@ -3477,7 +3505,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       className={cn(styles.refreshButton, styles.bulkDeleteTrigger)}
                       aria-label="Delete selected"
                       title="Delete selected"
-                      disabled={bulkActionBusy}
+                      disabled={bulkActionBusy || inboxIsPreview}
                       onClick={() => setBulkDeleteConfirmOpen(true)}
                     >
                       <Trash2 className="h-5 w-5" aria-hidden="true" />
@@ -3751,6 +3779,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   key={conversation.id}
                   label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={selectMode ? rowSelected : active}
+                  previewOnly={inboxIsPreview}
                   pinned={Boolean(conversation.pinnedAt)}
                   archived={Boolean(conversation.archivedAt)}
                   disabled={bulkActionBusy || pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
@@ -4649,7 +4678,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         event.preventDefault();
                                         if (request.ownerId === ownerRef.current && request.selection === selectionRef.current &&
                                             isValidatedAuthSessionOwnerCurrent(request.principal) && opening.generation === operationGeneration.current) {
-                                          setForwardRequest({ message: request.message, ownerId: request.ownerId,
+                                          setForwardRequest({ visit: ++forwardVisit.current, message: request.message, ownerId: request.ownerId,
                                             selection: request.selection, generation: opening.generation, principal: request.principal });
                                         }
                                         return;
@@ -5496,13 +5525,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           if (!latest || latest.deletedForEveryoneAt || latest.content !== message.content || latest.editedAt !== message.editedAt
             || JSON.stringify(latest.attachment ?? null) !== JSON.stringify(message.attachment ?? null)) return;
           setMediaGalleryOpen(false);
-          setForwardRequest({ message: latest, ownerId: userId, selection: routeSelection,
+          setForwardRequest({ visit: ++forwardVisit.current, message: latest, ownerId: userId, selection: routeSelection,
             generation: galleryGeneration, principal: galleryPrincipal });
         }}
       />
-      {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
-        <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
-          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
+      {forwardRequest && user && forwardAdmitted ? (
+        <DirectMessageForwardDialog key={forwardRequest.visit} open={!forwardRequest.closing}
+          vaultUnlocked={vault?.isVaultUnlocked}
+          onExited={() => {
+            if (forwardRequestRef.current !== forwardRequest) return;
+            forwardBusy.current = false;
+            setForwardRequest(null);
+          }}
+          onRestoreFocus={() => {
+            if (forwardRequestRef.current !== forwardRequest || !forwardIsCurrent()) return;
+            const trigger = messageArticleNodesRef.current.get(forwardRequest.message.id)
+              ?.querySelector<HTMLElement>('button[aria-label="Message options"]')
+              ?? pageRef.current?.querySelector<HTMLElement>('button[aria-label="Media, links, and docs"]');
+            trigger?.focus({ preventScroll: true });
+          }}
+          message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
+          isCurrent={forwardIsCurrent} onClose={closeForward} onBusyChange={busy => {
             if (forwardRequestRef.current === forwardRequest) forwardBusy.current = busy;
           }} onSent={result => {
             if (!forwardIsCurrent()) return;

@@ -87,5 +87,10 @@ describe("useIsMobile", () => {
     });
 
     expect(callback).toHaveBeenLastCalledWith(true);
+
+    // A split view can land between two whole pixels, where no query changes.
+    window.innerWidth = 768;
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(callback).toHaveBeenLastCalledWith(false);
   });
 });
