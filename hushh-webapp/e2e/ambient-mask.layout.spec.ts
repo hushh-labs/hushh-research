@@ -52,10 +52,38 @@ for (const width of [390, 1280]) {
         const mirrored = top.gradient.replaceAll(/linear-gradient\((?:to bottom, )?/g, "linear-gradient(to top, ");
         expect(mirrored.match(/linear-gradient\(to top/g)).toHaveLength(2);
         expect(bottom.gradient).toBe(mirrored);
-        expect(bottom.height).toBeCloseTo(chrome + Math.min(72, chrome * 0.85), 1);
+        const expectedHeight = chrome + Math.min(72, Math.max(52, chrome * 0.85));
+        expect(bottom.height).toBeCloseTo(expectedHeight, 1);
         expect(bottom.height).toBe(top.height);
+        // Both layers follow the bar height: strong through it, then fading out past it.
+        for (const gradient of [top.gradient, bottom.gradient]) {
+          expect(gradient.match(/(?<![.\d])0px\b/g)?.length).toBe(2);
+          expect(gradient.match(new RegExp(`(?<![.\\d])${chrome}px\\b`, "g"))?.length).toBe(2);
+          expect(gradient).not.toContain("14%");
+        }
         expect(bottom).toMatchObject({ bottom: "0px", width, opacity: "1", pointer: "none", filter: "none" });
       }
+      // Bottom cover slides with scroll-hide progress and resets when the keyboard opens on chat docks.
+      await page.evaluate(() => {
+        document.body.style.setProperty("--bottom-chrome-progress", "1");
+        document.body.style.setProperty("--bottom-nav-travel", "60px");
+      });
+      await expect
+        .poll(() => page.evaluate(() => getComputedStyle(document.querySelector("#dock")!, "::after").transform))
+        .toBe("matrix(1, 0, 0, 1, 0, 60)");
+      await page.evaluate(() => {
+        document.documentElement.classList.add("kb-open");
+        document.querySelector("[data-app-bottom-shell]")!.setAttribute("data-agent-dock-chat", "true");
+      });
+      await expect
+        .poll(() => page.evaluate(() => getComputedStyle(document.querySelector("#dock")!, "::after").transform))
+        .toBe("none");
+      await page.evaluate(() => {
+        document.documentElement.classList.remove("kb-open");
+        document.querySelector("[data-app-bottom-shell]")!.removeAttribute("data-agent-dock-chat");
+        document.body.style.removeProperty("--bottom-chrome-progress");
+        document.body.style.removeProperty("--bottom-nav-travel");
+      });
       const opacities = () => page.evaluate(() => [
         getComputedStyle(document.querySelector("#dock")!, "::after").opacity,
         getComputedStyle(document.querySelector("form")!, "::before").opacity,
