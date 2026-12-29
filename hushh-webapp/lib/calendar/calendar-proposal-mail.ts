@@ -3,7 +3,8 @@ import { mailboxSchema } from "@/lib/mail/mail-followup-model";
 import { EmailDeliveryError, EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
 import { privateGoogleAccounts } from "@/lib/services/private-google-connections";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
-import { dayLabel, offerRange, organizerFirstName, type InvitationOpening } from "./calendar-invitation-model";
+import { civilDate, compactRange, dayLabel, organizerFirstName, type InvitationOpening } from "./calendar-invitation-model";
+import { dayBounds } from "./calendar-schedule-model";
 import { upperMeridiem, zoneAbbreviation } from "./calendar-insights-library-model";
 import { ownerFirstName, type MailDraft, type ReplyContext } from "./calendar-invitation-replies";
 
@@ -27,8 +28,11 @@ const retry: MailProblem = { action: "retry", message: "Mail couldn’t be check
 
 export function proposalBody(person: string, opening: InvitationOpening, zone: string, ownerName?: string | null) {
   const start = Date.parse(opening.start_at), end = Date.parse(opening.end_at);
-  const time = upperMeridiem(offerRange({ start, end }, zone));
-  const when = `${dayLabel(start, zone)}, ${time} ${zoneAbbreviation(zone, start)}`;
+  const day = dayBounds(civilDate(start, zone), zone);
+  const date = dayLabel(start, zone);
+  const when = start === day.start && end === day.end
+    ? `${date} (all day)`
+    : `${date}, ${upperMeridiem(compactRange({ start, end }, zone))} ${zoneAbbreviation(zone, start)}`;
   const first = ownerFirstName(person), owner = ownerFirstName(ownerName);
   return [first ? `Hi ${first},` : "Hello,", `Could we meet on ${when} instead?`, owner && `Best regards,\n${owner}`].filter(Boolean).join("\n\n");
 }
