@@ -2929,7 +2929,12 @@ def _one_roster_tools(
             ]
         )
     from hushh_mcp.one_adk.tool_scoping import identity_read_available
+    from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
 
+    if allow_planning_review and shopping_comparison_enabled() and not pod_mode():
+        from hushh_mcp.one_adk.shopping_tool import compare_hd600_offers
+
+        tools.append(compare_hd600_offers)
     if identity_read_available(typed_chat=allow_planning_review):
         from hushh_mcp.one_adk.identity_verification_tools import read_identity_verification
 

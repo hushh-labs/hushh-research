@@ -448,6 +448,7 @@ POST /api/one/runtime/anthropic/validate
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
 [SUPPORT]
+GET /api/one/shopping/hd600
 GET /api/one/todos/suggestions/status
 GET /api/finance/market/company-facts/{user_id}
 GET /api/finance/market/fx/usd-inr/{user_id}

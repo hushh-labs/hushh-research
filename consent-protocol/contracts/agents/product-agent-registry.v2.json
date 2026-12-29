@@ -6214,9 +6214,15 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "295e43cc7d01079aa41e325d63ff94f2ec02ae70a9250671787c8bf8358d3101",
+      "system_instruction_sha256": "3f80e044ad31fccd3bb5d8a93e578a66b1c38a1e7dd59325ed84bdf641b27d08",
       "telemetry_namespace": "agent.one",
       "tools": [
+        {
+          "description": "Read verified US retailer prices and dated issuer terms for a new HD 600 on an owner-authorized chat turn.",
+          "name": "compare_hd600_offers",
+          "py_func": "hushh_mcp.one_adk.shopping_tool.compare_hd600_offers",
+          "required_scope": "vault.owner"
+        },
         {
           "description": "Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.",
           "name": "start_browser_task",
