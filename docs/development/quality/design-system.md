@@ -308,14 +308,12 @@ agent `PageHeader` followed by the registry-backed `TopShellTabs` rail. The
 fixed top shell keeps only navigation, and a tab may own only an assistive
 heading inside its swipe panel.
 
-Persistent top chrome uses one pixel-anchored neutral canvas dissolve in
-`components/app-ui/ambient-chrome-mask.tsx` across plain and attached-tab
-shells (`44px` dissolve window starting midway through the lowest active header
-or segmented tab row and dissolving across a `22px` trailing skirt below it,
-matched in length on Agent `One` Chat). Bottom navigation and the Agent Bar
-remain separate floating controls; no full-width bottom mask fades the page
-behind them. This applies uniformly across Web, Mobile Web, Native iOS
-WKWebView, and blur-free Native Android WebView.
+Persistent top and bottom chrome share one edge dissolve in `app/globals.css`:
+scrolled content fades into the page's own color toward the screen edge, with no
+tint, ending `40px` past the bars. Nothing shows at rest, and the bottom edge
+follows the bars as they slide. Bars, titles and controls float above it on their
+own pill surfaces. This applies uniformly across Web, Mobile Web, Native iOS
+WKWebView, and Native Android WebView.
 
 Persistent chrome text and icons inherit the neutral theme foreground through
 `currentColor`; do not pin descendant `text-foreground` or
@@ -428,9 +426,8 @@ icon or a wrapping raw record identifier.
 
 Data-table pagination uses two symmetric paired groups: rows-per-page with its
 visible range, and current-page status with its page-jump controls. The shared
-bottom ambient material stays inside the measured fixed chrome footprint; its
-blur is clipped by the same edge dissolve as the tint and must never extend over
-the final route component.
+bottom edge dissolve clears at the end of the list and must never cover the final
+route component.
 
 
 ## Document + PDF Artifact Contract (canonical)

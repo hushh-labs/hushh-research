@@ -51,7 +51,7 @@ test.beforeAll(async () => {
 test.afterAll(() => { if (directory) fs.rmSync(directory, { recursive: true, force: true }); });
 
 for (const width of [375, 1440]) {
-  test(`One dims the top edge without fading the transcript at ${width}px`, async ({ page }, testInfo) => {
+  test(`One dissolves both edges without masking the transcript at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 640 });
     await page.setContent(`<style>${css}</style>
       <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative">
@@ -65,7 +65,7 @@ for (const width of [375, 1440]) {
       const veil = getComputedStyle(el, "::before");
       return [veil.opacity, veil.pointerEvents];
     });
-    // Like the top, the bottom veil shows only once content runs under it.
+    // Like the top, the bottom dissolve shows only once content runs under it.
     expect(await composerVeil()).toEqual(["0", "none"]);
     const dim = () => header.evaluate(el => {
       const veil = getComputedStyle(el, "::before");
@@ -78,24 +78,23 @@ for (const width of [375, 1440]) {
     });
     for (const dark of [false, true]) {
       await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
-      // The veil eases in over 180ms; read it once it has settled.
+      // The dissolve eases in over 180ms; read it once it has settled.
       await expect.poll(async () => (await dim())[0]).toBe("1");
       const [, gradient, pointerEvents] = await dim();
-      // The page's own colour dissolves over a lighter neutral dim.
+      // The page's own colour dissolves with no tint over it.
       const canvas = await header.evaluate(el => {
         const probe = document.createElement("i");
         probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
-        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 98%, transparent)`;
         el.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
+        const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
       });
-      expect(gradient).toContain(`linear-gradient(${canvas} 0px`);
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.04"})`);
+      expect(gradient).toContain(`linear-gradient(${canvas} 0%`);
+      expect(gradient.match(/linear-gradient\(/g)).toHaveLength(1);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
-      // The transcript itself is never faded. The header and composer veils
+      // The transcript itself is never faded. The header and composer dissolves
       // sit over it, so a mask here would double the fade.
       expect(mask).toBe("none");
       await expect.poll(composerVeil).toEqual(["1", "none"]);
