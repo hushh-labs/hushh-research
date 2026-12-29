@@ -3188,14 +3188,19 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 }
 
 .inboxNewChatButton {
-  width: 38px !important;
-  height: 38px !important;
-  min-width: 38px;
-  min-height: 38px;
+  position: relative;
   border-radius: 999px;
   background: var(--chat-outgoing, linear-gradient(180deg, #1a88ff, #007aff 58%, #006ee8)) !important;
   color: #ffffff !important;
   box-shadow: 0 2px 8px rgba(0, 122, 255, 0.28);
+}
+@media (min-width: 768px) {
+  .inboxNewChatButton {
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px;
+    min-height: 38px;
+  }
 }
 .inboxNewChatButton:hover,
 .inboxNewChatButton:focus-visible {
@@ -3207,6 +3212,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   color: var(--chat-accent) !important;
 }
 .inboxFilterMoreButton {
+  position: relative;
   display: inline-flex;
   width: 32px;
   height: 32px;
@@ -3217,6 +3223,14 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   border: 1px solid var(--chat-line);
   background: transparent;
   color: var(--chat-muted);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .inboxFilterMoreButton::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 999px;
+  }
 }
 .inboxFilterMoreButton:hover,
 .inboxFilterMoreButton:focus-visible {
@@ -3279,4 +3293,24 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.bulkDeleteTrigger {
+  color: var(--app-destructive, #ff3b30) !important;
+}
+.selectRowCheckbox {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin-right: 10px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1.5px solid var(--chat-muted);
+  background: transparent;
+  color: #ffffff;
+}
+.selectRowCheckbox[data-checked="true"] {
+  border-color: var(--chat-accent, #007aff);
+  background: var(--chat-accent, #007aff);
 }
