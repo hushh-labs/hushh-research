@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { Activity, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +7,7 @@ import {
   OnePresenceAvatar,
   ONE_PRESENCE_STATES,
   resolveOnePresenceState,
-  supportsNativeAlphaPresenceVideo,
+  resolvePresenceAlphaFormat,
   type OnePresenceState,
 } from "@/components/agent/one-presence-avatar";
 import {
@@ -13,9 +15,11 @@ import {
   ONE_PRESENCE_ONE_SHOT,
   ONE_PRESENCE_VIDEO,
   onePresenceAlphaVideoSrc,
+  onePresenceHevcAlphaVideoSrc,
   onePresencePosterSrc,
-  onePresenceVideoSrc,
+  onePresenceVp9AlphaVideoSrc,
 } from "@/lib/motion/one-presence-motion";
+import { ONE_PRESENCE_RESTING_STILL } from "@/lib/motion/one-presence-resting-still";
 
 const lifecycle = vi.hoisted(() => ({ state: "active", listeners: new Set<() => void>() }));
 vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
@@ -36,6 +40,23 @@ const requested: Array<{ url: string; load: () => void }> = [];
 const play = vi.fn();
 const pause = vi.fn();
 const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs } = ONE_PRESENCE_MOTION;
+
+const ANDROID_CHROME_UA =
+  "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36";
+const MAC_CHROME_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
+const HEADLESS_CHROME_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/135.0.0.0 Safari/537.36";
+const MAC_SAFARI_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+const IOS_WKWEBVIEW_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+const IPAD_DESKTOP_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+const FIREFOX_UA =
+  "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0";
+const LEGACY_NO_VP9_UA =
+  "Mozilla/5.0 (Linux; Android 9; LegacyDevice) AppleWebKit/537.36 (KHTML, like Gecko) LegacyWebView/1.0";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -60,6 +81,9 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) { pause(this); });
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
   vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
+  vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) =>
+    /video\/webm.*vp0?9/i.test(type) ? "probably" : "",
+  );
 });
 
 afterEach(() => {
@@ -95,7 +119,7 @@ function mount(initial: OnePresenceState = "connected") {
   };
 }
 
-/** The first frame of a video reaches the screen (jsdom has no frame callback). */
+/** The first frame of a video reaches the screen (fallback when rVFC is absent). */
 const present = (video: HTMLVideoElement) => act(() => { fireEvent(video, new Event("timeupdate")); });
 const playing = (video: HTMLVideoElement) => play.mock.calls.some(([element]) => element === video);
 
@@ -168,7 +192,7 @@ describe("One mascot video", () => {
     expect(pause.mock.calls.some(([video]) => video === view.video("thinking"))).toBe(false);
     expect(view.video("thinking").loop).toBe(true);
     expect(view.video("thinking").playbackRate).toBe(1);
-    expect(ONE_PRESENCE_VIDEO.milestone).toEqual({ file: "milestone.mp4", loop: false, startSec: 0 });
+    expect(ONE_PRESENCE_VIDEO.milestone).toEqual({ stem: "milestone", loop: false, startSec: 0 });
   });
 
   it("opens on the still the bundle carries, and shows a clip only once it has a frame", async () => {
@@ -188,6 +212,55 @@ describe("One mascot video", () => {
     // The clip was opaque all along, so the two never thin out together.
     expect(view.video("connected").style.opacity).toBe("1");
     expect(requested).toEqual([]);
+  });
+
+  it("keeps the transparent still at opacity 1 until requestVideoFrameCallback fires for the shown pose", async () => {
+    const frameCallbacks = new Map<HTMLVideoElement, Map<number, VideoFrameRequestCallback>>();
+    let nextCallbackId = 1;
+    const originalRvfc = HTMLVideoElement.prototype.requestVideoFrameCallback;
+    const originalCancelRvfc = HTMLVideoElement.prototype.cancelVideoFrameCallback;
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function (
+      this: HTMLVideoElement,
+      callback: VideoFrameRequestCallback,
+    ): number {
+      const id = nextCallbackId++;
+      let map = frameCallbacks.get(this);
+      if (!map) {
+        map = new Map();
+        frameCallbacks.set(this, map);
+      }
+      map.set(id, callback);
+      return id;
+    };
+    HTMLVideoElement.prototype.cancelVideoFrameCallback = function (
+      this: HTMLVideoElement,
+      id: number,
+    ): void {
+      frameCallbacks.get(this)?.delete(id);
+    };
+
+    try {
+      const view = mount("connected");
+      setViewport(true);
+      await advance(500);
+      const idle = view.video("connected");
+      expect(frameCallbacks.get(idle)?.size).toBe(1);
+      // With requestVideoFrameCallback available, plain timeupdate must not drop the still early.
+      present(idle);
+      expect(view.still().style.opacity).toBe("1");
+
+      // Fire the registered video frame callback once the first real decoded frame paints.
+      const pending = [...(frameCallbacks.get(idle)?.values() ?? [])];
+      frameCallbacks.get(idle)?.clear();
+      act(() => {
+        pending.forEach((cb) => cb(performance.now(), {} as VideoFrameCallbackMetadata));
+      });
+      expect(view.still().style.opacity).toBe("0");
+      expect(view.still().style.transition).toContain(`${fadeMs}ms`);
+    } finally {
+      HTMLVideoElement.prototype.requestVideoFrameCallback = originalRvfc;
+      HTMLVideoElement.prototype.cancelVideoFrameCallback = originalCancelRvfc;
+    }
   });
 
   it("holds a still over a pose whose clip is late, and swaps it only for a file that has loaded", async () => {
@@ -213,7 +286,7 @@ describe("One mascot video", () => {
     await advance();
     const withSource = () => view.videos().filter(video => video.getAttribute("src")).map(video => video.dataset.onePresenceArtwork);
     expect(withSource()).toEqual(["connected"]);
-    expect(view.video("connected").getAttribute("src")).toBe(onePresenceVideoSrc("connected"));
+    expect(view.video("connected").getAttribute("src")).toBe(onePresenceVp9AlphaVideoSrc("connected"));
     for (let count = 2; count <= ONE_PRESENCE_STATES.length; count += 1) {
       // Each file must have data before the next one is requested.
       act(() => { view.videos().filter(video => video.getAttribute("src")).forEach(video => fireEvent(video, new Event("canplay"))); });
@@ -255,7 +328,7 @@ describe("One mascot video", () => {
     present(view.video("connected"));
     await advance(10);
     expect(view.video("connecting").loop).toBe(false);
-    // The blank lead-in never shows: the resting pose is what is visible first.
+    // The opening clip fades in over the resting pose.
     expect(view.current()).toBe("connected");
     present(view.video("connecting"));
     await advance(minDwellMs);
@@ -307,7 +380,7 @@ describe("One mascot video", () => {
     expect(view.current()).toBe("milestone");
   });
 
-  it("falls back to answering when milestone.mp4 cannot be loaded, with no error and no blank box", async () => {
+  it("falls back to answering when the milestone clip cannot be loaded, with no error and no blank box", async () => {
     const view = mount();
     setViewport(true);
     await advance(minDwellMs);
@@ -324,37 +397,71 @@ describe("One mascot video", () => {
     expect(view.current()).toBe("connected");
   });
 
-  it("floats the mascot: no tile behind it and the clips' white keyed to transparent", async () => {
-    const view = mount();
+  it("never drops the transparent still to a blank box on video errors, and falls back to still-only if all poses fail", async () => {
+    const view = mount("connected");
+    setViewport(true);
     await advance();
+    const idle = view.video("connected");
+    present(idle);
+    expect(view.still().style.opacity).toBe("0");
+
+    // If the active clip errors, the transparent still returns immediately to cover it.
+    act(() => { fireEvent(idle, new Event("error")); });
+    expect(view.still().style.opacity).toBe("1");
+
+    // If every pose fails to decode, tear down all video elements and switch cleanly to still-only mode.
+    for (const pose of ONE_PRESENCE_STATES) {
+      if (pose === "connected") continue;
+      view.pose(pose);
+      await advance(1);
+      const layer = view.container.querySelector<HTMLVideoElement>(`video[data-one-presence-artwork="${pose}"]`);
+      if (layer) act(() => { fireEvent(layer, new Event("error")); });
+    }
     const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
-    // The surface paints no tile; the filter is the only thing that removes the white.
-    expect(surface.className).not.toMatch(/\bbg-|rounded|mix-blend/);
-    expect(surface.style.filter).toBe("url(#one-presence-white-key)");
-    const filter = view.container.querySelector("filter#one-presence-white-key");
-    expect(filter).not.toBeNull();
-    expect(filter!.querySelector("feComposite")?.getAttribute("operator")).toBe("in");
+    expect(surface.dataset.onePresenceAlpha).toBe("still");
+    expect(view.videos()).toHaveLength(0);
+    expect(view.still()).toBeTruthy();
+    expect(view.still().style.opacity).toBe("");
   });
 
-  it("uses native HEVC-with-Alpha video without SVG filter or bg-white on iOS WKWebView and Safari", async () => {
+  it("uses native VP9-with-Alpha WebM without SVG white-key filter or bg-white on Android and Chrome", async () => {
+    const vp9Capable = (mime: string) => (/video\/webm.*vp0?9/i.test(mime) ? "probably" : "");
+    expect(resolvePresenceAlphaFormat({ userAgent: ANDROID_CHROME_UA, capacitorPlatform: "android", canPlayType: vp9Capable })).toBe("vp9");
+    expect(resolvePresenceAlphaFormat({ userAgent: MAC_CHROME_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
+    expect(resolvePresenceAlphaFormat({ userAgent: HEADLESS_CHROME_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
+    expect(resolvePresenceAlphaFormat({ userAgent: FIREFOX_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
     expect(
-      supportsNativeAlphaPresenceVideo(
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-        5,
-      ),
-    ).toBe(true);
-    expect(
-      supportsNativeAlphaPresenceVideo(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
-        0,
-      ),
-    ).toBe(true);
-    expect(
-      supportsNativeAlphaPresenceVideo(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
-        0,
-      ),
-    ).toBe(false);
+      resolvePresenceAlphaFormat({
+        userAgent: ANDROID_CHROME_UA,
+        canPlayType: (mime) => (mime === 'video/webm; codecs="vp09.00.10.08"' ? "maybe" : ""),
+      }),
+    ).toBe("vp9");
+
+    vi.stubGlobal("Capacitor", { getPlatform: () => "android" });
+    const view = mount("connected");
+    setViewport(true);
+    await advance();
+    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
+    expect(surface.className).not.toMatch(/\bbg-|rounded|mix-blend/);
+    expect(surface.dataset.onePresenceAlpha).toBe("vp9");
+    expect(surface.style.filter).toBe("");
+    expect(view.container.querySelector("svg")).toBeNull();
+    expect(view.container.querySelector("filter")).toBeNull();
+    const video = view.video("connected");
+    expect(video.getAttribute("src")).toBe(onePresenceVp9AlphaVideoSrc("connected"));
+    expect(video.getAttribute("src")).toBe("/one-presence/video/alpha/idle.webm");
+    for (const layer of view.videos()) {
+      expect(layer.className).toContain("bg-transparent");
+      expect(layer.className).not.toContain("bg-white");
+    }
+  });
+
+  it("uses native HEVC-with-Alpha MOV without SVG filter or bg-white on iOS WKWebView and Safari", async () => {
+    const vp9Capable = (mime: string) => (/video\/webm.*vp0?9/i.test(mime) ? "probably" : "");
+    expect(resolvePresenceAlphaFormat({ userAgent: IOS_WKWEBVIEW_UA, maxTouchPoints: 5, canPlayType: vp9Capable })).toBe("hevc");
+    expect(resolvePresenceAlphaFormat({ userAgent: MAC_SAFARI_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("hevc");
+    expect(resolvePresenceAlphaFormat({ userAgent: IPAD_DESKTOP_UA, maxTouchPoints: 5, canPlayType: vp9Capable })).toBe("hevc");
+    expect(resolvePresenceAlphaFormat({ capacitorPlatform: "ios", userAgent: ANDROID_CHROME_UA, canPlayType: vp9Capable })).toBe("hevc");
 
     vi.stubGlobal("Capacitor", { getPlatform: () => "ios" });
     const view = mount("connected");
@@ -363,11 +470,48 @@ describe("One mascot video", () => {
     const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
     expect(surface.dataset.onePresenceAlpha).toBe("hevc");
     expect(surface.style.filter).toBe("");
-    expect(view.container.querySelector("filter#one-presence-white-key")).toBeNull();
+    expect(view.container.querySelector("svg")).toBeNull();
+    expect(view.container.querySelector("filter")).toBeNull();
     const video = view.video("connected");
-    expect(video.getAttribute("src")).toBe(onePresenceAlphaVideoSrc("connected"));
-    expect(video.className).toContain("bg-transparent");
-    expect(video.className).not.toContain("bg-white");
+    expect(video.getAttribute("src")).toBe(onePresenceHevcAlphaVideoSrc("connected"));
+    expect(video.getAttribute("src")).toBe(onePresenceAlphaVideoSrc("connected", "hevc"));
+    expect(video.getAttribute("src")).toBe("/one-presence/video/alpha/idle.mov");
+    for (const layer of view.videos()) {
+      expect(layer.className).toContain("bg-transparent");
+      expect(layer.className).not.toContain("bg-white");
+    }
+  });
+
+  it("falls back to transparent stills with zero video tags on unsupported non-Apple engines", async () => {
+    expect(
+      resolvePresenceAlphaFormat({
+        userAgent: LEGACY_NO_VP9_UA,
+        maxTouchPoints: 0,
+        canPlayType: () => "",
+      }),
+    ).toBe("still");
+
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    const view = mount("thinking");
+    setViewport(true);
+    await advance();
+    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
+    expect(surface.dataset.onePresenceAlpha).toBe("still");
+    expect(surface.style.filter).toBe("");
+    expect(view.container.querySelector("svg")).toBeNull();
+    expect(view.videos()).toHaveLength(0);
+    expect(play).not.toHaveBeenCalled();
+    expect(view.current()).toBe("thinking");
+    expect(view.still().getAttribute("src")).toBe(onePresencePosterSrc("connected"));
+    requested.at(-1)!.load();
+    expect(view.still().getAttribute("src")).toBe("/one-presence/poster/compact/thinking.png");
+
+    view.pose("working");
+    await advance();
+    expect(view.videos()).toHaveLength(0);
+    expect(view.current()).toBe("working");
+    requested.at(-1)!.load();
+    expect(view.still().getAttribute("src")).toBe("/one-presence/poster/compact/working.png");
   });
 
   it("shows the pre-keyed transparent reference image and no video under reduced motion", async () => {
@@ -376,6 +520,8 @@ describe("One mascot video", () => {
     setViewport(true);
     await advance();
     expect(view.videos()).toHaveLength(0);
+    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
+    expect(surface.dataset.onePresenceAlpha).toBe("still");
     // The still is the first frame of the pose's own clip, pre-keyed to RGBA transparency.
     const still = () => view.still().getAttribute("src");
     const load = () => requested.at(-1)!.load();
@@ -383,7 +529,7 @@ describe("One mascot video", () => {
     expect(still()).toBe(onePresencePosterSrc("connected"));
     load();
     expect(still()).toBe("/one-presence/poster/compact/thinking.png");
-    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("");
+    expect(surface.style.filter).toBe("");
     view.pose("working");
     await advance();
     expect(view.current()).toBe("working");
@@ -473,6 +619,58 @@ describe("One mascot video", () => {
     setViewport(true);
     await advance();
     expect(play.mock.calls.map(([video]) => (video as HTMLVideoElement).dataset.onePresenceArtwork)).toEqual(["thinking"]);
+  });
+});
+
+describe("One presence native-alpha asset contract", () => {
+  const publicRoot = path.resolve(process.cwd(), "public");
+  const videoRoot = path.join(publicRoot, "one-presence", "video");
+
+  it("ships all 7 HEVC .mov and 7 VP9 .webm alpha clips with zero legacy opaque .mp4 files", () => {
+    for (const pose of ONE_PRESENCE_STATES) {
+      const movPath = path.join(publicRoot, onePresenceHevcAlphaVideoSrc(pose).replace(/^\//, ""));
+      const webmPath = path.join(publicRoot, onePresenceVp9AlphaVideoSrc(pose).replace(/^\//, ""));
+      expect(fs.existsSync(movPath), `missing HEVC alpha clip for ${pose}: ${movPath}`).toBe(true);
+      expect(fs.existsSync(webmPath), `missing VP9 alpha clip for ${pose}: ${webmPath}`).toBe(true);
+      expect(fs.statSync(movPath).size).toBeGreaterThan(0);
+      expect(fs.statSync(webmPath).size).toBeGreaterThan(0);
+      expect(onePresenceAlphaVideoSrc(pose, "hevc")).toBe(onePresenceHevcAlphaVideoSrc(pose));
+      expect(onePresenceAlphaVideoSrc(pose, "vp9")).toBe(onePresenceVp9AlphaVideoSrc(pose));
+    }
+
+    const collectMp4s = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return collectMp4s(full);
+        return entry.name.endsWith(".mp4") ? [full] : [];
+      });
+    expect(collectMp4s(videoRoot)).toEqual([]);
+  });
+
+  it("ships true RGBA transparent PNG posters and an alpha WebP resting still", () => {
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const pose of ONE_PRESENCE_STATES) {
+      for (const rel of [
+        `one-presence/poster/${pose}.png`,
+        `one-presence/poster/compact/${pose}.png`,
+      ]) {
+        const full = path.join(publicRoot, rel);
+        expect(fs.existsSync(full), `missing poster ${rel}`).toBe(true);
+        const bytes = fs.readFileSync(full);
+        expect(bytes.subarray(0, 8).equals(pngSignature)).toBe(true);
+        // PNG IHDR byte 25 is colorType: 6 = truecolor with alpha (RGBA).
+        expect(bytes[25], `${rel} must be RGBA (colorType 6)`).toBe(6);
+      }
+    }
+
+    const match = /^data:image\/webp;base64,(.+)$/.exec(ONE_PRESENCE_RESTING_STILL);
+    expect(match).not.toBeNull();
+    const webp = Buffer.from(match![1]!, "base64");
+    expect(webp.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(webp.subarray(8, 16).toString("ascii")).toBe("WEBPVP8X");
+    // VP8X feature flags byte (offset 20): bit 4 (0x10) indicates alpha chunk present.
+    expect(webp[20]! & 0x10).toBe(0x10);
+    expect(webp.includes(Buffer.from("ALPH"))).toBe(true);
   });
 });
 

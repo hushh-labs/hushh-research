@@ -4,15 +4,15 @@ The chat header and One Feed/Profile sheet receive the same presentation state
 from `AgentChatWorkspace`. This observes current work; it does not classify
 message text or change agent decisions.
 
-| Activity | State | Video | Label in the header |
+| Activity | State | Native-alpha clips (`video/alpha/`) | Label in the header |
 | --- | --- | --- | --- |
-| No foreground work | `connected` | `video/idle.mp4` (turns right and left at 0.75 speed, rests facing front for 1.5 s before and after each turn) | Ready, or Connected |
-| The app has just opened | `connecting` | `video/connecting.mp4` (plays once, then hands over to idle) | Connecting |
-| Accepted turn preparing memory or waiting for a response | `thinking` | `video/thinking.mp4` (loops) | Thinking |
-| Tool, drafting, searching, checking or writing a reply | `working` | `video/working.mp4` (loops) | the specific job, for example Writing |
-| Voice speaking, or a reply that has just finished | `answering` | `video/answering.mp4` (loops) | Speaking, or Done |
-| Waiting on a helper such as Google sign-in | `waiting` | `video/waiting.mp4` (loops) | Waiting |
-| Something meaningful was just finished or built (rare) | `milestone` | `video/milestone.mp4` (2 s, plays once, then hands over to idle) | Done |
+| No foreground work | `connected` | `idle.{mov,webm}` (turns right and left at 0.75 speed, rests facing front for 1.5 s before and after each turn) | Ready, or Connected |
+| The app has just opened | `connecting` | `connecting.{mov,webm}` (plays once, then hands over to idle) | Connecting |
+| Accepted turn preparing memory or waiting for a response | `thinking` | `thinking.{mov,webm}` (loops) | Thinking |
+| Tool, drafting, searching, checking or writing a reply | `working` | `working.{mov,webm}` (loops) | the specific job, for example Writing |
+| Voice speaking, or a reply that has just finished | `answering` | `answering.{mov,webm}` (loops) | Speaking, or Done |
+| Waiting on a helper such as Google sign-in | `waiting` | `waiting.{mov,webm}` (loops) | Waiting |
+| Something meaningful was just finished or built (rare) | `milestone` | `milestone.{mov,webm}` (2 s, plays once, then hands over to idle) | Done |
 
 The chat header and One Feed/Profile sheet receive the same presentation state
 from `AgentChatWorkspace`. This observes current work; it does not classify
@@ -21,8 +21,7 @@ is a job name, not a video: the video is the broad state and the label says
 what the job is. The header carries the one label. The transcript shows only
 three dots while a turn loads, so the same words never appear in both places.
 
-Each broad state is one pre-rendered MP4 on a white background (`video/<name>.mp4`) plus an Apple-native HEVC-with-Alpha companion (`video/alpha/<name>.mov`) encoded with matching BT.709 colorimetry via VideoToolbox (`swift scripts/design/build-one-presence-alpha-ios.swift`). iOS WKWebView and Safari composite hardware-decoded `<video>` planes outside the CSS SVG filter pipeline, so Apple WebKit engines play the native HEVC-with-Alpha `.mov` directly with `bg-transparent` and zero SVG filter, while Chromium/Android/Firefox play the H.264 `.mp4` through the SVG white-key filter. The first frame of each clip (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet) is pre-keyed to true transparent RGBA PNG so every browser and reduced-motion view floats with zero white box even before video hydration. The small resting still is also written into the bundle (`lib/motion/one-presence-resting-still.ts`). After replacing any clip, run
-`node scripts/design/build-one-presence-posters.mjs` and `swift scripts/design/build-one-presence-alpha-ios.swift`.
+Each broad state ships as two native-alpha `512x512` video streams under `video/alpha/`: an Apple-native HEVC-with-Alpha `.mov` (hardware-decoded via VideoToolbox on iOS WKWebView, iOS browsers, and macOS Safari) and a VP9-with-Alpha `.webm` (`yuva420p`, `alpha_mode=1` for Chromium, Android WebView, Chrome, Edge, Firefox, and Opera). Every `<video>` layer uses `bg-transparent` with zero CSS SVG filter and zero opaque MP4 fallback. Engines that support neither alpha-video codec (as well as reduced-motion sessions) render only the pre-keyed transparent RGBA stills (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet) with zero `<video>` tags. The small resting still is also written into the bundle (`lib/motion/one-presence-resting-still.ts`) as an alpha WebP so the mascot floats with zero background box on first paint.
 
 An open editor, completed draft, queued proposal or pending confirmation is
 not drafting. Draft activity comes from `EmailDraftCard`'s actual generation
@@ -58,24 +57,15 @@ person, so it rests on that first frame for 1.5 seconds (`restSec` in
 turn, then plays again on its own timer, at 0.75 speed (`rate`) so the turn is
 calmer without re-rendering the clip. The end rest is the only pause at the
 loop point, so the mascot looks at the person for 1.5 seconds between turns,
-and hiding the surface cancels a pending rest. The clips are rendered on white and H.264 has no
-alpha channel, so the surface paints nothing itself and applies one SVG filter
-(`one-presence-white-key`) to the finished frame: alpha falls from opaque to
-clear as the darkest channel of a pixel rises from 0.965 to 0.992 (the clips'
-background decodes to 0.996), so only the flat background goes. The eye glints
-and the white card in the answering clip stay as rendered, and the page never
-touches the colour (the tone is graded offline, see Tone). A pixel on the silhouette's own rim
-that is as bright as the background cannot be told apart by colour and clears
-with it; at the displayed size that is under one pixel. The mascot therefore floats on any
-surface, in either theme, with no tile behind it and no dependence on blend
-modes (a blend cannot reach the page from inside an isolated header button).
-The filter runs on a surface a few dozen pixels wide. The root keeps its CSS
-size, so a pose change never shifts layout.
+and hiding the surface cancels a pending rest. Both `.mov` (HEVC-with-Alpha) and
+`.webm` (VP9-with-Alpha) carry a real alpha channel, so every `<video>` layer
+uses `bg-transparent` with zero CSS SVG filter and zero blend-mode dependence.
+The mascot therefore floats cleanly on any surface in Light or Dark mode with no
+tile behind it. The root keeps its CSS size, so a pose change never shifts layout.
 
-Opening the app starts from the resting pose. `connecting.mp4` begins with a
-blank lead-in, so it fades in over the idle pose (400 ms) from its first
-non-blank frame instead of showing the blank frames, plays once, and the layer
-underneath is already idle when it ends. It never loops.
+Opening the app starts from the resting pose. `connecting.{mov,webm}` fades in
+over the idle pose (400 ms) once its first decoded frame is presented, plays
+once, and the layer underneath is already idle when it ends. It never loops.
 
 ## Tone
 
@@ -104,7 +94,7 @@ replacing any clip, run `node scripts/design/build-one-presence-posters.mjs`.
 
 ## Milestone
 
-`milestone.mp4` is a 2 second star and nod. It is never looped, trimmed or
+`milestone.{mov,webm}` is a 2 second star and nod. It is never looped, trimmed or
 re-timed, and it is rare by design: it plays only when something meaningful has
 just been finished or built, never for an ordinary answer, never while thinking,
 working or waiting, and never on an error.
@@ -121,8 +111,8 @@ working or waiting, and never on an error.
   transcript shows nothing. It yields to thinking, working and answering, and it
   wins over the ordinary Done pose. The clip fades in over whatever is showing
   (180 ms), plays once, and crossfades back to idle when it ends.
-- **Missing clip:** if `milestone.mp4` cannot be loaded the avatar shows
-  `answering.mp4` with the same label, with no error and no blank box
+- **Missing clip:** if `milestone.{mov,webm}` cannot be loaded the avatar shows
+  `answering.{mov,webm}` with the same label, with no error and no blank box
   (`ONE_PRESENCE_FALLBACK`).
 - **Reduced motion:** the answering still, and no video.
 
@@ -140,8 +130,6 @@ frame it is on. Opening chat or coming back to it shows that frame, or the
 still, at once; playback starts two animation frames later and goes on from
 there, so the arrival itself has no seek and no new decode. A pose that is no
 longer shown rewinds to its first frame, so its next start needs no seek.
-`idle-backup.mp4` is the earlier resting clip, kept in case the idle loop point
-ever needs to change.
 
 The Rive files and the earlier stills (`compact/*`, `hd/*`, `*-hd.png`,
 `*.webp`) stay in the repository because the asset builder regenerates and

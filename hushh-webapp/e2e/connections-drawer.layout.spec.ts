@@ -145,8 +145,8 @@ test.beforeAll(async () => {
       .map(name => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
 });
 
-/** Both encodings of a pose: keyed H.264, and Safari's HEVC with real transparency. */
-const PRESENCE_VIDEO = /^http:\/\/localhost\/one-presence\/video\/(?:alpha\/)?[a-z-]+\.(?:mp4|mov)$/;
+/** Both native-alpha encodings of a pose: Apple HEVC (.mov) and VP9 WebM (.webm). */
+const PRESENCE_VIDEO = /^http:\/\/localhost\/one-presence\/video\/alpha\/[a-z-]+\.(?:mov|webm)$/;
 
 test.beforeEach(async ({ page }) => {
   const fixtureErrors: string[] = [];
@@ -1872,16 +1872,19 @@ async function setPresencePose(page: import("@playwright/test").Page, pose: Pres
 
 async function canPlayPresenceVideo(page: import("@playwright/test").Page) {
   return page.evaluate(() => {
-    const codec = document.querySelector('[data-one-presence-alpha="hevc"]') ? "hvc1" : "avc1.42E01E";
-    return document.createElement("video").canPlayType(`video/mp4; codecs="${codec}"`) !== "";
+    const isHevc = Boolean(document.querySelector('[data-one-presence-alpha="hevc"]'));
+    const video = document.createElement("video");
+    return isHevc
+      ? video.canPlayType('video/mp4; codecs="hvc1"') !== ""
+      : video.canPlayType('video/webm; codecs="vp9"') !== "" ||
+        video.canPlayType('video/webm; codecs="vp09.00.10.08"') !== "";
   });
 }
 
-/** Safari ignores the white key on video, so it must get the transparent files and no filter. */
+/** WebKit plays HEVC-with-Alpha (.mov) and Chromium/Firefox play VP9-with-Alpha (.webm), both with zero SVG filter. */
 function expectTransparentPresence(read: Awaited<ReturnType<typeof readPresence>>, browserName: string) {
-  expect(read.alpha).toBe(browserName === "webkit" ? "hevc" : "svg-key");
-  if (browserName === "webkit") expect(read.filter, "no white key over real transparency").toBe("none");
-  else expect(read.filter, "white is keyed to transparent").toContain("one-presence-white-key");
+  expect(read.alpha).toBe(browserName === "webkit" ? "hevc" : "vp9");
+  expect(read.filter, "no SVG white-key filter over real native alpha").toBe("none");
 }
 
 /** Serves public/one-presence files, answering byte ranges the way a real host does. */
@@ -1889,7 +1892,13 @@ async function servePresenceFile(route: import("@playwright/test").Route) {
   const file = path.join(process.cwd(), "public", new URL(route.request().url()).pathname);
   if (!file.startsWith(path.join(process.cwd(), "public", "one-presence")) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
   const body = fs.readFileSync(file);
-  const contentType = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".mov") ? "video/quicktime" : file.endsWith(".png") ? "image/png" : "image/webp";
+  const contentType = file.endsWith(".webm")
+    ? "video/webm"
+    : file.endsWith(".mov")
+      ? "video/quicktime"
+      : file.endsWith(".png")
+        ? "image/png"
+        : "image/webp";
   const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()["range"] ?? "");
   if (!range) return route.fulfill({ status: 200, contentType, headers: { "Accept-Ranges": "bytes" }, body });
   const start = Number(range[1]);
@@ -1989,15 +1998,16 @@ test.describe("One profile artwork and animated presence", () => {
             expect(read.radius).toBe("0px");
             expectTransparentPresence(read, browserName);
             const shown = read.layers.find(layer => layer.pose === pose)!;
-            // The shown pose is a real file, silent, inline and without controls.
+            // The shown pose is a real alpha file, silent, inline and without controls.
             expect(shown).toMatchObject({
               muted: true, playsInline: true, preload: "auto", controls: false, autoplay: false,
               loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1",
-              // The white key needs a white backdrop; real transparency must not have one.
-              background: browserName === "webkit" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)",
+              // Native alpha layers must never sit on a white backdrop.
+              background: "rgba(0, 0, 0, 0)",
             });
             expect(shown.src).toBe(browserName === "webkit"
-              ? `/one-presence/video/alpha/${PRESENCE_FILE[pose]}.mov` : `/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
+              ? `/one-presence/video/alpha/${PRESENCE_FILE[pose]}.mov`
+              : `/one-presence/video/alpha/${PRESENCE_FILE[pose]}.webm`);
           }
         }
       }
@@ -2221,7 +2231,10 @@ test.describe("One profile artwork and animated presence", () => {
       poster.src = "/one-presence/poster/compact/connected.png";
       await poster.decode();
       const video = document.createElement("video");
-      video.muted = true; video.preload = "auto"; video.src = "/one-presence/video/idle.mp4";
+      video.muted = true; video.preload = "auto";
+      video.src = document.querySelector('[data-one-presence-alpha="hevc"]')
+        ? "/one-presence/video/alpha/idle.mov"
+        : "/one-presence/video/alpha/idle.webm";
       document.body.appendChild(video);
       await new Promise(resolve => { video.onloadeddata = resolve; });
       video.currentTime = 0;
@@ -2305,12 +2318,12 @@ test.describe("One profile artwork and animated presence", () => {
       expect(errors).toEqual([]);
     });
   }
-  test("falls back to the answering clip when milestone.mp4 is missing, with no error and no blank box", async ({ page }) => {
+  test("falls back to the answering clip when the milestone alpha clip is missing, with no error and no blank box", async ({ page }) => {
     test.setTimeout(45_000);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route(PRESENCE_VIDEO, route =>
-      /\/milestone\.(?:mp4|mov)$/.test(route.request().url()) ? route.fulfill({ status: 404 }) : servePresenceFile(route));
+      /\/milestone\.(?:mov|webm)$/.test(route.request().url()) ? route.fulfill({ status: 404 }) : servePresenceFile(route));
     await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
     await page.setViewportSize({ width: 375, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");

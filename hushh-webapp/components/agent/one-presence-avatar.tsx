@@ -11,11 +11,18 @@ import {
   ONE_PRESENCE_VIDEO,
   onePresenceAlphaVideoSrc,
   onePresencePosterSrc,
-  onePresenceVideoSrc,
+  type OnePresenceAlphaMode,
   type OnePresenceState,
 } from "@/lib/motion/one-presence-motion";
 
 export { ONE_PRESENCE_STATES, type OnePresenceState };
+export type PresenceAlphaFormat = OnePresenceAlphaMode;
+export interface PresenceAlphaProbe {
+  userAgent?: string;
+  maxTouchPoints?: number;
+  capacitorPlatform?: string;
+  canPlayType?: (mimeType: string) => string;
+}
 type Presentation = "compact" | "profile";
 
 /** Presentation only: observe running work, never infer intent from text. */
@@ -68,31 +75,10 @@ const warmOrder: readonly OnePresenceState[] = [
   "thinking", "working", "answering", "waiting", "connecting", "connected", "milestone",
 ];
 
-// The clips are rendered on white, and H.264 has no alpha channel. This filter
-// turns that white into transparency on the finished frame, so the mascot floats
-// on any surface and in either theme with no tile behind it. Only the flat
-// background is removed: alpha falls from opaque to clear as the darkest channel
-// of a pixel rises from 0.965 to 0.992 (the background decodes to 0.996), so the
-// glossy highlights on the body, which stay below that, are kept exactly as
-// rendered and the colour is never touched. The few pixels brighter than that
-// on the silhouette's own rim are indistinguishable from background by colour
-// and clear with it. It runs once per frame on a surface a few dozen pixels wide.
-const WHITE_KEY_ID = "one-presence-white-key";
-function WhiteKeyFilter() {
-  return (
-    <svg aria-hidden="true" focusable="false" width="0" height="0" className="pointer-events-none absolute size-0">
-      <filter id={WHITE_KEY_ID} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
-        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="red" />
-        <feColorMatrix in="SourceGraphic" type="matrix" values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 0 1" result="green" />
-        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 1 0 0  0 0 1 0 0  0 0 1 0 0  0 0 0 0 1" result="blue" />
-        <feBlend in="red" in2="green" mode="darken" result="rg" />
-        <feBlend in="rg" in2="blue" mode="darken" result="darkest" />
-        <feColorMatrix in="darkest" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -37.04 0 0 0 36.74" result="alpha" />
-        <feComposite in="SourceGraphic" in2="alpha" operator="in" />
-      </filter>
-    </svg>
-  );
-}
+const VP9_WEBM_MIME_PROBES = [
+  'video/webm; codecs="vp9"',
+  'video/webm; codecs="vp09.00.10.08"',
+] as const;
 
 function whenIdle(task: () => void) {
   if (typeof window.requestIdleCallback === "function") {
@@ -137,13 +123,7 @@ function rewind(video: HTMLVideoElement, seconds: number) {
   }
 }
 
-/**
- * Apple WebKit (iOS WKWebView, iOS browsers, and macOS Safari) composites
- * hardware-decoded `<video>` layers outside the CSS SVG filter pipeline, so
- * `filter: url(#one-presence-white-key)` is ignored there. Those engines all
- * natively hardware-decode HEVC-with-Alpha (`.mov`) via VideoToolbox instead.
- */
-export function supportsNativeAlphaPresenceVideo(
+function isAppleWebKitPresenceEngine(
   userAgent?: string,
   maxTouchPoints?: number,
   capacitorPlatform?: string,
@@ -154,22 +134,58 @@ export function supportsNativeAlphaPresenceVideo(
       ? (window as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.()
       : undefined);
   if (platform === "ios") return true;
+  if (platform === "android") return false;
   const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
   const touchPoints =
     maxTouchPoints ?? (typeof navigator !== "undefined" ? navigator.maxTouchPoints ?? 0 : 0);
   if (/\b(iPhone|iPad|iPod)\b/i.test(ua)) return true;
   if (/\bMacintosh\b/i.test(ua) && touchPoints > 1) return true;
-  return /\bSafari\b/i.test(ua) && !/\b(Chrome|CriOS|Chromium|Edg|OPR|Firefox|FxiOS|Android)\b/i.test(ua);
+  return (
+    /\bSafari\b/i.test(ua) &&
+    !/\b(Chrome|HeadlessChrome|CriOS|Chromium|Edg|OPR|Firefox|FxiOS|Android)\b/i.test(ua)
+  );
+}
+
+/**
+ * Selects the true-alpha mascot playback tier for the current engine:
+ * - `"hevc"`: Apple WebKit / iOS Capacitor / iPhone / iPad / Safari (VideoToolbox HEVC-with-Alpha `.mov`).
+ * - `"vp9"`: Chromium / Android WebView / Chrome / Edge / Firefox / Opera supporting VP9 WebM (`.webm`, `alpha_mode=1`).
+ * - `"still"`: Engines that support neither alpha video codec render pre-keyed transparent PNG stills only.
+ */
+export function resolvePresenceAlphaFormat(probe: PresenceAlphaProbe = {}): PresenceAlphaFormat {
+  if (isAppleWebKitPresenceEngine(probe.userAgent, probe.maxTouchPoints, probe.capacitorPlatform)) {
+    return "hevc";
+  }
+  const canPlay =
+    probe.canPlayType ??
+    (typeof document !== "undefined"
+      ? (() => {
+          const video = document.createElement("video");
+          return typeof video.canPlayType === "function"
+            ? (mimeType: string) => video.canPlayType(mimeType)
+            : undefined;
+        })()
+      : undefined);
+  if (canPlay && VP9_WEBM_MIME_PROBES.some((mimeType) => canPlay(mimeType) !== "")) {
+    return "vp9";
+  }
+  return "still";
 }
 
 function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
-  // `known` stays false until the first read of the user's preference, so no
-  // video is requested for someone who has asked for reduced motion.
-  const [mode, setMode] = useState({ reduced: false, active: false, known: false, nativeAlpha: false });
+  // `known` stays false until the first read of reduced motion and native alpha
+  // video capability, so reduced-motion and still-only engines never mount or
+  // request any video.
+  const [mode, setMode] = useState<{
+    reduced: boolean;
+    active: boolean;
+    known: boolean;
+    alphaFormat: PresenceAlphaFormat;
+  }>({ reduced: false, active: false, known: false, alphaFormat: "still" });
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
-    const nativeAlpha = supportsNativeAlphaPresenceVideo();
+    const alphaFormat = resolvePresenceAlphaFormat();
     const preference =
       typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -181,7 +197,11 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
       if (disposed) return;
       cancelArrival?.();
       const reduced = Boolean(preference?.matches);
-      const wanted = visible && !reduced && !document.hidden &&
+      const wanted =
+        alphaFormat !== "still" &&
+        visible &&
+        !reduced &&
+        !document.hidden &&
         appInteractionCoordinator.getLifecycleSnapshot().state === "active";
       // Stopping is immediate; starting waits for the arrival to be painted.
       const apply = (arrived: boolean) => setMode((current) => {
@@ -189,9 +209,9 @@ function usePresenceMode(surfaceRef: React.RefObject<HTMLSpanElement | null>) {
         return current.known &&
           current.reduced === reduced &&
           current.active === active &&
-          current.nativeAlpha === nativeAlpha
+          current.alphaFormat === alphaFormat
           ? current
-          : { reduced, active, known: true, nativeAlpha };
+          : { reduced, active, known: true, alphaFormat };
       });
       apply(false);
       if (wanted) cancelArrival = afterArrival(() => apply(true));
@@ -271,22 +291,28 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   presentation?: Presentation;
 }) {
   const surfaceRef = useRef<HTMLSpanElement>(null);
-  const { reduced, active, known, nativeAlpha } = usePresenceMode(surfaceRef);
+  const { reduced, active, known, alphaFormat } = usePresenceMode(surfaceRef);
   // `connecting` and `milestone` play once; when the clip ends the resting pose
   // takes over even while the caller still reports that state.
   const [endedOneShot, setEndedOneShot] = useState<OnePresenceState | null>(null);
   useEffect(() => {
     if (state !== endedOneShot) setEndedOneShot(null);
   }, [endedOneShot, state]);
-  // A clip that cannot be loaded shows its fallback pose instead.
+  // A clip that cannot be loaded shows its fallback pose (or stays on transparent
+  // stills when all poses fail) so the surface never drops to a blank box.
   const [unavailable, setUnavailable] = useState<readonly OnePresenceState[]>([]);
+  const allVideoFailed = ONE_PRESENCE_STATES.every((pose) => unavailable.includes(pose));
+  const videoFormat = alphaFormat === "hevc" || alphaFormat === "vp9" ? alphaFormat : null;
+  const showVideo = known && !reduced && videoFormat !== null && !allVideoFailed;
+  const effectiveAlpha: PresenceAlphaFormat = showVideo && videoFormat ? videoFormat : "still";
+
   const handedOver: OnePresenceState = state === endedOneShot ? "connected" : state;
   const fallback = ONE_PRESENCE_FALLBACK[handedOver];
   const target: OnePresenceState = fallback && unavailable.includes(handedOver) ? fallback : handedOver;
 
   const [scene, setScene] = useState<Scene>(() => {
-    // Opening starts from the resting pose underneath, so the blank lead-in of
-    // the opening clip never shows.
+    // Opening starts from the resting pose underneath, so any opening lead-in
+    // never shows an empty surface.
     const shown = state === "connecting" ? "connected" : state;
     return { shown, trail: [], loaded: shown === state ? [shown] : [shown, state], warm: [], ready: [] };
   });
@@ -296,7 +322,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   if (!scene.loaded.includes(target)) setScene({ ...scene, loaded: [...scene.loaded, target] });
   const { shown, trail, loaded } = scene;
   const awaiting = shown !== target;
-  const targetReady = scene.ready.includes(target);
+  const targetReady = scene.ready.includes(target) && !unavailable.includes(target);
 
   const markWarm = useCallback((pose: OnePresenceState) => {
     setScene(scene => scene.warm.includes(pose) ? scene : { ...scene, warm: [...scene.warm, pose] });
@@ -309,13 +335,30 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   }, []);
   const markUnavailable = useCallback((pose: OnePresenceState) => {
     setUnavailable(list => list.includes(pose) ? list : [...list, pose]);
+    setScene(scene =>
+      scene.ready.includes(pose)
+        ? { ...scene, ready: scene.ready.filter(item => item !== pose) }
+        : scene,
+    );
   }, []);
+
+  // When video layers unmount (for example when reduced motion is turned on),
+  // forget previously presented frames so re-enabling video keeps the still
+  // visible until the newly mounted clip paints a fresh frame.
+  useEffect(() => {
+    if (showVideo) return;
+    setScene(current =>
+      current.ready.length === 0 && current.warm.length === 0 && current.trail.length === 0
+        ? current
+        : { ...current, trail: [], warm: [], ready: [] },
+    );
+  }, [showVideo]);
 
   // Show the newest pose as soon as it is really moving. Every layer keeps
   // playing through the crossfade, so no pose ever freezes while another one
   // takes over.
   useLayoutEffect(() => {
-    if (reduced || !awaiting) return;
+    if (!showVideo || !awaiting) return;
     const commit = () => {
       committedAt.current = performance.now();
       setScene(scene => scene.shown === target ? scene : {
@@ -336,7 +379,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
     }
     const timer = window.setTimeout(commit, delay);
     return () => window.clearTimeout(timer);
-  }, [active, awaiting, reduced, target, targetReady]);
+  }, [active, awaiting, showVideo, target, targetReady]);
 
   // Retire the layers underneath once the new pose is fully opaque. They pause
   // on their first frame, ready to start again with no seek.
@@ -351,69 +394,89 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
 
   // Warm the other poses after the visible one has data, one file at a time.
   useEffect(() => {
-    if (reduced || !active) return;
+    if (!showVideo || !active) return;
     if (!loaded.every(pose => scene.warm.includes(pose))) return;
     const next = warmOrder.find(pose => !loaded.includes(pose));
     if (!next) return;
     return whenIdle(() => setScene(scene => scene.loaded.includes(next) ? scene : { ...scene, loaded: [...scene.loaded, next] }));
-  }, [active, loaded, reduced, scene.warm]);
+  }, [active, loaded, scene.warm, showVideo]);
 
-  // Until the shown clip has presented a frame it is an empty box, so the still
-  // lies over it, and then fades out over the moving clip.
-  const presented = scene.ready.includes(shown);
+  // Until the shown clip has presented a real decoded frame (and has not errored),
+  // the transparent still stays at opacity 1 on top, then fades out cleanly.
+  const presented = showVideo && scene.ready.includes(shown) && !unavailable.includes(shown);
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
-  const useSvgWhiteKey = known && !nativeAlpha && !reduced;
-  const keyed = useSvgWhiteKey ? { filter: `url(#${WHITE_KEY_ID})` } : undefined;
-
-  if (reduced) {
-    // Reduced motion shows the pre-keyed transparent PNG poster, never the video.
-    return (
-      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
-        <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
-          <PresenceStill pose={stillPose(target)} presentation={presentation} />
-        </span>
-      </span>
-    );
-  }
 
   return (
-    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} data-one-presence-alpha={nativeAlpha ? "hevc" : "svg-key"} className={rootClass} style={keyed}>
-      {useSvgWhiteKey ? <WhiteKeyFilter /> : null}
-      {ONE_PRESENCE_STATES.map(pose => {
-        const isShown = pose === shown;
-        const underneath = !isShown && trail.includes(pose);
-        const wanted = isShown || pose === target || underneath;
-        const videoSrc = known && loaded.includes(pose)
-          ? (nativeAlpha ? onePresenceAlphaVideoSrc(pose) : onePresenceVideoSrc(pose))
-          : undefined;
-        return (
-          <PresenceVideoLayer key={pose} pose={pose} src={videoSrc}
-            playback={!active ? "held" : wanted ? "playing" : "parked"}
-            useWhiteKeyBackdrop={useSvgWhiteKey}
-            layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
-            style={{
-              opacity: isShown || underneath ? 1 : 0,
-              zIndex: isShown ? 2 : underneath ? 1 : 0,
-              // Only the layer arriving on top fades; the ones under it stay
-              // opaque until it covers them. Over the still nothing fades in: the
-              // still fades out instead, so the two never thin out together.
-              transition: isShown && trail.some(pose => scene.ready.includes(pose)) ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
-            }}
-            onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} onUnavailable={markUnavailable} />
-        );
-      })}
-      <PresenceStill pose={stillPose(shown)} presentation={presentation}
-        style={{ zIndex: 3, opacity: presented ? 0 : 1, transition: `opacity ${presented ? retireMs : fadeMs}ms ${easing}` }} />
+    <span
+      ref={surfaceRef}
+      aria-hidden="true"
+      data-one-presence-state={state}
+      data-one-presence-alpha={effectiveAlpha}
+      className={rootClass}
+    >
+      {showVideo && videoFormat
+        ? ONE_PRESENCE_STATES.map(pose => {
+            const isShown = pose === shown;
+            const underneath = !isShown && trail.includes(pose);
+            const wanted = isShown || pose === target || underneath;
+            const videoSrc = loaded.includes(pose)
+              ? onePresenceAlphaVideoSrc(pose, videoFormat)
+              : undefined;
+            return (
+              <PresenceVideoLayer
+                key={pose}
+                pose={pose}
+                src={videoSrc}
+                playback={!active ? "held" : wanted ? "playing" : "parked"}
+                layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
+                style={{
+                  opacity: isShown ? 1 : 0,
+                  zIndex: isShown ? 2 : underneath ? 1 : 0,
+                  // The clips are transparent, so the arriving pose cannot cover the
+                  // one below it. That one leaves in the second half of the same
+                  // fade: no old arm behind the new pose, and never a thin moment.
+                  // Over the still nothing fades in: the still fades out instead.
+                  transition: isShown && trail.some(p => scene.ready.includes(p) && !unavailable.includes(p))
+                    ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}`
+                    : underneath ? `opacity ${retireMs / 2}ms ${easing} ${retireMs / 2}ms` : "none",
+                }}
+                onWarm={markWarm}
+                onPresented={markPresented}
+                onEnded={markEnded}
+                onUnavailable={markUnavailable}
+              />
+            );
+          })
+        : null}
+      <span
+        data-one-presence-artwork={showVideo ? undefined : target}
+        data-one-presence-layer={showVideo ? undefined : "current"}
+        className="absolute inset-0 size-full"
+        style={showVideo ? { zIndex: 3, pointerEvents: "none" } : undefined}
+      >
+        <PresenceStill
+          pose={stillPose(showVideo ? shown : target)}
+          presentation={presentation}
+          style={
+            showVideo
+              ? {
+                  zIndex: 3,
+                  opacity: presented ? 0 : 1,
+                  transition: `opacity ${presented ? retireMs : fadeMs}ms ${easing}`,
+                }
+              : undefined
+          }
+        />
+      </span>
     </span>
   );
 }
 
-function PresenceVideoLayer({ pose, src, playback, useWhiteKeyBackdrop, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
+function PresenceVideoLayer({ pose, src, playback, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
   pose: OnePresenceState;
   src: string | undefined;
   /** `held` pauses where the clip is; `parked` also returns it to its first frame. */
   playback: "playing" | "held" | "parked";
-  useWhiteKeyBackdrop: boolean;
   layer: "current" | "incoming" | "parked";
   style: React.CSSProperties;
   onWarm: (pose: OnePresenceState) => void;
@@ -431,7 +494,7 @@ function PresenceVideoLayer({ pose, src, playback, useWhiteKeyBackdrop, layer, s
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !src) return;
     if (playback === "held") return;
     if (playback === "parked") {
       if (pass.current !== "parked") {
@@ -500,16 +563,16 @@ function PresenceVideoLayer({ pose, src, playback, useWhiteKeyBackdrop, layer, s
       // here even when no further render follows. `pass` stays as it is.
       video.pause();
     };
-  }, [playback, pose, rate, restSec, startSec]);
+  }, [playback, pose, rate, restSec, src, startSec]);
 
   return (
     <video ref={videoRef} src={src} muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
       data-one-presence-artwork={pose} data-one-presence-layer={layer}
-      className={`absolute inset-0 size-full ${useWhiteKeyBackdrop ? "bg-white" : "bg-transparent"} object-contain`} style={style}
+      className="absolute inset-0 size-full bg-transparent object-contain" style={style}
       onLoadedMetadata={(event) => { if (pass.current === "parked") rewind(event.currentTarget, startSec); }}
       onCanPlay={() => onWarm(pose)}
-      onError={() => { onUnavailable(pose); onWarm(pose); }}
+      onError={() => { if (!src) return; onUnavailable(pose); onWarm(pose); }}
       onEnded={() => onEnded(pose)} />
   );
 }
