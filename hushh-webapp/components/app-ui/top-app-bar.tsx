@@ -921,6 +921,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       pathname: normalizedPathname,
       searchParams,
       breadcrumb: topShellBreadcrumb,
+      motion: "slide",
       navigate: (action) => {
         requestInternalAppNavigation({
           href: action.href,

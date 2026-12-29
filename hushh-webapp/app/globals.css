@@ -8768,6 +8768,15 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
 .agent-chat-composer-actions .shell-action-surface:not([data-agent-composer-action="send"]):not([data-agent-composer-action="stop"]):not([data-agent-composer-primary="true"]):not([data-voice-unavailable="true"])::before {
   background: transparent;
 }
+/* Voice stays a button once Send leads: the same circle as the plus. */
+.agent-chat-composer-actions [data-agent-composer-action="mic"]:not([data-agent-composer-primary="true"], [data-voice-unavailable="true"])::before {
+  background: color-mix(in srgb, var(--foreground) 5.5%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.dark .agent-chat-composer-actions [data-agent-composer-action="mic"]:not([data-agent-composer-primary="true"], [data-voice-unavailable="true"])::before {
+  background: rgb(255 255 255 / 0.08) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
 .agent-chat-composer-actions .shell-action-surface:disabled::before {
   background: var(--app-quaternary-fill, rgba(127,127,127,0.12));
 }
@@ -10807,6 +10816,42 @@ html.native-android [data-app-pane-material="profile"] {
   [data-retained-tab-pane][hidden] {
     display: flex !important;
   }
+}
+
+/* A page leaving over the live tab it returns to. lib/navigation/page-slide.ts
+   writes the transforms and owns every way this state ends. */
+[data-page-slide] {
+  position: relative;
+  overflow: clip;
+}
+[data-page-slide] > [data-retained-tab-deck] {
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--background);
+  pointer-events: none;
+  will-change: transform;
+}
+[data-page-slide] > [data-app-route-stage] {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  pointer-events: none;
+  will-change: transform;
+  box-shadow: -1px 0 0 rgb(0 0 0 / 0.06), -12px 0 28px -12px rgb(0 0 0 / 0.18);
+}
+[data-page-slide-shade] {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+[data-page-slide-under] {
+  visibility: visible !important;
+  content-visibility: visible !important;
 }
 
 :root[data-route-transition="pending"] [data-app-shell-content="true"] {

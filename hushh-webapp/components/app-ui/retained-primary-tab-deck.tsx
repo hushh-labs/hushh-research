@@ -230,6 +230,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     const onScroll = () => {
       if (wasActiveRef.current) {
         savedScrollTopRef.current = scroller.scrollTop;
+        // page-slide.ts shows this tab under a leaving page at the same place.
+        scroller.dataset.retainedScrollTop = String(scroller.scrollTop);
       }
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -346,6 +348,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
           ) : null}
           <div
             ref={contentRef}
+            data-retained-tab-content=""
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
