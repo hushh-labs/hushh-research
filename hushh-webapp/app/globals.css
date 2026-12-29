@@ -13560,7 +13560,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   visibility: hidden;
   opacity: 0;
   contain: strict;
-  transition: opacity var(--motion-duration-sm, 200ms) linear, visibility 0s linear var(--motion-duration-sm, 200ms);
+  transition: opacity var(--motion-duration-lg, 140ms) linear, visibility 0s linear var(--motion-duration-lg, 140ms);
 }
 
 .app-refresh-line[data-active] {
@@ -13576,7 +13576,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     90deg,
     transparent 0%,
     var(--app-success) 38%,
-    var(--app-warning) 60%,
+    #ffcc00 60%,
     var(--app-accent) 84%,
     transparent 100%
   );

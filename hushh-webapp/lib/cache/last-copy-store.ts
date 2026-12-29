@@ -11,26 +11,14 @@
  * It never answers a question about permission, identity or money movement.
  *
  * To cover a new screen, keep its data in CacheService as plain JSON under a
- * key that starts with one of the prefixes below, followed by the owner id.
+ * key that starts with one of SCREEN_PREFIXES (cache-service.ts) and holds the owner id.
  */
-import { CacheService } from "@/lib/services/cache-service";
+import { CacheService, isScreenCopy } from "@/lib/services/cache-service";
 import { reviveWalletPresentations } from "@/lib/services/wallet-presentation-resource";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { markVisit } from "@/lib/progress/refresh-activity";
 import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
-/** What a screen shows. Sessions, tokens, vault and admission facts are not here. */
-const SCREEN_PREFIXES = [
-  "calendar_followups_", "calendar_insights_", "calendar_invitations_", "calendar_schedule_",
-  "connect_directory_first_page_", "connections_first_page_", "connections_incoming_",
-  "consent_audit_log_", "consent_center_",
-  "direct_message_inbox_", "direct_message_threads_",
-  "feed_list_", "feed_presentation_", "feed_unread_count_",
-  "goals_action_count_", "goals_view_", "todos_view_",
-  "kai_financial_resource_", "kai_market_home_", "kai_market_news_", "kai_stock_history_",
-  "mail_attention_count_", "mail_brief_", "mail_overview_",
-  "one_location_state_", "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
-] as const;
 const NAMESPACE = "last-copy.v1/";
 const INDEX = "last-copy-index.v1";
 /** Enough for every main screen and its recent detail pages. */
@@ -38,10 +26,6 @@ const MAX_COPIES = 96;
 
 type Session = { ownerId: string; vaultKey: string; generation: number; keys: Set<string>; stop: () => void };
 let session: Session | null = null;
-
-function isScreenCopy(key: string, ownerId: string): boolean {
-  return SCREEN_PREFIXES.some((prefix) => key.startsWith(prefix)) && key.includes(ownerId);
-}
 
 /** Only data JSON gives back unchanged. A Date or Map would return as something else. */
 function isPlainJson(value: unknown, depth = 0): boolean {

@@ -1161,14 +1161,14 @@ function FeedPageSession({
             ) : null}
 
             {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive && tab === "notifications"} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
-            {!searchingActivity && attention.mode === "checking" ? <>
+            {!searchingActivity && attention.mode === "checking" && !hasUsableContent ? <>
               {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>Some activity could not load. Other updates are still loading.</span>
                 <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
               </div> : null}
               <FeedRowsSkeleton />
             </> : null}
-            {!searchingActivity && attention.mode === "legacy" ? <>
+            {!searchingActivity && (attention.mode === "legacy" || (attention.mode === "checking" && hasUsableContent)) ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />

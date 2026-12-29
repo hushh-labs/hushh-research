@@ -7,12 +7,13 @@ import { FeedForYouView, type ForYouCalendar } from "@/components/feed/feed-for-
 import { useAuth } from "@/hooks/use-auth";
 import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
-import { useCalendarUpcomingEvents } from "@/lib/calendar/use-calendar-upcoming-events";
-import { forYouMemoryState, todayCalendarCards } from "@/lib/feed/for-you";
+import { useCalendarUpcomingEvents, type RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
+import { forYouMemoryState, todayCalendarCards, type ForYouMemory } from "@/lib/feed/for-you";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
+import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { useVault } from "@/lib/vault/vault-context";
 
 /**
@@ -20,6 +21,9 @@ import { useVault } from "@/lib/vault/vault-context";
  * provider event id is not written to storage, and a new day starts clean.
  */
 const hiddenCards = new Map<string, ReadonlySet<string>>();
+
+/** What this tab last showed. It stays on screen while the parts are read again. */
+type LastView = { memory: ForYouMemory; events: RedactedCalendarEvent[]; calendar: ForYouCalendar };
 
 function localDay(now: number): string {
   const date = new Date(now);
@@ -62,18 +66,27 @@ export function FeedForYou({ active }: { active: boolean }) {
     setHidden(next);
   }, [hiddenKey]);
 
-  const cards = useMemo(
-    () => todayCalendarCards(upcoming.events, now).filter((card) => !hidden.has(card.id)),
-    [upcoming.events, now, hidden],
-  );
-  const calendar: ForYouCalendar = calendarStatus.loaded
+  const calendarNow: ForYouCalendar = calendarStatus.loaded
     ? calendarStatus.connected ? "connected" : "not-connected"
     : "unknown";
-  const loading =
+  const reading = !active ||
     (unlocked && format === null) ||
     memoryPages.loading ||
     (Boolean(owner) && !calendarStatus.loaded && !calendarStatus.error) ||
     (calendarStatus.connected && !upcoming.loaded && !upcoming.error);
+
+  const cacheKey = owner ? CACHE_KEYS.FEED_FOR_YOU(owner) : null;
+  useEffect(() => {
+    if (!cacheKey || !unlocked || reading) return;
+    CacheService.getInstance().set<LastView>(
+      cacheKey, { memory, events: [...upcoming.events], calendar: calendarNow }, CACHE_TTL.SHORT);
+  }, [cacheKey, unlocked, reading, memory, upcoming.events, calendarNow]);
+  const last = cacheKey && unlocked && reading ? CacheService.getInstance().peek<LastView>(cacheKey)?.data ?? null : null;
+  const events = last?.events ?? upcoming.events;
+  const cards = useMemo(
+    () => todayCalendarCards(events, now).filter((card) => !hidden.has(card.id)),
+    [events, now, hidden],
+  );
 
   const ask = useCallback((prompt: string) => {
     queuePendingChatLaunch({ prompt });
@@ -82,10 +95,10 @@ export function FeedForYou({ active }: { active: boolean }) {
 
   return (
     <FeedForYouView
-      memory={memory}
-      loading={loading}
+      memory={last?.memory ?? memory}
+      loading={reading && !last}
       cards={cards}
-      calendar={calendar}
+      calendar={last?.calendar ?? calendarNow}
       now={now}
       onAsk={ask}
       onHide={hide}

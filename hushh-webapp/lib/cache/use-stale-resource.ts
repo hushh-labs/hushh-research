@@ -165,8 +165,9 @@ export function useStaleResource<T>({
         if (activeRefreshIdRef.current === null) {
           setLoading((prev) => (prev ? false : prev));
           setRefreshing((prev) => (prev ? false : prev));
-        } else if (nextSnapshot?.data != null) {
-          // The last copy arrived while the first read is still out.
+        } else if (nextSnapshot?.isStale && nextSnapshot.data != null) {
+          // The sealed last copy arrived while the first read is still out. A
+          // fresh value from the loader itself keeps loading until it settles.
           setLoading((prev) => (prev ? false : prev));
           setRefreshing((prev) => (prev ? prev : true));
         }
