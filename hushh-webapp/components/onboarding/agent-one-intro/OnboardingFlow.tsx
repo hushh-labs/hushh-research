@@ -15,6 +15,8 @@ export interface AgentOneOnboardingFlowProps {
   handover?: Handover | undefined;
   headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
   motionEnabled?: boolean | undefined;
+  /** Everything stands still where it is, for as long as nobody can see it. */
+  motionPaused?: boolean | undefined;
   onStep: (step: number, handover?: Handover) => void;
   onFinish: () => void;
 }
@@ -28,6 +30,7 @@ export function AgentOneOnboardingFlow({
   handover,
   headingRef,
   motionEnabled = true,
+  motionPaused = false,
   onStep,
   onFinish,
 }: AgentOneOnboardingFlowProps) {
@@ -44,6 +47,7 @@ export function AgentOneOnboardingFlow({
           startHref={hrefOf(1)}
           headingRef={isHydrated ? headingRef : undefined}
           motionEnabled={motionEnabled}
+          motionPaused={motionPaused}
           onStart={(event) => {
             event.preventDefault();
             onStep(1);
@@ -54,12 +58,12 @@ export function AgentOneOnboardingFlow({
 
     return (
       <CarouselScreen
-        key={`${device} ${step}`}
         device={device}
         step={step}
         handover={handover}
         hrefOf={hrefOf}
         motionEnabled={motionEnabled}
+        motionPaused={motionPaused}
         onStep={(target, nextHandover) => onStep(target, nextHandover)}
         onSkip={onFinish}
         onFinish={onFinish}

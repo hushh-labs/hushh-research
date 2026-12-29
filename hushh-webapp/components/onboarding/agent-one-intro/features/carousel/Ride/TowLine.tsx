@@ -1,422 +1,551 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { iconShape } from '../../../components/icons';
+import { memo, useId, type CSSProperties, type ReactNode } from 'react';
+import { Icon } from '../../../components/icons';
 import type { BannerText } from '../../../content';
 import type { Device } from '../../../device';
-import { f1, whole } from '../../../lib/num';
-import { useMediaQuery } from '../../../lib/useMediaQuery';
+import { f1, fixed } from '../../../lib/num';
+import { textPieces } from '../../../lib/textPieces';
+import type { Weight } from '../../../lib/textWidth';
+import { useFontReady } from '../../../lib/useFontReady';
+import { useOnePerFrame } from '../../../lib/useOnePerFrame';
 import { COLOR, RIDE as TOW, TONE } from '../../../theme/colors';
 import { CLOTH, LINE, placeBanners, type PlacedBanner } from './measures';
-import { eachStep, onTheWave, WAVE, WAVE_ARC, waveCurve, waveY } from './wave';
-import styles from './Ride.module.css';
+import {
+  pieceOnTheWave,
+  WAVE,
+  WAVE_STRETCH,
+  WAVE_TILT,
+  waveCurve,
+} from './wave';
+import styles from './TowLine.module.css';
 
 interface TowLineProps {
   banners: readonly BannerText[];
   device: Device;
+  /** Seconds since the wave set off. Banners that join later wave along with the rest. */
+  now: () => number;
+  /** Set when the banners roll open from their rods: the moment they began to. */
+  opensAt?: number | undefined;
   /** Only the first copy on the belt is read out. */
   isCopy?: boolean;
-  /** Banners that came loose: no rope and no waves. They only fly away. */
+  /** Banners that came loose: no strings. They fly away. */
   isLoose?: boolean;
 }
 
 const HALF = CLOTH / 2;
 /** The windows a banner is seen through reach this far past the cloth, for the waves. */
 const WINDOW = HALF + 16;
-const LOOP = { dur: `${WAVE.seconds}s`, repeatCount: 'indefinite' } as const;
+/** One stitch and the gap after it. */
+const STITCH = WAVE.length / 22;
+const LETTER_SPACING = -0.14;
+/** Room for the letters above the line they stand on. */
+const ABOVE = 15;
+/** The second line of a banner is a little lighter. */
+const FAINT = `color-mix(in srgb, ${COLOR.lightText} 92%, transparent)`;
 
-/** Moves whatever it stands in one wave to the left, again and again. */
-const Flow = () => (
-  <animateTransform
-    attributeName="transform"
-    type="translate"
-    from="0 0"
-    to={`${-WAVE.length} 0`}
-    {...LOOP}
-  />
-);
+/** Turns design units into pixels, and a place on the cloth into the way it moves. */
+function drawing(scale: number) {
+  const px = (value: number) => `${fixed(value * scale, 2)}px`;
+  /**
+   * Goes up by `rise` with the wave at one place. The angle is largest either halfway up
+   * (`halfway`, like the cloth itself) or at the top.
+   */
+  const moves = (at: number, rise: number, angle: number, isSteepest: 'halfway' | 'atTop') => {
+    const phase = (2 * Math.PI * at) / WAVE.length;
+    const [sin, cos] = [Math.sin(phase), Math.cos(phase)];
+    const [turn, later] = isSteepest === 'halfway' ? [cos, -sin] : [sin, cos];
+    return {
+      '--up': px(rise * sin),
+      '--up-later': px(rise * cos),
+      '--turn': `${fixed(angle * turn, 2)}deg`,
+      '--turn-later': `${fixed(angle * later, 2)}deg`,
+    } as CSSProperties;
+  };
+  return {
+    px,
+    /** Lies on the cloth. */
+    lie: (at: number) => moves(at, WAVE.height, WAVE_TILT, 'halfway'),
+    /** Stands upright between two places on the wave. */
+    lean: (x0: number, x1: number) => {
+      const { middle, rise, lean } = pieceOnTheWave(x0, x1);
+      return moves(middle, rise, lean, 'halfway');
+    },
+    /** Goes along with the wave at one place, by its own share. */
+    swing: (at: number, rise: number, lean: number) => moves(at, rise, lean, 'atTop'),
+    box: (left: number, top: number, width: number, height: number): CSSProperties => ({
+      left: px(left),
+      top: px(top),
+      width: px(width),
+      height: px(height),
+    }),
+  };
+}
+
+type Drawing = ReturnType<typeof drawing>;
+
+const waveStart = (moment: number) => `${fixed(-moment % WAVE.seconds, 3)}s`;
+
+/** The place the tow line is drawn at, and the numbers all its parts move by. */
+function lineStyle(device: Device) {
+  const { scale, row } = LINE[device];
+  const { px } = drawing(scale);
+  return {
+    top: `${f1(row)}px`,
+    '--above': px(ABOVE),
+    '--wave-time': `${WAVE.seconds}s`,
+    '--wave-back': px(-WAVE.length),
+  } as CSSProperties;
+}
 
 /**
- * Three cloth banners on a rope, the way a small plane tows them. The cloth is one long wavy
- * ribbon; each banner is a window in it, so the wave runs through all three.
+ * Three cloth banners, the way a small plane tows them. The cloth is one long wavy ribbon; each
+ * banner is a window in it, so the wave runs through all three.
  */
-export function TowLine({ banners, device, isCopy = false, isLoose = false }: TowLineProps) {
+export const TowLine = memo(function TowLine({
+  banners,
+  device,
+  now,
+  opensAt,
+  isCopy = false,
+  isLoose = false,
+}: TowLineProps) {
   const id = useId();
-  const svg = useRef<SVGSVGElement>(null);
-  const isCalm = useMediaQuery('(prefers-reduced-motion: reduce)');
-  useEffect(() => {
-    if (isCalm) svg.current?.pauseAnimations?.();
-    else svg.current?.unpauseAnimations?.();
-  }, [isCalm]);
-
-  const { scale, art, row } = LINE[device];
+  const isFontReady = useFontReady();
+  // Rolled up they cannot be seen yet, so there is time to bring them in one by one.
+  const moments = useOnePerFrame(banners.length, now);
+  const draw = drawing(LINE[device].scale);
   const placed = placeBanners(banners, device);
-  const start = (placed.at(-1)?.back ?? 0) - 20;
-  const end = (placed[0]?.front ?? 0) + 30 + WAVE.length;
-
-  const left = whole(30 - start);
-  const width = whole(left - 60 * art);
-  const height = CLOTH + 140;
   const spoken = banners
     .map(({ first, second }) => `${first} ${second}`.replace(/[“”]/g, ''))
     .join(', ');
 
   return (
-    <svg
-      ref={svg}
+    <div
       className={styles.towLine}
-      viewBox={`${-left} ${-HALF - 40} ${width} ${height}`}
-      style={{
-        left: `${f1(-left * scale)}px`,
-        top: `${f1(row - (HALF + 40) * scale)}px`,
-        width: `${f1(width * scale)}px`,
-        height: `${f1(height * scale)}px`,
-      }}
+      style={lineStyle(device)}
       {...(isCopy || isLoose
         ? { 'aria-hidden': true }
         : { role: 'img', 'aria-label': `Banners: ${spoken}` })}
     >
-      <defs>
-        <Ribbon id={id} start={start} end={end} />
-        {placed.map((banner, i) => (
-          <BannerDefs key={i} id={`${id}${i}`} banner={banner} />
-        ))}
-      </defs>
-      {!isLoose && <Rope id={id} device={device} placed={placed} />}
-      {placed.map((banner, i) => (
-        <Banner key={i} id={id} index={i} banner={banner} start={start} isLoose={isLoose} />
-      ))}
-    </svg>
+      {!isLoose &&
+        placed.slice(1).map((banner, i) => {
+          const moment = moments[i + 1];
+          return (
+            moment !== undefined && (
+              <Strings
+                key={i}
+                x0={banner.front}
+                x1={(placed[i]?.back ?? 0) + 2}
+                moment={moment}
+                draw={draw}
+              >
+                {(x0, x1) => `M${x0} ${-HALF + 3}H${x1}M${x0} ${HALF - 3}H${x1}`}
+              </Strings>
+            )
+          );
+        })}
+      {placed.map((banner, i) => {
+        const moment = moments[i];
+        return (
+          moment !== undefined && (
+            <Banner
+              key={i}
+              id={`${id}${i}`}
+              index={i}
+              banner={banner}
+              stitchesFrom={(placed.at(-1)?.back ?? 0) - 20}
+              moment={moment}
+              late={opensAt === undefined ? undefined : moment - opensAt}
+              isFontReady={isFontReady}
+              draw={draw}
+            />
+          )
+        );
+      })}
+    </div>
   );
-}
-
-/** The cloth and every line on it, from end to end: stitches, text lines and middle line. */
-function Ribbon({ id, start, end }: { id: string; start: number; end: number }) {
-  const line = (offset: number) => {
-    const { start: first, curve } = waveCurve(start, end, offset);
-    return `M${first}${curve}`;
-  };
-  const lower = waveCurve(start, end, HALF, true);
-
-  return (
-    <>
-      <path id={`${id}ribbon`} d={`${line(-HALF)}L${lower.start}${lower.curve}Z`} />
-      <path id={`${id}stitchTop`} d={line(-HALF + 5.5)} />
-      <path id={`${id}stitchLow`} d={line(HALF - 5.5)} />
-      <path id={`${id}textFirst`} d={line(-5)} />
-      <path id={`${id}textSecond`} d={line(15)} />
-      <path id={`${id}middle`} d={line(0)} />
-      {/* Light and shade of the folds. They move with the waves. */}
-      <linearGradient
-        id={`${id}folds`}
-        gradientUnits="userSpaceOnUse"
-        x1="0"
-        y1="0"
-        x2={WAVE.length}
-        y2="0"
-        spreadMethod="repeat"
-      >
-        <stop offset="0" stopColor={TOW.fold} stopOpacity=".16" />
-        <stop offset=".2" stopColor={TOW.fold} stopOpacity=".03" />
-        <stop offset=".42" stopColor={COLOR.lightText} stopOpacity=".11" />
-        <stop offset=".62" stopColor={COLOR.lightText} stopOpacity=".02" />
-        <stop offset=".85" stopColor={TOW.fold} stopOpacity=".2" />
-        <stop offset="1" stopColor={TOW.fold} stopOpacity=".16" />
-      </linearGradient>
-    </>
-  );
-}
-
-/** Color of one banner, and the windows its parts are seen through. */
-function BannerDefs({ id, banner }: { id: string; banner: PlacedBanner }) {
-  const { front, back, width, tone, isLast } = banner;
-  const top = -WINDOW;
-  const height = 2 * WINDOW;
-  const outline =
-    `M${f1(front)} ${top}V${WINDOW}H${f1(back)}` +
-    (isLast ? `L${f1(back + 15)} 0L${f1(back)} ${top}Z` : `V${top}Z`);
-
-  return (
-    <>
-      <linearGradient id={`${id}color`} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor={TONE[tone].top} />
-        <stop offset=".75" stopColor={TONE[tone].face} />
-      </linearGradient>
-      <clipPath id={`${id}cloth`}>
-        <path d={outline} />
-      </clipPath>
-      <clipPath id={`${id}stitches`}>
-        <rect
-          x={f1(back + (isLast ? 20 : 6))}
-          y={top}
-          width={f1(width - (isLast ? 29 : 15))}
-          height={height}
-        />
-      </clipPath>
-      <clipPath id={`${id}rod`}>
-        <rect x={f1(front - 3.4)} y={top} width="4.4" height={height} />
-      </clipPath>
-      <clipPath id={`${id}rodShine`}>
-        <rect x={f1(front - 2.4)} y={top} width="1.1" height={height} />
-      </clipPath>
-    </>
-  );
-}
+});
 
 interface BannerProps {
   id: string;
   index: number;
   banner: PlacedBanner;
-  start: number;
-  isLoose: boolean;
+  /** The end of the line, where the first stitch is. */
+  stitchesFrom: number;
+  /** When it came in, in seconds since the wave set off. */
+  moment: number;
+  /** Seconds between the moment the banners began to open and the moment this one came in. */
+  late: number | undefined;
+  isFontReady: boolean;
+  draw: Drawing;
 }
 
-function Banner({ id, index, banner, start, isLoose }: BannerProps) {
-  const { front, back, lead, isLast, isQuote = false, tone } = banner;
-  const flow = !isLoose && <Flow />;
-  const href = (name: string) => `#${id}${name}`;
-  const window = (name: string) => `url(#${id}${index}${name})`;
+const Banner = memo(function Banner({
+  id,
+  index,
+  banner,
+  stitchesFrom,
+  moment,
+  late,
+  isFontReady,
+  draw,
+}: BannerProps) {
+  const { front, back, width, lead, isLast, isQuote = false, tone } = banner;
+  const { px, box } = draw;
   const left = back + (isLast ? 26 : 14);
-  const stitch = WAVE_ARC / 22;
 
-  const line = (text: string, x: number, on: string, weight: number, opacity: number) => {
-    const from = (WAVE_ARC / WAVE.length) * (x - start);
-    // The closing quote mark hangs a little loose on a curved line; this pulls it in.
-    const quote = text.endsWith('”');
-    return (
-      <g>
-        {flow}
-        <text
-          fontSize="14"
-          fontWeight={weight}
-          letterSpacing="-.14"
-          fill={COLOR.lightText}
-          fillOpacity={opacity}
-        >
-          <textPath href={href(on)} startOffset={from.toFixed(2)}>
-            {quote ? text.slice(0, -1) : text}
-            {quote && <tspan dx="-2.6">”</tspan>}
-            {!isLoose && (
-              <animate
-                attributeName="startOffset"
-                from={from.toFixed(2)}
-                to={(from + WAVE_ARC).toFixed(2)}
-                {...LOOP}
-              />
-            )}
-          </textPath>
-        </text>
-      </g>
-    );
+  // Windows and what flows by behind them: one wave more than the window shows.
+  const flowing = (from: number, wide: number, children: ReactNode) => (
+    <svg
+      className={styles.flow}
+      viewBox={`${f1(from)} ${-WINDOW} ${f1(wide + WAVE.length)} ${2 * WINDOW}`}
+      style={{ width: px(wide + WAVE.length), height: px(2 * WINDOW) }}
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+
+  const sewn = back + (isLast ? 20 : 6);
+  const sewnWidth = width - (isLast ? 29 : 15);
+  const [from, to] = [back - 4, front + WAVE.length + 4];
+  const lower = waveCurve(from, to, HALF, true);
+  const line = (offset: number) => {
+    const { start, curve } = waveCurve(from, to, offset);
+    return `M${start}${curve}`;
   };
+  const ribbon = `${line(-HALF)}L${lower.start}${lower.curve}Z`;
 
   return (
-    <g
-      className={isLoose ? undefined : styles.cloth}
+    <div
+      className={`${styles.banner} ${late === undefined ? '' : styles.opens}`}
       data-order={index}
-      style={{ transformOrigin: `${f1(front)}px 0px` }}
+      style={
+        {
+          left: px(front),
+          '--wave-start': waveStart(moment),
+          '--late': `${fixed(late ?? 0, 3)}s`,
+        } as CSSProperties
+      }
     >
-      <g clipPath={window('cloth')}>
-        <g>
-          {flow}
-          <use href={href('ribbon')} y="3.4" fill={TONE[tone].side} />
-          <use href={href('ribbon')} fill={window('color')} />
-          <use href={href('ribbon')} fill={`url(${href('folds')})`} />
-        </g>
-      </g>
-      <g clipPath={window('stitches')}>
-        <g
-          fill="none"
-          stroke={COLOR.lightText}
-          strokeOpacity=".5"
-          strokeWidth="1.1"
-          strokeLinecap="round"
-          strokeDasharray={`${(stitch * 0.56).toFixed(3)} ${(stitch * 0.44).toFixed(3)}`}
-        >
-          {!isLoose && (
-            <animate
-              attributeName="stroke-dashoffset"
-              from="0"
-              to={(-WAVE_ARC).toFixed(2)}
-              {...LOOP}
-            />
-          )}
-          <g>
-            {flow}
-            <use href={href('stitchTop')} />
-            <use href={href('stitchLow')} />
-          </g>
-        </g>
-      </g>
-      {isLoose ? (
-        <g transform={`translate(${f1(left)} ${waveY(left).toFixed(1)})`}>
-          <BannerIcon banner={banner} />
-        </g>
-      ) : (
-        <OnTheWave x={left} tilts>
-          <BannerIcon banner={banner} />
-        </OnTheWave>
-      )}
-      {line(banner.first, left + lead, 'textFirst', 600, 1)}
-      {line(
-        banner.second,
-        left + (isQuote ? lead : 0),
-        'textSecond',
-        isQuote ? 600 : 400,
-        isQuote ? 1 : 0.92,
-      )}
+      <div
+        className={styles.window}
+        style={{
+          ...box(-width, -WINDOW, width, 2 * WINDOW),
+          ...(isLast && { clipPath: `polygon(0 0, 100% 0, 100% 100%, 0 100%, ${px(15)} 50%)` }),
+        }}
+      >
+        {flowing(
+          back,
+          width,
+          <>
+            <defs>
+              <linearGradient id={`${id}color`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor={TONE[tone].top} />
+                <stop offset=".75" stopColor={TONE[tone].face} />
+              </linearGradient>
+              {/* Light and shade of the folds. They move with the waves. */}
+              <linearGradient
+                id={`${id}folds`}
+                gradientUnits="userSpaceOnUse"
+                x1="0"
+                y1="0"
+                x2={WAVE.length}
+                y2="0"
+                spreadMethod="repeat"
+              >
+                <stop offset="0" stopColor={TOW.fold} stopOpacity=".16" />
+                <stop offset=".2" stopColor={TOW.fold} stopOpacity=".03" />
+                <stop offset=".42" stopColor={COLOR.lightText} stopOpacity=".11" />
+                <stop offset=".62" stopColor={COLOR.lightText} stopOpacity=".02" />
+                <stop offset=".85" stopColor={TOW.fold} stopOpacity=".2" />
+                <stop offset="1" stopColor={TOW.fold} stopOpacity=".16" />
+              </linearGradient>
+            </defs>
+            <path d={ribbon} transform="translate(0 3.4)" fill={TONE[tone].side} />
+            <path d={ribbon} fill={`url(#${id}color)`} />
+            <path d={ribbon} fill={`url(#${id}folds)`} />
+          </>,
+        )}
+      </div>
+      <div
+        className={`${styles.window} ${styles.stitches}`}
+        style={
+          {
+            ...box(sewn - front, -WINDOW, sewnWidth, 2 * WINDOW),
+            '--slits': slits(px, stitchesFrom - sewn),
+          } as CSSProperties
+        }
+      >
+        {flowing(
+          sewn,
+          sewnWidth,
+          <g fill="none" stroke={COLOR.lightText} strokeOpacity=".5" strokeWidth="1.1">
+            <path d={line(-HALF + 5.5)} />
+            <path d={line(HALF - 5.5)} />
+          </g>,
+        )}
+      </div>
+      <BannerIcon banner={banner} x={left} draw={draw} />
+      <Words
+        text={banner.first}
+        x={left + lead}
+        below={-5}
+        weight={600}
+        front={front}
+        isFontReady={isFontReady}
+        draw={draw}
+      />
+      <Words
+        text={banner.second}
+        x={left + (isQuote ? lead : 0)}
+        below={15}
+        weight={isQuote ? 600 : 400}
+        isFaint={!isQuote}
+        front={front}
+        isFontReady={isFontReady}
+        draw={draw}
+      />
       {/* The wooden rod that keeps the front edge open. */}
-      <g clipPath={window('rod')}>
-        <g fill="none" strokeWidth={CLOTH + 9}>
-          {flow}
-          <use href={href('middle')} stroke={TOW.rope} />
-        </g>
-      </g>
-      <g clipPath={window('rodShine')}>
-        <g fill="none" strokeWidth={CLOTH + 3}>
-          {flow}
-          <use href={href('middle')} stroke={TOW.rodShine} />
-        </g>
-      </g>
-    </g>
+      <svg
+        className={`${styles.piece} ${styles.lean}`}
+        viewBox={`-3.4 ${-HALF - 4.5} 4.4 ${CLOTH + 9}`}
+        style={{ ...box(-3.4, -HALF - 4.5, 4.4, CLOTH + 9), ...draw.lean(front - 3.4, front + 1) }}
+        aria-hidden="true"
+      >
+        <rect x="-3.4" y={-HALF - 4.5} width="4.4" height={CLOTH + 9} fill={TOW.rope} />
+        <rect x="-2.4" y={-HALF - 1.5} width="1.1" height={CLOTH + 3} fill={TOW.rodShine} />
+      </svg>
+    </div>
+  );
+});
+
+/** Openings for the stitches, `from` being where one of them starts. */
+function slits(px: Drawing['px'], from: number) {
+  const first = ((from % STITCH) + STITCH) % STITCH;
+  const at = (value: number) => px(first - STITCH + value);
+  // A stitch has round ends that reach a little past it on both sides.
+  return (
+    `repeating-linear-gradient(90deg, transparent ${at(-0.6)}, #000 ${at(-0.1)}, ` +
+    `#000 ${at(STITCH * 0.56 + 0.1)}, transparent ${at(STITCH * 0.56 + 0.6)}, ` +
+    `transparent ${at(STITCH - 0.6)})`
   );
 }
 
-function BannerIcon({ banner }: { banner: PlacedBanner }) {
-  if (banner.icon === 'initial') {
+interface WordsProps {
+  text: string;
+  /** Where the line starts, and how far below the middle of the cloth it runs. */
+  x: number;
+  below: number;
+  weight: Weight;
+  isFaint?: boolean;
+  front: number;
+  isFontReady: boolean;
+  draw: Drawing;
+}
+
+/** A line of text on the cloth, two or three letters at a time. */
+function Words({ text, x, below, weight, isFaint = false, front, isFontReady, draw }: WordsProps) {
+  const { px } = draw;
+  // The closing quote mark hangs a little loose on a curved line; this pulls it in.
+  const hasQuote = text.endsWith('”');
+  const pieces = textPieces(hasQuote ? text.slice(0, -1) : text, weight, LETTER_SPACING, isFontReady);
+  const last = pieces.at(-1);
+  const quote = hasQuote ? textPieces('”', weight, LETTER_SPACING, isFontReady)[0] : undefined;
+  const all =
+    quote && last
+      ? [...pieces, { ...quote, start: last.start + last.width - 2.6 }]
+      : pieces;
+
+  return all.map((piece) => {
+    const middle = x + (piece.start + piece.width / 2) / WAVE_STRETCH;
     return (
-      <>
-        <circle cx="10" cy="-10" r="10" fill={TOW.badge} />
-        <text
-          x="10"
-          y="-5"
-          textAnchor="middle"
-          fontSize="14"
-          fontWeight="700"
-          fill={COLOR.plum}
-        >
-          {banner.initial}
-        </text>
-      </>
+      <span
+        key={piece.start}
+        className={styles.letters}
+        style={{
+          left: px(middle - piece.width / 2 - front),
+          top: px(below - ABOVE),
+          transformOrigin: `${px(piece.width / 2)} ${px(ABOVE)}`,
+          fontSize: px(14),
+          fontWeight: weight,
+          letterSpacing: px(LETTER_SPACING),
+          color: isFaint ? FAINT : undefined,
+          ...draw.lie(middle),
+        }}
+      >
+        {piece.text}
+      </span>
     );
-  }
-  return (
-    <g
-      transform="translate(0 -19) scale(.75)"
-      fill="none"
-      stroke={COLOR.lightText}
-      strokeWidth={banner.icon === 'check' ? 2.2 : 1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {iconShape(banner.icon)}
-    </g>
-  );
+  });
 }
 
-/** Lets something small lie on the cloth: it goes up and down with the wave and tilts with it. */
-function OnTheWave({ x, tilts = false, children }: { x: number; tilts?: boolean; children: ReactNode }) {
-  const wave = onTheWave(x);
+function BannerIcon({ banner, x, draw }: { banner: PlacedBanner; x: number; draw: Drawing }) {
+  const { box, px } = draw;
+  const left = x - banner.front;
   return (
-    <g transform={`translate(${f1(x)} 0)`}>
-      <g transform={`translate(0 ${wave.y})`}>
-        <animateTransform
-          attributeName="transform"
-          type="translate"
-          values={wave.heights}
-          {...LOOP}
+    <div
+      className={styles.icon}
+      style={{ ...box(left, -20, 20, 20), transformOrigin: `0 ${px(20)}`, ...draw.lie(x) }}
+      aria-hidden="true"
+    >
+      {banner.icon === 'initial' ? (
+        <svg viewBox="0 -20 20 20">
+          <circle cx="10" cy="-10" r="10" fill={TOW.badge} />
+          <text x="10" y="-5" textAnchor="middle" fontSize="14" fontWeight="700" fill={COLOR.plum}>
+            {banner.initial}
+          </text>
+        </svg>
+      ) : (
+        <Icon
+          name={banner.icon}
+          strokeWidth={banner.icon === 'check' ? 2.2 : 1.8}
+          style={{ position: 'absolute', ...box(0, 1, 18, 18) }}
         />
-        <g transform={`rotate(${tilts ? wave.tilt : 0})`}>
-          {tilts && (
-            <animateTransform
-              attributeName="transform"
-              type="rotate"
-              values={wave.tilts}
-              {...LOOP}
-            />
-          )}
-          {children}
-        </g>
-      </g>
-    </g>
+      )}
+    </div>
   );
 }
 
 const KNOT = 'M1-6C6-4 7 5 2 9M4.5-6.5C9.5-4 10 5.5 5.5 9.5';
+/** The rope is steep, so it takes a few upright strips to bend it. */
+const STRIPS = 5;
 
-/** Strings between the banners, the two strings at the front, the rope and its knot. */
-function Rope({
-  id,
-  device,
-  placed,
-}: {
-  id: string;
-  device: Device;
-  placed: readonly PlacedBanner[];
-}) {
-  const { tail, rope, bridle } = LINE[device];
-  const front = placed[0]?.front ?? 0;
+/**
+ * The rope with its knot, and the two strings at its front end. It is the same for every slide, so
+ * it stays while the banners change.
+ */
+export const Rope = memo(function Rope({ device, moment = 0 }: { device: Device; moment?: number }) {
+  const { scale, tail, rope, bridle } = LINE[device];
+  const draw = drawing(scale);
+  const { box, px } = draw;
+  const front = tail.x - rope - bridle;
   const ring = front + bridle;
 
-  const strings = (t: number) =>
-    `M${f1(front)} ${f1(waveY(front, t) - HALF + 1)}L${f1(ring)} ${f1(waveY(ring, t))}` +
-    `L${f1(front)} ${f1(waveY(front, t) + HALF - 1)}`;
-  const line = (t: number) => {
-    const y = waveY(ring, t);
-    return (
-      `M${f1(ring)} ${f1(y)}C${f1(ring + rope * 0.42)} ${f1(y + 2)} ` +
-      `${f1(tail.x - rope * 0.34)} ${f1(tail.y - 20 - y * 0.8)} ${f1(tail.x)} ${f1(tail.y)}`
-    );
-  };
-  const moves = (path: (t: number) => string) => (
-    <animate attributeName="d" values={eachStep(path)} {...LOOP} />
-  );
+  // The rope at rest, and how much of the ring's way up and down each of its points goes along.
+  const path =
+    `M${f1(ring)} 0C${f1(ring + rope * 0.42)} 2 ` +
+    `${f1(tail.x - rope * 0.34)} ${f1(tail.y - 20)} ${f1(tail.x)} ${f1(tail.y)}`;
+  const share = shareOfRing(rope);
+  const strips = Array.from({ length: STRIPS }, (_, i) => {
+    const [x0, x1] = [(rope * i) / STRIPS, (rope * (i + 1)) / STRIPS];
+    const [y0, y1] = [WAVE.height * share(x0), WAVE.height * share(x1)];
+    return {
+      // Strips overlap a little, so no light comes through; the ends have room for their caps.
+      from: ring + x0 - (i === 0 ? 3 : 0.4),
+      to: ring + x1 + (i === STRIPS - 1 ? 3 : 0.4),
+      middle: ring + (x0 + x1) / 2,
+      rise: (y0 + y1) / 2,
+      lean: (Math.atan((y1 - y0) / (x1 - x0)) * 180) / Math.PI,
+    };
+  });
+  const [high, low] = [-14, tail.y + 14];
 
   return (
-    <>
-      {placed.slice(1).map((banner, i) => {
-        const before = placed[i]?.back ?? 0;
-        return (
-          <g key={i} clipPath={`url(#${id}string${i})`}>
-            <clipPath id={`${id}string${i}`}>
-              <rect
-                x={f1(banner.front)}
-                y={-WINDOW}
-                width={f1(before - banner.front + 2)}
-                height={2 * WINDOW}
-              />
-            </clipPath>
-            <g fill="none" stroke={COLOR.plum} strokeWidth="1.5">
-              <Flow />
-              <use href={`#${id}middle`} y={-HALF + 3} />
-              <use href={`#${id}middle`} y={HALF - 3} />
-            </g>
-          </g>
-        );
-      })}
-      <path d={strings(0)} fill="none" stroke={COLOR.plum} strokeWidth="1.5" strokeLinejoin="round">
-        {moves(strings)}
-      </path>
-      <path d={line(0)} fill="none" stroke={TOW.rope} strokeWidth="3.4" strokeLinecap="round">
-        {moves(line)}
-      </path>
-      <path
-        d={line(0)}
-        fill="none"
-        stroke={TOW.ropeTwist}
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeDasharray="3 3.4"
+    <div
+      className={styles.towLine}
+      style={{ ...lineStyle(device), '--wave-start': waveStart(moment) } as CSSProperties}
+      aria-hidden="true"
+    >
+      <Strings x0={front} x1={ring} draw={draw}>
+        {(x0, x1) => `M${x0} ${-HALF + 1}L${x1} 0L${x0} ${HALF - 1}`}
+      </Strings>
+      {strips.map(({ from, to, middle, rise, lean }) => (
+        <svg
+          key={from}
+          className={`${styles.piece} ${styles.lean}`}
+          viewBox={`${fixed(from, 2)} ${high} ${fixed(to - from, 2)} ${fixed(low - high, 2)}`}
+          style={{
+            ...box(from, high, to - from, low - high),
+            transformOrigin: `${px(middle - from)} 0`,
+            ...draw.swing(ring, rise, lean),
+          }}
+          fill="none"
+          aria-hidden="true"
+        >
+          <path d={path} stroke={TOW.rope} strokeWidth="3.4" strokeLinecap="round" />
+          <path
+            d={path}
+            stroke={TOW.ropeTwist}
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeDasharray="3 3.4"
+          />
+        </svg>
+      ))}
+      <svg
+        className={`${styles.piece} ${styles.lean}`}
+        viewBox="-5 -5 10 10"
+        style={{ ...box(ring - 5, -5, 10, 10), ...draw.swing(ring, WAVE.height, 0) }}
+        aria-hidden="true"
       >
-        {moves(line)}
-      </path>
-      <OnTheWave x={ring}>
         <circle r="3.6" fill="none" stroke={TOW.rope} strokeWidth="2.2" />
-      </OnTheWave>
-      <g transform={`translate(${f1(tail.x)} ${f1(tail.y)})`} fill="none" strokeLinecap="round">
+      </svg>
+      <svg
+        className={styles.piece}
+        viewBox="-9 -9 20 27"
+        style={box(tail.x - 9, tail.y - 9, 20, 27)}
+        fill="none"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
         <path d={KNOT} stroke={TOW.rope} strokeWidth="3.6" />
         <path d={KNOT} stroke={TOW.ropeTwist} strokeWidth="1.6" strokeDasharray="2.4 2.6" />
         <path d="M0 0C-5 5-6 9-4 14M0 0C1 6 0 10 3 13" stroke={TOW.rope} strokeWidth="2.6" />
         <circle r="4.2" fill={COLOR.plum} stroke={TOW.rope} strokeWidth="1.4" />
-      </g>
-    </>
+      </svg>
+    </div>
   );
+});
+
+/** Straight strings from x0 to x1. Both of their ends lie on the wave. */
+function Strings({
+  x0,
+  x1,
+  moment,
+  draw,
+  children: path,
+}: {
+  x0: number;
+  x1: number;
+  moment?: number;
+  draw: Drawing;
+  children: (x0: string, x1: string) => string;
+}) {
+  return (
+    <svg
+      className={`${styles.piece} ${styles.lean}`}
+      viewBox={`${f1(x0 - 1)} ${-HALF - 2} ${f1(x1 - x0 + 2)} ${CLOTH + 4}`}
+      style={
+        {
+          ...draw.box(x0 - 1, -HALF - 2, x1 - x0 + 2, CLOTH + 4),
+          ...draw.lean(x0, x1),
+          ...(moment !== undefined && { '--wave-start': waveStart(moment) }),
+        } as CSSProperties
+      }
+      aria-hidden="true"
+    >
+      <path
+        d={path(f1(x0), f1(x1))}
+        fill="none"
+        stroke={COLOR.plum}
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** For a point of the rope this far from the ring: its share (0 to 1) of the ring's movement. */
+function shareOfRing(rope: number) {
+  const points = Array.from({ length: 41 }, (_, i) => {
+    const s = i / 40;
+    const r = 1 - s;
+    const [a, b, c, d] = [r * r * r, 3 * r * r * s, 3 * r * s * s, s * s * s];
+    return { x: rope * (b * 0.42 + c * 0.66 + d), share: a + b - 0.8 * c };
+  });
+  return (x: number) => {
+    const next = Math.max(1, points.findIndex((point) => point.x >= x - 0.001));
+    const [p, q] = [points[next - 1]!, points[next]!];
+    return p.share + ((q.share - p.share) * (x - p.x)) / (q.x - p.x);
+  };
 }

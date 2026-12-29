@@ -10,6 +10,7 @@ import styles from './Screen.module.css';
 interface ScreenProps {
   device: Device;
   motionEnabled?: boolean;
+  motionPaused?: boolean;
   role?: string;
   ariaLabel?: string;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -20,6 +21,7 @@ interface ScreenProps {
 export function Screen({
   device,
   motionEnabled = true,
+  motionPaused = false,
   role,
   ariaLabel,
   onKeyDown,
@@ -33,6 +35,7 @@ export function Screen({
       data-agent-one-intro="true"
       data-device={device}
       data-motion={motionEnabled ? 'on' : 'off'}
+      data-paused={motionPaused || undefined}
       role={role}
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
