@@ -85,7 +85,10 @@ def test_invalid_inputs_do_not_read_merchants(requests, term, catalog, budget):
     assert not requests
 
 
-def test_search_http_owner_boundary(requests):
+def test_search_http_owner_boundary(requests, monkeypatch):
+    from hushh_mcp.services import owner_placement_guard as guard
+
+    monkeypatch.setattr(guard, "admit_hub_content", AsyncMock(return_value="shared"))
     app = FastAPI()
     app.include_router(router)
     client = TestClient(app)

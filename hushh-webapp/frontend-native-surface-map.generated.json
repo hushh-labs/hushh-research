@@ -10636,7 +10636,20 @@
           "out_of_scope_behavior": "Answer naturally without inventing a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/shopping",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fshopping",
+        "expectedMarker": "native-route-one-shopping",
+        "expectedRoute": "/one/shopping",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -12768,5 +12781,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "a70f197a09c2e608585e51327df970cb8b685e1d7295f64c3d5d1efc11bf0195"
+  "content_sha256": "6e76a7e298e1347aaa5791fc5c120bddd2cb308b1d52618c02d7b0a1f63f4289"
 }

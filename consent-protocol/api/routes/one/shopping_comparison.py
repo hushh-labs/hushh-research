@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.middleware import require_vault_owner_token
 from hushh_mcp.consent.subscriptions import SubscriptionError, SubscriptionStatus
 from hushh_mcp.services.information_subscription_service import InformationSubscriptionService
+from hushh_mcp.services.owner_placement_guard import hub_content_owner
 from hushh_mcp.services.shopping.availability import shopping_comparison_enabled
 from hushh_mcp.services.shopping.search import search_offers
 from hushh_mcp.services.shopping.storefront import read_comparison
@@ -20,7 +21,8 @@ async def hd600_comparison(response: Response) -> dict:
     if not shopping_comparison_enabled():
         raise HTTPException(status_code=404, detail="Comparison unavailable")
     response.headers["Cache-Control"] = "private, no-store"
-    return await read_comparison()
+    comparison: dict = await read_comparison()
+    return comparison
 
 
 class ProductSearch(BaseModel):
@@ -30,12 +32,12 @@ class ProductSearch(BaseModel):
     budget_cents: int | None = Field(default=None, gt=0)
 
 
-@router.post("/search", dependencies=[Depends(require_vault_owner_token)])
+@router.post("/search", dependencies=[Depends(hub_content_owner)])
 async def product_search(request: ProductSearch, response: Response) -> dict:
     if not shopping_comparison_enabled():
         raise HTTPException(status_code=404, detail="Comparison unavailable")
     response.headers["Cache-Control"] = "private, no-store"
-    result = await search_offers(request.product, request.catalog, request.budget_cents)
+    result: dict = await search_offers(request.product, request.catalog, request.budget_cents)
     if result["status"] == "invalid_request":
         raise HTTPException(status_code=422, detail="Enter product terms and a supported catalog")
     return result

@@ -60,6 +60,7 @@ RouteKey = tuple[str, str]
 # One line per path: "<METHODS> <path> [@pending:<lane>]", grouped under its class.
 _INVENTORY = """
 [CONTENT]
+POST /api/one/shopping/search
 POST /api/one/feed/files/owner/search
 POST /api/one/feed/files/owner/file
 POST /api/one/finance/advisor-reviews/portfolio-analysis
@@ -275,6 +276,8 @@ POST /api/pkm/get-context
 POST /api/pkm/memory/proposals
 POST /api/pkm/memory/rewrite
 [AUTHORITY]
+GET /api/one/shopping/subscriptions
+POST /api/one/shopping/subscriptions/{subscription_id}/stop
 GET /api/one/answer-requests/runtime
 POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients
@@ -448,6 +451,7 @@ POST /api/one/runtime/anthropic/validate
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
 [SUPPORT]
+GET /api/one/shopping/hd600
 GET /api/one/todos/suggestions/status
 GET /api/finance/market/company-facts/{user_id}
 GET /api/finance/market/fx/usd-inr/{user_id}

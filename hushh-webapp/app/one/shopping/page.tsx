@@ -2,6 +2,7 @@
 
 import { SubscriptionRecords } from "@/components/shopping/subscription-records";
 import { ProductSearch } from "@/components/shopping/product-search";
+import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 
 import { Suspense, useEffect, useState } from "react";
@@ -129,6 +130,12 @@ function ShoppingContent() {
   if (params.get("view") === "catalog") {
     return (
       <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+      <NativeTestBeacon
+        routeId="/one/shopping"
+        marker="native-route-one-shopping"
+        authState={userId ? "authenticated" : "anonymous"}
+        dataState={isVaultUnlocked && vaultOwnerToken ? "loaded" : "unavailable-valid"}
+      />
         <ProductSearch
           key={userId + String(isVaultUnlocked)}
           token={isVaultUnlocked ? vaultOwnerToken : null}
@@ -138,6 +145,12 @@ function ShoppingContent() {
   }
   return (
     <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+      <NativeTestBeacon
+        routeId="/one/shopping"
+        marker="native-route-one-shopping"
+        authState={userId ? "authenticated" : "anonymous"}
+        dataState={isVaultUnlocked && vaultOwnerToken ? "loaded" : "unavailable-valid"}
+      />
       {userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
         <OwnerComparison
           key={userId + vaultOwnerToken}
