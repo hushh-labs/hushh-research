@@ -13,7 +13,7 @@ const boundary = vi.hoisted(() => ({
   authUser: { uid: "owner-w396" } as { uid: string } | null,
   vault: {
     isVaultUnlocked: true,
-    vaultKey: "vault-key-w396" as string | null,
+    vaultKey: "vault" as string | null,
     vaultOwnerToken: "vault-token-1" as string | null,
   },
   loadDomainDataWithBlob: vi.fn(),
@@ -234,7 +234,7 @@ beforeEach(() => {
   boundary.authUser = { uid: OWNER_ID };
   boundary.vault = {
     isVaultUnlocked: true,
-    vaultKey: "vault-key-w396",
+    vaultKey: "vault",
     vaultOwnerToken: "vault-token-1",
   };
   boundary.busState = {
@@ -773,7 +773,7 @@ describe("Location-v2 memory-only real end-to-end contracts", () => {
       // Re-seed and verify sign-out evicts canonical cache key via CacheService.invalidateUser().
       await act(async () => {
         boundary.vault.isVaultUnlocked = true;
-        boundary.vault.vaultKey = "vault-key-w396-2";
+        boundary.vault.vaultKey = "next-vault";
         boundary.vault.vaultOwnerToken = "vault-token-3";
         OneLocationStateResource.write(OWNER_ID, activeState);
         hook.rerender();

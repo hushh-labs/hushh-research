@@ -73,6 +73,8 @@ type Props = {
   getVaultOwnerToken?: () => string | null;
   recoverVaultOwnerToken?: () => Promise<string | null>;
   connectionRevision?: number;
+  /** False while `status` is only the last copy. Background work waits for the live answer. */
+  connectionLive?: boolean;
 };
 
 /** First-party Calendar reviews use the signed-in owner's Google grant. */
@@ -95,17 +97,17 @@ export function CalendarConnectedWorkspace(props: Props) {
     if (!renewed) throw new Error("FOLLOWUPS_SESSION_UNAVAILABLE");
     return renewed;
   }, [props.userId, getVaultOwnerToken, getVaultKey, retryOwnerTokenRenewal]);
+  const liveAccountIds = props.connectionLive === false ? [] : props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
+    ?? (props.status.connected ? ["default"] : []);
   useCalendarFollowupStartup({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });
   useCalendarSyncFeed({
     userId: props.userId,
-    accountIds: props.status.accounts?.filter(account => account.connected).map(account => account.account_id)
-      ?? (props.status.connected ? ["default"] : []),
+    accountIds: liveAccountIds,
     connectionRevision: props.connectionRevision ?? 0,
     getIdToken: props.getIdToken,
   });

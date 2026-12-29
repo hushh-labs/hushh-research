@@ -15,7 +15,7 @@ import { layoutTimeline } from "@/lib/calendar/calendar-timeline-model";
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
-import { meetingProvider } from "./calendar-schedule-presentation";
+import { calendarDate, meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger } from "./calendar-date-dialog";
 import { CalendarBannerCount, CalendarBannerHoliday, CalendarBannerSummary, CalendarBannerToday, CalendarHeroBanner } from "./calendar-hero-banner";
 import heroStyles from "./calendar-hero-banner.module.css";
@@ -33,6 +33,14 @@ const DURATIONS = [
 
 function dateText(date: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
+}
+
+/** When a day was last checked. A copy can be from another day, and then the hour alone would mislead. */
+function checkedLabel(checkedAt: string | undefined, zone: string, today: string) {
+  const at = Date.parse(checkedAt || "");
+  if (!Number.isFinite(at)) return "earlier";
+  const day = calendarDate(at, zone);
+  return day === today ? clockLabel(at, zone) : `${dateText(day, { day: "numeric", month: "short" })}, ${clockLabel(at, zone)}`;
 }
 
 /** The accounts the Schedule is showing: one, or every connected account. */
@@ -60,7 +68,10 @@ export type CalendarScheduleViewProps = {
   canRemove?: (event: CalendarEventSummary) => boolean;
   scope: string; onScope: (scope: string) => void;
   status: GoogleCalendarStatus; accounts: GoogleCalendarAccount[];
-  board: CalendarBoardDay | null; loading: boolean; error: string | null; onRetry: () => void;
+  board: CalendarBoardDay | null;
+  /** False while the day on screen is only its last copy: it shows meetings, and no free time or actions. */
+  live?: boolean; addDisabled?: boolean;
+  loading: boolean; error: string | null; onRetry: () => void;
   range: CalendarBoardRange | null; rangeError: string | null;
   brief: BriefState; briefKey: string; onBriefAction: (item: BriefItem, trigger: HTMLButtonElement) => void; briefBusy: boolean;
   selectedKey: string | null;
@@ -200,7 +211,7 @@ function FreeTime({ props, events, openings, complete, accountId, scoped, onBack
             onClick={() => setHours(value)}>{value === "next" ? "Next openings" : value === "weekday" ? "Weekday hours" : "All hours"}</button>)}
         </div> : null}
       </div>
-      {!complete ? <p className={styles.empty} role="status">Availability is incomplete until every account is checked.</p>
+      {!complete ? <p className={styles.empty} role="status">{props.live === false && !props.error ? "Checking free time…" : "Availability is incomplete until every account is checked."}</p>
         : slots.length ? <>
           {groups.filter(([, list]) => list.length).map(([name, list]) => <div key={name} className={styles.slotGroup}>{hours !== "next" ? <h3>{name}</h3> : null}
             <div className={styles.slotGrid}>{list.map(slot => <button key={slot.start} type="button" className={styles.slot} data-opening={slot.start} aria-haspopup="dialog" disabled={props.disabled}
@@ -227,7 +238,7 @@ export function scopedDayEvents(board: CalendarBoardDay | null, scope: string): 
 }
 
 export function CalendarScheduleView(props: CalendarScheduleViewProps) {
-  const { date, today, zone, now, period, board, loading, error } = props;
+  const { date, today, zone, now, period, board, loading, error, live: confirmed = true } = props;
   const [topic, setTopic] = useState<{ key: string; topic: string }>({ key: "", topic: "" });
   const scoped = useMemo(() => scopeAccounts(board, props.scope), [board, props.scope]);
   const multiAccount = scoped.length > 1;
@@ -241,7 +252,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
   const stripEvents = rangeEvents.length || !props.range ? rangeEvents : dayEvents;
   // Account filters select visible meetings and the booking destination only.
-  const complete = !error && Boolean(board?.complete && board.accounts.every(account => account.status === "complete"));
+  const complete = confirmed && !error && Boolean(board?.complete && board.accounts.every(account => account.status === "complete"));
   const openings = board?.shared_free_windows;
   const accountId = props.scope === "all" ? (scoped.length === 1 ? scoped[0]!.account_id : null) : props.scope;
   const accountIds = useMemo(() => (props.accounts.length ? props.accounts : board?.accounts ?? []).map(account => account.account_id), [props.accounts, board]);
@@ -250,7 +261,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const visibleCount = dayMeetingCount(dayEvents, bounds);
   const busyMeetings = meetings.filter(event => isBusyMeeting(event));
   const upNextText = nextMeetingLine((busyMeetings.length ? busyMeetings : meetings).map(event => eventInterval(event)!.start), { now, today: date === today, zone })
-    ?? (complete ? "All day open" : "Availability incomplete");
+    ?? (complete ? "All day open" : !confirmed && !error ? "Checking schedule…" : "Availability incomplete");
   const [picking, setPicking] = useState(false);
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
@@ -282,7 +293,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     setLocalOverlapConfirm(null);
     props.onDismissOverlapConfirmation?.();
   };
-  const clashes = props.onKeep ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now))
+  const clashes = props.onKeep && confirmed ? overlapClusters(dayEvents.filter(event => (eventInterval(event)?.end ?? 0) > now))
     .filter(group => !keptBothClusters.includes(group.map(occurrenceKey).sort().join("|")))
     .map(group => {
       const clusterKey = group.map(occurrenceKey).sort().join("|");
@@ -314,7 +325,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const live = meetings.filter(event => meetingPhase(event, now) === "live").length;
   const scheduleBannerDetail = !board ? "Checking schedule…" : live ? `${live} in progress` : upNextText;
 
-  const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
+  const addButton = props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled || props.addDisabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null;
   return <div className={styles.schedule} data-calendar-schedule data-period={period}>
     <section ref={sheet} className={styles.sheet} aria-labelledby="schedule-heading">
       <CalendarHeroBanner kind="schedule"
@@ -343,7 +354,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           : <CalendarDayTimelineSkeleton />}</div>
         : !board && error ? <div className={styles.state} role="alert"><p>{error}</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div>
         : board ? <>
-          {error ? <div className={styles.state} data-tone="warn" role="alert"><p>Latest refresh failed. Times below were last checked {board.checked_at ? clockLabel(Date.parse(board.checked_at), zone) : "earlier"}.</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div> : null}
+          {error ? <div className={styles.state} data-tone="warn" role="alert"><p>Latest refresh failed. Times below were last checked {checkedLabel(board.checked_at, zone, today)}.</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div> : null}
           {incomplete.map(account => <div key={account.account_id} className={styles.state} data-tone="warn" role="status"><p>{account.error || `${account.google_email} could not be checked.`} Its time is not confirmed.</p><button type="button" className={styles.fileLink} onClick={() => props.onRecover(account)}>{account.status === "needs_reauth" ? "Reconnect" : "Retry check"}</button></div>)}
           {scoped.some(account => account.unreadable_calendars.length) ? <div className={styles.state} role="status"><p>Event details are not shared for {scoped.flatMap(account => account.unreadable_calendars).map(calendar => calendar.name || calendar.id).join(", ")}. Their busy time is still checked.</p></div> : null}
           {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} onBack={() => props.onPeriod("day")} />
@@ -351,7 +362,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
                   <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
-                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={props.onRemove} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
+                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} onRemove={confirmed ? props.onRemove : undefined} canRemove={props.canRemove} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
               <FreeTimeDisclosure add={addButton} key={`${date}:${props.scope}:${zone}`}>{close => <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} onBack={close} />}</FreeTimeDisclosure>

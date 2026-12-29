@@ -100,9 +100,8 @@ Calendar Invitations reuses `calendar_invitations_` snapshots for
 time zone and query. Fresh tab returns skip authentication and provider reads;
 expired snapshots remain visible during revalidation. Confirmed calendar changes
 invalidate all owner invitation snapshots before broadcasting the refresh signal,
-including when the tab is unmounted. Sign-out and vault epoch changes purge them
-from memory. The [last copy](#last-copy-of-each-screen) rules decide what is sealed
-on the device. Credentials never are. RSVP review
+including when the tab is unmounted. Sign-out and vault epoch changes purge them.
+No invitation contents or credentials are persisted to device storage. RSVP review
 and confirmation, along with explicit invitation requests in chat, continue to
 use live provider requests.
 
@@ -687,7 +686,9 @@ behind it, also after the app was closed.
 - **Fences:** display follows the unlock generation, so a silent token renewal does
   not blank a screen. Writes and responses follow the vault session epoch.
 - **Never saved:** Location (positions, who shares, invite codes), Calendar
-  follow-ups, tokens, sessions, vault facts, route mappings, drafts and open email.
+  invitations and follow-ups, tokens, sessions, vault facts, route mappings and drafts.
+- **Not saved yet:** Mail. It stays in memory until every way to disconnect Gmail
+  removes its copies.
 - **One sign of work:** while a visited screen reads, one thin line runs left to
   right at the top (`.app-refresh-line`). No spinner or shape replaces the content.
 
