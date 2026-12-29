@@ -59,8 +59,8 @@ const IOS_DEFAULT_NOTIFICATION_ACTION =
  * never render a file name, recipient, request purpose, or provider copy.
  */
 export const DOCUMENT_SHARE_NOTIFICATION_COPY = {
-  title: "Document request",
-  body: "Open One for next steps.",
+  title: "Someone asked for a file",
+  body: "Tap to review the request and choose what to share.",
 } as const;
 
 function normalizedDocumentShareType(

@@ -49,7 +49,7 @@ import { useOneConversationSession } from "@/lib/agent/one-conversation-session"
 import { isNative } from "@/lib/capacitor/platform";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
-import { isFoundationPublicRoute } from "@/lib/navigation/routes";
+import { isFoundationPublicRoute, ROUTES } from "@/lib/navigation/routes";
 import {
   useVoiceSessionState,
   useVoiceSessionStore,
@@ -107,6 +107,17 @@ export function OneVoiceControl({
   const [pendingTypedPrompt, setPendingTypedPrompt] = useState<string | null>(
     null,
   );
+  const [stillWorkingPrompt, setStillWorkingPrompt] = useState<string | null>(
+    null,
+  );
+  const typedTurnWatchdogRef = useRef<number | null>(null);
+  const clearTypedTurnWatchdog = useCallback(() => {
+    if (typedTurnWatchdogRef.current !== null) {
+      window.clearTimeout(typedTurnWatchdogRef.current);
+      typedTurnWatchdogRef.current = null;
+    }
+    setStillWorkingPrompt(null);
+  }, []);
   const [micConsentPending, setMicConsentPending] = useState<{
     source: string;
   } | null>(null);
@@ -157,9 +168,16 @@ export function OneVoiceControl({
   const active = state.phase !== "idle";
   // A start that failed before the socket opened leaves the phase idle with
   // an error; the card still has to be seen.
-  const engaged = active || state.error !== null || pendingTypedPrompt !== null;
+  const engaged =
+    active ||
+    state.error !== null ||
+    pendingTypedPrompt !== null ||
+    stillWorkingPrompt !== null;
   const hasPanel =
-    engaged && (panelHasContent(state) || pendingTypedPrompt !== null);
+    engaged &&
+    (panelHasContent(state) ||
+      pendingTypedPrompt !== null ||
+      stillWorkingPrompt !== null);
   const panelOpen = hasPanel && !collapsed;
   const noNavbar =
     !user ||
@@ -181,16 +199,17 @@ export function OneVoiceControl({
     if (!active) setCollapsed(false);
   }, [active]);
   useEffect(() => {
-    if (pendingOpen || pickerOpen || errorCode || sosPublishing)
+    if (pendingOpen || pickerOpen || errorCode || sosPublishing || stillWorkingPrompt)
       setCollapsed(false);
-  }, [pendingId, pendingOpen, pickerOpen, errorCode, sosPublishing]);
+  }, [pendingId, pendingOpen, pickerOpen, errorCode, sosPublishing, stillWorkingPrompt]);
   useEffect(() => {
     if (!active) {
       setTyping(false);
       setDraft("");
       setPendingTypedPrompt(null);
+      clearTypedTurnWatchdog();
     }
-  }, [active]);
+  }, [active, clearTypedTurnWatchdog]);
   useEffect(() => {
     if (!pendingTypedPrompt) return;
     if (
@@ -274,6 +293,7 @@ export function OneVoiceControl({
   }, [session, state.phase]);
 
   const closeConversation = useCallback(() => {
+    clearTypedTurnWatchdog();
     setPendingTypedPrompt(null);
     setTyping(false);
     setDraft("");
@@ -283,9 +303,10 @@ export function OneVoiceControl({
       return;
     }
     session.stop("tap");
-  }, [session, state.phase]);
+  }, [clearTypedTurnWatchdog, session, state.phase]);
 
   const handoffTypedToChat = useCallback((text: string) => {
+    clearTypedTurnWatchdog();
     setPendingTypedPrompt(null);
     setTyping(false);
     setDraft("");
@@ -294,9 +315,40 @@ export function OneVoiceControl({
     useOneConversationSession.getState().createHandoff({
       reason: "user_requested",
       transcript: text,
+      fromMail: pathname.startsWith(ROUTES.GMAIL),
     });
     navigateToAgentChat();
-  }, []);
+  }, [clearTypedTurnWatchdog, pathname]);
+
+  useEffect(() => {
+    const last = state.transcript[state.transcript.length - 1];
+    if (last?.role === "one" && last.text.trim().length > 0) {
+      clearTypedTurnWatchdog();
+    }
+  }, [clearTypedTurnWatchdog, state.transcript]);
+
+  useEffect(() => () => clearTypedTurnWatchdog(), [clearTypedTurnWatchdog]);
+
+  const armTypedTurnWatchdog = useCallback(
+    (text: string, baselineOneCount: number) => {
+      clearTypedTurnWatchdog();
+      if (typeof window === "undefined") return;
+      typedTurnWatchdogRef.current = window.setTimeout(() => {
+        typedTurnWatchdogRef.current = null;
+        const snapshot = useVoiceSessionStore.getState().state;
+        const oneReplies = snapshot.transcript.filter(
+          (item) => item.role === "one" && item.text.trim().length > 0,
+        ).length;
+        if (oneReplies <= baselineOneCount) {
+          // Never stop or auto-resend a turn already accepted by the voice session:
+          // a tool call running past 12s could execute twice if re-dispatched to chat.
+          // Surface a calm "Still working" notice and let the person choose to move to chat.
+          setStillWorkingPrompt(text);
+        }
+      }, 12_000);
+    },
+    [clearTypedTurnWatchdog],
+  );
 
   const submitTyped = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -304,8 +356,14 @@ export function OneVoiceControl({
     if (!text) return;
     setDraft("");
     setCollapsed(false);
+    const baselineOneCount = useVoiceSessionStore
+      .getState()
+      .state.transcript.filter(
+        (item) => item.role === "one" && item.text.trim().length > 0,
+      ).length;
     if (active) {
       session.sendText(text);
+      armTypedTurnWatchdog(text, baselineOneCount);
       return;
     }
     if (!session.enabled) {
@@ -313,11 +371,12 @@ export function OneVoiceControl({
       return;
     }
     setPendingTypedPrompt(text);
+    armTypedTurnWatchdog(text, baselineOneCount);
     void session
       .start({ source: "typed" })
       .then(() => {
         const after = useVoiceSessionStore.getState().state;
-        if (after.error !== null) {
+        if (after.error !== null || after.phase === "error") {
           handoffTypedToChat(text);
           return;
         }
@@ -437,6 +496,16 @@ export function OneVoiceControl({
             state={state}
             controller={session}
             pendingUserText={pendingTypedPrompt}
+            stillWorkingPrompt={stillWorkingPrompt}
+            onMoveToChat={
+              stillWorkingPrompt
+                ? () => {
+                    const prompt = stillWorkingPrompt;
+                    session.stop("handoff");
+                    handoffTypedToChat(prompt);
+                  }
+                : undefined
+            }
             onCollapse={() => setCollapsed(true)}
             onClose={closeConversation}
             onOpenSettings={isNative() ? openMicrophoneSettings : undefined}

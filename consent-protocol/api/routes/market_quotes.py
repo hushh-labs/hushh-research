@@ -340,15 +340,24 @@ async def public_market_quotes(
         bool,
         Query(description="Tighten open-session freshness for active live views"),
     ] = False,
+    refresh: Annotated[
+        bool,
+        Query(description="Force bypass of L1/L2 quote cache for explicit live refresh requests"),
+    ] = False,
 ) -> dict[str, Any]:
     requested = normalize_symbols(symbols)
     if not requested:
         raise HTTPException(status_code=400, detail="No valid ticker symbols were provided.")
-    is_live = live is True
+    is_live = live is True or refresh is True
+    force_refresh = refresh is True
     fresh_ttl = (
-        provider_live_quote_ttl_seconds(requested)
-        if is_live
-        else provider_quote_cache_ttl_seconds(FRESH_TTL_SECONDS)
+        0
+        if force_refresh
+        else (
+            provider_live_quote_ttl_seconds(requested)
+            if is_live
+            else provider_quote_cache_ttl_seconds(FRESH_TTL_SECONDS)
+        )
     )
 
     us_requested = [s for s in requested if infer_symbol_exchange(s) == "US"]
@@ -367,19 +376,23 @@ async def public_market_quotes(
 
         cache_key = quotes_cache_key(us_requested, live=is_live)
         try:
-            (
-                payload,
-                us_stale,
-                us_age_seconds,
-                us_cache_tier,
-                us_cache_hit,
-            ) = await _get_or_refresh_public_module(
-                key=cache_key,
-                fresh_ttl_seconds=fresh_ttl,
-                stale_ttl_seconds=STALE_TTL_SECONDS,
-                fetcher=load_us,
-                warm_source="public_quotes_live" if is_live else "public_quotes",
-            )
+            if force_refresh:
+                payload = await load_us()
+                us_stale, us_age_seconds, us_cache_tier, us_cache_hit = False, 0, "live", False
+            else:
+                (
+                    payload,
+                    us_stale,
+                    us_age_seconds,
+                    us_cache_tier,
+                    us_cache_hit,
+                ) = await _get_or_refresh_public_module(
+                    key=cache_key,
+                    fresh_ttl_seconds=fresh_ttl,
+                    stale_ttl_seconds=STALE_TTL_SECONDS,
+                    fetcher=load_us,
+                    warm_source="public_quotes_live" if is_live else "public_quotes",
+                )
             us_quotes = payload.get("quotes") if isinstance(payload, dict) else {}
             if isinstance(us_quotes, dict):
                 resolved.update(us_quotes)

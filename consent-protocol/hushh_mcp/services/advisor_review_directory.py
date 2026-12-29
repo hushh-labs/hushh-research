@@ -80,7 +80,7 @@ def _get_schema_capabilities(conn, engine) -> dict[str, bool]:
 
 
 _NUMERIC_FEE_RATE_RE = re.compile(
-    r"(?:\d+(?:\.\d+)?\s*%|\$\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*(?:flat|/hr|hourly|retainer|year|yr|quarter|mo|plan|review|session))",
+    r"(?:\d+(?:\.\d+)?\s*(?:%|bps|basis\s+points?)|\$\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*(?:[-–]\s*\$?\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*)?(?:flat|/hr|hourly|retainer|year|yr|quarter|mo|plan|review|session))",
     re.IGNORECASE,
 )
 

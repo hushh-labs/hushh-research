@@ -184,17 +184,28 @@ def _matches_email_input(query: str, *, typed_search: bool) -> bool:
 
 
 def directory_contact_match_params(
-    query: str, *, name_only: bool = False, typed_search: bool = False
+    query: str,
+    *,
+    name_only: bool = False,
+    mail_only: bool = False,
+    typed_search: bool = False,
+    allow_phone_search: bool = True,
 ) -> dict[str, object]:
     """Literal contact fragments for SQL; name matching keeps its existing tiers."""
     query = query.strip().lower()
     escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-    variants = () if name_only else _directory_phone_queries(query)
+    variants = (
+        _directory_phone_queries(query)
+        if allow_phone_search and not (name_only or mail_only)
+        else ()
+    )
     return {
-        "name_search": typed_search or not query or bool(normalize_directory_name(query)),
+        "name_search": not mail_only
+        and (typed_search or not query or bool(normalize_directory_name(query))),
         "email_contains": (
             f"%{escaped}%"
-            if not name_only and _matches_email_input(query, typed_search=typed_search)
+            if not name_only
+            and _matches_email_input(query, typed_search=typed_search and not mail_only)
             else None
         ),
         # Match the entered digits anywhere so national numbers and partial
@@ -212,11 +223,15 @@ def directory_search_rank(
     phone_number: str | None = None,
     phone_verified: bool = False,
     name_only: bool = False,
+    mail_only: bool = False,
     typed_search: bool = False,
+    allow_phone_search: bool = True,
 ) -> int | None:
     """Rank names first, then email/verified-phone fragments, before pagination."""
     query = query.strip().lower()
-    if typed_search or not query or normalize_directory_name(query):
+    if not query:
+        return 0
+    if not mail_only and (typed_search or normalize_directory_name(query)):
         rank = (
             _typed_directory_name_rank(name, query)
             if typed_search
@@ -226,11 +241,19 @@ def directory_search_rank(
             return rank
     if name_only:
         return None
-    if _matches_email_input(query, typed_search=typed_search) and query in (email or "").lower():
+    if (
+        _matches_email_input(query, typed_search=typed_search and not mail_only)
+        and query in (email or "").lower()
+    ):
         return 4
-    variants = _directory_phone_queries(query)
-    if phone_verified and any(
-        digits in re.sub(r"[^0-9]", "", phone_number or "") for digits in variants
+    if (
+        allow_phone_search
+        and not mail_only
+        and phone_verified
+        and any(
+            digits in re.sub(r"[^0-9]", "", phone_number or "")
+            for digits in _directory_phone_queries(query)
+        )
     ):
         return 4
     return None

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expectMailPlace, goToMail, mailMenu, openMailMenu } from "@/__tests__/utils/mail-places";
+import { expectMailPlace, goToMail, mailMenu, mailTab, openMailMenu } from "@/__tests__/utils/mail-places";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setFlagsFromString } from "node:v8";
@@ -854,6 +854,18 @@ describe("Places in Mail", () => {
     expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts");
   });
 
+  it("keeps a count it read when a later read fails", async () => {
+    const view = render(<Sections />);
+    await screen.findByText("work subject 1");
+    expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts, 2");
+    const counts = mail.folderCounts.mock.calls.length;
+    mail.folderCounts.mockRejectedValue(new Error("synthetic"));
+    view.rerender(<Sections draftsChanged={1} />);
+    await waitFor(() => expect(mail.folderCounts.mock.calls.length).toBe(counts + 1));
+    await act(async () => undefined);
+    expect(screen.getByRole("menuitemradio", { name: "Drafts, 2" })).toBeVisible();
+  });
+
   describe("the owner's own labels", () => {
     const trips = (id: string, count: number | null) => ({ id, name: id === "Label_9" ? "trips" : "Trips", count });
     beforeEach(() => {
@@ -886,6 +898,7 @@ describe("Places in Mail", () => {
       fireEvent.click(both!);
       expect(await screen.findByText("away subject 1")).toBeVisible();
       expect(screen.getByRole("heading", { name: "Trips" })).toBeVisible();
+      expect(mailTab("Trips")).toHaveAttribute("aria-selected", "true");
       expect(mail.page.mock.calls.map(([box, input]) => [box, input.folder, input.label])).toEqual([[work, "label", "Label_1"], [home, "label", "Label_9"]]);
       expect(window.location.search).toBe("?label=account-work.Label_1");
       fireEvent.click(tool("trip subject 2", "Archive"));

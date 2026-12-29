@@ -167,6 +167,36 @@ async def test_a_message_without_files_is_unchanged_and_gmail_size_refusal_is_a_
     assert refused.value.code == "GMAIL_ATTACHMENT_TOO_LARGE" and refused.value.status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("status", "reason", "code", "asked"),
+    [
+        (403, "rateLimitExceeded", "GMAIL_BUSY", 3),
+        (429, "rateLimitExceeded", "GMAIL_BUSY", 3),
+        (403, "insufficientPermissions", "GMAIL_MODIFY_PERMISSION_REQUIRED", 1),
+        (500, "backendError", "GMAIL_MAILBOX_OUTCOME_UNKNOWN", 1),
+    ],
+)
+async def test_only_a_busy_gmail_is_asked_to_send_again(monkeypatch, status, reason, code, asked):
+    monkeypatch.setattr("hushh_mcp.services.pod_gmail_mailbox._WAITS", (0, 0))
+    answers: list[httpx.Response] = []
+
+    def gmail(request: httpx.Request) -> httpx.Response:
+        if len(answers) == asked:
+            return httpx.Response(200, json={"id": "sent-1", "threadId": "t"})
+        answers.append(httpx.Response(status, json={"error": {"errors": [{"reason": reason}]}}))
+        return answers[-1]
+
+    service = PodGmailMailboxActions("owner", transport=httpx.MockTransport(gmail))
+    draft = {"to": ["lab@example.test"], "subject": "Re: A", "body": "Hi"}
+    with pytest.raises(GmailApiError) as refused:
+        await service.deliver_thread_reply("token", draft, {"thread_id": "t"})
+    assert (refused.value.code, len(answers)) == (code, asked)
+    if code == "GMAIL_BUSY":
+        answers.pop()  # Gmail refuses once more, then takes it.
+        result = await service.deliver_thread_reply("token", draft, {"thread_id": "t"})
+        assert result["status"] == "sent"
+
+
 def _scoped_service(monkeypatch, staging: AttachmentStaging):
     import hushh_mcp.services.pod_gmail_mailbox as module
 

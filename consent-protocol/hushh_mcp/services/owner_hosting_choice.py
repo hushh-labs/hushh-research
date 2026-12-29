@@ -26,8 +26,7 @@ async def write_cloud_setup_marker(user_id: str) -> None:
         from hushh_mcp.services.vault_keys_service import VaultKeysService
 
         service = VaultKeysService()
-        state = await service.get_pre_vault_state(user_id)
-        current = list(state.get("setupCapabilityIds") or [])
+        current = await service.read_setup_capability_ids(user_id)
         if "cloud" not in current:
             await service.update_pre_vault_state(
                 user_id=user_id,

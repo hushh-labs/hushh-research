@@ -1056,8 +1056,19 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
       ? (fin.profile as Record<string, unknown>)
       : null;
+  const profilePrefsObj =
+    profileObj?.preferences &&
+    typeof profileObj.preferences === "object" &&
+    !Array.isArray(profileObj.preferences)
+      ? (profileObj.preferences as Record<string, unknown>)
+      : null;
   const rawRiskProfile = readString(
-    profileObj?.risk_profile ?? profileObj?.risk_tolerance ?? fin.risk_profile ?? fin.risk_tolerance,
+    profilePrefsObj?.risk_profile ??
+      profilePrefsObj?.risk_tolerance ??
+      profileObj?.risk_profile ??
+      profileObj?.risk_tolerance ??
+      fin.risk_profile ??
+      fin.risk_tolerance,
   );
   if (rawRiskProfile) {
     lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);

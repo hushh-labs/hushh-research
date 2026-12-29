@@ -233,6 +233,7 @@ tests/services/test_mail_card_copy.py
 tests/services/test_mail_found_answer.py
 tests/services/test_mail_show_more.py
 tests/services/test_mail_hard_intelligence.py
+tests/services/test_mail_hard_qualification.py
 tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
 tests/services/test_email_delegated_read.py

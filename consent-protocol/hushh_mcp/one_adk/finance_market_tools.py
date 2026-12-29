@@ -370,7 +370,7 @@ async def _fetch_quote_uncached(symbol: str) -> dict[str, Any] | None:
         try:
             if pod_mode():
                 hub_payload = await asyncio.wait_for(
-                    _fetch_hub_public_quotes([symbol]),
+                    _fetch_hub_public_quotes([symbol], live=True),
                     timeout=_FETCH_TIMEOUT_SECONDS,
                 )
                 parsed_hub = _quote_row(
@@ -560,7 +560,7 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
                 if pod_mode():
                     try:
                         batch_payload = await asyncio.wait_for(
-                            _fetch_hub_public_quotes(fresh_syms),
+                            _fetch_hub_public_quotes(fresh_syms, live=True),
                             timeout=_FETCH_TIMEOUT_SECONDS,
                         )
                     except Exception:  # noqa: BLE001

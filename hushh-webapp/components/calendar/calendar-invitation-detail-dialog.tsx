@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
+import { ChevronDown, ChevronUp, Copy, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -11,10 +11,10 @@ import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON } from "@/lib/calendar/calendar-invitation-replies";
 import {
-  compactRange, friendlyName, intervalOf, organizerName,
+  allDayInvitationLabel, compactRange, friendlyName, intervalOf, organizerName,
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
-import { seriesSummary } from "@/lib/calendar/invitation-series";
+
 import type { Scope } from "@/lib/calendar/invitation-review";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
@@ -131,12 +131,12 @@ export function InvitationDetailDialog({
   const [guestsOpen, setGuestsOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
-  const when = event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "All day");
+  const when = allDayInvitationLabel(event) || event.next_time || (span ? fullDateTimeLine(span.start, span.end, zone) : "");
   const allDay = Boolean(event.start?.date);
   const orgName = organizerName(event.organizer);
   const conferenceUrl = event.response_status === "accepted" ? safeMeetingUrl(event.conference_url) : null;
   const provider = conferenceUrl ? meetingProvider(event) : null;
-  const htmlLink = safeMeetingUrl(event.html_link);
+
 
   const guests = useMemo(() => {
     const list: { key: string; name: string; email?: string; isOrganizer: boolean }[] = [];
@@ -220,11 +220,6 @@ export function InvitationDetailDialog({
                   <DropdownMenuItem onSelect={() => void copy([title, when, conferenceUrl ? `Link: ${conferenceUrl}` : ""].filter(Boolean).join("\n"), "Meeting details copied.")}>
                     <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
                   </DropdownMenuItem>
-                  {htmlLink ? (
-                    <DropdownMenuItem onSelect={() => window.open(htmlLink, "_blank", "noopener,noreferrer")}>
-                      <ExternalLink aria-hidden size={14} className="mr-2" />Open in Google Calendar
-                    </DropdownMenuItem>
-                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
               <button type="button" className={meeting.circleBtn} aria-label="Close" disabled={busy} onClick={onClose}>
@@ -239,7 +234,7 @@ export function InvitationDetailDialog({
               <div className={meeting.titleBlock}>
                 <DialogTitle className={meeting.title}>{title}</DialogTitle>
                 <p className={meeting.subtitle}>{when}</p>
-                {event.recurring_event_id || event.series_available ? <p className={meeting.subtitle}>{seriesSummary(event)}</p> : null}
+
               </div>
             </div>
 
@@ -259,7 +254,7 @@ export function InvitationDetailDialog({
               </section>
             ) : null}
 
-            {event.conflict_summary ? <p>{event.conflict_summary}</p> : clashes.length ? (
+            {event.conflicts?.length && event.conflict_summary ? <p>{event.conflict_summary}</p> : clashes.length ? (
               <p className={styles.clashNote}>
                 Overlaps {clashes.map(clash => clash.title).join(", ")}.{offerRange && onOfferTime ? ` ${offerRange} could work instead.` : ""}
               </p>

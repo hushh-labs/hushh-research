@@ -436,7 +436,12 @@ def _normalize_hub_public_quote_row(row: Any) -> Dict[str, Any] | None:
     }
 
 
-async def _fetch_hub_public_quotes(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+async def _fetch_hub_public_quotes(
+    symbols: List[str],
+    *,
+    live: bool = False,
+    force_refresh: bool = False,
+) -> Dict[str, Dict[str, Any]]:
     """Read public shared L1/L2 quotes from the Hub inside Private Pods (zero PII/identity).
 
     Private Pods hold no Postgres credentials and no paid Finnhub/FMP API keys.
@@ -460,6 +465,11 @@ async def _fetch_hub_public_quotes(symbols: List[str]) -> Dict[str, Dict[str, An
 
     url = f"{base}/api/market/quotes"
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    params: dict[str, str] = {"symbols": ",".join(normalized)}
+    if live:
+        params["live"] = "true"
+    if force_refresh:
+        params["refresh"] = "true"
     try:
         async with market_http_client(
             profile="hub_public_quotes",
@@ -467,7 +477,7 @@ async def _fetch_hub_public_quotes(symbols: List[str]) -> Dict[str, Dict[str, An
             headers=headers,
             client_cls=httpx.AsyncClient,
         ) as client:
-            res = await client.get(url, params={"symbols": ",".join(normalized)})
+            res = await client.get(url, params=params)
         if res.status_code != 200:
             logger.debug(
                 "[Market Data Fetcher] Hub public quotes returned HTTP %s for %d symbols",
@@ -1630,7 +1640,7 @@ async def _legacy_fetch_market_data_batch(
     if pod_mode() and not finnhub_enabled and not pmp_enabled and hub_base_url():
         hub_started_at = time.perf_counter()
         hub_requested_at = time.time()
-        hub_resolved = await _fetch_hub_public_quotes(missing)
+        hub_resolved = await _fetch_hub_public_quotes(missing, live=True)
         if hub_resolved:
             _cache_batch_quotes(
                 list(hub_resolved.values()),

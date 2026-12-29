@@ -74,7 +74,7 @@ for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"] as c
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     const card = page.getByRole("article", { name: "QA Standup" });
     await expect(card).toHaveCount(1);
-    await expect(card.getByText("Weekdays · 65 upcoming", { exact: true })).toBeVisible();
+    await expect(card.getByText("Weekdays · 65 upcoming", { exact: true })).toHaveCount(0);
     await expect.poll(() => card.evaluate(element => {
       const panel = element.closest('[role="tabpanel"]')!;
       return panel.getBoundingClientRect().left - panel.closest("[data-swipe-views-root]")!.getBoundingClientRect().left;
