@@ -77,6 +77,10 @@ cost on a phone is JavaScript and compositing:
 2. **Custom-property writes on `<html>` per frame.** Each one invalidates
    style for the whole document. Per-frame writers write on the element that
    consumes the value (the pattern in `hushh-webapp/lib/navigation/top-shell-tab-swipe-progress.ts`).
+   The same holds for a one-time write, and for any large container: a custom
+   property is inherited, so one value on the chat restyled every message. If
+   it must sit high in the tree, register it with `@property` and
+   `inherits: false`.
 3. **Body-wide subtree `MutationObserver`s.** They wake on every streamed
    token and every marker move. Observe the owning element or use explicit
    triggers (route settle, theme flip, resize, scroll idle).
@@ -112,6 +116,30 @@ cost on a phone is JavaScript and compositing:
     transcript items, structured cards, and dynamic chunks render inside bounded
     error boundaries with guarded `ChunkLoadError` recovery so no malformed
     record or rollout skew wedges `GlobalError`.
+11. **Selectors that make every small change recheck the page.** Tailwind's
+    `group-has-*`, `peer-has-*` and `group-last` helpers, a page-wide `:has()`,
+    and `[class~="..."]` leave the browser unable to tell what changed, so it
+    restyles everything below. On an S24 a short chat reply caused 11 rounds of
+    5,100 to 6,470 elements, 66 to 99 ms each. Use a plain class or a data
+    attribute on the element itself; page state goes through
+    `hushh-webapp/lib/ui/page-marks.ts`. After removing them, a class change on
+    `<html>` touched 5 elements instead of 1,123 in a local browser.
+12. **Starting work inside a gesture.** Saving, loading or mounting while
+    something moves costs frames. Pass it to `afterMotion` from the shared
+    `motion-activity` module, which runs it once nothing is moving.
+
+To find the cause of a slow frame, record a Chrome trace with
+`disabled-by-default-devtools.timeline.invalidationTracking` and its `.stack`
+category. It names the element, the selector and the function that caused each
+restyle. The first long task in a trace is the recording starting.
+
+**Leaving and coming back.** A screen that slides away keeps its own header
+height and top space until it is gone, or its content jumps. The way back uses
+the same spring as the way in. A screen seen before opens on its last saved
+copy and refreshes behind it, with one loading sign: the edge of the title on
+Chat, Dashboard, Connect and Feed, the thin line at the top everywhere else. A
+saved copy only paints. It never answers a permission, a balance or free time,
+and it never enables a button.
 
 Load-bearing settings this program never touches: the Keyboard
 `resize: "none"` contract and `--kb-height`, `ios.scrollEnabled: false` and
@@ -430,6 +458,8 @@ table lives in the baseline report and re-ranks the remaining work.
   `hushh-webapp/__tests__/lib/ambient-chrome.test.ts` (no `<html>` writes, no body
   observer), `hushh-webapp/__tests__/components/agent-voice-edge-glow.test.tsx` (idle
   glow does nothing) each hold one fix in place.
+- `hushh-webapp/__tests__/lib/ui/page-marks.test.ts` refuses the selectors in
+  point 11.
 - Any change to the shell scroll engines, sheets, streaming or the masks
   ships with before/after probe numbers in the commit message.
 
