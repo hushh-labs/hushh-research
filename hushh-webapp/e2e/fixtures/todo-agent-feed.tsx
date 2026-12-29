@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TodoListPage } from "../../components/todos/todo-list-page";
 import { OneAgentProfileSheet } from "../../components/agent/one-agent-profile-sheet";
@@ -11,17 +11,6 @@ function Fixture() {
   const state = useFixture();
   const params = new URLSearchParams(window.location.search);
   const fullProfile = params.has("profile");
-  const openTasks = fullProfile && !params.has("approvals");
-  useEffect(() => {
-    if (!openTasks) return;
-    const timer = setTimeout(() => {
-      const tab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-        .find(button => button.textContent?.includes("To-do"));
-      tab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-      tab?.click();
-    }, 100);
-    return () => clearTimeout(timer);
-  }, [openTasks]);
   const [mount, setMount] = useState(0);
   const [preview, setPreview] = useState(false);
   const { user, userId } = useAuth();

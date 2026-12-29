@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.middleware import require_firebase_auth, require_vault_owner_token
 from api.routes.one.location import _user_id
 from hushh_mcp.services.public_profile_discovery_service import (
-    CONSENT_VERSION,
+    ACCEPTED_CONSENT_VERSIONS,
     ProfileDiscoveryError,
     PublicProfileDiscoveryService,
 )
@@ -118,7 +118,7 @@ async def start_profile_discovery(
     payload: DiscoveryStartRequest,
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    if payload.consent_version != CONSENT_VERSION or payload.consent is not True:
+    if payload.consent_version not in ACCEPTED_CONSENT_VERSIONS or payload.consent is not True:
         raise HTTPException(
             status_code=422,
             detail={

@@ -118,6 +118,21 @@ describe("one card for a conversation with several requests", () => {
     ...over,
   });
 
+  it("carries a meeting interval separately from the reply deadline and ignores invalid intervals", () => {
+    const slot = { date: "2026-12-28", start: "22:45", end: "23:00", time_zone: "Asia/Kolkata" };
+    const read = (change: Record<string, unknown>) => {
+      const ask = obligation({ request_type: "meeting_request", meeting_proposal: { ...slot, ...change } });
+      return parseMailBrief(brief({ attention: [attention({ obligations: [ask] })] })).attention[0]!.obligations[0]!;
+    };
+    expect(read({})).toMatchObject({
+      due: { date: "2026-11-24" },
+      meetingProposal: { date: slot.date, start: slot.start, end: slot.end, timeZone: slot.time_zone },
+    });
+    for (const change of [{ date: "2026-02-30" }, { end: "20:00" }, { start: "25:00" }, { time_zone: "Unknown/Zone" }]) {
+      expect(read(change).meetingProposal).toBeUndefined();
+    }
+  });
+
   it("reads every obligation with its own proof, due date and state", () => {
     const settled = obligation({
       id: "obl_2",

@@ -35,7 +35,7 @@ describe("PublicProfileDiscoveryCard", () => {
 
     await waitFor(() => expect(mocks.start).toHaveBeenCalledWith("firebase-token", {
       consent: true,
-      consentVersion: "public_profile_discovery_v2",
+      consentVersion: "public_profile_discovery_v3",
       externalPhoneConsent: false,
     }));
   });

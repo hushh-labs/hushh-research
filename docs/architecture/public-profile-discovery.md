@@ -32,7 +32,7 @@ flowchart LR
 ## Current flow
 
 After verified-phone onboarding, the setup hub offers an optional, explicit
-one-time public-web search. Consent v2 discloses use of the account name,
+one-time public-web search. Consent v3 discloses use of the account name,
 account email, and any submitted search hints. The profile name, source-linked
 findings, and public profile URL may be retained in the restricted pool for
 future exact-profile matches; this release has no scheduled pool refresh or

@@ -130,7 +130,7 @@ export function PublicProfileDiscoveryCard({ userId, onboarding = false }: { use
     try {
       const next = await PublicProfileDiscoveryService.start(await user.getIdToken(), {
         consent: true,
-        consentVersion: "public_profile_discovery_v2",
+        consentVersion: "public_profile_discovery_v3",
         externalPhoneConsent: phoneConsent,
         ...(nameHint.trim() ? { name: nameHint.trim() } : {}),
         ...(emailHint.trim() ? { email: emailHint.trim() } : {}),

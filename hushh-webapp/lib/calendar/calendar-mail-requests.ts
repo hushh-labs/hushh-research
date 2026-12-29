@@ -1,3 +1,4 @@
+import type { MeetingProposal } from "@/lib/mail/mail-brief-client";
 import type { MailLane } from "@/lib/mail/private-mail-session";
 import { mailboxTasks, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { visibleAttention } from "@/lib/mail/mail-reminder-model";
@@ -10,6 +11,7 @@ export type MailRequest = {
   person: string;
   detail: string;
   meeting: boolean;
+  proposal?: MeetingProposal;
   documents: boolean;
   mailbox: string;
   /** The mailbox and email this came from, so it can be opened and answered without leaving Calendar. */
@@ -48,7 +50,7 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
     const pending = mailboxTasks(tracked, [box]).filter(row => row.task.status === "pending");
     const shown = new Set<string>();
     const add = (key: string, title: string, person: string, detail: string, due: string | null, waiting: boolean, meeting: boolean, documents: boolean, day: string,
-      from: Pick<MailRequest, "source" | "quote" | "kind" | "task">) => {
+      from: Pick<MailRequest, "source" | "quote" | "kind" | "task" | "proposal">) => {
       const id = JSON.stringify([account.account_id, box.account, box.connection, key]);
       requests.push({ action: { id, title, due, meetingDate: day, series: id, done: false, completedAt: null,
         occurrenceRef: "", mail: { accountId: account.account_id, requestId: key, waiting } },
@@ -71,7 +73,8 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
           if (!meeting && !documents && !task) continue;
           add(ask.id, ask.title, card.person, ask.summary || ask.reason, ask.due?.date ?? null,
             waiting, meeting, documents, source.on,
-            { source: source.sourceId, quote: source.quote, kind: ask.kind === "follow_up" ? "follow_up" : "reply", task });
+            { ...(meeting && !ask.rescheduleMissed && !ask.due?.revisedFrom && !ask.evidence.some(item => item.role === "update") && ask.meetingProposal ? { proposal: ask.meetingProposal } : {}),
+              source: source.sourceId, quote: source.quote, kind: ask.kind === "follow_up" ? "follow_up" : "reply", task });
         }
       }
     }
