@@ -143,6 +143,59 @@ class LiveConsentBoundaryPlugin(BasePlugin):
         step_finished(str(getattr(tool_context, "function_call_id", "")))
 
 
+class LiveOwnerFinanceStatePlugin(BasePlugin):
+    """Inject per-invocation ``temp:`` pod owner and portfolio mirror state for Live Voice.
+
+    ADK 2.15 ``InMemorySessionService.create_session`` strips ``temp:`` keys from initial
+    session state, so private pod owner authority and pre-loaded portfolio mirror state must
+    be attached per invocation via plugin callbacks rather than ``create_session(state=...)``.
+    """
+
+    def __init__(
+        self,
+        *,
+        owner_user_id: str,
+        session_id: str,
+        portfolio_mirror: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(name="live_owner_finance_state")
+        self._owner_user_id = str(owner_user_id or "").strip()
+        self._session_id = str(session_id or "").strip()
+        self._portfolio_mirror = (
+            dict(portfolio_mirror) if isinstance(portfolio_mirror, dict) else None
+        )
+
+    def _apply_to_state(self, state: Any) -> None:
+        if state is None or not self._owner_user_id:
+            return
+        from hushh_mcp.one_adk.native_portfolio_context import (
+            STATE_IN_POD_PORTFOLIO_MIRROR,
+            STATE_PORTFOLIO_THREAD_ID,
+        )
+
+        state["temp:one_authenticated_pod_owner"] = self._owner_user_id
+        if self._session_id:
+            state[STATE_PORTFOLIO_THREAD_ID] = self._session_id
+        if self._portfolio_mirror is not None:
+            existing = state.get(STATE_IN_POD_PORTFOLIO_MIRROR) if hasattr(state, "get") else None
+            if existing is None:
+                state[STATE_IN_POD_PORTFOLIO_MIRROR] = self._portfolio_mirror
+
+    async def before_run_callback(self, *, invocation_context: Any) -> Any | None:
+        session = getattr(invocation_context, "session", None)
+        state = getattr(session, "state", None)
+        self._apply_to_state(state)
+        return None
+
+    async def before_tool_callback(
+        self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any
+    ) -> dict[str, Any] | None:
+        del tool, tool_args
+        state = getattr(tool_context, "state", None)
+        self._apply_to_state(state)
+        return None
+
+
 class LiveCaMeLTaintPlugin(BasePlugin):
     """Per-turn CaMeL untrusted-read barrier for long-lived BIDI invocations.
 
