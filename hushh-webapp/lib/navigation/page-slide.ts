@@ -41,6 +41,24 @@ const DIM = 0.12;
 const ROUTE_WAIT_MS = 1500;
 
 type Rest = { settle(): void };
+
+/**
+ * Inline and important on purpose: the reset hides `[hidden]` from inside a
+ * cascade layer, and an important layered rule beats any important rule here.
+ */
+function force(element: HTMLElement, styles: Record<string, string>): () => void {
+  const before = Object.keys(styles).map((name) => [name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)] as const);
+  for (const [name, value] of Object.entries(styles)) element.style.setProperty(name, value, "important");
+  return () => {
+    for (const [name, value, priority] of before) {
+      // React wrote a newer value while the page moved. That one is right.
+      if (element.style.getPropertyPriority(name) !== "important") continue;
+      if (value) element.style.setProperty(name, value, priority);
+      else element.style.removeProperty(name);
+    }
+  };
+}
+
 let current: (PageSlide & { regrab(): boolean; dispose(): void }) | null = null;
 
 function reducedMotion(): boolean {
@@ -64,14 +82,17 @@ function reveal(pane: HTMLElement): Rest | null {
     ? Array.from(host.children).filter((node): node is HTMLElement =>
       node instanceof HTMLElement && node.style.display === "none")
     : [];
+  // An empty pane was never opened, so there is no page to show.
   if (!scroller || !host || asleep.length === 0) return null;
   for (const node of asleep) node.style.removeProperty("display");
   pane.dataset.pageSlideUnder = "";
+  const restore = force(pane, { display: "block", visibility: "visible", "content-visibility": "visible" });
   const top = Number(scroller.dataset.retainedScrollTop);
   if (top > 0) scroller.scrollTop = top;
   return {
     settle() {
       delete pane.dataset.pageSlideUnder;
+      restore();
       // Still hidden to React: put back exactly what Activity had written.
       if (pane.hidden) for (const node of asleep) node.style.setProperty("display", "none", "important");
     },
@@ -99,6 +120,7 @@ export function openPageSlide(href: string): PageSlide | null {
   // The canvas belongs to the body, so the moving page needs its own copy.
   page.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
   frame.insertBefore(shade, page);
+  const restoreDeck = force(deck, { display: "block" });
 
   const tracks: CompositorSpringTrack[] = [
     { element: page, property: "transform", format: (x) => `translate3d(${Math.max(0, x)}px, 0, 0)` },
@@ -125,6 +147,7 @@ export function openPageSlide(href: string): PageSlide | null {
     spring?.cancel();
     spring = null;
     under.settle();
+    restoreDeck();
     for (const track of tracks) track.element.style.removeProperty(track.property);
     page.style.removeProperty("background-color");
     shade.remove();
