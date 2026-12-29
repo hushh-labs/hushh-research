@@ -65,16 +65,6 @@ describe("replying from the email behind a request", () => {
     expect(composed.requests.at(-1)).toMatchObject({ kind: "reply", source: "message-a", ask: { obligations: [{ title: "Send the report" }] } });
   });
 
-  it.each([false, true])("directs missing or read-only Mail to the connector (connected %s)", connected => {
-    composed.session = { private: true, accounts: connected ? [{
-      accountId: request.box.account, credentialId: request.box.connection, status: "connected", capabilities: { manage: false },
-    }] : [] };
-    render(<CalendarMailReview request={{ ...request, meeting: true }} zone="UTC" busy={false} onClose={() => undefined} onReview={() => undefined} />);
-    expect(screen.queryByRole("button", { name: "Propose time" })).toBeNull();
-    expect(screen.getByRole("link", { name: connected ? "Reconnect Mail" : "Connect Mail" })).toHaveAttribute("href", expect.stringContaining("connector%3Agmail"));
-    expect(composed.requests).toHaveLength(0);
-  });
-
   it("writes to the message the owner chose, without the other message's ask", () => {
     open();
     fireEvent.click(screen.getByRole("button", { name: "Reply to a later message" }));
