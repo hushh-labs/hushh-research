@@ -27,10 +27,12 @@ const embla = vi.hoisted(() => ({
   engine: undefined as ReturnType<EmblaCarouselType["internalEngine"]> | undefined,
 }));
 
-vi.mock("embla-carousel-react", () => ({
-  default: (options: Record<string, unknown>) => {
+vi.mock("embla-carousel", () => ({
+  default: (node: HTMLElement, options: Record<string, unknown>) => {
+    embla.ref(node);
     embla.options = options;
     embla.api ??= {
+        destroy: vi.fn(),
         selectedScrollSnap: () => embla.selectedIndex,
         scrollProgress: () => embla.scrollProgress,
         scrollTo: embla.scrollTo,
@@ -49,7 +51,7 @@ vi.mock("embla-carousel-react", () => ({
           if (!handlers?.size) embla.listeners.delete(event);
         },
       };
-    return [embla.ref, embla.api];
+    return embla.api;
   },
 }));
 

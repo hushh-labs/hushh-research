@@ -3,13 +3,13 @@
 import React, {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import type { EmblaCarouselType } from "embla-carousel";
-import useEmblaCarousel from "embla-carousel-react";
+import EmblaCarousel, { type EmblaCarouselType } from "embla-carousel";
 
 import {
   registerTopShellTabPager,
@@ -218,6 +218,7 @@ function isNestedHorizontalScrollTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const marked = target.closest<HTMLElement>(`[${SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR}]`);
   if (marked) {
+    if (isMotionActive()) return true;
     // When a horizontal sub-rail does not actually overflow, let the root
     // workspace pager own horizontal gestures across the body.
     if (marked.scrollWidth > 0 && marked.clientWidth > 0 && marked.scrollWidth <= marked.clientWidth + 4) {
@@ -232,7 +233,7 @@ function findEdgePinnedHorizontalRail(
   target: EventTarget | null,
   rootNode: HTMLElement | null,
 ): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
+  if (!(target instanceof Element) || isMotionActive()) return null;
   // Fast attribute path first: avoid walking ancestors or calling
   // getComputedStyle on every touchstart when a horizontal rail is marked.
   const marked = target.closest<HTMLElement>(
@@ -514,8 +515,6 @@ export function SwipeViews({
   holdHeightDuringTransition = true,
   className,
 }: SwipeViewsProps) {
-  // Embla compares callback source text when resolving option changes, so a
-  // new closure alone cannot refresh a loading/locked gesture guard.
   const disabledRef = useRef(disabled);
   const dragClickPending = useRef(false);
   const suppressDraggedControlClickUntilRef = useRef(0);
@@ -553,53 +552,63 @@ export function SwipeViews({
     },
     [velocityTracker],
   );
-  const [direction, setDirection] = useState<"ltr" | "rtl">("ltr");
-  const [emblaRef, emblaApi] = useEmblaCarousel({
-    direction,
-    loop: false,
-    dragFree: false,
-    // Every pane rests with its own left edge on the viewport's. Embla's
-    // defaults centre a pane and pull the last one back to the end of the
-    // content, which is the same place only while a pane is exactly as wide as
-    // the viewport. `panelGap` makes it wider, and moved those stops.
-    align: "start",
-    containScroll: false,
-    // Query-backed panes must feel like a direct workspace selection rather
-    // than a second route transition. Embla's duration is its spring-like
-    // snap parameter (not milliseconds); 16 is deliberately quicker than
-    // the default while retaining enough motion for the live tab underline.
-    duration: 16,
-    dragThreshold: DRAG_THRESHOLD,
-    skipSnaps: false,
-    // Pane content streams, charts, and cached resources change height often.
-    // Embla's default ResizeObserver reacts to every observed target -- the
-    // container AND each individual slide -- so that frequent per-slide
-    // height churn re-triggered the horizontal engine and produced a visible
-    // hitch on Finance. But disabling it outright (the previous fix) meant
-    // Embla's cached container width goes stale the moment it drifts from
-    // its value at mount (font load, sidebar/app-shell chrome settling, a
-    // scrollbar appearing) and never self-corrects, since the window-resize
-    // fallback below only fires on actual browser-window resizes. A stale
-    // width makes every later scrollTo() land at a fraction of a real slide
-    // width instead of a clean multiple of it -- the two panes then render
-    // partially overlapped rather than one fully off-screen. Scoping the
-    // watcher to entries whose target is the container itself keeps it
-    // width-accurate against ANY resize cause while still ignoring the
-    // per-slide entries that caused the original hitch.
-    // One shared width reconciler below owns resize admission and defers it
-    // during a drag. Embla's independent observer must not race that owner.
-    watchResize: false,
-    watchDrag,
-  });
-  const attachViewport = useCallback((node: HTMLDivElement | null) => {
-    if (node) setDirection(node.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr");
-    emblaRef(node);
-  }, [emblaRef]);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const retained = useRef<EmblaCarouselType | null>(null);
+  const slides = JSON.stringify([panelGap, ...options.map(option => option.value)]);
+  const [pager, setPager] = useState<{ slides: string; api: EmblaCarouselType }>();
+  const emblaApi = pager?.slides === slides ? pager.api : undefined;
   const panels = useMemo(() => React.Children.toArray(children), [children]);
   const selectedIndex = options.findIndex((option) => option.value === activeValue);
   const activeIndex = Math.max(0, selectedIndex);
   const activeIndexRef = useRef(activeIndex);
   useLayoutEffect(() => { activeIndexRef.current = activeIndex; }, [activeIndex]);
+
+  // Activity disconnects layout and passive effects, but leaves insertion
+  // effects installed until the slides change or this owner is deleted.
+  useInsertionEffect(() => () => {
+    retained.current?.destroy();
+    retained.current = null;
+  }, [slides]);
+
+  useLayoutEffect(() => {
+    const root = viewportRef.current;
+    const track = root?.firstElementChild;
+    if (!root || !(track instanceof HTMLElement)) return;
+    const index = activeIndexRef.current;
+    const api = retained.current;
+    if (api && !isSelectionTargeted(api, index, options.length)) {
+      scrollToIndexSafely(api, index, true);
+    }
+    // Fractional placement also covers rotation while hidden, before the
+    // width observer can safely reconcile Embla's pixel stops.
+    const page = root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? index : -index;
+    track.style.transform = `translate3d(calc(${page * 100}% + ${page * panelGap}px),0,0)`;
+  }, [slides, panelGap, options.length]);
+
+  useEffect(() => {
+    const root = viewportRef.current;
+    if (!root || retained.current) return;
+    const attach = () => {
+      const api = EmblaCarousel(root, {
+        direction: root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr",
+        startIndex: activeIndexRef.current,
+        align: "start",
+        containScroll: false,
+        duration: 16,
+        dragThreshold: DRAG_THRESHOLD,
+        watchDrag,
+        // React owns the slide list, and the guarded width observer below
+        // is the only resize path allowed to measure the engine.
+        watchSlides: false,
+        watchResize: false,
+      });
+      retained.current = api;
+      setPager({ slides, api });
+    };
+    if (isMotionActive()) return scheduleLayoutRead(attach);
+    return attach();
+  }, [slides, watchDrag]);
+
   const panelNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [activePanelHeight, setActivePanelHeight] = useState<number | null>(
     null,
@@ -732,22 +741,9 @@ export function SwipeViews({
     };
   }, [activeValue, applyHeight, heightMode, holdHeightDuringTransition]);
 
-  // Embla measures the container and slides synchronously at init, but only
-  // attaches its own ResizeObserver a frame later. A width change inside that
-  // gap is never observed -- the observer takes the NEW width as its baseline
-  // while the engine keeps the stale one -- so its snap points stay wrong
-  // permanently, and nothing further fires to repair them.
-  //
-  // The visible result is a pane resting at a fraction of a slide width rather
-  // than a clean multiple of it, leaving two panes overlapped on screen.
-  //
-  // Checking only whether the measured width looks stale is not enough: the
-  // engine can re-measure correctly and still leave the rendered transform
-  // parked in the wrong place, in which case a width-only check sees nothing
-  // wrong and skips the repair. So assert the symptom itself -- is the pane
-  // that is supposed to be showing actually the one in view -- and reconcile
-  // whenever it is not. That is self-healing regardless of when, or why, the
-  // position drifted.
+  // On return the observer supplies the viewport size after layout. Reuse
+  // the old stops until then, including for a drag during the tab slide.
+  const checkedWidth = useRef(false);
   useEffect(() => {
     if (!emblaApi) return;
     const api = emblaApi;
@@ -792,23 +788,15 @@ export function SwipeViews({
 
       const engine = api.internalEngine?.();
       const engineWidth = engine?.containerRect?.width;
+      const direction = root.closest<HTMLElement>("[dir]")?.dir === "rtl" ? "rtl" : "ltr";
+      const directionChanged = engine?.options && engine.options.direction !== direction;
       const widthChanged =
         lastWidth !== -1 && Math.abs(width - lastWidth) > 0.5;
       const engineIsStale =
         typeof engineWidth === "number" && Math.abs(engineWidth - width) > 1;
       lastWidth = width;
 
-      // Embla registers its slide list from the container's DOM children at
-      // init time and re-syncs it via its own MutationObserver (`watchSlides`).
-      // That sync can race a panel that mounts a beat after Embla's own init
-      // (for example a tab that only appears once a computed flag settles):
-      // slideRects gets remeasured, but scrollSnaps -- the actual snap-point
-      // list scrollTo() targets -- can be left stuck at the stale, smaller
-      // count. Embla then keeps scrolling and reporting a perfectly
-      // self-consistent position, just against snap points computed for a
-      // carousel with fewer slides than are actually in the DOM. A width or
-      // slideRects check can't see this -- neither changed, only scrollSnaps
-      // failed to grow with the container's real children.
+      // A late panel can leave fewer snap points than actual slides.
       const containerChildCount = api.containerNode?.().children.length;
       const engineSnapCount = engine?.scrollSnaps?.length;
       const slideCountStale =
@@ -831,19 +819,19 @@ export function SwipeViews({
         typeof belongsAt === "number" &&
         Math.abs(targetAt - belongsAt) > 1;
 
-      if (!widthChanged && !engineIsStale && !slideCountStale && !misaligned)
-        return;
+      const remeasure = widthChanged || engineIsStale || slideCountStale || directionChanged;
+      if (!remeasure && !misaligned) return;
       // A tab press starts travel before the route reports its new value.
       // Position-only repair against that old value would snap the pager back
       // mid-animation. Real geometry changes still require immediate repair.
-      if (isAnimatingRef.current && !widthChanged && !engineIsStale && !slideCountStale)
+      if (isAnimatingRef.current && !remeasure)
         return;
 
       // Re-measure only when the measurement is the thing at fault; reInit()
       // preserves whatever index the engine believes it is on, which may
       // itself have drifted, so re-assert the app's selection either way --
       // jumping rather than animating, so the repair is never itself visible.
-      if (widthChanged || engineIsStale || slideCountStale) api.reInit();
+      if (remeasure) api.reInit({ direction });
       if (targetIdx !== -1) {
         scrollToIndexSafely(api, targetIdx, true);
         // A geometry repair jumps without scroll/settle events. Publish its
@@ -858,11 +846,16 @@ export function SwipeViews({
         pendingObservedWidth = observedWidth;
       }
       cancelRead?.();
-      cancelRead = scheduleLayoutRead(() => {
+      const read = () => {
+        if (isMotionActive()) {
+          cancelRead = afterMotion(read);
+          return;
+        }
         const nextWidth = pendingObservedWidth;
         pendingObservedWidth = undefined;
         reconcile(nextWidth);
-      });
+      };
+      cancelRead = isMotionActive() ? afterMotion(read) : scheduleLayoutRead(read);
     };
     const onResizeEntries = (entries: ResizeObserverEntry[]) => {
       const entry = entries[0];
@@ -880,8 +873,9 @@ export function SwipeViews({
       // resize during a drag takes precedence over the pre-gesture width.
       schedule(pendingObservedWidth ?? (observer ? lastWidth : undefined));
     };
-    if (isMotionActive()) schedule();
-    else reconcile();
+    if (!checkedWidth.current && !isMotionActive()) reconcile();
+    else if (typeof ResizeObserver === "undefined" || typeof ResizeObserverEntry === "undefined") schedule();
+    checkedWidth.current = true;
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
@@ -1359,6 +1353,7 @@ export function SwipeViews({
     if (!emblaApi) return;
     const root = emblaApi.rootNode();
     if (!root) return;
+    const direction = root.closest<HTMLElement>("[dir]")?.dir;
     const sign = direction === "rtl" ? -1 : 1;
     let handoff: {
       startX: number;
@@ -1484,7 +1479,20 @@ export function SwipeViews({
       root.removeEventListener("touchend", onTouchEnd);
       root.removeEventListener("touchcancel", onCancel);
     };
-  }, [direction, emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
+  }, [emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
+
+  useEffect(() => () => {
+    if (!emblaApi || retained.current !== emblaApi) return;
+    // Retire an interrupted gesture after the selection listeners detach.
+    const engine = emblaApi.internalEngine?.();
+    if (engine?.dragHandler?.pointerDown()) {
+      emblaApi.rootNode().dispatchEvent(new Event("touchcancel"));
+    }
+    engine?.animation?.stop?.();
+    const index = activeIndexRef.current;
+    if (emblaApi.selectedScrollSnap() !== index) emblaApi.scrollTo(index, true);
+    alignSettledSwipePosition(emblaApi, index);
+  }, [emblaApi]);
 
   return (
     <div
@@ -1524,7 +1532,7 @@ export function SwipeViews({
         "relative w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
         className,
       )}
-      ref={attachViewport}
+      ref={viewportRef}
       style={{
         minHeight: fillMode
           ? fillMinHeight !== null

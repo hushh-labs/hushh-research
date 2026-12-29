@@ -62,14 +62,11 @@ const embla = vi.hoisted(() => ({
   options: null as Record<string, unknown> | null,
 }));
 
-vi.mock("embla-carousel-react", () => ({
-  // The api object is cached, because the real hook returns a STABLE instance.
-  // Handing back a fresh object each render makes every effect keyed on
-  // `emblaApi` re-run on every render, which fires the self-healing
-  // reconciliation pass continuously and drowns the behaviour under test.
-  default: (options: Record<string, unknown>) => {
+vi.mock("embla-carousel", () => ({
+  default: (node: HTMLElement, options: Record<string, unknown>) => {
+    embla.ref(node);
     embla.options = options;
-    if (embla.api) return [embla.ref, embla.api];
+    if (embla.api) return embla.api;
     const engine = {
       slideRects: Array.from({ length: embla.slideCount }, () => ({
         width: SLIDE_WIDTH,
@@ -91,6 +88,7 @@ vi.mock("embla-carousel-react", () => ({
       translate: { to: () => undefined },
     };
     embla.api = {
+        destroy: vi.fn(),
         selectedScrollSnap: () => Math.round(-embla.offset / SLIDE_WIDTH),
         // Derived from position, exactly as Embla derives it. A mock that
         // stored progress separately let the two disagree, which is a state
@@ -109,7 +107,7 @@ vi.mock("embla-carousel-react", () => ({
           embla.listeners.delete(event);
         },
     };
-    return [embla.ref, embla.api];
+    return embla.api;
   },
 }));
 
