@@ -18,6 +18,25 @@ import {
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
+// afterMotion can wake during a long gesture. Check again in the frame
+// that will read layout, including after a second gesture has started.
+function scheduleLayoutRead(read: () => void) {
+  let cancelWait: (() => void) | undefined;
+  let frame: number;
+  const schedule = () => {
+    frame = window.requestAnimationFrame(() => {
+      if (isMotionActive()) cancelWait = afterMotion(schedule);
+      else read();
+    });
+  };
+  schedule();
+  return () => {
+    cancelWait?.();
+    window.cancelAnimationFrame(frame);
+  };
+}
 
 /**
  * Read at call time rather than cached at module load: Reduce Motion can be
@@ -556,10 +575,8 @@ export function SwipeViews({
     watchDrag,
   });
   const panels = useMemo(() => React.Children.toArray(children), [children]);
-  const activeIndex = Math.max(
-    0,
-    options.findIndex((option) => option.value === activeValue),
-  );
+  const selectedIndex = options.findIndex((option) => option.value === activeValue);
+  const activeIndex = Math.max(0, selectedIndex);
   const activeIndexRef = useRef(activeIndex);
   useLayoutEffect(() => { activeIndexRef.current = activeIndex; }, [activeIndex]);
   const panelNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
@@ -585,15 +602,18 @@ export function SwipeViews({
   useLayoutEffect(() => {
     selectionValueRef.current = activeValue;
   }, [activeValue]);
-  const resizeFrameRef = useRef<number | null>(null);
   // The height the viewport is currently rendering. Read when a transition
   // begins so the outgoing pane is never clipped on its way out; see the
   // measurement effect below.
   const renderedHeightRef = useRef<number | null>(null);
   const heightFloorRef = useRef<number | null>(null);
   const measuredValueRef = useRef<string | null>(null);
-  // Bumped on settle so the measurement effect re-runs and releases the floor.
-  const [heightSettleTick, setHeightSettleTick] = useState(0);
+  const measuredHeightRef = useRef<number | null>(null);
+  const applyHeight = useCallback((height: number | null) => {
+    if (renderedHeightRef.current === height) return;
+    renderedHeightRef.current = height;
+    setActivePanelHeight(height);
+  }, []);
 
   // One pager per tab set, declared for the whole time it is mounted. The strip
   // asks before doing its own optimistic write on a tap -- see
@@ -630,8 +650,8 @@ export function SwipeViews({
   useEffect(() => {
     if (heightMode !== "active") {
       heightFloorRef.current = null;
-      renderedHeightRef.current = null;
-      setActivePanelHeight(null);
+      measuredHeightRef.current = null;
+      applyHeight(null);
       return;
     }
 
@@ -640,8 +660,7 @@ export function SwipeViews({
 
     // Raise the floor to whatever is already on screen BEFORE the incoming
     // panel is measured, in the same pass, so the two can never be ordered the
-    // wrong way round. Skipped on a settle tick, which re-runs this effect
-    // precisely in order to release the floor.
+    // wrong way round.
     if (measuredValueRef.current !== activeValue) {
       measuredValueRef.current = activeValue;
       if (holdHeightDuringTransition && renderedHeightRef.current !== null) {
@@ -654,43 +673,40 @@ export function SwipeViews({
       }
     }
 
-    let frame = 0;
+    measuredHeightRef.current = null;
+    let cancel: (() => void) | undefined;
+    const recordHeight = (height: number) => {
+      const measured = Math.ceil(height);
+      measuredHeightRef.current = measured;
+      applyHeight(Math.max(measured, heightFloorRef.current ?? 0));
+    };
     const measure = () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        const measured = Math.ceil(activeNode.scrollHeight);
-        const floor = heightFloorRef.current;
-        const nextHeight =
-          floor === null ? measured : Math.max(measured, floor);
-        renderedHeightRef.current = nextHeight;
-        setActivePanelHeight((current) =>
-          current === nextHeight ? current : nextHeight,
-        );
-      });
+      cancel?.();
+      cancel = scheduleLayoutRead(() => recordHeight(activeNode.scrollHeight));
     };
-    const onResize = () => {
-      if (isDraggingRef.current || isAnimatingRef.current) return;
-      measure();
-    };
-
-    measure();
-
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", onResize, { passive: true });
+      measure();
+      window.addEventListener("resize", measure, { passive: true });
       return () => {
-        if (frame) window.cancelAnimationFrame(frame);
-        window.removeEventListener("resize", onResize);
+        cancel?.();
+        window.removeEventListener("resize", measure);
       };
     }
 
-    const observer = new ResizeObserver(onResize);
+    // Active panes are auto-height and unclamped. Use their delivered size
+    // for both growth and floor release, without forcing layout on selection.
+    if (typeof ResizeObserverEntry === "undefined") measure();
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry?.borderBoxSize?.[0]?.blockSize;
+      if (height === undefined) measure();
+      else recordHeight(height);
+    });
     observer.observe(activeNode);
     return () => {
-      if (frame) window.cancelAnimationFrame(frame);
+      cancel?.();
       observer.disconnect();
     };
-  }, [activeValue, heightMode, heightSettleTick, holdHeightDuringTransition]);
+  }, [activeValue, applyHeight, heightMode, holdHeightDuringTransition]);
 
   // Embla measures the container and slides synchronously at init, but only
   // attaches its own ResizeObserver a frame later. A width change inside that
@@ -712,6 +728,7 @@ export function SwipeViews({
     if (!emblaApi) return;
     const api = emblaApi;
     const root = api.rootNode();
+    let cancelRead: (() => void) | undefined;
     let lastWidth = -1;
     let pendingObservedWidth: number | undefined;
     let pendingAfterGesture = false;
@@ -816,9 +833,8 @@ export function SwipeViews({
       if (typeof observedWidth === "number" && observedWidth > 0) {
         pendingObservedWidth = observedWidth;
       }
-      if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
-      resizeFrameRef.current = requestAnimationFrame(() => {
-        resizeFrameRef.current = null;
+      cancelRead?.();
+      cancelRead = scheduleLayoutRead(() => {
         const nextWidth = pendingObservedWidth;
         pendingObservedWidth = undefined;
         reconcile(nextWidth);
@@ -836,9 +852,12 @@ export function SwipeViews({
       }
     };
     const onSettleReconcile = () => {
-      schedule();
+      // Check snap count and position against the last observed width. A
+      // resize during a drag takes precedence over the pre-gesture width.
+      schedule(pendingObservedWidth ?? (observer ? lastWidth : undefined));
     };
-    reconcile();
+    if (isMotionActive()) schedule();
+    else reconcile();
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
@@ -855,8 +874,7 @@ export function SwipeViews({
       api.off("pointerUp", onPointerUpReconcile);
       api.off("settle", onSettleReconcile);
       window.removeEventListener("resize", onWindowResize);
-      if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
-      resizeFrameRef.current = null;
+      cancelRead?.();
     };
   }, [emblaApi, tabSetId]);
 
@@ -871,8 +889,8 @@ export function SwipeViews({
   const releaseHeightFloor = useCallback(() => {
     if (heightFloorRef.current === null) return;
     heightFloorRef.current = null;
-    setHeightSettleTick((tick) => tick + 1);
-  }, []);
+    if (measuredHeightRef.current !== null) applyHeight(measuredHeightRef.current);
+  }, [applyHeight]);
 
   const syncTabIndicator = useCallback(
     (pagerOwned?: boolean) => {
@@ -954,7 +972,7 @@ export function SwipeViews({
   // upward, and shell tab clicks update that same route-backed prop.
   useEffect(() => {
     if (!emblaApi) return;
-    const targetIdx = options.findIndex((opt) => opt.value === activeValue);
+    const targetIdx = selectedIndex;
     const engine = emblaApi.internalEngine?.();
     const width = engine?.slideRects?.[0]?.width;
     if (targetIdx !== -1 && !isSelectionTargeted(emblaApi, targetIdx, options.length)) {
@@ -979,7 +997,8 @@ export function SwipeViews({
   }, [
     emblaApi,
     activeValue,
-    options,
+    selectedIndex,
+    options.length,
     releaseHeightFloor,
     scrollToSelection,
     syncTabIndicator,
@@ -1060,7 +1079,7 @@ export function SwipeViews({
     const scrollRoot = viewport.closest<HTMLElement>(APP_SCROLL_ROOT_SELECTOR);
     if (!scrollRoot) return;
 
-    let frame: number | null = null;
+    let cancelRead: (() => void) | undefined;
     let pendingAfterGesture = false;
     // What decides where the pager starts: the root (keyboard, orientation,
     // chrome), every ancestor between it and the pager, and whatever sits above
@@ -1099,21 +1118,19 @@ export function SwipeViews({
       }
     };
     const measure = () => {
-      watchLayout();
       if (isDraggingRef.current || isAnimatingRef.current) {
         pendingAfterGesture = true;
         return;
       }
-      if (frame !== null) return;
-      // Apply on the next frame so the observers below never see their own
-      // write in the same delivery (the loop-limit warning).
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
+      if (cancelRead) return;
+      cancelRead = scheduleLayoutRead(() => {
+        cancelRead = undefined;
         if (isDraggingRef.current || isAnimatingRef.current) {
           pendingAfterGesture = true;
           return;
         }
         pendingAfterGesture = false;
+        watchLayout();
         const next = measureFillViewportMinHeight(viewport);
         setFillMinHeight((current) => (current === next ? current : next));
       });
@@ -1133,13 +1150,13 @@ export function SwipeViews({
       window.addEventListener("resize", measure, { passive: true });
       return () => {
         emblaApi.off("settle", onSettleFill);
-        if (frame !== null) window.cancelAnimationFrame(frame);
+        cancelRead?.();
         window.removeEventListener("resize", measure);
       };
     }
     return () => {
       emblaApi.off("settle", onSettleFill);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      cancelRead?.();
       observer.disconnect();
     };
   }, [emblaApi, fillMode]);
@@ -1180,8 +1197,8 @@ export function SwipeViews({
       clampRenderedSwipeBounds(emblaApi, options.length);
       const position = syncTabIndicator();
       if (typeof position !== "number") return;
-      const selectedIndex = activeIndexRef.current;
-      if (Math.abs(position - selectedIndex) > 0.001) {
+      const active = activeIndexRef.current;
+      if (Math.abs(position - active) > 0.001) {
         hasMovedSincePointerDownRef.current = true;
       }
       // Release the height floor the moment the outgoing pane's trailing edge
@@ -1196,7 +1213,7 @@ export function SwipeViews({
       const slideWidth =
         emblaApi.internalEngine?.().slideRects?.[0]?.width ?? 0;
       const offsetPx =
-        Math.abs(position - selectedIndex) * (slideWidth > 0 ? slideWidth : 0);
+        Math.abs(position - active) * (slideWidth > 0 ? slideWidth : 0);
       if (slideWidth > 0 && offsetPx <= ARRIVED_TOLERANCE_PX) {
         releaseHeightFloor();
       }

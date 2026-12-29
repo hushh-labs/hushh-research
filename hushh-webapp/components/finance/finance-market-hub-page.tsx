@@ -29,7 +29,7 @@ import { KaiMarketHomeProvider } from "@/components/finance/shared/finance-marke
 import { scheduleFinanceWorkspaceWarmup } from "@/lib/finance/finance-workspace-warmup";
 import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
-import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
+import { scrollAppToTop, useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 
@@ -86,6 +86,7 @@ export function KaiMarketHubPage() {
     activeTab === "portfolio" ? "checking" : "dashboard",
   );
   const [visibleTab, setVisibleTab] = useState<PortfolioTab>(activeTab);
+  useScrollReset(visibleTab, { afterLayout: true });
   const [portfolioMounted, setPortfolioMounted] = useState<boolean>(activeTab === "portfolio");
   const [analysisMounted, setAnalysisMounted] = useState<boolean>(activeTab === "analysis");
 
@@ -118,7 +119,6 @@ export function KaiMarketHubPage() {
     beginRouteTransition(
       destination.href,
       () => {
-        scrollAppToTop();
         resetKaiBottomChromeVisibility();
         router.replace(destination.href);
       },
@@ -132,6 +132,7 @@ export function KaiMarketHubPage() {
   // pager's self-heal reading the old tab as the selection and dragging the
   // pane back to it.
   const selectTab = (tab: PortfolioTab) => {
+    scrollAppToTop();
     setVisibleTab(tab);
     navigateToTab(tab);
   };
@@ -147,7 +148,6 @@ export function KaiMarketHubPage() {
   useEffect(() => {
     requestedTabRef.current = null;
     setVisibleTab(activeTab);
-    scrollAppToTop();
     resetKaiBottomChromeVisibility();
   }, [activeTab]);
 

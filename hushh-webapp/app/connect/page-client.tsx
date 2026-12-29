@@ -884,6 +884,7 @@ export default function ConnectPageClient() {
   // Circle flow opened after it. The Location hub hit this and fixed it the
   // same way.
   useScrollReset(`${surface}:${connectionView}:${circleFlowAction ?? ""}:${circleFlowId}:${mutualPersonRef ?? ""}`, {
+    afterLayout: true,
     behavior: "auto",
   });
 
