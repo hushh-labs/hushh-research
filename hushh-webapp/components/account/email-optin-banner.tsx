@@ -1,23 +1,29 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRetainedTabActive } from "@/components/app-ui/retained-tab-activity-context";
+import { Mail } from "@/components/icons";
 import {
-  TOP_CHROME_FALLBACK_TOP_CLASS,
-  useTopChromeClearancePx,
-} from "@/components/app-ui/use-top-chrome-clearance";
-import { Mail, X } from "@/components/icons";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { loadLiveShareEntries } from "@/lib/one-location/live-share-session";
-import { cn } from "@/lib/utils";
 import { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import { useMarketingPreference } from "./use-marketing-preference";
 
 const DISMISS_STORAGE_PREFIX = "one.email_optin_banner.dismissed.v1:";
+const COMPETING_DIALOG_POLL_MS = 500;
 
 function readDismissed(ownerId: string | null): boolean {
   if (!ownerId || typeof window === "undefined") return true;
@@ -37,16 +43,37 @@ function writeDismissed(ownerId: string | null): void {
   }
 }
 
+function hasCompetingDialogOpen(): boolean {
+  if (typeof document === "undefined") return false;
+  const openDialogs = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+  );
+  for (const dialog of openDialogs) {
+    if (dialog.getAttribute("data-testid") !== "one-email-optin-banner") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * One-time Apple/Muse-style centered email alert permission dialog matching
+ * One's `Allow notifications?` modal (`OneAppNotificationBanner`).
+ *
+ * Keeps the Dashboard 100% clean (zero persistent top/bottom banner or header
+ * clutter), defers politely if another modal (such as vault unlock or push
+ * permission) is open, and never re-opens after either choice.
+ */
 export function EmailOptInBanner() {
   const pathname = usePathname();
   const tabActive = useRetainedTabActive();
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  // Offered on the Dashboard only as a true top-center floating overlay outside
-  // the Dashboard page flow (portaled to document.body so it never shifts cards
-  // or gets trapped by retained-tab `contain: layout`).
   const isOfferRoute = tabActive && normalizedPath === ROUTES.ONE_HOME;
+  const isNativeTestHarness =
+    typeof window !== "undefined" && window.__HUSHH_NATIVE_TEST__?.enabled === true;
+
   // Checked again on each navigation, so the offer returns once sharing ends.
   const isSharingLocation = useMemo(
     () => Boolean(normalizedPath && userId && loadLiveShareEntries(userId).length),
@@ -58,6 +85,7 @@ export function EmailOptInBanner() {
     user &&
     userId &&
     !sessionVerificationRequired &&
+    !isNativeTestHarness &&
     isOfferRoute &&
     !isSharingLocation
       ? userId
@@ -89,9 +117,9 @@ export function EmailOptInBanner() {
     setDismissedOwner({ ownerId: activeOwnerId, dismissed: true });
   }, [activeOwnerId]);
 
-  // Fail closed: only render once both preference reads succeed AND the owner
+  // Fail closed: only offer once both preference reads succeed AND the owner
   // has never made an explicit choice yet (strictly OFF by default).
-  const shouldRender =
+  const shouldOffer =
     !isDismissed &&
     Boolean(queryOwnerId) &&
     !marketing.loading &&
@@ -104,15 +132,40 @@ export function EmailOptInBanner() {
     !lifecycle.value?.enabled &&
     !lifecycle.value?.deliveryBlocked;
 
-  const topClearancePx = useTopChromeClearancePx(shouldRender, {
-    refreshKey: normalizedPath,
-  });
+  const [dialogOpen, setDialogOpen] = useState(false);
 
-  if (!shouldRender) {
-    return null;
-  }
+  useEffect(() => {
+    if (!shouldOffer) {
+      setDialogOpen(false);
+      return;
+    }
+    if (!hasCompetingDialogOpen()) {
+      setDialogOpen(true);
+      return;
+    }
+    setDialogOpen(false);
+    const interval = window.setInterval(() => {
+      if (!hasCompetingDialogOpen()) {
+        window.clearInterval(interval);
+        setDialogOpen(true);
+      }
+    }, COMPETING_DIALOG_POLL_MS);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [shouldOffer]);
 
   const busy = submitting || marketing.busy || lifecycle.busy;
+
+  useBackLayer(normalizedPath, dialogOpen ? 100 : 0, () => {
+    if (!dialogOpen || busy) return false;
+    dismiss();
+    return true;
+  });
+
+  if (!shouldOffer || !dialogOpen) {
+    return null;
+  }
 
   const handleAllowEmails = async () => {
     if (busy) return;
@@ -143,91 +196,78 @@ export function EmailOptInBanner() {
     }
   };
 
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  return createPortal(
-    <div
-      data-testid="one-email-optin-overlay"
-      style={topClearancePx !== null ? { top: `${topClearancePx}px` } : undefined}
-      className={cn(
-        "pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-3",
-        TOP_CHROME_FALLBACK_TOP_CLASS,
-      )}
+  return (
+    <AlertDialog
+      open={dialogOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !busy) {
+          dismiss();
+        }
+      }}
     >
-      <aside
-        role="region"
-        aria-label="Email alerts"
+      <AlertDialogContent
+        size="sm"
         data-testid="one-email-optin-banner"
-        className="pointer-events-auto flex w-full max-w-[720px] flex-col items-center animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none"
+        className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
       >
-        <div className="flex w-full items-start gap-2.5 rounded-2xl border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-2 text-[color:var(--app-primary-label)] shadow-[0_12px_32px_-12px_rgba(15,23,42,0.18),0_2px_8px_-1px_rgba(15,23,42,0.06)] backdrop-blur-xl [-webkit-backdrop-filter:blur(18px)_saturate(160%)] dark:shadow-[0_14px_34px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45)] sm:items-center sm:gap-3 sm:px-3.5">
-          <span
+        <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
+          <div
             aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)] sm:mt-0"
+            className="mx-auto mb-2 flex size-11 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]"
           >
-            <Mail className="size-4" aria-hidden="true" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-            {/* Use <p> instead of <h2> so @layer base h2 title2 locks in globals.css never blow up font size. */}
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold leading-[18px] tracking-[-0.01em] text-[color:var(--app-primary-label)] sm:truncate sm:whitespace-nowrap">
-                Never miss urgent requests or expiring shares
-              </p>
-              <p className="mt-0.5 text-[12px] leading-[16px] text-[color:var(--app-secondary-label)] sm:truncate sm:whitespace-nowrap">
-                <span className="hidden sm:inline">
-                  Get instant email alerts for pending requests &amp; invites — turn off anytime.
-                </span>
-                <span className="sm:hidden">
-                  Email alerts for requests &amp; invites — turn off anytime.
-                </span>
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="mr-0.5 hidden h-5 w-px shrink-0 bg-[color:var(--app-glass-border)] sm:inline-block"
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleAllowEmails()}
-                aria-label="Turn on email alerts"
-                className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-semibold leading-none text-[color:var(--app-accent)] transition-colors before:absolute before:-inset-x-1 before:-inset-y-1.5 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_20%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
-              >
-                {busy ? "Saving…" : "Turn on"}
-              </button>
-              <Link
-                href="/one/profile/account#email-updates"
-                onClick={dismiss}
-                className="relative inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-[12px] font-medium text-[color:var(--app-secondary-label)] transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Options
-              </Link>
-            </div>
+            <Mail className="size-5" aria-hidden="true" />
           </div>
-          <button
-            type="button"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label="Dismiss email alerts prompt"
-            className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors before:absolute before:-inset-2 hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
+          <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
+            Allow email alerts?
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
+            Get instant alerts for urgent requests, invites, and expiring shares. You can change
+            this anytime in{" "}
+            <Link
+              href="/one/profile/account#email-updates"
+              onClick={dismiss}
+              className="font-medium text-[color:var(--app-primary-label)] underline underline-offset-2 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Account settings
+            </Link>
+            .
+          </AlertDialogDescription>
+        </AlertDialogHeader>
 
         {submitError || lifecycle.error || marketing.error ? (
           <p
             role="alert"
-            className="mt-1.5 max-w-xs rounded-full border border-destructive/25 bg-[color:var(--app-glass-surface)] px-3 py-1 text-center text-[12px] font-medium text-destructive shadow-sm backdrop-blur-md"
+            className="-mt-2 text-center text-[12px] font-medium text-destructive"
           >
             {submitError ?? lifecycle.error ?? marketing.error}
           </p>
         ) : null}
-      </aside>
-    </div>,
-    document.body,
+
+        <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
+          <AlertDialogCancel
+            variant="secondary"
+            size="action"
+            disabled={busy}
+            className="mt-0 w-full text-[14px] font-semibold"
+            onClick={dismiss}
+          >
+            Not now
+          </AlertDialogCancel>
+          <AlertDialogAction
+            variant="default"
+            size="action"
+            disabled={busy}
+            aria-label="Allow email alerts"
+            className="w-full text-[14px] font-semibold"
+            onClick={(event) => {
+              event.preventDefault();
+              void handleAllowEmails();
+            }}
+          >
+            {busy ? "Saving…" : "Allow"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

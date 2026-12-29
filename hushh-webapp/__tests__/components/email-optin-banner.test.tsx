@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
@@ -100,46 +100,47 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass card)", () => {
-  it("renders benefit-led 2-line copy without h2 or weak optional phrasing and dismisses on X with ZERO write requests", async () => {
-    render(<EmailOptInBanner />);
+describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () => {
+  it("renders centered Allow email alerts? modal with Not now / Allow and dismisses with ZERO write requests", async () => {
+    const { container } = render(<EmailOptInBanner />);
 
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    expect(banner).toBeInTheDocument();
+    const dialog = await screen.findByTestId("one-email-optin-banner");
+    expect(dialog).toBeInTheDocument();
+    // Portaled via Radix AlertDialog outside the Dashboard DOM (zero inline card/banner on Dashboard)
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(screen.queryByTestId("one-email-optin-overlay")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Allow email alerts?" })).toBeInTheDocument();
     expect(
-      screen.getByText("Never miss urgent requests or expiring shares"),
+      screen.getByText(/Get instant alerts for urgent requests, invites, and expiring shares\./),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Get instant email alerts for pending requests & invites — turn off anytime.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Email alerts for requests & invites — turn off anytime."),
-    ).toBeInTheDocument();
-    expect(banner.textContent).not.toMatch(/optional|backup/i);
-    // Never render a bare <h2> (globals.css locks bare h2 to title2 !important)
-    expect(banner.querySelector("h2")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/optional|backup/i);
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    expect(screen.getByRole("link", { name: "Options" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Account settings" })).toHaveAttribute(
       "href",
       "/one/profile/account#email-updates",
     );
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeInTheDocument();
 
-    // Clicking dismiss closes the overlay with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss email alerts prompt" }));
-    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    // Clicking Not now closes the one-time dialog with ZERO write requests
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe("1");
   });
 
-  it("opts into action reminders only on explicit Turn on tap and dismisses cleanly", async () => {
+  it("opts into action reminders only on explicit Allow tap and closes cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
     expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
@@ -168,12 +169,34 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       timeZone: null,
       expectedRevision: 0,
     });
-    // Strict opt-in: Allow emails never silently turns on marketing digests
+    // Strict opt-in: Allow never silently turns on marketing digests
     const marketingWrites = mocks.fetch.mock.calls.filter(
       ([url, options]) =>
         !url.includes("/api/one/lifecycle-email-preferences") && options.method !== "GET",
     );
     expect(marketingWrites).toHaveLength(0);
+  });
+
+  it("defers opening while another modal dialog (e.g. Allow notifications?) is open, then opens once it closes", async () => {
+    const competing = document.createElement("div");
+    competing.setAttribute("role", "alertdialog");
+    competing.setAttribute("data-state", "open");
+    competing.setAttribute("data-testid", "one-notification-permission-dialog");
+    document.body.appendChild(competing);
+
+    try {
+      render(<EmailOptInBanner />);
+      await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+      competing.remove();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      });
+      expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+    } finally {
+      competing.remove();
+    }
   });
 
   it("stays hidden when user already made an explicit email choice or is on Account settings", async () => {
@@ -206,45 +229,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       },
     ]);
 
-  it("portals as a fixed top-center floating overlay outside the Dashboard container without blocking page clicks", async () => {
-    const { container } = render(<EmailOptInBanner />);
-    const overlay = await screen.findByTestId("one-email-optin-overlay");
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    // Portaled to document.body outside the Dashboard page div so it never pushes cards down
-    expect(container.contains(overlay)).toBe(false);
-    expect(document.body.contains(overlay)).toBe(true);
-    expect(overlay.className).toContain("fixed");
-    expect(overlay.className).toContain("pointer-events-none");
-    expect(banner.className).toContain("pointer-events-auto");
-  });
-
-  it("floats 8px below the measured top app shell so it never overlaps the Online badge or Avatar", async () => {
-    const topShell = document.createElement("div");
-    topShell.setAttribute("data-testid", "app-top-shell-layout");
-    topShell.getBoundingClientRect = () =>
-      ({
-        top: 0,
-        left: 0,
-        right: 1280,
-        bottom: 60,
-        width: 1280,
-        height: 60,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    document.body.appendChild(topShell);
-
-    try {
-      render(<EmailOptInBanner />);
-      const overlay = await screen.findByTestId("one-email-optin-overlay");
-      expect(overlay.style.top).toBe("68px");
-    } finally {
-      topShell.remove();
-    }
-  });
-
-  it("unmounts its floating portal immediately when the retained Dashboard tab goes inactive", async () => {
+  it("unmounts its dialog immediately when the retained Dashboard tab goes inactive", async () => {
     const { rerender } = render(
       <RetainedTabActiveProvider active={true}>
         <EmailOptInBanner />
@@ -308,14 +293,14 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
 
   it("uses simple everyday words without internal jargon", async () => {
     render(<EmailOptInBanner />);
-    const banner = await screen.findByTestId("one-email-optin-banner");
-    expect(banner.textContent).not.toMatch(/workflow|nudge|post-visit/i);
+    const dialog = await screen.findByTestId("one-email-optin-banner");
+    expect(dialog.textContent).not.toMatch(/workflow|nudge|post-visit/i);
   });
 
   it("stays open with an alert and does not dismiss when saving fails", async () => {
     render(<EmailOptInBanner />);
 
-    const allowBtn = await screen.findByRole("button", { name: "Turn on email alerts" });
+    const allowBtn = await screen.findByRole("button", { name: "Allow email alerts" });
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
     fireEvent.click(allowBtn);
 
@@ -353,7 +338,9 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save reminder preferences" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save reminder preferences", hidden: true }),
+    );
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
@@ -388,7 +375,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save email preference" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save email preference", hidden: true }));
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
@@ -411,7 +398,10 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
     render(<DashboardWithUnifiedAccountPanel />);
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
-    const masterSwitch = await screen.findByRole("switch", { name: EMAIL_MASTER_TITLE });
+    const masterSwitch = await screen.findByRole("switch", {
+      name: EMAIL_MASTER_TITLE,
+      hidden: true,
+    });
     fireEvent.click(masterSwitch);
 
     mocks.fetch.mockResolvedValueOnce(
@@ -423,7 +413,7 @@ describe("EmailOptInBanner (Option 1 floating top-center 2-line frosted glass ca
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save email preferences" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save email preferences", hidden: true }));
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
