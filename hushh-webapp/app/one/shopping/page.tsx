@@ -1,5 +1,7 @@
 "use client";
 
+import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
+
 import { useEffect, useState } from "react";
 import { notFound } from "next/navigation";
 import { shoppingComparisonEnabled } from "@/lib/shopping-availability";
@@ -121,14 +123,18 @@ export default function ShoppingPage() {
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
   if (!shoppingComparisonEnabled()) return notFound();
-  return userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
-    <OwnerComparison
-      key={userId + vaultOwnerToken}
-      token={vaultOwnerToken}
-      userId={userId}
-      vaultKey={vaultKey}
-    />
-  ) : (
-    <ShoppingComparison accountState="offline" />
+  return (
+    <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+      {userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
+        <OwnerComparison
+          key={userId + vaultOwnerToken}
+          token={vaultOwnerToken}
+          userId={userId}
+          vaultKey={vaultKey}
+        />
+      ) : (
+        <ShoppingComparison accountState="offline" />
+      )}
+    </PkmSettingsShell>
   );
 }

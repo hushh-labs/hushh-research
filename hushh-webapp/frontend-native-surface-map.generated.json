@@ -10596,6 +10596,61 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/one/shopping",
+      "page_file": "app/one/shopping/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/profile/pkm-settings-shell.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "PageHeader",
+          "SurfaceStack"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.shopping",
+          "purpose": "Compare verified retailer prices and estimated card rewards in the typed shopping flow.",
+          "screen": "one_shopping",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": null,
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally without inventing a control."
+        }
+      },
+      "native": null,
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/one/tasks",
       "page_file": "app/one/tasks/page.tsx",
       "physical_page_exists": true,
@@ -12713,5 +12768,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "7d5dec719b6f96ace9d9d5f894b5c404c1e7f18f64bf55f081bf9cf471fbb9b9"
+  "content_sha256": "a70f197a09c2e608585e51327df970cb8b685e1d7295f64c3d5d1efc11bf0195"
 }
