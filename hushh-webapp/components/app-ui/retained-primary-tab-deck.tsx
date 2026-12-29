@@ -298,9 +298,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   // slides away, or waits under a page, keeps its own, or its content jumps.
   useLayoutEffect(() => {
     const spacer = spacerRef.current;
-    if (!active || !spacer) return;
-    spacer.style.removeProperty("height");
-    if (typeof ResizeObserver === "undefined") return;
+    if (!active || !spacer || typeof ResizeObserver === "undefined") return;
     let settled = 0;
     const observer = new ResizeObserver(([entry]) => {
       settled = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
@@ -308,8 +306,18 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     observer.observe(spacer);
     return () => {
       observer.disconnect();
-      if (settled > 0) spacer.style.setProperty("height", `${settled}px`, "important");
+      if (settled <= 0) return;
+      spacer.style.setProperty("--held-top-space", `${settled}px`);
+      spacer.dataset.heldTopSpace = "true";
     };
+  }, [active]);
+
+  useEffect(() => {
+    if (active || typeof window.matchMedia !== "function") return;
+    const letGo = () => { delete spacerRef.current?.dataset.heldTopSpace; };
+    const queries = ["(orientation: portrait)", "(max-width: 639px)"].map((query) => window.matchMedia(query));
+    queries.forEach((query) => query.addEventListener?.("change", letGo));
+    return () => queries.forEach((query) => query.removeEventListener?.("change", letGo));
   }, [active]);
 
   useLayoutEffect(() => {

@@ -136,7 +136,7 @@ test("full-window mobile chat sidebar header avoids a lighter band below the sta
   await page.setContent(`<html class="dark native-ios" style="--app-native-safe-area-top:59px;--agent-chat-header-safe-top:59px">
     <head><style>${css}</style></head>
     <body style="margin:0;height:844px">
-      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative;display:flex;flex-direction:column;height:844px">
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:relative;display:flex;flex-direction:column;height:844px">
         <div class="agent-chat-header" data-one-centered-header="true">
           <div data-agent-chat-header-region="identity"><div data-agent-chat-brand-tile style="height:44px"></div><div style="height:40px">One</div></div>
         </div>

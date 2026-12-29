@@ -1579,9 +1579,11 @@ export function syncHeaderScrollCompaction(
 }
 
 function AgentChatSplitSection({
+  nativeCompact,
   children,
   surface = "one",
 }: {
+  nativeCompact: boolean;
   children: ReactNode;
   surface?: "one" | "puppy";
 }) {
@@ -1592,6 +1594,7 @@ function AgentChatSplitSection({
     <section
       ref={sectionRef}
       data-one-chat-split-section="true"
+      data-chat-header-layout={nativeCompact ? "compact" : "portrait"}
       data-workspace-split-open={splitOpen ? "true" : undefined}
       data-agent-surface-mode={surface}
       className={cn(
@@ -4460,6 +4463,7 @@ export function AgentChatWorkspace({
   }) : null;
 
   const agentHeaderStatusId = useId();
+  const nativeCompact = customNativePresentationEnabled();
   const agentBusy = isChatLoading || isToolWorking || isVisiblePkmMemoryWorking ||
     activeToolCalls.length > 0 || voiceState === "thinking";
   const agentEdgeState = useAgentRimState({
@@ -19527,10 +19531,10 @@ export function AgentChatWorkspace({
               handleHistoryDrawerOpenChange(true);
             } }} /> : null}
 
-        <AgentChatSplitSection surface={agentSurface}>
+        <AgentChatSplitSection surface={agentSurface} nativeCompact={nativeCompact}>
           <div
-            data-one-centered-header={!customNativePresentationEnabled() ? "true" : undefined}
-            data-agent-header-layout={customNativePresentationEnabled() ? "compact" : "portrait"}
+            data-one-centered-header={!nativeCompact ? "true" : undefined}
+            data-agent-header-layout={nativeCompact ? "compact" : "portrait"}
             className={cn(
               "agent-chat-header relative z-[540] flex shrink-0 touch-pan-y items-center justify-between gap-3 bg-transparent px-[var(--agent-chat-header-inline-gutter)] pt-[var(--agent-chat-header-safe-top)]",
               "h-[var(--agent-chat-header-height)]",

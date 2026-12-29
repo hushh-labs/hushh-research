@@ -54,7 +54,7 @@ for (const width of [375, 1440]) {
   test(`One dissolves both edges without masking the transcript at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 640 });
     await page.setContent(`<style>${css}</style>
-      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative">
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:relative">
         <header class="agent-chat-header" data-one-centered-header="true"><button>Menu</button></header>
         <div data-one-transcript-viewport="true" data-infinity-scroll-active="true"
           style="height:640px;background:#c69658;--infinity-top-edge:1;--infinity-bottom-edge:1"></div>

@@ -250,10 +250,11 @@ export function TopBarRouteExtensionHost() {
       return;
     }
     // Observing again reports the real size after layout, without a forced read,
-    // so a remembered height that no longer fits is corrected before paint.
-    observerRef.current?.unobserve(node);
-    observerRef.current?.observe(node);
-    if (typeof ResizeObserver === "undefined" || !document.documentElement.dataset.topShellHasExtension) {
+    // so a first visit is measured, and a remembered height corrected, before paint.
+    if (observerRef.current) {
+      observerRef.current.unobserve(node);
+      observerRef.current.observe(node);
+    } else {
       remeasureHost();
     }
   }, [activeOwner]);
@@ -316,10 +317,13 @@ export function TopBarRouteExtension({
     return () => releaseOwner(ownerId);
   }, [isActive, ownerId, target, width]);
 
+  // First: a tab that slides away to a screen with no top bar must not draw
+  // its controls a second time inside the moving body.
+  if (!isActive) return null;
   if (!target) {
     return <>{children}</>;
   }
-  if (!isActive || activeOwner !== ownerId) {
+  if (activeOwner !== ownerId) {
     return null;
   }
 

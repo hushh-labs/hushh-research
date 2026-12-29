@@ -30,6 +30,7 @@ describe("TopBarRouteExtension layout-level slot", () => {
   });
 
   it("portals only the active retained tab slot into the host and resets height on unmount", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
@@ -86,6 +87,7 @@ describe("TopBarRouteExtension layout-level slot", () => {
       expect(document.documentElement.dataset.topShellHasExtension).toBeUndefined();
     } finally {
       rectSpy.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 });

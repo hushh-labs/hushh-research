@@ -10925,6 +10925,11 @@ html.native-android [data-app-pane-material="profile"] {
   pointer-events: none;
   will-change: opacity;
 }
+/* A tab that is not open keeps the top space it had, so it does not jump as it
+   slides away or comes back under a swipe. Rotating the phone lets go of it. */
+[data-retained-tab-pane][hidden] [data-app-shell-top-spacer="true"][data-held-top-space] {
+  height: var(--held-top-space) !important;
+}
 /* Page-wide rules still describe the page that leaves. The tab underneath keeps
    the top inset it lands with, so nothing shifts when it takes over. */
 [data-page-slide-under] [data-app-shell-top-spacer="true"] {
@@ -13525,7 +13530,7 @@ html.native-android [data-agent-settled-row="true"] {
   will-change: transform;
 }
 
-[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] {
+[data-one-chat-split-section="true"][data-agent-surface-mode][data-chat-header-layout="portrait"] [data-one-transcript-viewport="true"] {
   --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 84px);
   --infinity-top-feather: var(--top-veil-skirt, 12px);
   --infinity-top-span: calc(
@@ -13533,11 +13538,11 @@ html.native-android [data-agent-settled-row="true"] {
   );
 }
 
-[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
+[data-one-chat-split-section="true"][data-agent-surface-mode][data-chat-header-layout="portrait"] :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
   padding-top: calc(208px + var(--agent-chat-header-safe-top));
 }
 
-[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-agent-header-layout="compact"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
+[data-one-chat-split-section="true"][data-agent-surface-mode][data-chat-header-layout="compact"] :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
   padding-top: calc(var(--one-chat-top-bar-height, 56px) + var(--agent-chat-header-safe-top, 0px) + 20px);
 }
 
@@ -13549,7 +13554,7 @@ html.native-android [data-agent-settled-row="true"] {
   [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"] {
     --one-header-pill-lift: 26px;
   }
-  [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
+  [data-one-chat-split-section="true"][data-agent-surface-mode][data-chat-header-layout="portrait"] :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
     padding-top: calc(164px + var(--agent-chat-header-safe-top, 0px));
   }
 }

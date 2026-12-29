@@ -623,7 +623,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   }
 </style></head>
 <body>
-  <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:fixed;inset:0;overflow:hidden;">
+  <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:fixed;inset:0;overflow:hidden;">
     <header class="agent-chat-header" data-one-centered-header="true">
       <div data-agent-chat-header-region="identity">
         <div data-agent-chat-brand-tile></div>

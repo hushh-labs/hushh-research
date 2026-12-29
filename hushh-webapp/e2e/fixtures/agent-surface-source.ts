@@ -204,7 +204,7 @@ export const AGENT_SURFACE_SOURCE = {
         /data-one-centered-header=\{([^}]+)\}/,
         "shared portrait header marker",
         WORKSPACE_PATH,
-      )[1].replaceAll("customNativePresentationEnabled()", "nativeCompact"),
+      )[1],
     ),
     identityClass,
     brandTileClass,

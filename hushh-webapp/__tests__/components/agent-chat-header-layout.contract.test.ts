@@ -96,7 +96,7 @@ describe("agent chat header layout", () => {
     expect(trigger).toContain('variant="icon"');
     expect(trigger).toContain("ripple={false}");
     expect(trigger?.match(/className="([^"]*)"/)?.[1].split(/\s+/)).toContain("!size-[var(--one-header-artwork-size,44px)]");
-    expect(workspace).toContain('data-one-centered-header={!customNativePresentationEnabled() ? "true" : undefined}');
+    expect(workspace).toContain('data-one-centered-header={!nativeCompact ? "true" : undefined}');
     expect(header).not.toContain("🤫");
   });
 
