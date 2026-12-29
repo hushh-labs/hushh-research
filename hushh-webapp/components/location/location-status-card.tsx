@@ -238,7 +238,6 @@ export function useSharingPostureControls({
     setConsentRequired(false);
     const outcome = await applyPatch("on", { sharingState: "on" });
     if (outcome === "consent_required") setConsentRequired(true);
-    if (outcome === "ok") morphyToast.success("Sharing with people is on.");
     return outcome;
   }, [applyPatch]);
 
@@ -254,7 +253,6 @@ export function useSharingPostureControls({
       }
       setSosBlocking(false);
       setConfirmOffOpen(false);
-      if (outcome === "ok") morphyToast.success("Sharing with people is off.");
       return outcome;
     },
     [applyPatch],
@@ -262,15 +260,7 @@ export function useSharingPostureControls({
 
   const setPrecision = useCallback(
     async (precision: LocationPrecisionFact) => {
-      const outcome = await applyPatch("precision", { precision });
-      if (outcome === "ok") {
-        morphyToast.success(
-          precision === "approximate"
-            ? "Sharing precision is approximate."
-            : "Sharing precision is precise.",
-        );
-      }
-      return outcome;
+      return applyPatch("precision", { precision });
     },
     [applyPatch],
   );
