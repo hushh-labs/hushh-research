@@ -13,6 +13,7 @@ from hushh_mcp.one_adk.governed_mcp_toolset import McpConnectionBinding
 from hushh_mcp.one_adk.mcp_call_approval import review_or_resume_call
 from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
+from tests.helpers.adk_test_clock import adk_test_clock
 
 
 @pytest.fixture(autouse=True)
@@ -1163,6 +1164,7 @@ async def test_pod_probe_requires_admitted_owner_without_shared_token_fallback(m
     probe.assert_not_awaited()
 
 
+@adk_test_clock()
 async def test_known_dead_service_gets_a_short_retry_and_a_full_one_later(registry, monkeypatch):
     """A service that stopped answering must not charge a later reply the full wait."""
     monkeypatch.setenv("MCP_DISCOVERY_TIMEOUT_SECONDS", "0.6")

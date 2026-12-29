@@ -6,9 +6,11 @@ import pytest
 
 from hushh_mcp.hushh_adk.events import AdkEventTimeoutError, bounded_adk_events
 from hushh_mcp.one_adk import text_runtime
+from tests.helpers.adk_test_clock import adk_test_clock
 
 
 @pytest.mark.parametrize("phase", ["first_event", "between_events", "total"])
+@adk_test_clock()
 async def test_timeout_details_preserve_deadlines_and_close_the_source(phase, caplog):
     closed = []
 
@@ -30,7 +32,7 @@ async def test_timeout_details_preserve_deadlines_and_close_the_source(phase, ca
             pass
     assert failure.value.phase == phase
     assert failure.value.event_count == (1 if phase == "between_events" else 0)
-    assert failure.value.elapsed_seconds >= 0.01
+    assert failure.value.elapsed_seconds == 0.01
     assert closed == [True]
     assert f"adk_event_source.deadline phase={phase}" in caplog.text
 
@@ -50,7 +52,10 @@ async def test_bounded_adk_events_times_out_stalled_first_event(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_bounded_adk_events_accepts_provider_first_event_budget():
+@adk_test_clock()
+async def test_bounded_adk_events_accepts_provider_first_event_budget(monkeypatch):
+    monkeypatch.setattr(text_runtime, "_FIRST_EVENT_TIMEOUT_SECONDS", 0.005)
+
     async def delayed():
         await asyncio.sleep(0.01)
         yield "ready"
