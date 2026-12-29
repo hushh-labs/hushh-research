@@ -150,7 +150,7 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
       }, params),
     ]);
     if (!day || day.date !== params.date || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.calendars) || !Array.isArray(day.unreadable_calendars)
-      || !free || free.date !== params.date || !Array.isArray(free.windows) || !Number.isInteger(free.full_count)) {
+      || !free || free.date !== params.date || (free.time_zone && free.time_zone !== params.timeZone) || !Array.isArray(free.windows) || !Number.isInteger(free.full_count)) {
       throw invalid("Calendar day could not be checked.");
     }
     const account: CalendarBoardAccount = {
@@ -322,7 +322,7 @@ export async function readPrivateMeetingLibrary(params: ReadAuth & { date: strin
     ...(params.cursor ? { cursor: params.cursor } : {}),
     ...(params.days && params.days > 1 ? { days: params.days } : {}),
   }, params);
-  if (!result || result.date !== params.date || !Array.isArray(result.meetings)) throw invalid("Meeting files could not be checked.");
+  if (!result || result.date !== params.date || result.time_zone !== params.timeZone || !Array.isArray(result.meetings)) throw invalid("Meeting files could not be checked.");
   return result;
 }
 

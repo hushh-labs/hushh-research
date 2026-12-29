@@ -6,7 +6,7 @@ import { fontSizes, routeInsights } from "./fixtures/calendar-insights-routes";
 registerCalendarConnectedFixture("e2e/fixtures/calendar-insights-page.tsx");
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [390, 820, 1200]) {
+  for (const width of [390, 820, 1200, 1280]) {
     test(`Insights with kept follow-ups at ${width}px in ${scheme}`, async ({ page }) => {
       test.setTimeout(90_000);
       const fixture = await openFixture(page, width, false, "empty", false, true, { beforeOpen: () => routeInsights(page) });
@@ -26,7 +26,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(button).toHaveCSS("border-radius", /^\d{3,}px$|^(?:\d+(?:\.\d+)?px)$/);
       }
       await expect(page.getByRole("button", { name: "My actions, 2 open" })).toBeVisible();
-      await expect(page.getByRole("button", { name: /^This week ?\d/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^This week ?\d/ })).toHaveCount(0);
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("page");
 
@@ -72,11 +72,8 @@ for (const scheme of ["light", "dark"] as const) {
       await shot("notes");
       await notes.getByRole("button", { name: "Close", exact: true }).click();
 
-      // This week counts the step closed this week.
-      await page.getByRole("button", { name: /^This week ?\d/ }).click();
-      const week = page.getByRole("dialog", { name: "This week" });
-      await expect(week.getByText("Book the launch review room")).toBeVisible();
-      await shot("week");
+      await expect(page.getByRole("group", { name: "Past meeting filters" }).getByRole("button")).toHaveCount(4);
+      await expect(page.getByRole("button", { name: /^This week ?[0-9]/ })).toHaveCount(0);
 
       expect(fixture.unexpectedRequests).toEqual([]);
       expect(fixture.errors).toEqual([]);

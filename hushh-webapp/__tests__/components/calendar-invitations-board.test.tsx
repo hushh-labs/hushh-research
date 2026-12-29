@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
 import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import type { InvitationCheck } from "@/lib/calendar/calendar-invitation-model";
@@ -220,37 +221,44 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: true });
   });
 
-  it("names the calendars it could not read, checks once more on ask, and never answers by itself", async () => {
+  it("keeps an uncertain acceptance explicit without disclosing other calendars or polling", async () => {
     const partial: InvitationCheck = { ...free, state: "unknown", complete: false, uncheckedNames: ["work@example.test"] };
     load("private", [invite()], partial);
     board();
     await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    expect(within(sheet).getByText(/Couldn’t check work@example\.test/)).toBeInTheDocument();
-    const reads = mock.readInvitationCheck.mock.calls.length;
-    mock.readInvitationCheck.mockResolvedValue(partial);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(within(sheet).getByRole("button", { name: "Checking…" }));
-    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Check again" })).toBeDisabled());
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    // Three taps, one read: it rests after a check, so it cannot flood the agent.
-    expect(mock.readInvitationCheck.mock.calls.length).toBe(reads + 1);
+    expect(within(sheet).getByText(/couldn’t confirm you’re free/)).toBeVisible();
+    expect(within(sheet).queryByText(/work@example|Check again/)).toBeNull();
+    const cancel = within(sheet).getByRole("button", { name: "Cancel" });
+    const accept = within(sheet).getByRole("button", { name: "Accept anyway" });
+    expect(cancel.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(cancel);
     expect(mock.answerPrivately).not.toHaveBeenCalled();
   });
 
-  it("accepts plainly once Check again finds the time free, and keeps the question when the check fails", async () => {
-    load("private", [invite()], { ...free, state: "unknown", complete: false });
+  it("drops an open conflict confirmation when the invitation moves", async () => {
+    load("private", [invite()], busy);
     board();
     await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
-    mock.readInvitationCheck.mockResolvedValue(free);
-    fireEvent.click(within(sheet).getByRole("button", { name: "Check again" }));
-    fireEvent.click(await within(sheet).findByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
-    // Nothing clashed, so nothing is waved through: a meeting booked since is still caught by the agent.
-    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
+    expect(await screen.findByRole("button", { name: "Accept anyway" })).toBeVisible();
+    load("private", [invite({ start: { dateTime: at("12:00") }, end: { dateTime: at("12:30") } })]);
+    act(() => { notifyCalendarChanged("owner"); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mock.answerPrivately).not.toHaveBeenCalled();
+  });
+
+  it("rechecks an aborted read when returning to the same invitation", async () => {
+    load("private", [invite()]);
+    mock.readInvitationCheck.mockReturnValueOnce(new Promise(() => {}));
+    const previous = board();
+    await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1));
+    previous.unmount();
+    board();
+    await waitForCheck();
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
   it("shows an all-day event as all day, never as a meeting at that time", async () => {
@@ -339,7 +347,12 @@ describe("Invitations for a private agent's own login", () => {
     board();
     expect(await screen.findByText("Declined")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Change" })).toBeEnabled();
+    expect(mock.readInvitationCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
+    expect(mock.readInvitationCheck).toHaveBeenCalledTimes(1);
+    expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
   });
 
   it("lists an answered invitation under Responded and opens the Schedule on its day", async () => {
@@ -456,6 +469,31 @@ describe("One's suggested time on a clashing invitation", () => {
 });
 
 describe("Email, offered times and holds, for either hosting", () => {
+  it("keeps a reason and an edited draft through unrelated refreshes but closes them if the time changes", async () => {
+    mock.draftEmail.mockResolvedValue(plan());
+    load("private", [invite()]);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
+    const reason = "I have another commitment.";
+    fireEvent.change(screen.getByLabelText("One-line reason for Maya Desai (optional)"), { target: { value: reason } });
+    const refresh = async (event: CalendarInvitation, reads: number) => {
+      load("private", [event]);
+      act(() => { notifyCalendarChanged("owner"); });
+      await waitFor(() => expect(mock.readInvitationCheck).toHaveBeenCalledTimes(reads));
+    };
+    await refresh(invite(), 2);
+    expect(screen.getByLabelText("One-line reason for Maya Desai (optional)")).toHaveValue(reason);
+    fireEvent.click(screen.getByRole("button", { name: "Draft email" }));
+    const message = "Can we meet next week?";
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: message } });
+    await refresh(invite(), 3);
+    expect(screen.getByLabelText("Message")).toHaveValue(message);
+    await refresh(invite({ end: { dateTime: at("11:00") } }), 4);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+    expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
+  });
+
   it("turns one line into an editable email and sends exactly what the owner left", async () => {
     mock.draftEmail.mockResolvedValue(plan());
     mock.sendEmailReply.mockResolvedValue({ calendar: "declined", email: "sent", calendar_error: null, email_error: null });

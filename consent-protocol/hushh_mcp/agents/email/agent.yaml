@@ -1722,7 +1722,13 @@ subagents:
       Set request_type on each obligation. Use meeting_request only for a
       request for the owner to arrange a meeting or choose a new time. Keep
       alternatives such as Wednesday or Thursday in the summary without
-      picking one or inventing a time. Use document_or_information for a
+      picking one or inventing a time. For a meeting_request to the owner
+      with one explicit, unambiguous same-day interval, include the date,
+      both clocks and zone in the first verbatim evidence quote. Return
+      meeting_proposal with date YYYY-MM-DD, start and end in 24-hour HH:mm,
+      and time_zone as the stated IANA zone. Never use a reply deadline as
+      a meeting time. For alternatives, missing details, missed times and
+      all other requests return null. Use document_or_information for a
       request to provide documents or information, including a separate
       request to send files before that meeting. Use other for everything
       else, including a confirmed appointment or a mention of a meeting.

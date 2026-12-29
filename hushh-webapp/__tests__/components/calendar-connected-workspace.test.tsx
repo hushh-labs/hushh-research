@@ -508,10 +508,10 @@ describe("CalendarConnectedWorkspace", () => {
     render(workspace());
     await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
     expect(screen.queryByRole("combobox", { name: "Time zone" })).toBeNull();
-    const providerShortcut = screen.getByRole("link", { name: "Open Google Calendar", exact: true });
+    const outside = screen.getByRole("button", { name: "Next day", exact: true });
     await openSettings();
     await waitFor(() => expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true));
-    act(() => { providerShortcut.focus(); });
+    act(() => { outside.focus(); });
     expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
     expect(screen.queryByRole("combobox", { name: "Time zone" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings", exact: true }));
@@ -919,16 +919,14 @@ describe("CalendarConnectedWorkspace", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("changes the selected day and opens that exact day in the connected provider account", async () => {
+  it("changes the selected day without leaving Calendar", async () => {
     vi.setSystemTime(new Date(2026, 9, 14, 6));
     render(workspace());
     await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Next day", exact: true }));
     await waitFor(() => expect(mocks.today).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-10-15" })));
     expect(screen.getByLabelText("Selected date")).toHaveValue("2026-10-15");
-    const provider = new URL(screen.getByRole("link", { name: "Open Google Calendar" }).getAttribute("href")!);
-    expect(provider.pathname).toBe("/calendar/u/0/r/day/2026/10/15");
-    expect(provider.searchParams.get("authuser")).toBe("owner@example.com");
+    expect(screen.queryByRole("link", { name: "Open Google Calendar" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Previous day", exact: true }));
     await waitFor(() => expect(mocks.today).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-10-14" })));
     fireEvent.change(screen.getByLabelText("Selected date"), { target: { value: "2026-10-18" } });
@@ -950,14 +948,14 @@ describe("CalendarConnectedWorkspace", () => {
     expect(mocks.reviewWorkspaceAttendance).not.toHaveBeenCalled();
   });
 
-  it("opens event-menu details and the provider's actual event URL", async () => {
+  it("keeps event-menu details in Calendar even when a provider URL exists", async () => {
     const events = [{ ...dailyEvents[1], html_link: "https://calendar.google.com/calendar/event?eid=qa-specific-event" }];
     mocks.today.mockResolvedValueOnce(dailyResponse(events));
     render(workspace());
     const menu = await screen.findByRole("button", { name: "More options: Current partner meeting", exact: true });
     fireEvent.keyDown(menu, { key: "Enter" });
-    const provider = await screen.findByRole("menuitem", { name: "Open in Google Calendar", exact: true });
-    expect(provider).toHaveAttribute("href", "https://calendar.google.com/calendar/event?eid=qa-specific-event");
+    await screen.findByRole("menuitem", { name: "View details" });
+    expect(screen.queryByRole("menuitem", { name: "Open in Google Calendar" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "View details", exact: true }));
     expect(await screen.findByRole("dialog")).toContainElement(screen.getByText("Review the implementation and blockers."));
   });

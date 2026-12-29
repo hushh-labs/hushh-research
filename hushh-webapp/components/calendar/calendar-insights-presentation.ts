@@ -64,7 +64,7 @@ export function requestRecovery(failure: RequestFailure): RequestRecovery {
       case "event_cancelled":
         return terminal("This meeting was cancelled, so there are no files to request.");
       case "requester_declined":
-        return terminal("You declined this meeting. Accept the invitation in Google Calendar to request its files.");
+        return terminal("You declined this meeting. Accept the invitation to request its files.");
       default:
         return terminal(
           "The selected Google account isn't verified as an invited attendee of this meeting, so One can't send the request. Ask the organizer directly.",

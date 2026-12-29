@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from datetime import date as date_type
+from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_schedule_service import local_day_window
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
@@ -79,7 +80,9 @@ async def _prepare(insights, *, user_id, date, time_zone, cursor, query, kind, d
     position = _position(0)
     if cursor:
         saved = insights.schedule._open(cursor, "calendar-meeting-page-v1")
-        if any(saved.get(key) != value for key, value in context.items()):
+        if saved.get("days", 1) != window_days or any(
+            saved.get(key) != value for key, value in context.items()
+        ):
             raise GoogleConnectionError(
                 "Calendar or search changed. Refresh this day.", status_code=409
             )
@@ -207,7 +210,7 @@ async def _scan_event(scan, event, calendar_id):
                 event_id=event["id"],
                 expected_grant=scan.context["grant_id"],
                 occurrence_id=occurrence,
-                date=scan.date,
+                date=begin.astimezone(ZoneInfo(scan.time_zone)).date().isoformat(),
                 time_zone=scan.time_zone,
                 content=False,
             )
@@ -291,25 +294,17 @@ async def _scan_page(scan, source):
     offset = scan.position["offset"]
     if not isinstance(offset, int) or offset < 0 or offset > len(events):
         raise GoogleConnectionError("Meeting page is invalid.", status_code=422)
-    batch: list[dict] = []
-    budget = 12 - scan.checked
-    while offset < len(events) and len(batch) < budget:
+    # Advance only for dispatched work. A queued task that ran out of time behind
+    # the semaphore used to consume a cursor position without checking its files.
+    stop = min(len(events), offset + 12 - scan.checked)
+    calendar_id = "primary" if source.get("primary") is True else source["id"]
+    while offset < stop:
         if scan.deadline - asyncio.get_running_loop().time() < 2:
             scan.limits.add("request_budget")
             break
-        batch.append(events[offset])
-        offset += 1
-    if batch:
-        sem = asyncio.Semaphore(_SCAN_CONCURRENCY)
-
-        async def _bounded_scan(ev: dict) -> None:
-            async with sem:
-                if scan.deadline - asyncio.get_running_loop().time() < 2:
-                    scan.limits.add("request_budget")
-                    return
-                await _scan_event(scan, ev, source["id"])
-
-        await asyncio.gather(*(_bounded_scan(ev) for ev in batch))
+        batch = events[offset : min(stop, offset + _SCAN_CONCURRENCY)]
+        await asyncio.gather(*(_scan_event(scan, ev, calendar_id) for ev in batch))
+        offset += len(batch)
     return _advance(scan, page, events, offset, page_hash)
 
 
