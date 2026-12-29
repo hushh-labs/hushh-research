@@ -51,7 +51,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Send,
   Share2,
   Check,
   ShieldCheck,
@@ -9161,7 +9160,7 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
                     data-location-type-role="compact-action"
                     className={LOCATION_TEXT_CTA_CLASSNAME}
                   >
-                    <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <Share2 inheritColor className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Share</span>
                   </button>
                 </div>
