@@ -14,10 +14,12 @@ import {
   ONE_PRESENCE_MOTION,
   ONE_PRESENCE_ONE_SHOT,
   ONE_PRESENCE_VIDEO,
+  ONE_PRESENCE_WEBP_PASS_MS,
   onePresenceAlphaVideoSrc,
   onePresenceHevcAlphaVideoSrc,
   onePresencePosterSrc,
   onePresenceVp9AlphaVideoSrc,
+  onePresenceWebpAlphaSrc,
 } from "@/lib/motion/one-presence-motion";
 import { ONE_PRESENCE_RESTING_STILL } from "@/lib/motion/one-presence-resting-still";
 
@@ -30,6 +32,12 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
       return () => lifecycle.listeners.delete(listener);
     },
   },
+}));
+
+const loadWebp = vi.hoisted(() => vi.fn<(state: string) => Promise<Blob>>());
+vi.mock("@/lib/motion/one-presence-motion", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/motion/one-presence-motion")>()),
+  loadOnePresenceWebp: loadWebp,
 }));
 
 type ViewportCallback = (entries: Array<{ isIntersecting: boolean }>) => void;
@@ -55,8 +63,12 @@ const IPAD_DESKTOP_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
 const FIREFOX_UA =
   "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0";
+const ANDROID_FIREFOX_UA = "Mozilla/5.0 (Android 15; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0";
+/** What Chrome on an Android tablet sends, and on a phone asked for the desktop site. */
+const ANDROID_DESKTOP_SITE_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
 const LEGACY_NO_VP9_UA =
-  "Mozilla/5.0 (Linux; Android 9; LegacyDevice) AppleWebKit/537.36 (KHTML, like Gecko) LegacyWebView/1.0";
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) LegacyBrowser/1.0";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -443,20 +455,19 @@ describe("One mascot video", () => {
     expect(view.still().style.opacity).toBe("");
   });
 
-  it("uses native VP9-with-Alpha WebM without SVG white-key filter or bg-white on Android and Chrome", async () => {
+  it("uses native VP9-with-Alpha WebM without SVG white-key filter or bg-white on desktop Chrome and Firefox", async () => {
     const vp9Capable = (mime: string) => (/video\/webm.*vp0?9/i.test(mime) ? "probably" : "");
-    expect(resolvePresenceAlphaFormat({ userAgent: ANDROID_CHROME_UA, capacitorPlatform: "android", canPlayType: vp9Capable })).toBe("vp9");
-    expect(resolvePresenceAlphaFormat({ userAgent: MAC_CHROME_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
-    expect(resolvePresenceAlphaFormat({ userAgent: HEADLESS_CHROME_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
-    expect(resolvePresenceAlphaFormat({ userAgent: FIREFOX_UA, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
+    for (const userAgent of [MAC_CHROME_UA, HEADLESS_CHROME_UA, FIREFOX_UA, ANDROID_DESKTOP_SITE_UA]) {
+      expect(resolvePresenceAlphaFormat({ userAgent, maxTouchPoints: 0, canPlayType: vp9Capable })).toBe("vp9");
+    }
     expect(
       resolvePresenceAlphaFormat({
-        userAgent: ANDROID_CHROME_UA,
+        userAgent: MAC_CHROME_UA,
+        maxTouchPoints: 0,
         canPlayType: (mime) => (mime === 'video/webm; codecs="vp09.00.10.08"' ? "maybe" : ""),
       }),
     ).toBe("vp9");
 
-    vi.stubGlobal("Capacitor", { getPlatform: () => "android" });
     const view = mount("connected");
     setViewport(true);
     await advance();
@@ -469,6 +480,7 @@ describe("One mascot video", () => {
     const video = view.video("connected");
     expect(video.getAttribute("src")).toBe(onePresenceVp9AlphaVideoSrc("connected"));
     expect(video.getAttribute("src")).toBe("/one-presence/video/alpha/idle.webm");
+    expect(loadWebp).not.toHaveBeenCalled();
     for (const layer of view.videos()) {
       expect(layer.className).toContain("bg-transparent");
       expect(layer.className).not.toContain("bg-white");
@@ -641,6 +653,290 @@ describe("One mascot video", () => {
   });
 });
 
+describe("One mascot on Android", () => {
+  /** The pose each live address was made for, in the order they were made. */
+  const addresses: Array<{ url: string; pose: string; live: boolean }> = [];
+  const decodes: Array<{ url: string; settle: (ok: boolean) => Promise<void> }> = [];
+
+  beforeEach(() => {
+    addresses.length = 0;
+    decodes.length = 0;
+    vi.stubGlobal("Capacitor", { getPlatform: () => "android" });
+    loadWebp.mockReset().mockImplementation(async (pose) => new Blob([pose], { type: "image/webp" }));
+    const poseOf = new Map<Blob, string>();
+    const load = loadWebp.getMockImplementation()!;
+    loadWebp.mockImplementation(async (pose) => {
+      const blob = await load(pose);
+      poseOf.set(blob, pose);
+      return blob;
+    });
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+      createObjectURL: (blob: Blob) => {
+        const url = `blob:one/${addresses.length}`;
+        addresses.push({ url, pose: poseOf.get(blob)!, live: true });
+        return url;
+      },
+      revokeObjectURL: (url: string) => { addresses.find(entry => entry.url === url)!.live = false; },
+    }));
+    HTMLImageElement.prototype.decode = function (this: HTMLImageElement) {
+      const url = this.getAttribute("src")!;
+      return new Promise<void>((resolve, reject) => {
+        decodes.push({
+          url,
+          settle: (ok) => act(async () => { if (ok) resolve(); else reject(new Error("EncodingError")); }),
+        });
+      });
+    };
+  });
+  afterEach(() => { Reflect.deleteProperty(HTMLImageElement.prototype, "decode"); });
+
+  function mountAndroid(initial: OnePresenceState = "connected") {
+    const view = mount(initial);
+    const image = (pose: OnePresenceState) =>
+      view.container.querySelector<HTMLImageElement>(`img[data-one-presence-artwork="${pose}"]`)!;
+    const src = (pose: OnePresenceState) => image(pose).getAttribute("src");
+    return {
+      ...view,
+      image,
+      src,
+      images: () => [...view.container.querySelectorAll<HTMLImageElement>("img[data-one-presence-artwork]")],
+      /** The first frame of the pose's current play is decoded, then painted. */
+      show: async (pose: OnePresenceState) => {
+        await decodes.find(({ url }) => url === src(pose))!.settle(true);
+        await advance(32);
+      },
+      holding: () => ONE_PRESENCE_STATES.filter(pose => src(pose) !== null),
+    };
+  }
+
+  /** Every file arrives, one after the other: each needs its own render. */
+  const warmAll = async () => {
+    for (let index = 0; index < ONE_PRESENCE_STATES.length; index += 1) await advance(300);
+  };
+
+  it("is chosen for the app and for Android browsers, whatever VP9 support they report", () => {
+    for (const canPlayType of [() => "probably", () => ""]) {
+      expect(resolvePresenceAlphaFormat({ capacitorPlatform: "android", userAgent: ANDROID_CHROME_UA, canPlayType })).toBe("webp");
+      expect(resolvePresenceAlphaFormat({ capacitorPlatform: "web", userAgent: ANDROID_CHROME_UA, maxTouchPoints: 5, canPlayType })).toBe("webp");
+      expect(resolvePresenceAlphaFormat({ userAgent: ANDROID_FIREFOX_UA, maxTouchPoints: 5, canPlayType })).toBe("webp");
+      expect(resolvePresenceAlphaFormat({ userAgent: ANDROID_DESKTOP_SITE_UA, maxTouchPoints: 5, canPlayType })).toBe("webp");
+    }
+  });
+
+  it("plays images and no video, and keeps the still until a frame has been painted", async () => {
+    const view = mountAndroid();
+    setViewport(true);
+    await advance(1000);
+    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.dataset.onePresenceAlpha).toBe("webp");
+    expect(view.videos()).toHaveLength(0);
+    expect(view.images().map(image => image.dataset.onePresenceArtwork)).toEqual([...ONE_PRESENCE_STATES]);
+    expect(view.src("connected")).toMatch(/^blob:/);
+    expect(view.still().style.opacity).toBe("1");
+    await decodes.find(({ url }) => url === view.src("connected"))!.settle(true);
+    // Decoded, but not on screen yet.
+    expect(view.still().style.opacity).toBe("1");
+    await advance(32);
+    expect(view.still().style.opacity).toBe("0");
+    expect(view.still().style.transition).toContain(`${fadeMs}ms`);
+    expect(view.image("connected").style.opacity).toBe("1");
+  });
+
+  it("asks for the visible pose first and warms the others, but only the visible one holds a picture", async () => {
+    const view = mountAndroid();
+    setViewport(true);
+    expect(loadWebp.mock.calls.every(([pose]) => pose === "connected")).toBe(true);
+    await warmAll();
+    expect(new Set(loadWebp.mock.calls.map(([pose]) => pose))).toEqual(new Set(ONE_PRESENCE_STATES));
+    expect(view.holding()).toEqual(["connected"]);
+    expect(addresses.filter(({ live }) => live)).toHaveLength(1);
+  });
+
+  it("starts the incoming pose before showing it, and empties the outgoing one after the fade", async () => {
+    const view = mountAndroid();
+    setViewport(true);
+    await warmAll();
+    await view.show("connected");
+    const mounted = view.images();
+    view.pose("thinking");
+    await advance(1);
+    expect(view.current()).toBe("connected");
+    expect(view.holding()).toEqual(["connected", "thinking"]);
+    await view.show("thinking");
+    expect(view.current()).toBe("thinking");
+    expect(view.holding()).toEqual(["connected", "thinking"]);
+    expect(view.still().style.opacity).toBe("0");
+    await advance(fadeMs);
+    expect(view.holding()).toEqual(["thinking"]);
+    // A loop has no end to report.
+    await advance(20_000);
+    expect(view.current()).toBe("thinking");
+    view.images().forEach((image, index) => expect(image).toBe(mounted[index]));
+  });
+
+  it("plays each one-shot for the length of its file, then rests, and starts over on its next use", async () => {
+    for (const pose of ONE_PRESENCE_ONE_SHOT) {
+      const view = mountAndroid();
+      setViewport(true);
+      await warmAll();
+      await view.show("connected");
+      view.pose(pose);
+      await advance(1);
+      await view.show(pose);
+      expect(view.current()).toBe(pose);
+      const first = view.src(pose);
+      await advance(ONE_PRESENCE_WEBP_PASS_MS[pose]! - 40);
+      expect(view.current()).toBe(pose);
+      await advance(40);
+      await view.show("connected");
+      expect(view.current()).toBe("connected");
+      // Still reported: it does not replay.
+      await advance(5000);
+      expect(view.holding()).toEqual(["connected"]);
+      view.pose("connected");
+      await advance(minDwellMs);
+      view.pose(pose);
+      await advance(1);
+      // A new address is what makes the browser begin at the first frame.
+      expect(view.src(pose)).toMatch(/^blob:/);
+      expect(view.src(pose)).not.toBe(first);
+      expect(addresses.find(({ url }) => url === first)!.live).toBe(false);
+      view.unmount();
+    }
+    expect(addresses.some(({ live }) => live)).toBe(false);
+  });
+
+  it("counts a one-shot from when it is shown, not from when it was ready underneath", async () => {
+    const view = mountAndroid("thinking");
+    setViewport(true);
+    await warmAll();
+    await view.show("thinking");
+    view.pose("answering");
+    await advance(1);
+    await view.show("answering");
+    // Ready inside the minimum dwell of the pose before it.
+    view.pose("milestone");
+    await advance(1);
+    await view.show("milestone");
+    expect(view.current()).toBe("answering");
+    await advance(minDwellMs);
+    expect(view.current()).toBe("milestone");
+    await advance(ONE_PRESENCE_WEBP_PASS_MS.milestone! - minDwellMs);
+    expect(view.current()).toBe("milestone");
+    await advance(minDwellMs);
+    await advance(posterWaitMs);
+    expect(view.current()).toBe("connected");
+  });
+
+  it("empties every layer offscreen, in the background and in a hidden tab, with the still back at once", async () => {
+    const setLifecycle = (state: string) => {
+      lifecycle.state = state;
+      act(() => lifecycle.listeners.forEach(listener => listener()));
+    };
+    const moves = [
+      [() => reveal(false), () => reveal(true)],
+      [() => setLifecycle("inactive"), () => setLifecycle("active")],
+    ] as const;
+    const view = mountAndroid("thinking");
+    setViewport(true);
+    await advance();
+    await view.show("thinking");
+    for (const [leave, comeBack] of moves) {
+      leave();
+      expect(view.holding()).toEqual([]);
+      expect(view.still().style.opacity).toBe("1");
+      expect(view.still().style.transition).toBe("none");
+      const made = addresses.length;
+      await advance(5000);
+      expect(addresses).toHaveLength(made);
+      comeBack();
+      // The arrival frame: the still, and no decode.
+      expect(view.holding()).toEqual([]);
+      expect(view.still().style.opacity).toBe("1");
+      await advance(32);
+      expect(view.holding()).toEqual(["thinking"]);
+      // The new play has not painted yet, so the still may not leave early.
+      expect(view.still().style.opacity).toBe("1");
+      await view.show("thinking");
+      expect(view.still().style.opacity).toBe("0");
+    }
+  });
+
+  it("comes back from a hidden tab on the still, then plays again", async () => {
+    const tab = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}><OnePresenceAvatar state="thinking" /></Activity>
+    );
+    const view = render(tab("visible"));
+    const image = () => view.container.querySelector<HTMLImageElement>('img[data-one-presence-artwork="thinking"]')!;
+    const still = () => view.container.querySelector<HTMLImageElement>("img[data-one-presence-still]")!;
+    setViewport(true);
+    await advance();
+    await decodes.at(-1)!.settle(true);
+    await advance(32);
+    expect(still().style.opacity).toBe("0");
+    view.rerender(tab("hidden"));
+    await advance();
+    expect(image().getAttribute("src")).toBeNull();
+    view.rerender(tab("visible"));
+    expect(still().style.opacity).toBe("1");
+    setViewport(true);
+    await advance();
+    expect(image().getAttribute("src")).toMatch(/^blob:/);
+    expect(still().style.opacity).toBe("1");
+  });
+
+  it("falls back when a file is missing or cannot be decoded, and to stills alone when all fail", async () => {
+    const load = loadWebp.getMockImplementation()!;
+    loadWebp.mockImplementation(async (pose) => {
+      if (pose === "milestone") throw new Error("404");
+      return load(pose);
+    });
+    const view = mountAndroid();
+    setViewport(true);
+    await warmAll();
+    await view.show("connected");
+    view.pose("milestone");
+    await advance(1);
+    await view.show("answering");
+    expect(view.current()).toBe("answering");
+    view.unmount();
+
+    const broken = mountAndroid();
+    setViewport(true);
+    await warmAll();
+    for (const pose of ONE_PRESENCE_STATES.filter(pose => pose !== "milestone")) {
+      broken.pose(pose);
+      await advance(posterWaitMs + minDwellMs);
+      expect(broken.still().style.opacity).toBe("1");
+      await decodes.find(({ url }) => url === broken.src(pose))!.settle(false);
+      await advance(1);
+    }
+    expect(broken.images()).toHaveLength(0);
+    expect(broken.container.querySelector<HTMLElement>("[data-one-presence-state]")!.dataset.onePresenceAlpha).toBe("still");
+    expect(broken.still().style.opacity).toBe("");
+  });
+
+  it("requests nothing under reduced motion", async () => {
+    media.matches = true;
+    const view = mountAndroid("thinking");
+    setViewport(true);
+    await advance(5000);
+    expect(view.images().filter(image => image !== view.still())).toHaveLength(0);
+    expect(loadWebp).not.toHaveBeenCalled();
+  });
+
+  it("requests each file once for every avatar, and asks again only after a failure", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/motion/one-presence-motion")>("@/lib/motion/one-presence-motion");
+    const answer = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValue({ ok: true, blob: async () => new Blob(["clip"]) });
+    vi.stubGlobal("fetch", answer);
+    await expect(actual.loadOnePresenceWebp("waiting")).rejects.toThrow("404");
+    const [first, second] = await Promise.all([actual.loadOnePresenceWebp("waiting"), actual.loadOnePresenceWebp("waiting")]);
+    expect(first).toBe(second);
+    expect(answer.mock.calls).toEqual([["/one-presence/video/alpha/waiting.webp"], ["/one-presence/video/alpha/waiting.webp"]]);
+  });
+});
+
 describe("One presence native-alpha asset contract", () => {
   const publicRoot = path.resolve(process.cwd(), "public");
 
@@ -655,6 +951,42 @@ describe("One presence native-alpha asset contract", () => {
       expect(onePresenceAlphaVideoSrc(pose, "hevc")).toBe(onePresenceHevcAlphaVideoSrc(pose));
       expect(onePresenceAlphaVideoSrc(pose, "vp9")).toBe(onePresenceVp9AlphaVideoSrc(pose));
     }
+  });
+
+  it("ships 7 animated WebP clips with alpha, timed like the videos and lighter than them", () => {
+    let webpBytes = 0;
+    let webmBytes = 0;
+    for (const pose of ONE_PRESENCE_STATES) {
+      const bytes = fs.readFileSync(path.join(publicRoot, onePresenceWebpAlphaSrc(pose)));
+      webpBytes += bytes.length;
+      webmBytes += fs.statSync(path.join(publicRoot, onePresenceVp9AlphaVideoSrc(pose))).size;
+      expect(bytes.subarray(0, 4).toString("ascii")).toBe("RIFF");
+      expect(bytes.subarray(8, 16).toString("ascii")).toBe("WEBPVP8X");
+      // Alpha (0x10) and animation (0x02).
+      expect(bytes[20]! & 0x12).toBe(0x12);
+      const durations: number[] = [];
+      let loops: number | undefined;
+      for (let at = 12; at < bytes.length;) {
+        const id = bytes.subarray(at, at + 4).toString("ascii");
+        const size = bytes.readUInt32LE(at + 4);
+        if (id === "ANIM") loops = bytes.readUInt16LE(at + 12);
+        if (id === "ANMF") {
+          durations.push(bytes.readUIntLE(at + 20, 3));
+          expect(bytes.subarray(at + 24, at + 28).toString("ascii"), `${pose} frame without alpha`).toBe("ALPH");
+        }
+        at += 8 + size + (size % 2);
+      }
+      const { restSec = 0, rate = 1 } = ONE_PRESENCE_VIDEO[pose];
+      const clipMs = pose === "milestone" ? 2000 : 3000;
+      expect(durations.reduce((sum, ms) => sum + ms, 0), pose).toBe(restSec * 1000 + clipMs / rate);
+      if (restSec) expect(durations[0]).toBeGreaterThanOrEqual(restSec * 1000);
+      // Browsers slow a frame of 10 ms or less down to 100 ms.
+      expect(Math.min(...durations)).toBeGreaterThan(10);
+      const once = ONE_PRESENCE_ONE_SHOT.includes(pose);
+      expect(loops, pose).toBe(once ? 1 : 0);
+      expect(ONE_PRESENCE_WEBP_PASS_MS[pose]).toBe(once ? clipMs : undefined);
+    }
+    expect(webpBytes).toBeLessThan(webmBytes * 0.8);
   });
 
   it("ships true RGBA transparent PNG posters and an alpha WebP resting still", () => {
