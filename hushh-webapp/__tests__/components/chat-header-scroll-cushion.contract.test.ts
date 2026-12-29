@@ -28,14 +28,22 @@ function sharedDim(): string {
 type Stop = { strength: number; at: number };
 
 /**
- * Stop position as a fraction of the full exponential veil height (0% -> 0, 100% -> 1).
- * No flat plateau stop is allowed: the veil decays smoothly from the top edge
- * down through chrome-bottom + feather so no Mach-band horizontal shelf forms.
+ * Stop position anchored to the bar boundary and feather:
+ * `0px` is -1 (screen edge), half the bar height is -0.5,
+ * `var(--top-veil-chrome-bottom)` is 0,
+ * `+ var(--top-veil-feather) * k` is k, and `+ var(--top-veil-feather)` is 1.
+ * Percentage stops spread across the whole box return NaN and fail.
  */
-function veilOffset(position: string): number {
+function featherOffset(position: string): number {
   const p = position.trim();
-  const pct = p.match(/^(\d+(?:\.\d+)?)%$/);
-  if (pct) return Number(pct[1]) / 100;
+  if (p === "0px") return -1;
+  if (p === "calc(var(--top-veil-chrome-bottom) * 0.5)") return -0.5;
+  if (p === "var(--top-veil-chrome-bottom)") return 0;
+  const scaled = p.match(
+    /^calc\(var\(--top-veil-chrome-bottom\) \+ var\(--top-veil-feather\) \* ([\d.]+)\)$/,
+  );
+  if (scaled) return Number(scaled[1]);
+  if (p === "calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))") return 1;
   return Number.NaN;
 }
 
@@ -52,11 +60,11 @@ function stopLines(block: string, marker: string): string[] {
 function dimStops(block: string): Stop[] {
   return stopLines(block, "rgb(0 0 0 /").map((line) => {
     const scaled = line.match(/^rgb\(0 0 0 \/ calc\(var\(--top-chrome-dim\) \* ([\d.]+)\)\) (.+)$/);
-    if (scaled) return { strength: Number(scaled[1]), at: veilOffset(scaled[2]) };
+    if (scaled) return { strength: Number(scaled[1]), at: featherOffset(scaled[2]) };
     const full = line.match(/^rgb\(0 0 0 \/ var\(--top-chrome-dim\)\) (.+)$/);
-    if (full) return { strength: 1, at: veilOffset(full[1]) };
+    if (full) return { strength: 1, at: featherOffset(full[1]) };
     const clear = line.match(/^rgb\(0 0 0 \/ 0\) (.+)$/);
-    if (clear) return { strength: 0, at: veilOffset(clear[1]) };
+    if (clear) return { strength: 0, at: featherOffset(clear[1]) };
     return { strength: Number.NaN, at: Number.NaN };
   });
 }
@@ -64,32 +72,26 @@ function dimStops(block: string): Stop[] {
 function matteStops(block: string): Stop[] {
   return stopLines(block, "--top-veil-matte-color").map((line) => {
     const mixed = line.match(/^color-mix\(in srgb, var\(--top-veil-matte-color\) (\d+)%, transparent\) (.+)$/);
-    if (mixed) return { strength: Number(mixed[1]) / 100, at: veilOffset(mixed[2]) };
+    if (mixed) return { strength: Number(mixed[1]) / 100, at: featherOffset(mixed[2]) };
     const full = line.match(/^var\(--top-veil-matte-color\) (.+)$/);
-    if (full) return { strength: 1, at: veilOffset(full[1]) };
+    if (full) return { strength: 1, at: featherOffset(full[1]) };
     const clear = line.match(/^transparent (.+)$/);
-    if (clear) return { strength: 0, at: veilOffset(clear[1]) };
+    if (clear) return { strength: 0, at: featherOffset(clear[1]) };
     return { strength: Number.NaN, at: Number.NaN };
   });
 }
 
-function expectExponentialDissolve(stops: Stop[], layer: string, minStops: number) {
-  expect(stops.length, `${layer}: stop count`).toBeGreaterThanOrEqual(minStops);
-  expect(stops.every((s) => Number.isFinite(s.at) && Number.isFinite(s.strength)), `${layer}: valid stops`).toBe(true);
-  expect(stops[0]).toEqual({ strength: 1, at: 0 });
-  expect(stops.at(-1)).toEqual({ strength: 0, at: 1 });
-  // Zero flat plateau: second stop already starts decaying (eliminates Mach-band shelf).
-  expect(stops[1]!.strength, `${layer}: must start decaying immediately with no flat plateau`).toBeLessThan(1);
+function expectGradualFade(stops: Stop[], layer: string) {
+  expect(stops.every((s) => Number.isFinite(s.at) && Number.isFinite(s.strength)), `${layer}: every stop follows the bar edge`).toBe(true);
+  expect(stops[0], `${layer}: strongest at the screen edge`).toEqual({ strength: 1, at: -1 });
+  expect(stops.at(-1)!.strength, `${layer}: ends clear`).toBe(0);
+  expect(stops.at(-1)!.at, `${layer}: ends inside the feather`).toBeLessThanOrEqual(1);
   for (let i = 1; i < stops.length; i += 1) {
     const drop = stops[i - 1]!.strength - stops[i]!.strength;
-    const span = stops[i]!.at - stops[i - 1]!.at;
-    expect(drop, `${layer}: monotonic decay at step ${i}`).toBeGreaterThan(0);
-    expect(span, `${layer}: strictly increasing stop position at step ${i}`).toBeGreaterThanOrEqual(0.1 - 1e-9);
-    expect(drop, `${layer}: no abrupt cliff drop at step ${i}`).toBeLessThanOrEqual(0.28);
+    expect(drop, `${layer}: always easing at step ${i}`).toBeGreaterThan(0);
+    expect(drop, `${layer}: no hard edge at step ${i}`).toBeLessThanOrEqual(0.5);
+    expect(stops[i]!.at, `${layer}: stops in order at step ${i}`).toBeGreaterThan(stops[i - 1]!.at);
   }
-  // Smooth bottom landing: final step drop is gentler than peak mid-curve drop.
-  const drops = stops.slice(1).map((s, i) => stops[i]!.strength - s.strength);
-  expect(drops.at(-1)!, `${layer}: bottom edge eases smoothly to 0`).toBeLessThan(Math.max(...drops));
 }
 
 describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
@@ -103,12 +105,12 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     expect(styles).not.toContain("--chat-header-matte");
   });
 
-  it("holds the approved Option A exponential canvas dissolve, with no blur or mask", () => {
+  it("covers text behind the bars with no blur or mask", () => {
     const shared = sharedDim();
-    expect(styles).toContain("--top-veil-dim: 0.11;");
+    expect(styles).toContain("--top-veil-dim: 0.04;");
     expect(styles).toContain("--top-veil-dim-dark: 0.42;");
-    expect(styles).toContain("--top-veil-matte: 92%;");
-    expect(styles).toContain("--top-veil-matte-dark: 94%;");
+    expect(styles).toContain("--top-veil-matte: 95%;");
+    expect(styles).toContain("--top-veil-matte-dark: 95%;");
     expect(styles).not.toContain("--top-veil-blur");
     expect(shared).not.toContain("backdrop-filter");
     expect(shared).not.toContain("mask-image");
@@ -119,10 +121,13 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     );
   });
 
-  it("decays exponentially from y=0 to 100% with no flat plateau or sharp bottom shelf", () => {
+  it("stays strong through the bar and fades out past it", () => {
     const shared = sharedDim();
-    expectExponentialDissolve(dimStops(shared), "dim", 7);
-    expectExponentialDissolve(matteStops(shared), "matte", 9);
+    const matte = matteStops(shared);
+    expectGradualFade(dimStops(shared), "dim");
+    expectGradualFade(matte, "matte");
+    // Below this, text behind the bars can be read on a phone.
+    expect(matte.find((stop) => stop.at === 0)!.strength).toBeGreaterThanOrEqual(0.85);
   });
 
   it("sizes the extended feather from the chrome, 52 to 72px", () => {

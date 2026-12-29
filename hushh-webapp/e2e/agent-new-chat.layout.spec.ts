@@ -85,21 +85,19 @@ for (const width of [375, 1440]) {
       const canvas = await header.evaluate(el => {
         const probe = document.createElement("i");
         probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
-        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) ${document.documentElement.classList.contains("dark") ? 94 : 92}%, transparent)`;
+        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 95%, transparent)`;
         el.append(probe);
         const color = getComputedStyle(probe).backgroundColor;
         probe.remove();
         return color;
       });
-      expect(gradient).toContain(`linear-gradient(${canvas} 0%`);
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.11"})`);
+      expect(gradient).toContain(`linear-gradient(${canvas} 0px`);
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.04"})`);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
-      expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
-      // The transcript stays opaque to both edges. The header and composer
-      // veils dim over it, so any translucent stop here would double the fade.
-      expect(mask).toContain("rgb(0, 0, 0) 100%");
-      expect(mask).not.toContain("rgba(");
+      // The transcript itself is never faded. The header and composer veils
+      // sit over it, so a mask here would double the fade.
+      expect(mask).toBe("none");
       await expect.poll(composerVeil).toEqual(["1", "none"]);
       await page.locator("section").evaluate(el => {
         el.dataset.agentSurfaceMode = "puppy";
