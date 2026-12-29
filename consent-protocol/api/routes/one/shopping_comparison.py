@@ -14,4 +14,5 @@ async def hd600_comparison(response: Response) -> dict:
     if not shopping_comparison_enabled():
         raise HTTPException(status_code=404, detail="Comparison unavailable")
     response.headers["Cache-Control"] = "private, no-store"
-    return await read_comparison()
+    comparison: dict = await read_comparison()
+    return comparison

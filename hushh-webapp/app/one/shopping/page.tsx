@@ -1,5 +1,6 @@
 "use client";
 
+import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 
 import { useEffect, useState } from "react";
@@ -125,6 +126,12 @@ export default function ShoppingPage() {
   if (!shoppingComparisonEnabled()) return notFound();
   return (
     <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+      <NativeTestBeacon
+        routeId="/one/shopping"
+        marker="native-route-one-shopping"
+        authState={userId ? "authenticated" : "anonymous"}
+        dataState={isVaultUnlocked && vaultOwnerToken ? "loaded" : "unavailable-valid"}
+      />
       {userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
         <OwnerComparison
           key={userId + vaultOwnerToken}
