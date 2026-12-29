@@ -2022,8 +2022,8 @@ article[data-message-role="peer"] .messageCluster {
 .messageBubble, article[data-message-role="user"] .messageBubble {
   background: var(--chat-outgoing) !important;
   color: var(--chat-outgoing-text) !important;
-  box-shadow: none !important;
-  border-radius: var(--messages-bubble-radius) !important;
+  box-shadow: 0 6px 16px rgba(0, 122, 255, 0.22) !important;
+  border-radius: 18px 18px 4px 18px !important;
   min-height: var(--messages-control-size);
   padding: var(--messages-bubble-inset-block) var(--messages-bubble-inset-inline) !important;
   font-family: var(--font-app-body);
@@ -2033,11 +2033,20 @@ article[data-message-role="peer"] .messageCluster {
 }
 .peerMessageBubble,
 article[data-message-role="peer"] .messageBubble {
-  background: transparent !important;
+  background: var(--chat-incoming) !important;
   color: var(--chat-text) !important;
   border: 0;
   box-shadow: none !important;
-  border-radius: var(--messages-bubble-radius) !important;
+  border-radius: 18px 18px 18px 4px !important;
+}
+.page article[data-message-role] .messageBubble.deletedMessageBubble {
+  background: var(--chat-incoming) !important;
+  color: var(--chat-muted) !important;
+  box-shadow: none !important;
+  border-radius: 18px !important;
+}
+.page article[data-message-role] .messageBubble.deletedMessageBubble :is(.messageBubbleMeta, .deletedMessage) {
+  color: var(--chat-muted) !important;
 }
 /* Actions live outside the bubble, so text and metadata share its normal inset. */
 .messageBubbleMeta { font-size: var(--messages-meta-size); line-height: var(--messages-meta-line); min-height: var(--messages-meta-line); margin-right: 0; }
@@ -2488,29 +2497,28 @@ article[data-message-role="user"] .messageAttachment .fileMessageCard span {
 }
 
 /* Exact light-theme palette from the Chat UI handoff. */
-.page[data-theme="light"] .messageBubbleMeta,
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubbleMeta,
 .page[data-theme="light"] .deletedMessage {
   color: var(--chat-muted);
 }
 .page[data-theme="light"] article[data-message-role="user"] .replyPreview {
-  border-inline-start-color: var(--chat-accent);
+  border-inline-start-color: rgba(255, 255, 255, 0.72);
 }
 .page[data-theme="light"] article[data-message-role="peer"] .replyPreview {
   border-inline-start-color: var(--chat-accent);
 }
 .page article[data-message-role="user"] .messageDeliveryState[aria-label="Read"] {
-  color: var(--chat-accent);
+  color: #ffffff;
 }
-.page[data-theme="light"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active,
-.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]) {
+.page[data-theme="light"] article[data-message-role="user"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):not(.deletedMessageBubble):active,
+.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):not(.deletedMessageBubble) {
   background: var(--chat-outgoing-pressed) !important;
 }
 .page[data-theme="light"] article[data-message-role="peer"] .messageBubble:not([data-photo-message="true"]):not([data-edge-media="true"]):active {
-  background: transparent !important;
+  background: var(--chat-surface-3) !important;
 }
-/* Pressed fills need stronger supporting-text contrast than the resting fills. */
-.page[data-theme="light"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage),
-.page[data-theme="light"] article[data-message-role="user"][data-actions-visible="true"] :is(.messageBubbleMeta, .deletedMessage) {
+/* Pressed fills keep crisp text contrast on both blue outgoing and neutral incoming pills. */
+.page[data-theme="light"] article[data-message-role="peer"] .messageBubble:active :is(.messageBubbleMeta, .deletedMessage) {
   color: var(--chat-text);
 }
 .page[data-theme="light"] .messageDateMarker {
