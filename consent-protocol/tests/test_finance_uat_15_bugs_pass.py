@@ -385,6 +385,7 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     None
 ):
     from api.routes.one.agent_context import sanitize_agent_context
+    from hushh_mcp.one_adk import live_portfolio_valuation as lpv
     from hushh_mcp.one_adk.agent_tree import _reconcile_cached_verdict_with_owner_analysis
 
     sanitized = sanitize_agent_context(
@@ -396,9 +397,15 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
                     "summary": "Balanced valuation after recent run-up.",
                     "updated_at": "2026-12-29T07:10:00Z",
                 },
+                "nvda": {
+                    "decision": "buy",
+                    "summary": "Strong datacenter demand and margin expansion.",
+                    "updated_at": "2026-12-29T07:12:00Z",
+                },
                 "tsla": {
                     "decision": "reduce",
                     "summary": "Contact owner@example.com for details",
+                    "updated_at": "2026-12-29T07:11:00Z",
                 },
                 "INVALID TICKER!": {"decision": "BUY"},
             },
@@ -408,6 +415,7 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     assert isinstance(verdicts, dict)
     assert verdicts["AMZN"]["decision"] == "HOLD"
     assert verdicts["AMZN"]["summary"] == "Balanced valuation after recent run-up."
+    assert verdicts["NVDA"]["decision"] == "BUY"
     assert verdicts["TSLA"]["decision"] == "SELL"
     assert "summary" not in verdicts["TSLA"]  # PII email stripped
     assert "INVALID TICKER!" not in verdicts
@@ -419,6 +427,8 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
             "hussh:voice_context": sanitized,
         },
     )
+
+    # 1. HOLD verdict: forbids Buy/Sell phrases, never forbids Hold.
     tool_resp = {
         "status": "ok",
         "ticker": "AMZN",
@@ -438,10 +448,34 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     assert tool_resp["preliminary_decision"]["basis"] == "recent_finance_analysis"
     assert tool_resp["preliminary_decision"]["action_headline"].startswith("Hold AMZN.")
     assert "Buy AMZN" not in tool_resp["preliminary_decision"]["action_headline"]
-    assert "Why It Is a Buy" in tool_resp["preliminary_decision"]["plain_wording_rule"]
+    hold_rule = tool_resp["preliminary_decision"]["plain_wording_rule"]
+    assert "NEVER write 'Buy AMZN', 'Why It Is a Buy', 'Sell AMZN', 'Why It Is a Sell'" in hold_rule
+    assert "'Hold AMZN'" in hold_rule.split("NEVER write")[0]
+    assert "'Hold AMZN'" not in hold_rule.split("NEVER write")[1]
     assert tool_resp["screening"]["recommendation_bias"] == "HOLD"
 
-    # Also prove empty-summary saved decision still replaces the Buy headline cleanly.
+    # 2. BUY verdict: leads with Buy NVDA and forbids Hold/Sell, NEVER forbids Buy NVDA.
+    nvda_resp = {
+        "status": "ok",
+        "ticker": "NVDA",
+        "screening": {"recommendation_bias": "HOLD", "is_avoid": True},
+        "preliminary_decision": {
+            "stance": "HOLD",
+            "action_headline": "Hold NVDA. Wait for pullback.",
+        },
+    }
+    _reconcile_cached_verdict_with_owner_analysis(ctx, nvda_resp)
+    assert nvda_resp["preliminary_decision"]["stance"] == "BUY"
+    assert nvda_resp["preliminary_decision"]["action_headline"].startswith("Buy NVDA.")
+    assert nvda_resp["screening"]["recommendation_bias"] == "BUY"
+    assert nvda_resp["screening"]["is_avoid"] is False
+    buy_rule = nvda_resp["preliminary_decision"]["plain_wording_rule"]
+    buy_forbidden = buy_rule.split("NEVER write")[1]
+    assert "'Hold NVDA'" in buy_forbidden and "'Sell NVDA'" in buy_forbidden
+    assert "'Buy NVDA'" not in buy_forbidden
+    assert "'Why It Is a Buy'" not in buy_forbidden
+
+    # 3. SELL (from REDUCE) with empty summary: leads with Sell TSLA and forbids Buy/Hold, NEVER forbids Sell TSLA.
     tsla_resp = {
         "status": "ok",
         "ticker": "TSLA",
@@ -455,6 +489,66 @@ def test_residual_bug08_saved_stock_verdicts_reconcile_chat_prose_and_bias_over_
     assert tsla_resp["preliminary_decision"]["stance"] == "SELL"
     assert tsla_resp["preliminary_decision"]["action_headline"].startswith("Sell TSLA")
     assert tsla_resp["screening"]["recommendation_bias"] == "SELL"
+    sell_rule = tsla_resp["preliminary_decision"]["plain_wording_rule"]
+    sell_forbidden = sell_rule.split("NEVER write")[1]
+    assert "'Buy TSLA'" in sell_forbidden and "'Why It Is a Buy'" in sell_forbidden
+    assert "'Hold TSLA'" in sell_forbidden
+    assert "'Sell TSLA'" not in sell_forbidden
+    assert "'Why It Is a Sell'" not in sell_forbidden
+
+    # 4. Stale saved_stock_verdicts timestamp must NOT overwrite a newer in-pod committee verdict or reset TTL.
+    stale_owner = "owner-stale-verdict-guard"
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="SELL",
+        summary="Fresh completed in-pod analysis",
+        updated_at="2026-12-29T09:00:00Z",
+    )
+    ts_before = lpv._RECENT_COMMITTEE_VERDICTS[(stale_owner, "MSFT")][0]
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="BUY",
+        summary="Older stale-first PKM snapshot",
+        updated_at="2026-12-20T10:00:00Z",
+    )
+    ts_after = lpv._RECENT_COMMITTEE_VERDICTS[(stale_owner, "MSFT")][0]
+    cached = lpv.get_recent_committee_verdict(owner_id=stale_owner, ticker="MSFT")
+    assert cached is not None
+    assert cached["stance"] == "SELL"
+    assert cached["summary"] == "Fresh completed in-pod analysis"
+    assert ts_after == ts_before
+
+    # Undated stale client entry must also not overwrite a newer timestamped committee verdict.
+    lpv.record_recent_committee_verdict(
+        owner_id=stale_owner,
+        ticker="MSFT",
+        decision="BUY",
+        summary="Undated stale entry",
+        updated_at="",
+    )
+    cached_after_undated = lpv.get_recent_committee_verdict(owner_id=stale_owner, ticker="MSFT")
+    assert cached_after_undated is not None and cached_after_undated["stance"] == "SELL"
+
+    # resolve_owner_stock_verdict also chooses the newer in-pod verdict over a stale turn entry.
+    stale_ctx = SimpleNamespace(
+        user_id=stale_owner,
+        state={
+            "hussh:user_id": stale_owner,
+            "hussh:voice_context": {
+                "saved_stock_verdicts": {
+                    "MSFT": {
+                        "decision": "BUY",
+                        "summary": "Older stale-first PKM snapshot",
+                        "updated_at": "2026-12-20T10:00:00Z",
+                    }
+                }
+            },
+        },
+    )
+    chosen = lpv.resolve_owner_stock_verdict(stale_ctx, owner_id=stale_owner, ticker="MSFT")
+    assert chosen is not None and chosen["stance"] == "SELL"
 
 
 def test_residual_bug05_live_voice_pod_handle_authorizes_owner_and_bridges_mirror(

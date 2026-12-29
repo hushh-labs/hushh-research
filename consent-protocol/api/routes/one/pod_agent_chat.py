@@ -577,6 +577,7 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
                         ticker=sym,
                         decision=str(entry.get("decision")),
                         summary=str(entry.get("summary") or ""),
+                        updated_at=str(entry.get("updated_at") or ""),
                     )
         except Exception:  # noqa: BLE001
             pass
