@@ -32,7 +32,10 @@ async def search_product_offers(
     error = await _access_error(tool_context)
     if error:
         return error
-    return await search_offers(product, catalog, budget_cents)
+    result = await search_offers(product, catalog, budget_cents)
+    if result["status"] == "found":
+        result["buyer_requests_path"] = "/one/shopping?view=catalog#buyer-requests"
+    return result
 
 
 async def compare_hd600_offers(tool_context: ToolContext) -> dict:

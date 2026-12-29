@@ -20,6 +20,18 @@ STORES = {
 }
 
 
+_PART_NAMES = re.compile(
+    r"\b(feet|lids?|replacement|spares?|spouts?|gaskets?|risers?|clips?|keychains?|testers?|sleeves?|covers?)\b",
+    re.IGNORECASE,
+)
+
+
+def _relevant_listing(product: str, title: str, kind: str) -> bool:
+    if _PART_NAMES.search(product):
+        return True
+    return not (_PART_NAMES.search(title) or kind.lower() in {"internal", "spare parts", "replacement parts"})
+
+
 async def search_offers(product: str, catalog: str, budget_cents: int | None = None) -> dict:
     host = STORES.get(catalog)
     product = " ".join(product.split())
@@ -79,6 +91,8 @@ async def search_offers(product: str, catalog: str, budget_cents: int | None = N
             or not isinstance(page.get("variants"), list)
         ):
             failed += 1
+            continue
+        if not _relevant_listing(product, page["title"], str(page.get("type") or "")):
             continue
         variants = [
             v

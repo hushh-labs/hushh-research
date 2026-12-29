@@ -121,6 +121,35 @@ Track the proportion of owners who can correctly name the buyer and the fields
 requested before approving. A participant can complete the purchase comparison
 and decline every commercial request.
 
+## Reproduce the interview walkthrough
+
+Open the [public shopping chat](https://agent-one-shopping-nirmeet-review.tastytrout513.chatgpt.site/).
+Ask “Find a kettle under $150”, then “What if my budget is $100?” and “My card earns 2%”.
+Inspect the variant and retailer link. A saved retailer quote carries its last check time.
+The public site accepts product searches without a Hussh account. Private buyer requests
+and access history require the owner's unlocked native development session.
+
+In the native shopping catalog or the HD 600 chat card, select **Check buyer requests for
+my shopping preferences**. With a genuine pending cross-account request, inspect the buyer,
+field, permitted use, period and price, then open Guardian to decide. When no buyer has
+requested the field, the owner sees an empty inbox and can keep shopping. The existing
+subscription controls show authorized access and let the owner stop an issued subscription.
+
+### Pilot evidence
+
+Automated checks exercise product lookup, budget carryover, estimated rewards and
+access after revocation. The results below require observed human and commercial events.
+
+| Pilot measure | Evidence at submission |
+| --- | --- |
+| Five shoppers complete a task using a product they choose | No participant sessions recorded |
+| A prospective buyer names the field, permitted use, period and price they would pay | No buyer interview or accepted offer recorded |
+| A buyer funds a term and the owner receives the proceeds | No funded settlement recorded |
+
+For each session record the task, whether the variant matched, time to a choice and whether
+the owner could identify the recipient. Use the results to decide whether to expand the
+catalog or improve the consent handoff. Record no account identifiers or chat transcripts.
+
 ## Verify a change
 
 From `consent-protocol`, run

@@ -1,5 +1,6 @@
 "use client";
 
+import { ShoppingBuyerRequests } from "./buyer-requests";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { apiJson } from "@/lib/services/api-client";
@@ -199,6 +200,7 @@ export function ProductSearch({ token }: { token: string | null }) {
           <SubscriptionProposal signedIn />
         </>
       )}
+      {token && <ShoppingBuyerRequests key={token} token={token} />}
     </section>
   );
 }

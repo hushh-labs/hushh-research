@@ -109,3 +109,10 @@ def test_native_tool_checks_owner_before_catalog(requests, monkeypatch):
     assert denied == {"status": "unlock_required"} and not requests
     allowed = asyncio.run(shopping_tool.search_product_offers("kettle", "kitchen", ctx))
     assert allowed["offers"][0]["product"] == "Electric kettle"
+
+
+def test_spare_parts_do_not_displace_the_product_and_can_be_requested_explicitly():
+    assert not search._relevant_listing("kettle", "Stagg Kettle Feet", "Internal")
+    assert not search._relevant_listing("kettle", "Kettle lid", "Accessories")
+    assert search._relevant_listing("replacement kettle feet", "Stagg Kettle Feet", "Internal")
+    assert search._relevant_listing("kettle", "Stagg Pour-Over Kettle", "Kettles")

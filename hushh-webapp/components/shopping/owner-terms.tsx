@@ -7,7 +7,13 @@ import {
   formatCommerceMicroUsd,
 } from "@/lib/services/scope-commerce-service";
 
-export function OwnerTerms({ requestId }: { requestId: string }) {
+export function OwnerTerms({
+  requestId,
+  expectedScope,
+}: {
+  requestId: string;
+  expectedScope?: string;
+}) {
   const load = useCallback(
     (token: string) => ScopeCommerceService.scopeRequest(token, requestId),
     [requestId],
@@ -25,8 +31,22 @@ export function OwnerTerms({ requestId }: { requestId: string }) {
       </p>
     );
   if (!data) return <p role="status">Checking current terms…</p>;
-  if (data.role !== "owner" || data.request_id !== requestId)
+  if (
+    data.role !== "owner" ||
+    data.request_id !== requestId ||
+    (expectedScope &&
+      (data.machine_scope !== expectedScope ||
+        !(data.recipient_label || data.counterpart_label) ||
+        !data.purpose.trim()))
+  )
     return <p>Owner terms could not be confirmed.</p>;
+  const seconds = data.duration_seconds;
+  const term =
+    seconds % 86400 === 0
+      ? seconds / 86400 + " days"
+      : seconds % 3600 === 0
+        ? seconds / 3600 + " hours"
+        : seconds + " seconds";
   const net = data.purchase?.net_earnings_micro_usd;
   return (
     <div className="sp-expand">
@@ -43,6 +63,18 @@ export function OwnerTerms({ requestId }: { requestId: string }) {
           ? "Net compensation is not available yet."
           : "Net under these terms: " + formatCommerceMicroUsd(net)}
       </p>
+      <p>Requested access period: {term}</p>
+      {data.tariff && (
+        <p>
+          Listed price:{" "}
+          {(data.tariff.price_cents / 100).toLocaleString("en-US", {
+            style: "currency",
+            currency: "USD",
+          })}{" "}
+          per {data.tariff.base_duration_seconds / 3600} hours
+        </p>
+      )}
+      {expectedScope && <p>Requested field: {data.machine_scope}</p>}
       {typeof net === "number" && net < 0 && (
         <p>Fees exceed the price. Sharing can cost you money.</p>
       )}

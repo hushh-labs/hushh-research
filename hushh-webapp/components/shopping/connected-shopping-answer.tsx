@@ -5,6 +5,8 @@ import { apiJson } from "@/lib/services/api-client";
 import type { Comparison } from "./comparison";
 import { ShoppingAnswer } from "./chat-answer";
 
+import { ShoppingBuyerRequests } from "./buyer-requests";
+
 export function ConnectedShoppingAnswer({ token }: { token: string | null }) {
   const [data, setData] = useState<Comparison>();
   const [busy, setBusy] = useState(false);
@@ -31,11 +33,14 @@ export function ConnectedShoppingAnswer({ token }: { token: string | null }) {
     }
   }
   return (
-    <ShoppingAnswer
-      data={data}
-      busy={busy}
-      refresh={token ? check : undefined}
-      error={token ? error : "Unlock your vault to check live prices."}
-    />
+    <>
+      <ShoppingAnswer
+        data={data}
+        busy={busy}
+        refresh={token ? check : undefined}
+        error={token ? error : "Unlock your vault to check live prices."}
+      />
+      {token && <ShoppingBuyerRequests key={token} token={token} />}
+    </>
   );
 }
