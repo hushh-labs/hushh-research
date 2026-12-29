@@ -997,7 +997,9 @@ export function ConnectCirclesTab({
           return updated;
         }}
         onGenerateCode={(circleId, rotate) =>
-          withBusy(() => actions.generateCode(circleId, rotate))
+          rotate
+            ? withBusy(() => actions.generateCode(circleId, rotate))
+            : actions.generateCode(circleId, rotate)
         }
         onCopyCode={actions.copyCode}
         onShareCode={async (circle, code) => {
