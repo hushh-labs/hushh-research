@@ -2,6 +2,7 @@
 
 import { Component } from "react";
 import { clearKeptPages, keepPage, pageArrived } from "@/lib/navigation/page-slide";
+import { keepTopBar } from "@/lib/navigation/top-bar-travel";
 
 type Props = { pathname: string; search: string; owner: string | null };
 
@@ -17,9 +18,9 @@ export class PreviousPageKeeper extends Component<Props> {
   private watch: MutationObserver | null = null;
 
   override getSnapshotBeforeUpdate(previous: Props) {
-    const stage = previous.pathname !== this.props.pathname && previous.owner && previous.owner === this.props.owner
-      ? document.querySelector<HTMLElement>("[data-app-route-stage]")
-      : null;
+    const left = previous.pathname !== this.props.pathname && previous.owner && previous.owner === this.props.owner;
+    if (left) keepTopBar(previous.pathname);
+    const stage = left ? document.querySelector<HTMLElement>("[data-app-route-stage]") : null;
     if (!stage) return null;
     this.watch = new MutationObserver(() => undefined);
     this.watch.observe(stage, { childList: true, subtree: true });

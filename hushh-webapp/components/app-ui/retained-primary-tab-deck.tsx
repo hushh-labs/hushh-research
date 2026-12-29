@@ -40,10 +40,13 @@ import {
 } from "@/components/observability/location-funnel-observer";
 import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallback";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
+import { runCompositorSpring, SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
+import { afterMotion } from "@hushh/morphy/physics/motion-activity";
 import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { ROUTES } from "@/lib/navigation/routes";
+import { liveTopBar, showKeptTopBar } from "@/lib/navigation/top-bar-travel";
 import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral-attribution";
 
 // The shell imports this deck even before admission. Request each workspace
@@ -73,7 +76,24 @@ const RETAINED_SLOT_INDEX: Readonly<Record<PrimaryRetainedTabSlot, number>> = {
   feed: 3,
 };
 
+const ROUTE_BY_SLOT: Readonly<Record<PrimaryRetainedTabSlot, string>> = {
+  chat: ROUTES.HOME,
+  dashboard: ROUTES.ONE_HOME,
+  connect: ROUTES.CONNECT,
+  feed: ROUTES.ONE_FEED,
+};
+
 const PEER_TAB_GLIDE_SETTLE_MS = 160;
+
+/** Below this width two tabs slide past each other. Above it the travel is too long. */
+const TAB_SLIDE_MAX_WIDTH_PX = 767;
+
+function tabsSlide(): boolean {
+  return typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(`(max-width: ${TAB_SLIDE_MAX_WIDTH_PX}px)`).matches &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 const INITIAL_PREWARM_QUIET_MS = 1200;
 const INTER_SLOT_PREWARM_MS = 450;
@@ -199,6 +219,7 @@ function ScanPaneOnReveal() {
 const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   paneId,
   active,
+  leaving,
   resolveGlideDirection,
   baseStyle,
   scrollMode,
@@ -209,6 +230,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
 }: {
   paneId: PrimaryRetainedTabSlot;
   active: boolean;
+  /** No longer the active tab, still painted until it has slid away. */
+  leaving: boolean;
   resolveGlideDirection: (paneId: PrimaryRetainedTabSlot) => "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
@@ -283,7 +306,8 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
+    // A phone slides both tabs from the deck instead.
+    if (reduced || tabsSlide()) {
       glideCleanupRef.current?.();
       glideCleanupRef.current = null;
       delete content.dataset.retainedTabGlide;
@@ -309,18 +333,19 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     glideCleanupRef.current = clearGlide;
   }, [active, paneId, resolveGlideDirection, scrollMode]);
 
+  const painted = active || leaving;
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
       position: "absolute",
       inset: 0,
       display: "flex",
-      visibility: active ? "visible" : "hidden",
-      contentVisibility: active ? "visible" : "hidden",
+      visibility: painted ? "visible" : "hidden",
+      contentVisibility: painted ? "visible" : "hidden",
       pointerEvents: active ? "auto" : "none",
-      contain: active ? baseStyle.contain : "strict",
+      contain: painted ? baseStyle.contain : "strict",
     }),
-    [active, baseStyle],
+    [active, baseStyle, painted],
   );
 
   return (
@@ -353,7 +378,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
             className={contentClassName}
           >
             <RetainedTabActiveProvider active={active}>
-              <Activity mode={active ? "visible" : "hidden"}>
+              <Activity mode={painted ? "visible" : "hidden"}>
                 <WorkspaceSurfaceErrorBoundary
                   surfaceId={`tab-${paneId}`}
                   surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
@@ -512,6 +537,78 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   useLayoutEffect(() => {
     previousActiveSlotRef.current = activeSlot;
   }, [activeSlot]);
+
+  // Both tabs move as one surface, so a switch never cuts. The tab that leaves
+  // keeps its content until the slide is over, which also takes the cost of
+  // putting it to sleep out of the tap.
+  const deckRef = useRef<HTMLElement | null>(null);
+  // Where the last slide stopped when another tab was tapped before it ended.
+  const interruptedAtRef = useRef<{ slot: PrimaryRetainedTabSlot; percent: number } | null>(null);
+  const [swap, setSwap] = useState<{
+    active: PrimaryRetainedTabSlot | null;
+    leaving: PrimaryRetainedTabSlot | null;
+  }>({ active: activeSlot, leaving: null });
+  if (swap.active !== activeSlot) {
+    setSwap({
+      active: activeSlot,
+      leaving: activeSlot && swap.active && tabsSlide() ? swap.active : null,
+    });
+  }
+  const leavingSlot = swap.active === activeSlot ? swap.leaving : null;
+
+  useLayoutEffect(() => {
+    const interrupted = interruptedAtRef.current;
+    interruptedAtRef.current = null;
+    if (!leavingSlot || !activeSlot) return;
+    const pane = (slot: PrimaryRetainedTabSlot) =>
+      deckRef.current?.querySelector<HTMLElement>(`[data-retained-tab-pane="${slot}"]`);
+    const arriving = pane(activeSlot);
+    const departing = pane(leavingSlot);
+    if (!arriving || !departing) return;
+    const side = RETAINED_SLOT_INDEX[activeSlot] > RETAINED_SLOT_INDEX[leavingSlot] ? 1 : -1;
+    const from = interrupted?.slot === leavingSlot ? interrupted.percent : 0;
+    const departingAt = (progress: number) => from + (side * -100 - from) * progress;
+    const arrivingAt = (progress: number) => departingAt(progress) + side * 100;
+    const at = (percent: number) => `translate3d(${percent}%, 0, 0)`;
+    // Each tab brings its own title along. Chat draws its title itself.
+    const arrivingBar = liveTopBar();
+    const departingBar = showKeptTopBar(ROUTE_BY_SLOT[leavingSlot]);
+    const release = () => {
+      for (const element of [arriving, departing, arrivingBar]) element?.style.removeProperty("transform");
+      departingBar?.remove();
+    };
+    const moves = (elements: (HTMLElement | null)[], where: (progress: number) => number) =>
+      elements.flatMap((element) => element
+        ? [{ element, property: "transform" as const, format: (progress: number) => at(where(progress)) }]
+        : []);
+    let cancelSleep: (() => void) | null = null;
+    const spring = runCompositorSpring({
+      tracks: [
+        ...moves([arriving, arrivingBar], arrivingAt),
+        ...moves([departing, departingBar], departingAt),
+      ],
+      from: 0,
+      to: 1,
+      options: { ...SPRING_PRESETS.routePush, restDelta: 0.001, restSpeed: 0.01 },
+      onComplete: () => {
+        arriving.style.removeProperty("transform");
+        arrivingBar?.style.removeProperty("transform");
+        departingBar?.remove();
+        cancelSleep = afterMotion(() => startTransition(() => {
+          setSwap((current) => current.leaving === leavingSlot ? { ...current, leaving: null } : current);
+        }));
+      },
+    });
+    return () => {
+      const state = spring.getState();
+      if (state.running) {
+        interruptedAtRef.current = { slot: activeSlot, percent: arrivingAt(state.value) };
+      }
+      spring.cancel();
+      cancelSleep?.();
+      release();
+    };
+  }, [activeSlot, leavingSlot]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -698,6 +795,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     <NotificationSettings.Provider value={notificationSettings}>
       <ChatEntryContext.Provider value={chatEntry}>
         <RetainedDeckMain
+        ref={deckRef}
         hidden={activeSlot === null}
         data-retained-tab-deck=""
         className="relative min-h-0 overflow-hidden"
@@ -707,6 +805,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
           <RetainedTabSlotPane
             paneId="chat"
             active={activeSlot === "chat"}
+            leaving={leavingSlot === "chat"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={CHAT_SLOT_CONTAIN_STYLE}
             scrollMode="fullscreen-flow"
@@ -720,6 +819,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
           <RetainedTabSlotPane
             paneId="dashboard"
             active={activeSlot === "dashboard"}
+            leaving={leavingSlot === "dashboard"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -734,6 +834,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
           <RetainedTabSlotPane
             paneId="connect"
             active={activeSlot === "connect"}
+            leaving={leavingSlot === "connect"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"
@@ -748,6 +849,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
           <RetainedTabSlotPane
             paneId="feed"
             active={activeSlot === "feed"}
+            leaving={leavingSlot === "feed"}
             resolveGlideDirection={resolveGlideDirection}
             baseStyle={STANDARD_ONE_SLOT_STYLE}
             scrollMode="standard"

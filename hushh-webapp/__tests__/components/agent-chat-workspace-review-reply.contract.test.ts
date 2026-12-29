@@ -159,7 +159,7 @@ describe("completion signals", () => {
     expect(unknown).toBeGreaterThan(status.indexOf("if (isChatLoading || isStreaming)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (activeActionRun)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (agentFault)"));
-    expect(unknown).toBeLessThan(status.indexOf('return "Ready"'));
+    expect(unknown).toBeLessThan(status.indexOf('return refreshLine ?? "Ready"'));
     expect(source).toContain("livePresence: chatWake.livePresence,\n    isStreaming,");
   });
 });

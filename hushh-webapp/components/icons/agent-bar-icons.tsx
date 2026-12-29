@@ -1,6 +1,6 @@
 "use client";
 
-import * as Phosphor from "@phosphor-icons/react";
+import { Plus, Waveform } from "@phosphor-icons/react";
 import { forwardRef, useRef } from "react";
 import type { CanonicalIconProps } from "./legacy-ui-icons";
 import { mergeSvgRefs, useNavIconMotion } from "./nav-icon-motion";
@@ -24,7 +24,7 @@ export const AgentVoiceIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(
     const svgRef = useRef<SVGSVGElement | null>(null);
     useNavIconMotion(svgRef);
     return (
-      <Phosphor.Waveform
+      <Waveform
         ref={mergeSvgRefs(svgRef, ref)}
         weight={weight}
         {...props}
@@ -55,7 +55,7 @@ export const AgentPlusIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(
     const svgRef = useRef<SVGSVGElement | null>(null);
     useNavIconMotion(svgRef);
     return (
-      <Phosphor.Plus
+      <Plus
         ref={mergeSvgRefs(svgRef, ref)}
         weight={weight}
         {...props}

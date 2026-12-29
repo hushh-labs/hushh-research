@@ -1,6 +1,7 @@
 "use client";
 
 import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/capacitor/use-native-workspace-handoff";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 
 
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -286,7 +287,7 @@ function warmReviews() {
     const network = (navigator as Navigator & {
       connection?: { saveData?: boolean; metered?: boolean };
     }).connection;
-    return !cancelled && !document.hidden && navigator.onLine && !network?.saveData && !network?.metered;
+    return !cancelled && !document.hidden && isNetworkOnline() && !network?.saveData && !network?.metered;
   }
   function scheduleNext() {
     if (!queue.length || !allowed()) return;

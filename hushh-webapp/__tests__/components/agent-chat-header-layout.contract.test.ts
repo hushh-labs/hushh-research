@@ -136,7 +136,9 @@ describe("agent chat header layout", () => {
 
     const dark = ruleFor(`.dark ${compactPill}`);
     expect(dark.selectors).toContain('.dark .agent-chat-header[data-one-centered-header="true"]');
-    expect(dark.body).toMatch(/88%/);
+    // Solid in dark too: nothing scrolls visibly behind a label.
+    expect(dark.body).toMatch(/94%, #ffffff\)/);
+    expect(dark.body).not.toContain("transparent");
 
     // The agent edge follows whatever radius the pill declares.
     expect(ruleFor("[data-agent-edge]").body).toMatch(/border-radius:\s*inherit;/);

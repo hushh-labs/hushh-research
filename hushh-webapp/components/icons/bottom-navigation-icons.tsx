@@ -1,6 +1,6 @@
 "use client";
 
-import * as Phosphor from "@phosphor-icons/react";
+import { ChatCircle, Compass, MagnifyingGlass, Newspaper, SquaresFour, type Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { useRef, type ComponentType } from "react";
 import definitions from "./bottom-navigation-icons.json";
 import type { CanonicalIconProps } from "./legacy-ui-icons";
@@ -13,12 +13,12 @@ export { AgentPlusIcon, AgentVoiceIcon } from "./agent-bar-icons";
 // native-navigation-artwork.mjs; web glyphs render the exact same Phosphor SVG
 // geometry while animating the root <svg> on a single GPU compositor layer.
 export type BottomNavigationIconKey = keyof typeof definitions;
-const glyphs: Record<string, Phosphor.Icon> = {
-  ChatCircle: Phosphor.ChatCircle,
-  SquaresFour: Phosphor.SquaresFour,
-  Compass: Phosphor.Compass,
-  Newspaper: Phosphor.Newspaper,
-  MagnifyingGlass: Phosphor.MagnifyingGlass,
+const glyphs: Record<string, PhosphorIcon> = {
+  ChatCircle,
+  SquaresFour,
+  Compass,
+  Newspaper,
+  MagnifyingGlass,
 };
 
 const MOTION_KEYS: Partial<Record<BottomNavigationIconKey, string>> = {

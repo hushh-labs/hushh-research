@@ -27,6 +27,8 @@ const NAMESPACE = "last-copy.v1/";
 const INDEX = "last-copy-index.v1";
 /** Enough for every main screen and its recent detail pages. */
 const MAX_COPIES = 96;
+const CLEANUP_RETRY_MS = 15_000;
+const CLEANUP_NOTICE = "last-copy-cleanup";
 
 type Session = {
   ownerId: string; vaultKey: string; generation: number;
@@ -49,6 +51,20 @@ function isPlainJson(value: unknown, depth = 0): boolean {
     Object.values(value).every((item) => isPlainJson(item, depth + 1));
 }
 
+/** Screens load from the server and nothing is saved until the old records are gone. */
+async function finishCleanup(live: () => boolean, done: () => void): Promise<void> {
+  const { nativeFeedbackToast: toast } = await import("@/lib/capacitor/native-feedback");
+  toast.message("Finishing device cleanup", { id: CLEANUP_NOTICE, duration: Infinity });
+  try {
+    while (live()) {
+      await new Promise((resolve) => setTimeout(resolve, CLEANUP_RETRY_MS));
+      if (live() && await settlePendingOwnerUiPurge()) return done();
+    }
+  } finally {
+    toast.dismiss(CLEANUP_NOTICE);
+  }
+}
+
 /** Restore this owner's copies, then keep them up to date until the vault locks. */
 export function startLastCopies(ownerId: string, vaultKey: string): Promise<void> {
   if (session?.ownerId === ownerId && session.vaultKey === vaultKey &&
@@ -58,6 +74,10 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
   const own: Session = { ownerId, vaultKey, generation: snapshotVaultUnlockGeneration(), names: new Map(), removed: [], stop: () => undefined };
   const live = () => session === own && isVaultUnlockGenerationCurrent(own.generation);
   const restored = new Set<string>();
+
+  /** False until an earlier sign-out has finished deleting. Until then nothing is saved. */
+  let clean = false;
+  let indexRead = false;
 
   const forget = (name: string) => void deleteEncryptedOwnerUiRecords(ownerId, NAMESPACE + name);
   const saveIndex = () => {
@@ -72,6 +92,18 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
       forget(name);
     }
   };
+  const save = (key: string, name: string) => {
+    if (!clean) return;
+    void writeEncryptedOwnerUiRecord({
+      ownerId, vaultKey, namespace: NAMESPACE + name,
+      buildValue: () => {
+        const copy = live() ? cache.peek<unknown>(key) : null;
+        return copy && isPlainJson(copy.data) ? { at: copy.timestamp, data: copy.data } : null;
+      },
+    });
+  };
+  /** The vault may lock before the read ends. Without its index the old snapshot cannot return. */
+  const dropOldIndex = () => void deleteEncryptedOwnerUiRecords(ownerId, INDEX);
   const stopSets = cache.subscribe((event) => {
     if (event.type !== "set" || !live()) return;
     if (!isScreenCopy(event.key, ownerId) || restored.delete(event.key)) return;
@@ -80,20 +112,17 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
     own.names.delete(event.key);
     own.names.set(event.key, name);
     trim();
-    void writeEncryptedOwnerUiRecord({
-      ownerId, vaultKey, namespace: NAMESPACE + name,
-      buildValue: () => {
-        const copy = live() ? cache.peek<unknown>(event.key) : null;
-        return copy && isPlainJson(copy.data) ? { at: copy.timestamp, data: copy.data } : null;
-      },
-    });
+    save(event.key, name);
     if (!known) saveIndex();
   });
   // The data changed or access ended. The old copy must not come back, even when memory does not hold it.
   // A lock clears memory the same way. Only a live session may touch the device.
   const stopRemovals = cache.subscribeRemoval((matches) => {
     if (!live()) return;
-    own.removed?.push(matches);
+    if (own.removed) {
+      own.removed.push(matches);
+      if (indexRead) dropOldIndex();
+    }
     const gone = [...own.names].filter(([key]) => matches(key));
     for (const [key, name] of gone) {
       own.names.delete(key);
@@ -111,8 +140,16 @@ export function startLastCopies(ownerId: string, vaultKey: string): Promise<void
 
   return (async () => {
     // A sign-out that could not finish deleting is finished first. Until then nothing old comes back.
-    const clean = await settlePendingOwnerUiPurge("last-copy");
-    const index = clean ? await readEncryptedOwnerUiRecord<[string, string][]>({ ownerId, vaultKey, namespace: INDEX }) : null;
+    clean = await settlePendingOwnerUiPurge();
+    if (!clean) await finishCleanup(live, () => { clean = true; });
+    if (!live()) {
+      if (own.removed?.length) dropOldIndex();
+      return;
+    }
+    for (const [key, name] of own.names) save(key, name);
+    const index = await readEncryptedOwnerUiRecord<[string, string][]>({ ownerId, vaultKey, namespace: INDEX });
+    indexRead = true;
+    if (own.removed?.length) dropOldIndex();
     if (!live()) return;
     const saved = (Array.isArray(index?.value) ? index.value : [])
       .filter((row) => Array.isArray(row) && isScreenCopy(String(row[0]), ownerId)).slice(-MAX_COPIES);

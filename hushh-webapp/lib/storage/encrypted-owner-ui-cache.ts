@@ -554,18 +554,21 @@ const PURGE_PENDING_KEY = "hushh.sealed-ui-purge-pending";
 
 /** Delete everything for an owner who left. The mark stays if this fails or the app closes first. */
 export async function purgeEncryptedOwnerUiRecords(ownerId?: string): Promise<boolean> {
+  const earlierPurgeOpen = Boolean(getLocalItem(PURGE_PENDING_KEY));
   setLocalItem(PURGE_PENDING_KEY, "1");
   const purged = await deleteEncryptedOwnerUiRecords(ownerId).catch(() => false);
-  if (purged) removeLocalItem(PURGE_PENDING_KEY);
+  // One owner's finished purge says nothing about another one that failed before it.
+  if (purged && (!ownerId || !earlierPurgeOpen)) removeLocalItem(PURGE_PENDING_KEY);
   return purged;
 }
 
-/** Finish an earlier unfinished purge of one kind of record. False while it still cannot be done. */
-export async function settlePendingOwnerUiPurge(namespacePrefix: string): Promise<boolean> {
-  if (!getLocalItem(PURGE_PENDING_KEY)) return true;
-  const purged = await deleteEncryptedOwnerUiRecords(undefined, namespacePrefix).catch(() => false);
-  if (purged) removeLocalItem(PURGE_PENDING_KEY);
-  return purged;
+/**
+ * Finish an earlier unfinished purge. False while it still cannot be done. The
+ * mark does not name an owner, so this deletes every sealed record. They are
+ * only copies: the server has the data.
+ */
+export async function settlePendingOwnerUiPurge(): Promise<boolean> {
+  return getLocalItem(PURGE_PENDING_KEY) ? purgeEncryptedOwnerUiRecords() : true;
 }
 
 /** Purge all encrypted UI cache records belonging to any owner other than `activeOwnerId`. */

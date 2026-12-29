@@ -108,8 +108,40 @@ describe("last copies", () => {
     await flush();
     restart();
     settled.value = false;
+    void startLastCopies("owner-a", "key-a");
+    await flush();
+    expect(cache().peek(KEY)).toBeNull();
+  });
+
+  it("does not give back what was removed when the vault locks before the copies are read", async () => {
+    await startLastCopies("owner-a", "key-a");
+    cache().set(KEY, { goals: 3 });
+    await flush();
+    restart();
+    const reading = startLastCopies("owner-a", "key-a");
+    cache().invalidate(KEY);
+    advanceVaultSessionEpoch();
+    stopLastCopies();
+    await reading;
+    await flush();
     await startLastCopies("owner-a", "key-a");
     expect(cache().peek(KEY)).toBeNull();
+  });
+
+  it("saves nothing until an unfinished sign-out is deleted, then saves the fresh data", async () => {
+    settled.value = false;
+    vi.useFakeTimers();
+    try {
+      const starting = startLastCopies("owner-a", "key-a");
+      cache().set(KEY, { goals: 4 });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(copies()).toEqual([]);
+      expect(cache().get(KEY)).toEqual({ goals: 4 });
+      settled.value = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await starting;
+      expect(copies()).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("does not seal sessions, tokens, Location or data it cannot give back unchanged", async () => {

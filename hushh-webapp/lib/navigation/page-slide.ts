@@ -14,6 +14,7 @@
  * page has taken its place.
  */
 
+import { clearKeptTopBars, liveTopBar, showKeptTopBar } from "@/lib/navigation/top-bar-travel";
 import { beginMotion } from "@hushh/morphy/physics/motion-activity";
 import {
   runCompositorSpring,
@@ -182,6 +183,7 @@ export function keepPage(pathname: string, search: string, removed: MutationReco
 export function clearKeptPages(): void {
   kept.length = 0;
   current?.dispose();
+  clearKeptTopBars();
 }
 
 export function pageArrived(pathname: string): void {
@@ -211,7 +213,11 @@ export function openPageSlide(href: string): PageSlide | null {
   page.style.backgroundColor = canvas;
   frame.insertBefore(shade, page);
 
+  // Each page keeps its own title: one leaves with the page, one waits under it.
+  const bar = liveTopBar();
+  const underBar = showKeptTopBar(target, under.layer);
   const tracks: CompositorSpringTrack[] = [
+    ...(bar ? [{ element: bar, property: "transform", format: (x) => `translate3d(${Math.max(0, x)}px, 0, 0)` } satisfies CompositorSpringTrack] : []),
     { element: page, property: "transform", format: (x) => `translate3d(${Math.max(0, x)}px, 0, 0)` },
     { element: under.layer, property: "transform", format: (x) => `translate3d(${-PARALLAX * Math.max(0, width - x)}px, 0, 0)` },
     { element: shade, property: "opacity", format: (x) => String(DIM * Math.max(0, Math.min(1, 1 - x / width))) },
@@ -241,6 +247,7 @@ export function openPageSlide(href: string): PageSlide | null {
     for (const track of tracks) track.element.style.removeProperty(track.property);
     page.style.removeProperty("background-color");
     shade.remove();
+    underBar?.remove();
     delete frame.dataset.pageSlide;
     if (current === slide) current = null;
     endMotion();

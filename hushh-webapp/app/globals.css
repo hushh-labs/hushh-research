@@ -7510,56 +7510,28 @@ html.native-android .ambient-chrome-mask--top {
   mask-image: none;
 }
 
-/* Floating segmented tab capsules and extension controls carry crisp pill-scoped
- * material only (never a full-width shelf or grey wash across the gutters). */
+/* Tab bars, search fields and round buttons that float over a scrolling page are
+ * solid. Content fades out behind them and never shows through, so their labels
+ * keep full contrast, and no live blur is drawn again on every scrolled frame. */
 [data-app-top-bar] [data-ui-role="agent-tab-bar"] [role="tablist"],
 [data-top-bar-extension-content="true"] [role="tablist"],
 [data-top-bar-extension-content="true"] [role="radiogroup"] {
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  backdrop-filter: blur(22px) saturate(165%);
-}
-
-[data-top-bar-extension-content="true"] input,
-[data-top-bar-extension-content="true"] [role="combobox"] {
-  background-color: color-mix(
-    in srgb,
-    var(--app-layout-surface, var(--background)) 80%,
-    transparent
-  );
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
-}
-
-.dark [data-top-bar-extension-content="true"] input,
-.dark [data-top-bar-extension-content="true"] [role="combobox"] {
-  background-color: color-mix(
-    in srgb,
-    var(--app-layout-surface, var(--background)) 74%,
-    rgba(34, 34, 40, 0.2)
-  );
-}
-
-/* The field's backdrop filter makes it a paint layer above the glyph before it. */
-[data-top-bar-extension-content="true"] :is(svg, span):has(+ input) {
-  z-index: 1;
-}
-
-html.native-android [data-app-top-bar] [data-ui-role="agent-tab-bar"] [role="tablist"],
-html.native-android [data-top-bar-extension-content="true"] [role="tablist"],
-html.native-android [data-top-bar-extension-content="true"] [role="radiogroup"],
-html.native-android [data-top-bar-extension-content="true"] input,
-html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
+  background-color: var(--app-layout-surface, var(--background));
+  background-image: linear-gradient(var(--app-neutral-fill), var(--app-neutral-fill));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-html.native-android [data-top-bar-extension-content="true"] input,
-html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
-  background-color: color-mix(
-    in srgb,
-    var(--app-layout-surface, var(--background)) 90%,
-    transparent
-  );
+[data-top-bar-extension-content="true"] input,
+[data-top-bar-extension-content="true"] [role="combobox"] {
+  background-color: var(--app-layout-surface, var(--background));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The glyph sits before a positioned field, so it needs its own layer above it. */
+[data-top-bar-extension-content="true"] :is(svg, span):has(+ input) {
+  z-index: 1;
 }
 
 [data-top-bar-extension-content="true"] {
@@ -8029,8 +8001,6 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
   );
   border: 1px solid rgba(15, 23, 42, 0.09);
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-  backdrop-filter: blur(20px) saturate(125%);
 }
 
 [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
@@ -8039,11 +8009,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 
 .dark [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
 .dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
-    rgba(34, 34, 40, 0.24)
-  );
+  background: color-mix(in srgb, var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 94%, #ffffff);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
@@ -13255,17 +13221,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
   border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-  backdrop-filter: blur(20px) saturate(125%);
 }
 
 .dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child,
 .dark .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] > [data-agent-chat-identity-pill] {
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 88%,
-    rgba(34, 34, 40, 0.22)
-  );
+  background: color-mix(in srgb, var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 94%, #ffffff);
   border-color: rgba(255, 255, 255, 0.11);
   box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
@@ -13468,37 +13428,16 @@ html.native-android [data-agent-settled-row="true"] {
   background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
   border-color: rgba(15, 23, 42, 0.09);
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-  backdrop-filter: blur(20px) saturate(125%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .dark [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
 .dark [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
 .dark [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
-    rgba(34, 34, 40, 0.24)
-  );
+  background: color-mix(in srgb, var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 94%, #ffffff);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
-html.native-android [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
-html.native-android [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
-html.native-android [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7));
-}
-html.native-android.dark [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
-html.native-android.dark [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
-html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
-  background: color-mix(
-    in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 88%,
-    transparent
-  );
-}
-
 [data-one-chat-split-section="true"] > .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] button,
 [data-one-chat-split-section="true"] > .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] a {
   pointer-events: auto;

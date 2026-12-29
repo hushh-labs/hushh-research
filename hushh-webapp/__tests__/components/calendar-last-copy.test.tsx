@@ -19,6 +19,7 @@ vi.mock("@/lib/storage/encrypted-owner-ui-cache", () => ({
     if (value !== null) mocks.disk.set(`${p.ownerId}|${p.namespace}`, structuredClone(value));
   },
   deleteEncryptedOwnerUiRecords: async (ownerId: string, namespace: string) => { mocks.disk.delete(`${ownerId}|${namespace}`); },
+  settlePendingOwnerUiPurge: async () => true,
 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mocks.apiFetch } }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: mocks.user, userId: "owner", loading: false }) }));
