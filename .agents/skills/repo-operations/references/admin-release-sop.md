@@ -90,6 +90,35 @@ Only the live organization admins may do this, on `dev`, `uat` or `main`, always
 
 `authorization.org_admin_emergency_bypass` in `config/ci-governance.json` owns this rule. Preview and apply it from landed `main` with `python3 scripts/ci/apply-governance.py --org-admin-emergency-bypass [--apply]`. Setting it to `false` and applying again removes the override.
 
+### 3E. Owner guide: which door to use
+
+First find what holds the PR: `gh pr checks <number>` and `gh pr view <number> --json reviewDecision,mergeStateStatus`.
+
+| What holds it | Door | Who |
+| --- | --- | --- |
+| Nothing, and it is your own `dev` or `uat` PR | Merge queue | Its author |
+| Your own PR on a protected path or on `main` | `admin-merge` (§3C) | `pipeline-editors` |
+| A change request you disagree with | Reply on the PR, then ask the reviewer to look again or the other pipeline editor to decide. The one who decides approves the current head or dismisses the review with a written reason | `pipeline-editors` |
+| A check that is failed or stuck, and it cannot wait | Emergency merge (§3D) | Organization admins |
+| Only the iPhone check, and GitHub has no Mac | Wait, or the emergency merge with proof that the same content passed on a Mac | Organization admins |
+
+The emergency merge is for checks. Do not use it to settle a review: green checks mean the ordinary door is open once the review is settled.
+
+A review agent does not hold a pipeline editor's PR over look, structure or taste. It comments. It requests changes there only for a proven security hole, lost or exposed data, or a broken main flow.
+
+Prompt an owner can paste into any coding agent, from a checkout of `dev`:
+
+```text
+Read AGENTS.md and .agents/skills/repo-operations/references/admin-release-sop.md, sections 3C to 3E.
+My PR is <number>. I am a pipeline editor and an organization admin; verify that live with gh first.
+Tell me in plain words what holds it: a check, a review, a conflict or an open conversation.
+Use the smallest door from the table in 3E.
+If it is a failed or stuck check that cannot wait, run only the plan of emergency-merge for the exact head, with the reason "<why it cannot wait>", and show it to me.
+Apply it only after I answer yes and name PR <number>.
+Do not deploy, do not change any rule, and do not use the GitHub bypass button.
+Afterwards tell me the landed commit and the link to the full checks.
+```
+
 ### 4. Establish deploy authority
 
 1. Resolve the exact application revision from protected history (`dev` uses qualified Dev history; `uat` uses qualified UAT history without requiring a Main merge or prior deploy).

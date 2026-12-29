@@ -24,6 +24,7 @@ Non-owned surfaces:
 1. Shared component, shell chrome, Morphy UX, and app-ui work.
 2. Design-system rules that require docs or verification updates.
 3. Reusable visual, layout, interaction, form, and copy primitives.
+4. First run and showcase screens: follow [Creative Screens](../../../docs/development/quality/design.md#creative-screens). Do not ask for Morphy styling there.
 ## Do Not Use
 1. Broad frontend intake where the correct spoke is unclear.
 2. Native plugin or mobile parity work.
