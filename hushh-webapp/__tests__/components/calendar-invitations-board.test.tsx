@@ -893,6 +893,27 @@ describe("Offer another time", () => {
     expect(within(maya).getByText("Busy")).toBeInTheDocument();
   });
 
+  it("keeps a teammate's busy time out of shared suggestions and lists meetings by person", async () => {
+    mock.readInvitationOpenings.mockImplementation(async ({ date }: { date: string }) => ({
+      date, complete: true, limited: false, accounts: [],
+      openings: ["11:00", "15:00", "16:00"].map(time => {
+        const start = Date.parse(`${date}T${time}:00Z`);
+        return { start_at: new Date(start).toISOString(), end_at: new Date(start + (time === "16:00" ? 900_000 : 1_800_000)).toISOString() };
+      }),
+    }));
+    free14(); board();
+    const dialog = within(await openPropose());
+    expect(await dialog.findByRole("button", { name: /^11:00–11:30 am/ })).toBeEnabled();
+    expect(dialog.queryByRole("button", { name: /^3:00–3:30 pm/ })).toBeNull();
+    expect(dialog.queryByRole("button", { name: /^4:00–4:15 pm/ })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "All meetings" }));
+    const agenda = within(dialog.getByRole("region", { name: "Meetings by person" }));
+    expect(agenda.getByText("Busy")).toBeInTheDocument();
+    expect(agenda.queryByText("Guest One")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Day view" }));
+    expect(dialog.getByLabelText("Start time")).toHaveValue("11:00");
+  });
+
   it("puts the suggested times right under the header and before the date and times, so one tap is the whole choice", async () => {
     free14(); board();
     const dialog = await openPropose();
@@ -979,9 +1000,9 @@ describe("Offer another time", () => {
     const dialog = await openPropose();
     await ready(dialog);
     const day = within(dialog).getByRole("application", { name: /Day timeline/ });
-    // 44px an hour and a top of 0 in jsdom: y = 13 * 44 is 13:00, a click on the hour.
-    fireEvent.pointerDown(day, { clientY: 13 * 44, button: 0, pointerType: "mouse" });
-    fireEvent.pointerUp(day, { clientY: 13 * 44, button: 0, pointerType: "mouse" });
+    // 88px an hour and a top of 0 in jsdom: y = 13 * 88 is 13:00, a click on the hour.
+    fireEvent.pointerDown(day, { clientY: 13 * 88, button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(day, { clientY: 13 * 88, button: 0, pointerType: "mouse" });
     expect(within(dialog).getByLabelText("Start time")).toHaveValue("13:00");
     expect(within(dialog).getByLabelText("End time")).toHaveValue("13:30");
     expect(within(dialog).getByRole("button", { name: "Review draft" })).toBeEnabled();
@@ -1001,8 +1022,8 @@ describe("Offer another time", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalled());
     const move = scrollTo.mock.calls.at(-1)![0] as ScrollToOptions;
     expect(move.behavior).toBe("smooth");
-    // Centred on 8:30 pm (20.75 hours at 44px), not left at the edge.
-    expect(move.top).toBeGreaterThan(20 * 44 - 5 * 44);
+    // Centred on 8:30 pm (20.75 hours at 88px), not left at the edge.
+    expect(move.top).toBeGreaterThan(20 * 88 - 5 * 88);
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   });
 
