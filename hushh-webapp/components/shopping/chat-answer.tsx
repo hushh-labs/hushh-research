@@ -33,7 +33,7 @@ export function ShoppingAnswer({
   refresh,
   busy = false,
   error,
-  detailUrl = "/one/shopping",
+  detailUrl = "/one/shopping?from=/agent",
 }: {
   data?: Comparison;
   refresh?: () => void;
