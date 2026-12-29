@@ -896,7 +896,8 @@ describe("named Circle flows", () => {
     expect(alex).toHaveAttribute("aria-checked", "true");
     await act(async () => finishRead());
     expect(alex).toHaveAttribute("aria-checked", "true");
-    expect(toast.success).toHaveBeenCalledWith("Circle members updated.", { className: connectTypography.toast });
+    // Full add updates the roster quietly without a routine confirmation toast.
+    expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalledWith("Could not add them.", { className: connectTypography.toast });
     expect(screen.getByText("Roster temporarily unavailable")).toBeVisible();
   });

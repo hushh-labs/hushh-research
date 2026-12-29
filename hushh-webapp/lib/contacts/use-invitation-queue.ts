@@ -158,7 +158,7 @@ export function useInvitationQueue(
         targetType: "contacts",
         countBucket: oneLocationCountBucket(recipients.length),
       });
-      if (result === "copied") toast.success("Invitation copied");
+      if (result === "copied") toast.success("Copied.");
       setOutcome(result);
       if (kind === "compose") setHandoffOutcome(result);
     } catch (failure) {

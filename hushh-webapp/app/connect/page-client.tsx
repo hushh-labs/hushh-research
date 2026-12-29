@@ -1500,7 +1500,7 @@ export default function ConnectPageClient() {
       // Only the clipboard fallback needs saying out loud. The native sheet and
       // Web Share both show the person their own send, so a toast on top of
       // that reports something they just watched happen.
-      if (delivery === "copied") toast.success("Invite link copied.", { className: connectTypography.toast });
+      if (delivery === "copied") toast.success("Link copied.", { className: connectTypography.toast });
     } catch (error) {
       // Dismissing the sheet is a decision, not a failure.
       if (isShareCancellationError(error)) return;
@@ -1855,15 +1855,17 @@ export default function ConnectPageClient() {
         CacheSyncService.onConnectionCapabilityMutated(userId);
         // A Circle roster open behind this sheet is now stale: the row that
         // said "Connect" should say "Requested". Re-read rather than patch.
-        toast.success(
-          outgoing
-            ? "Connection request sent"
-            : "This person already asked to connect. Review their request.", { className: connectTypography.toast },
-        );
-        if (!outgoing)
+        // Outgoing requests flip the button directly from Connect -> Requested;
+        // only toast when redirecting to an unexpected incoming request.
+        if (!outgoing) {
+          toast.info(
+            "This person already asked to connect. Review their request.",
+            { className: connectTypography.toast },
+          );
           router.push(
             buildConsentCenterHref("pending", { requestId: request.id }),
           );
+        }
         return true;
       } catch (sendError) {
         if (!isCurrent()) return false;
@@ -1949,7 +1951,6 @@ export default function ConnectPageClient() {
             p.userId === connection.userId ? { ...p, relationship: "none" } : p,
           ),
         );
-        toast.success("Connection removed", { className: connectTypography.toast });
       } catch (removeError) {
         if (!isCurrent()) return;
         toast.error(
@@ -2393,7 +2394,6 @@ export default function ConnectPageClient() {
         });
         CacheSyncService.onConnectionCapabilityMutated(userId);
         setCircleRefreshToken((token) => token + 1);
-        toast.success("Connection request cancelled", { className: connectTypography.toast });
       } catch (cancelError) {
         toast.error(
           cancelError instanceof Error
@@ -2415,13 +2415,8 @@ export default function ConnectPageClient() {
         const idToken = await user.getIdToken();
         if (decision === "accept") {
           await ConnectionsService.accept({ idToken, requestId: request.id });
-          toast.success(
-            `Connected with ${connectPersonName({ displayName: request.counterpartDisplayName }, "Connection")}`,
-            { className: connectTypography.toast },
-          );
         } else {
           await ConnectionsService.reject({ idToken, requestId: request.id });
-          toast.success("Connection request declined", { className: connectTypography.toast });
         }
         setIncomingRequests((current) => current.filter((item) => item.id !== request.id));
         CacheSyncService.onConnectionGraphMutated(userId);
@@ -2451,7 +2446,6 @@ export default function ConnectPageClient() {
           return rest;
         });
         CacheSyncService.onConnectionCapabilityMutated(userId);
-        toast.success("Connection request cancelled", { className: connectTypography.toast });
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : "Failed to cancel connection request",

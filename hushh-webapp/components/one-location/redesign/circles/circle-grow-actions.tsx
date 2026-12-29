@@ -63,19 +63,17 @@ function growErrorMessage(error: unknown, fallback: string): string {
 export function notifyCircleAddResult(
   added: number,
   requested: number,
-  fullMessage = added === 1
-    ? "Added to the Circle."
-    : `${added} people added to the Circle.`,
+  _fullMessage?: string,
 ): void {
   const options = { className: connectTypography.toast };
   if (!added) {
     toast.warning("No people were added.", options);
     return;
   }
-  toast.success(
-    added < requested ? `Added ${added} of ${requested} people.` : fullMessage,
-    options,
-  );
+  // Only toast when a bulk add partially succeeded; full adds update the roster visibly in place.
+  if (added < requested) {
+    toast.success(`Added ${added} of ${requested} people.`, options);
+  }
 }
 
 /**
@@ -272,7 +270,6 @@ export function CircleInvitePeopleSheet({
     setCancellingInviteId(inviteId);
     try {
       await onCancelMemberInvite(inviteId);
-      toast.success("Circle invitation cancelled.", { className: connectTypography.toast });
       await load();
     } catch (error) {
       toast.error(growErrorMessage(error, "Could not cancel the invitation."), { className: connectTypography.toast });

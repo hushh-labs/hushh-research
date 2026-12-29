@@ -251,13 +251,11 @@ export function LocationCircles({ circleId = null }: LocationCirclesProps) {
             vaultOwnerToken,
             inviteId: invite.id,
           });
-          morphyToast.success(`You joined ${invite.circleName}.`);
         } else {
           await OneLocationService.declineNamedCircleMemberInvite({
             vaultOwnerToken,
             inviteId: invite.id,
           });
-          morphyToast.success("Invitation declined.");
         }
         await load();
       } catch (caught) {

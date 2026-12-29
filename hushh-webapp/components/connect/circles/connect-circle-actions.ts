@@ -107,7 +107,6 @@ export function createConnectCircleActions({
           kind,
           ...(customTypeLabel ? { customTypeLabel } : {}),
         });
-        toast.success(existingCircleId ? "Circle updated." : `${circle.name} created.`, { className: connectTypography.toast });
         return circle;
       }),
 
@@ -122,13 +121,6 @@ export function createConnectCircleActions({
           vaultOwnerToken,
           code,
         });
-        // `joined: false` means they were already a member. Saying "joined"
-        // again would be a small lie about what just happened.
-        toast.success(
-          result.joined
-            ? `You're in ${result.circle.name}.`
-            : `You're already in ${result.circle.name}.`, { className: connectTypography.toast },
-        );
         return result.circle;
       }),
 
@@ -161,7 +153,6 @@ export function createConnectCircleActions({
           circleId,
           name,
         });
-        toast.success("Circle renamed.", { className: connectTypography.toast });
         return circle;
       }),
 
@@ -234,10 +225,6 @@ export function createConnectCircleActions({
           memberUserId,
           role,
         });
-        toast.success(
-          role === "admin" ? "Added as Circle admin." : "Removed as Circle admin.",
-          { className: connectTypography.toast },
-        );
       }),
 
     removeMember: (circleId: string, memberUserId: string) =>
@@ -247,7 +234,6 @@ export function createConnectCircleActions({
           circleId,
           memberUserId,
         });
-        toast.success("Removed from the Circle.", { className: connectTypography.toast });
       }),
 
     leaveCircle: (circleId: string, notify = true) =>
@@ -258,7 +244,7 @@ export function createConnectCircleActions({
 
     copyCode: async (code: string) => {
       if (await copyToClipboard(code)) {
-        toast.success("Circle code copied.", { className: connectTypography.toast });
+        toast.success("Code copied.", { className: connectTypography.toast });
         return;
       }
       toast.error("Could not copy the Circle code.", { className: connectTypography.toast });
@@ -284,7 +270,7 @@ export function createConnectCircleActions({
           dialogTitle: "Share Circle code",
           url: joinUrl,
         });
-        if (delivery === "copied") toast.success("Circle code copied.", { className: connectTypography.toast });
+        if (delivery === "copied") toast.success("Code copied.", { className: connectTypography.toast });
       } catch {
         toast.error("Could not share the Circle code.", { className: connectTypography.toast });
       }

@@ -347,7 +347,6 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
         current ? { ...current, name: updated.name } : current,
       );
       setRenaming(false);
-      morphyToast.success(`Renamed to ${updated.name}.`);
     } catch (caught) {
       morphyToast.error(
         caught instanceof Error && caught.message
@@ -396,7 +395,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
         dialogTitle: "Share circle invite",
         ...(url ? { url } : {}),
       });
-      if (delivery === "copied") morphyToast.success("Invite copied.");
+      if (delivery === "copied") morphyToast.success("Link copied.");
     } catch (caught) {
       if (isShareCancellationError(caught)) return;
       morphyToast.error(
@@ -419,7 +418,6 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
         circleId,
         memberUserId: target.userId,
       });
-      morphyToast.success(`Removed ${target.displayName}.`);
       setRemoveTarget(null);
       await load();
     } catch (caught) {

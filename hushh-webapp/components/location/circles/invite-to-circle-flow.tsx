@@ -341,11 +341,12 @@ export function InviteToCircleFlow({
       setSelected([]);
       if (result.added.length || result.invited.length) {
         const count = result.added.length + result.invited.length;
-        morphyToast.success(
-          result.invited.length
-            ? `Invited ${count} ${count === 1 ? "person" : "people"}.`
-            : `Added ${count} ${count === 1 ? "person" : "people"}.`,
-        );
+        // Full adds update the inline outcome and roster directly; only toast on partial bulk outcomes.
+        if (result.skipped.length > 0) {
+          morphyToast.success(
+            `Added ${count} of ${selectedPeople.length} people.`,
+          );
+        }
       } else {
         morphyToast.warning("Nobody was added.");
       }
@@ -370,7 +371,6 @@ export function InviteToCircleFlow({
           vaultOwnerToken,
           inviteId: invite.id,
         });
-        morphyToast.success("Invite cancelled.");
         await load();
       } catch (caught) {
         morphyToast.error(
