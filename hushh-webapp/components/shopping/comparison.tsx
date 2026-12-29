@@ -88,9 +88,19 @@ export function ShoppingComparison({
   const [events, setEvents] = useState<{ time: string; label: string }[]>([]);
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!data) return;
+    const deadlines = [
+      Date.parse(data.checkedAt) + 15 * 60 * 1000,
+      ...(data.cardOffers ?? []).map((offer) => Date.parse(offer.reviewUntil)),
+    ].filter((expires) => expires > clock);
+    if (!deadlines.length) return;
+    const delay = Math.min(...deadlines) - Date.now();
+    const timer = window.setTimeout(
+      () => setClock(Date.now()),
+      Math.max(1, Math.min(delay, 2_147_483_647)),
+    );
+    return () => window.clearTimeout(timer);
+  }, [data, clock]);
   function log(label: string) {
     setEvents((prev) =>
       [{ time: new Date().toISOString(), label }, ...prev].slice(0, 50),
@@ -141,7 +151,7 @@ export function ShoppingComparison({
     );
   const winner = ranked[0];
   const tied = ranked.filter((row) => row.net === winner?.net);
-  const old = data && clock - Date.parse(data.checkedAt) > 15 * 60 * 1000;
+  const old = data && clock - Date.parse(data.checkedAt) >= 15 * 60 * 1000;
   const accountRows = requests;
   const pending = accountRows.filter((r) => r.status === "pending");
   function saveReward(
