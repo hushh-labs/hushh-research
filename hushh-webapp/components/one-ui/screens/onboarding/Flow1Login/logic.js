@@ -55,6 +55,7 @@ export default class Flow1LoginLogic extends Screen {
       termsHref: this.props.termsHref || '#terms',
       privacyHref: this.props.privacyHref || '#privacy',
       signInDestination: this.props.signInDestination || null,
+      notice: this.props.notice || null,
       recoveryMessage: this.props.recoveryMessage || null,
       recoveryProvider: this.props.recoveryProvider || null,
       attentionRequired: Boolean(this.props.attentionRequired),

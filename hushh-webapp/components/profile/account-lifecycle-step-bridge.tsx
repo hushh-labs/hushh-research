@@ -38,7 +38,7 @@ import { useVault } from "@/lib/vault/vault-context";
 
 export function AccountLifecycleStepBridge() {
   const { user, signOut } = useAuth();
-  const { vaultKey, vaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken, lockVault } = useVault();
   const router = useRouter();
   const handledRef = useRef<Set<string>>(new Set());
 
@@ -72,7 +72,9 @@ export function AccountLifecycleStepBridge() {
           if (!isCurrent()) return;
           setOnboardingRequiredCookie(true);
           setOnboardingFlowActiveCookie(true);
-          router.replace(ROUTES.ONE_SETUP);
+          // Same landing as Profile: the reset ended this unlock's access.
+          lockVault();
+          router.replace(ROUTES.HOME);
         },
         executeDeletion: ({ userId, vaultOwnerToken: token }) => {
           if (!sessionUser || !owner || !isCurrent()) throw new Error("Signed out before deletion could run.");

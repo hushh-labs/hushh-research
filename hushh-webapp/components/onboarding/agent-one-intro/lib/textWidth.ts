@@ -70,7 +70,10 @@ export function textWidth(text: string, weight: Weight): number {
   const known = KNOWN[`${weight}|${text}`];
   if (known !== undefined) return known;
 
-  context ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  if (context === undefined) {
+    context =
+      typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  }
   if (!context) return text.length * 7.2;
   context.font = `${weight} 14px 'Plus Jakarta Sans', system-ui, sans-serif`;
   return context.measureText(text).width;

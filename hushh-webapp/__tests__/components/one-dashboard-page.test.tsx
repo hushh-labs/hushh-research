@@ -285,7 +285,7 @@ describe("OneDashboardPage", () => {
     const tile = screen.getByRole("link", { name: "Open Messages" });
     const label = tile.querySelector('[data-ui-role="trailing-value"]');
     expect(label?.previousElementSibling).toHaveTextContent(count === null ? "—" : String(count));
-    expect(label).toHaveTextContent(count === null ? "checking" : count === 1 ? "action" : "actions");
+    expect(label).toHaveTextContent(count === 1 ? "action" : "actions");
   });
 
   it("opens Finance directly in one tap after root onboarding is dismissed or skipped", () => {
@@ -447,7 +447,7 @@ describe("OneDashboardPage", () => {
     // The roster shows a concise, numeric action KPI rather than generic
     // progress words such as Ready, Open, or Explore.
     expect(countRosterMetrics(container, "0", "actions")).toBe(1);
-    expect(countRosterMetrics(container, "—", "checking")).toBeGreaterThan(0);
+    expect(countRosterMetrics(container, "—", "actions")).toBeGreaterThan(0);
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
@@ -516,7 +516,7 @@ describe("OneDashboardPage", () => {
     render(<OneDashboardPage displayName="Kushal Trivedi" />);
     expect(screen.queryAllByText("Checking...")).toHaveLength(0);
     expect(screen.queryByText("Connect Mail")).toBeNull();
-    expect(countRosterMetrics(document.body, "—", "checking")).toBeGreaterThan(
+    expect(countRosterMetrics(document.body, "—", "actions")).toBeGreaterThan(
       0,
     );
   });

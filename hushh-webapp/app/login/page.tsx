@@ -11,6 +11,7 @@ import { isNative } from "@/lib/capacitor/platform";
 import { rememberPendingAttribution } from "@/lib/referral/pending-attribution";
 import { InAppBrowserSignIn } from "@/components/onboarding/InAppBrowserSignIn";
 import { AuthStep } from "@/components/onboarding/AuthStep";
+import authStyles from "@/components/onboarding/AuthStepLight.module.css";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { useAuth } from "@/hooks/use-auth";
@@ -115,31 +116,31 @@ function LoginContent() {
     );
   }, [searchParams, searchParamsString]);
 
+  const notice = showDeletionNotice && deletionNotice
+    ? <div role="status" className={authStyles.notice}>{deletionNotice.message}</div>
+    : null;
+
+  // Both outcomes stay on the one white auth surface; the notice never sits on
+  // a strip of the app background above it.
   return (
     <>
-      {showDeletionNotice && deletionNotice && (
-        <div
-          role="status"
-          className={
-            canChooseFresh
-              ? "mx-4 mt-5 max-w-[28rem] rounded-[var(--app-radius-md)] border border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] px-4 py-3 text-center type-footnote text-[color:var(--app-label)] sm:mx-auto"
-              : "fixed inset-x-4 top-4 z-20 mx-auto max-w-[28rem] rounded-[12px] bg-[#e2eaf7] px-4 py-3 text-center text-[14px] leading-[20px] text-[#1d1d1f]"
-          }
-        >
-          {deletionNotice.message}
-        </div>
-      )}
       {canChooseFresh ? (
-        <div className="mx-auto mt-5 flex max-w-[28rem] gap-3 px-4">
+        <main className={authStyles.shell} style={{ minHeight: "calc(100dvh - var(--app-scroll-bottom-pad, 0px))" }}>
+        <div className={`${authStyles.frame} ${authStyles.pending}`}>
+        {notice}
+        <div className="flex gap-3">
           <Button type="button" data-voice-control-id="login_deletion_start_fresh"
             onClick={() => setFreshSelected(true)}>Start fresh</Button>
           <Button type="button" variant="outline" data-voice-control-id="login_deletion_done"
             onClick={() => router.replace("/")}>Done</Button>
         </div>
+        </div>
+        </main>
       ) : (
         <AuthStep
           redirectPath={redirectPath}
           compact
+          notice={notice}
           browserHandoff={browser && <InAppBrowserSignIn platform={browser} redirectPath={redirectPath} />}
         />
       )}

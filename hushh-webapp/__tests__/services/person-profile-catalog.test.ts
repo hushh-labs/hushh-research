@@ -100,7 +100,7 @@ describe("recipient-bound catalog pages", () => {
       connectorKeyId: "synthetic", idempotencyKey: "synthetic-idempotency", vaultOwnerToken: "synthetic-token" })).rejects.toThrow(/person/);
   });
 
-  it.each([404, 410])("clears cached identity and fences a delayed public read on authenticated %s", async (status) => {
+  it.each([403, 404, 410])("clears cached identity and fences a delayed public read on authenticated %s", async (status) => {
     PersonProfileService.invalidatePublicProfiles();
     vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(new Response(JSON.stringify(page(1))));
     await PersonProfileService.getPublic("fixture-person");

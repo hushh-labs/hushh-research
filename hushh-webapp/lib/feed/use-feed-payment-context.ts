@@ -10,6 +10,7 @@ export function useFeedPaymentContext(
   userId: string | null,
   vaultOwnerToken: string | null,
   requestIds: string[],
+  paused = false,
 ): Readonly<Record<string, SharingRequestContext>> {
   const requestKey = [...new Set(requestIds)].sort().join("|");
   const session = useRef({ userId, vaultOwnerToken, requestKey });
@@ -27,6 +28,7 @@ export function useFeedPaymentContext(
       setSnapshot(null);
       return;
     }
+    if (paused) return;
     let active = true;
     const guard = () => {
       if (!active || session.current.userId !== userId ||
@@ -70,7 +72,7 @@ export function useFeedPaymentContext(
     // At most two private reads at once, only for the visible payment rows.
     void Promise.allSettled([load(), load()]);
     return () => { active = false; };
-  }, [userId, vaultOwnerToken, requestKey]);
+  }, [paused, userId, vaultOwnerToken, requestKey]);
 
   // Drop context synchronously on lock/account change, before effect cleanup.
   if (!userId || !vaultOwnerToken || snapshot?.userId !== userId || snapshot.token !== vaultOwnerToken)

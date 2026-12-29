@@ -486,10 +486,12 @@ export function useWalletProfileOwner({ embedded = false, passVariant = "profile
         adoptCard(
           await WalletCardService.pauseCard({ vaultOwnerToken, userId }),
         );
+        toast.success(WALLET_CARD_OWNER_COPY.paused);
       } else if (confirm === "resume") {
         adoptCard(
           await WalletCardService.resumeCard({ vaultOwnerToken, userId }),
         );
+        toast.success(WALLET_CARD_OWNER_COPY.resumed);
       } else if (confirm === "rotate") {
         const result = await WalletCardService.rotateShareToken({
           vaultOwnerToken,

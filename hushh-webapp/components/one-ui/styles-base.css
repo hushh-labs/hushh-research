@@ -38,3 +38,6 @@
 .one-ui.one-ui :where(svg *:not([data-one-ui-host-slot] *)) { box-sizing: revert; margin: revert; padding: revert; border: revert; outline: revert; box-shadow: revert; background: revert; animation: revert; transition: revert; }
 .one-ui.one-ui ::selection { background: revert; color: revert; }
 .one-ui [data-one-ui-host-slot] { --auth-control-radius: 16px; color-scheme: light; font-family: var(--font-app-body); }
+[data-motion-paused="true"] .one-ui *,
+[data-motion-paused="true"] .one-ui *::before,
+[data-motion-paused="true"] .one-ui *::after { animation-play-state: paused !important; }

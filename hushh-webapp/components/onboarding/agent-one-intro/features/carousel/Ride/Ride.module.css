@@ -1,7 +1,6 @@
 /* Sizes are the phone's. On a desktop One, the board and its shadows are 1.3 times as large. */
 .ride {
   --round: 776px;
-  --round-time: 16.4;
   --still-at: 346px;
   --enter-from: -416px;
   --enter-time: 2s;
@@ -15,7 +14,6 @@
 
 [data-device='desktop'] .ride {
   --round: 1800px;
-  --round-time: 30;
   --still-at: 900px;
   --enter-from: -855px;
   --enter-time: 2.6s;
@@ -23,20 +21,20 @@
   --sway-time: 5s;
 }
 
-/* On a first visit One rolls in from the left. After Next or Back the ride is already going. */
-.enter {
+/* On a first visit One rolls in from the left. After Next or Back the same ride simply goes on. */
+.enter,
+.leave {
   position: absolute;
   inset: 0;
+}
+
+.enter {
   /* motion-gate: allow raw-cubic-bezier -- exact designer skateboard entrance curve */
   animation: enter var(--enter-time) cubic-bezier(0.2, 0.65, 0.35, 1) backwards;
 }
 
-.ride[data-way='next'] .enter,
-.ride[data-way='back'] .enter {
-  animation: none;
-}
-
-.ride[data-leaving] .enter {
+/* Leaving has its own layer, so it starts from wherever One is, even on the way in. */
+.ride[data-leaving] .leave {
   /* motion-gate: allow raw-cubic-bezier -- exact designer skateboard exit curve */
   animation: leave 1.5s cubic-bezier(0.55, 0.02, 0.8, 0.5) forwards;
 }
@@ -63,11 +61,8 @@
   left: calc(var(--round) * -1);
 }
 
-/* The next round is hidden until this one is over, so the banners never overlap. */
 .oneRoundAhead {
   left: var(--round);
-  opacity: 0;
-  animation: show 0.01s linear calc((var(--round-time) - var(--from)) * 1s) forwards;
 }
 
 /* ---------- One on the board ---------- */
@@ -224,35 +219,9 @@
 
 /* ---------- the banners ---------- */
 
-.towLine {
-  position: absolute;
-  display: block;
-  overflow: visible;
-  font-family: var(--cl-font);
-}
-
-/* After Next or Back the new banners roll open from their rods, one after the other. */
-.ride:is([data-way='next'], [data-way='back']) .cloth {
-  /* motion-gate: allow raw-cubic-bezier -- exact designer banner unroll curve */
-  animation: unroll 0.8s cubic-bezier(0.3, 0.7, 0.3, 1) 0.22s backwards;
-}
-
-.ride:is([data-way='next'], [data-way='back']) .cloth[data-order='1'] {
-  animation-delay: 0.35s;
-}
-
-.ride:is([data-way='next'], [data-way='back']) .cloth[data-order='2'] {
-  animation-delay: 0.48s;
-}
-
-/* The old ones come loose and fly away. */
+/* After Next or Back the old banners come loose and fly away. */
 .loose {
   opacity: 0;
-  transform-origin: 100% 50%;
-}
-
-.ride[data-way='next'] .fromNext,
-.ride[data-way='back'] .fromBack {
   /* motion-gate: allow raw-cubic-bezier -- exact designer banner fly-away curve */
   animation: loose 0.6s cubic-bezier(0.35, 0.1, 0.7, 0.7) backwards;
 }
@@ -269,12 +238,6 @@
 @keyframes leave {
   to {
     translate: var(--leave-to) 0;
-  }
-}
-
-@keyframes show {
-  to {
-    opacity: 1;
   }
 }
 
@@ -310,21 +273,6 @@
 @keyframes puff {
   to {
     scale: 1.007 0.988;
-  }
-}
-
-@keyframes unroll {
-  0% {
-    transform: scaleX(0);
-  }
-  55% {
-    transform: scaleX(1.05);
-  }
-  78% {
-    transform: scaleX(0.985);
-  }
-  100% {
-    transform: none;
   }
 }
 

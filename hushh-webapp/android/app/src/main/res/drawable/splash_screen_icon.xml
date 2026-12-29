@@ -8,8 +8,8 @@
         </shape>
     </item>
     <item
-        android:width="120dp"
-        android:height="120dp"
+        android:width="96dp"
+        android:height="96dp"
         android:gravity="center"
         android:drawable="@drawable/splash_mark" />
 </layer-list>

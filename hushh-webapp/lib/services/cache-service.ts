@@ -35,6 +35,8 @@ type CacheEvent =
   | { type: "invalidate_user"; userId: string; keys: string[] };
 
 type CacheListener = (event: CacheEvent) => void;
+/** Tells which keys were removed, also when memory held none of them. */
+type RemovalListener = (matches: (key: string) => boolean) => void;
 
 // Default TTL: 5 minutes
 const DEFAULT_TTL = 5 * 60 * 1000;
@@ -45,6 +47,7 @@ class CacheService {
   private cache = new Map<string, CacheEntry<unknown>>();
   private inflight = new Map<string, Promise<unknown>>();
   private listeners = new Set<CacheListener>();
+  private removalListeners = new Set<RemovalListener>();
   private maxEntries = DEFAULT_MAX_ENTRIES;
   private static instance: CacheService | null = null;
 
@@ -106,10 +109,8 @@ class CacheService {
     if (!snapshot) {
       return null;
     }
-    if (snapshot.isStale) {
-      this.cache.delete(key);
-      return null;
-    }
+    // Old is not gone: `peek()` still paints the last copy while a new one loads.
+    if (snapshot.isStale) return null;
     this.promoteLru(key, entry);
     return snapshot.data;
   }
@@ -223,6 +224,14 @@ class CacheService {
     return task;
   }
 
+  /** Bring back a copy from an earlier run. It is always old, whatever its age. */
+  restore<T>(key: string, data: T, savedAt: number): void {
+    if (this.cache.has(key)) return;
+    this.cache.set(key, { data, timestamp: Math.min(savedAt, Date.now()), ttl: -1 });
+    this.enforceBounds();
+    this.emit({ type: "set", key });
+  }
+
   /**
    * Sweep expired entries on demand and return the count removed.
    */
@@ -249,6 +258,7 @@ class CacheService {
    */
   invalidate(key: string): void {
     this.inflight.delete(key);
+    this.announceRemoval((candidate) => candidate === key);
     const deleted = this.cache.delete(key);
     if (deleted) {
       this.emit({ type: "invalidate", keys: [key] });
@@ -259,6 +269,7 @@ class CacheService {
    * Invalidate all keys matching a pattern (prefix match)
    */
   invalidatePattern(pattern: string): void {
+    this.announceRemoval((candidate) => candidate.startsWith(pattern));
     const keysToDelete: string[] = [];
 
     this.cache.forEach((_, key) => {
@@ -282,6 +293,8 @@ class CacheService {
    */
   invalidateMany(keys: string[]): void {
     if (!keys.length) return;
+    const removed = new Set(keys);
+    this.announceRemoval((candidate) => removed.has(candidate));
     const deletedKeys: string[] = [];
     for (const key of keys) {
       this.inflight.delete(key);
@@ -299,6 +312,7 @@ class CacheService {
    * This includes fixed keys + dynamic domain/stock prefixes.
    */
   invalidateUser(userId: string): void {
+    this.announceRemoval((candidate) => candidate.includes(userId));
     const keysToDelete = new Set<string>([
       CACHE_KEYS.DIRECT_MESSAGE_INBOX(userId),
       CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
@@ -346,6 +360,7 @@ class CacheService {
 
     for (const key of this.cache.keys()) {
       if (
+        isScreenCopy(key, userId) ||
         key.startsWith(`mail_overview_${userId}_`) ||
         key.startsWith(`mail_kyc_display_${userId}_`) ||
         key.startsWith(`mail_kyc_intake_${userId}_`) ||
@@ -407,6 +422,7 @@ class CacheService {
    * Clear all cached data
    */
   clear(): void {
+    this.announceRemoval(() => true);
     this.inflight.clear();
     this.cache.clear();
     this.emit({ type: "clear" });
@@ -435,6 +451,18 @@ class CacheService {
     };
   }
 
+  /** Hear every removal, before memory changes. A sealed copy must go even when memory no longer holds it. */
+  subscribeRemoval(listener: RemovalListener): () => void {
+    this.removalListeners.add(listener);
+    return () => {
+      this.removalListeners.delete(listener);
+    };
+  }
+
+  private announceRemoval(matches: (key: string) => boolean): void {
+    for (const listener of this.removalListeners) listener(matches);
+  }
+
   private emit(event: CacheEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -444,6 +472,24 @@ class CacheService {
       }
     }
   }
+}
+
+/** What a screen shows, kept sealed across a restart by `lib/cache/last-copy-store`.
+ * Sessions, tokens, vault and admission facts are not here. Neither is Location:
+ * who shares, where, and invite codes stay in memory and are read again after a restart. */
+const SCREEN_PREFIXES = [
+  "calendar_schedule_",
+  "connect_directory_first_page_", "connections_first_page_", "connections_incoming_",
+  "consent_audit_log_", "consent_center_",
+  "direct_message_inbox_", "direct_message_threads_",
+  "feed_for_you_", "feed_list_", "feed_unread_count_",
+  "goals_action_count_", "goals_view_", "todos_view_",
+  "kai_financial_resource_", "kai_market_home_", "kai_market_news_", "kai_stock_history_",
+  "person_view_", "referral_dashboard_", "trusted_devices_", "wallet_presentations_",
+] as const;
+
+export function isScreenCopy(key: string, ownerId: string): boolean {
+  return SCREEN_PREFIXES.some((prefix) => key.startsWith(prefix)) && key.includes(ownerId);
 }
 
 // Cache key constants for consistency
@@ -517,6 +563,7 @@ export const CACHE_KEYS = {
   // First page only; "load more" pagination stays live/uncached so a
   // stale-while-revalidate render on revisit doesn't need to reason about
   // cursor-scoped entries beyond the initial view.
+  FEED_FOR_YOU: (userId: string) => `feed_for_you_${userId}`,
   FEED_LIST: (userId: string) => `feed_list_${userId}`,
   // Incoming connection requests, read by the Feed's actionable ("Needs you")
   // zone so a revisit renders the pending Confirm/Decline rows instantly.

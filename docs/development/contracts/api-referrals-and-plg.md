@@ -738,13 +738,11 @@ be confirmed. Owner-scoped `GET /phone/transfer/{transfer_id}`, existing committ
 provider-effect settlement, notices and erasure fences remain supported. Release
 must drain older producer revisions; do not reverse historical committed effects.
 
-Phone-proven linked-account deletion is disabled in every environment, even if
-`HUSHH_PHONE_LINKED_DELETION_ENABLED` is set. Both new preparation and confirmation
-of old prepared operations refuse with `PHONE_LINKED_DELETION_UNAVAILABLE` before
-proof or erasure dispatch. A caller cannot delete another email account to claim
-its number. Historical linked-deletion status and cancellation remain available.
-The original owner may still independently sign in and use ordinary account
-deletion; no live account or existing phone binding is changed by this release.
+Phone-proven linked-account deletion follows `HUSHH_PHONE_LINKED_DELETION_ENABLED`:
+on outside production when unset, off in production until enabled explicitly. While
+off, preparation and confirmation refuse with `PHONE_LINKED_DELETION_UNAVAILABLE`
+before proof or erasure dispatch. See the
+[account deletion rollout](../../operations/identity/account-deletion-rollout.md#phone-linked-account-deletion-436).
 
 Private product activity admission advertises optional `resultVersion: 1` wire
 support. Only governed client event observations may provide nullable `result`

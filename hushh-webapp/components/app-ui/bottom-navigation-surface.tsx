@@ -19,7 +19,7 @@ export function BottomNavigationSurface({ native, value, options, onValueChange,
       className={cn(
         "kai-bottom-nav-pill relative z-10 w-full chrome-bottom-foreground",
         "[&_[role=radio]]:min-h-11",
-        "[&_[aria-checked=true]]:text-[color:var(--app-accent)] [&_[aria-checked=true]]:font-medium",
+        "[&_[aria-checked=true]]:text-[color:var(--app-bottom-nav-active-fg,var(--app-accent-deep))] [&_[aria-checked=true]]:font-semibold",
         "[&_[role=radio]>span:last-of-type]:text-[10.5px] [&_[role=radio]>span:last-of-type]:leading-[12px]",
       )} />
   </div>;

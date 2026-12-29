@@ -2,7 +2,7 @@ import { Mascot } from '../../../components/Mascot/Mascot';
 import { RIDE } from '../../../theme/colors';
 import styles from './Ride.module.css';
 
-const SKATEBOARD_SRC = '/intro/skateboard.webp';
+export const SKATEBOARD_SRC = '/intro/skateboard.webp';
 
 /** One on the skateboard, with the shadows on the ground. Its middle line is at x = 0. */
 export function Skater({ isCopy = false }: { isCopy?: boolean }) {

@@ -12,6 +12,7 @@ export default class Flow1LoginDesktop extends Logic {
       termsHref,
       privacyHref,
       signInDestination,
+      notice,
       recoveryMessage,
       recoveryProvider,
       attentionRequired,
@@ -26,7 +27,7 @@ export default class Flow1LoginDesktop extends Logic {
     const showGoogle = showDefaultProviders || (!emailExpanded && !browserHandoff && recoveryProvider === 'google');
     const showMicrosoft = microsoftOffered && (showDefaultProviders || (!emailExpanded && !browserHandoff && recoveryProvider === 'microsoft'));
     const showApple = showDefaultProviders || (!emailExpanded && !browserHandoff && recoveryProvider === 'apple');
-    const showInlineExtras = Boolean(recoveryMessage || attentionRequired || initialContacts || browserHandoff || ssoSlot || emailSlot || reviewerSlot || recoveryProvider);
+    const showInlineExtras = Boolean(notice || recoveryMessage || attentionRequired || initialContacts || browserHandoff || ssoSlot || emailSlot || reviewerSlot || recoveryProvider);
     return (
       <div className="one-ui flow1-login-desktop">
         <main
@@ -325,6 +326,7 @@ export default class Flow1LoginDesktop extends Logic {
               <div className="form full">
                 {showInlineExtras ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
+                    {notice ? <div data-one-ui-host-slot="">{notice}</div> : null}
                     {initialContacts ? <div data-one-ui-host-slot="">{initialContacts}</div> : null}
                     {!emailExpanded && recoveryMessage ? (
                       <p

@@ -17,6 +17,8 @@ export interface AgentOneOnboardingFlowProps {
   handover?: Handover | undefined;
   headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
   motionEnabled?: boolean | undefined;
+  /** Everything stands still where it is, for as long as nobody can see it. */
+  motionPaused?: boolean | undefined;
   onStep: (step: number, handover?: Handover) => void;
   onFinish: () => void;
 }
@@ -41,6 +43,7 @@ const HASH_TO_STEP: Readonly<Record<string, number>> = {
 export function AgentOneOnboardingFlow({
   step,
   motionEnabled = true,
+  motionPaused = false,
   onStep,
   onFinish,
 }: AgentOneOnboardingFlowProps) {
@@ -91,6 +94,7 @@ export function AgentOneOnboardingFlow({
       data-agent-one-onboarding="true"
       data-agent-one-intro={index === 0 ? 'true' : undefined}
       data-motion={motionEnabled ? 'on' : 'off'}
+      data-motion-paused={motionPaused ? 'true' : undefined}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >

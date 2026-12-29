@@ -1064,12 +1064,15 @@ async function openShareConfirmStep() {
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
   expect(
-    screen.getByText((_, node) =>
+    screen.queryByText((_, node) =>
       node?.tagName === "P" &&
       /They'll be notified and see your .* until sharing ends\. You can stop anytime\./.test(
         node.textContent ?? "",
       ),
     ),
+  ).toBeNull();
+  expect(
+    screen.getByText(/^Ends .+\. You can stop anytime\.$/),
   ).toBeVisible();
 }
 
@@ -7972,10 +7975,8 @@ describe("OneLocationAgentPage", () => {
       ).getByText("Trusted B"),
     ).toBeTruthy();
     expect(
-      screen.getByText(
-        "Trusted B will see your request and choose whether to share.",
-      ),
-    ).toBeTruthy();
+      screen.queryByText(/will see your request and choose whether to share/i),
+    ).toBeNull();
     expect(screen.queryByText("Request Location")).toBeNull();
     expect(screen.queryByText("Asking", { exact: true })).toBeNull();
     expect(screen.queryByText("Requesting", { exact: true })).toBeNull();

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./helpers/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,10 +51,10 @@ test.beforeAll(async () => {
 test.afterAll(() => { if (directory) fs.rmSync(directory, { recursive: true, force: true }); });
 
 for (const width of [375, 1440]) {
-  test(`One dims the top edge without fading the transcript at ${width}px`, async ({ page }, testInfo) => {
+  test(`One dissolves both edges without masking the transcript at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 640 });
     await page.setContent(`<style>${css}</style>
-      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative">
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" data-chat-header-layout="portrait" style="position:relative">
         <header class="agent-chat-header" data-one-centered-header="true"><button>Menu</button></header>
         <div data-one-transcript-viewport="true" data-infinity-scroll-active="true"
           style="height:640px;background:#c69658;--infinity-top-edge:1;--infinity-bottom-edge:1"></div>
@@ -65,7 +65,7 @@ for (const width of [375, 1440]) {
       const veil = getComputedStyle(el, "::before");
       return [veil.opacity, veil.pointerEvents];
     });
-    // Like the top, the bottom veil shows only once content runs under it.
+    // Like the top, the bottom dissolve shows only once content runs under it.
     expect(await composerVeil()).toEqual(["0", "none"]);
     const dim = () => header.evaluate(el => {
       const veil = getComputedStyle(el, "::before");
@@ -78,24 +78,23 @@ for (const width of [375, 1440]) {
     });
     for (const dark of [false, true]) {
       await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
-      // The veil eases in over 180ms; read it once it has settled.
+      // The dissolve eases in over 180ms; read it once it has settled.
       await expect.poll(async () => (await dim())[0]).toBe("1");
       const [, gradient, pointerEvents] = await dim();
-      // The page's own colour dissolves over a lighter neutral dim.
+      // The page's own colour dissolves with no tint over it.
       const canvas = await header.evaluate(el => {
         const probe = document.createElement("i");
         probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
-        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 98%, transparent)`;
         el.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
+        const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
       });
-      expect(gradient).toContain(`linear-gradient(${canvas} 0px`);
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.04"})`);
+      expect(gradient).toContain(`linear-gradient(${canvas} 0%`);
+      expect(gradient.match(/linear-gradient\(/g)).toHaveLength(1);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
-      // The transcript itself is never faded. The header and composer veils
+      // The transcript itself is never faded. The header and composer dissolves
       // sit over it, so a mask here would double the fade.
       expect(mask).toBe("none");
       await expect.poll(composerVeil).toEqual(["1", "none"]);
@@ -192,7 +191,16 @@ for (const width of [375, 1440]) {
       if (asset?.startsWith("/one-presence/")) {
         const file = path.resolve(process.cwd(), "public", `.${asset}`);
         if (file.startsWith(path.join(process.cwd(), "public/one-presence/")) && fs.existsSync(file)) {
-          return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".mp4") ? "video/mp4" : "image/webp" });
+          return route.fulfill({
+            body: fs.readFileSync(file),
+            contentType: file.endsWith(".webm")
+              ? "video/webm"
+              : file.endsWith(".mov")
+                ? "video/quicktime"
+                : file.endsWith(".png")
+                  ? "image/png"
+                  : "image/webp",
+          });
         }
       }
       return json({});
@@ -446,7 +454,20 @@ test("owner AI identifies its provider in the header and a sheet-sized frame", a
     if (url.pathname.startsWith("/one-presence/")) {
       const file = path.resolve(process.cwd(), "public", `.${url.pathname}`);
       if (file.startsWith(path.join(process.cwd(), "public/one-presence/")) && fs.existsSync(file))
-        return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : file.endsWith(".mp4") ? "video/mp4" : "image/webp" });
+        return route.fulfill({
+          body: fs.readFileSync(file),
+          contentType: file.endsWith(".wasm")
+            ? "application/wasm"
+            : file.endsWith(".riv")
+              ? "application/octet-stream"
+              : file.endsWith(".webm")
+                ? "video/webm"
+                : file.endsWith(".mov")
+                  ? "video/quicktime"
+                  : file.endsWith(".png")
+                    ? "image/png"
+                    : "image/webp",
+        });
     }
     return route.fulfill({ contentType: "application/json", body: "{}" });
   });
@@ -517,7 +538,20 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
       if (asset?.startsWith("/one-presence/")) {
         const file = path.resolve(process.cwd(), "public", `.${asset}`);
         if (file.startsWith(path.join(process.cwd(), "public/one-presence/")) && fs.existsSync(file))
-          return route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".riv") ? "application/octet-stream" : file.endsWith(".mp4") ? "video/mp4" : "image/webp" });
+          return route.fulfill({
+            body: fs.readFileSync(file),
+            contentType: file.endsWith(".wasm")
+              ? "application/wasm"
+              : file.endsWith(".riv")
+                ? "application/octet-stream"
+                : file.endsWith(".webm")
+                  ? "video/webm"
+                  : file.endsWith(".mov")
+                    ? "video/quicktime"
+                    : file.endsWith(".png")
+                      ? "image/png"
+                      : "image/webp",
+          });
       }
       return route.fulfill({ contentType: "application/json", body: "{}" });
     });

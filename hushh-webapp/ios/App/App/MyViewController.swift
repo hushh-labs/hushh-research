@@ -654,12 +654,12 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     /// spec holds its ink to the splash's within 1.5 pt), so lifting the cover
     /// changes nothing on screen. The fade matches the privacy shield's release.
     private func installLaunchCover(over webView: WKWebView) {
-        let cover = UIImageView(image: UIImage(named: "Splash"))
+        let cover = UIImageView(image: UIImage(named: "SplashMark"))
         cover.frame = view.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.contentMode = .scaleAspectFill
+        cover.contentMode = .center
         cover.clipsToBounds = true
-        cover.backgroundColor = .systemBackground
+        cover.backgroundColor = UIColor(named: "SplashBackground")
         cover.isUserInteractionEnabled = false
         cover.isAccessibilityElement = false
         view.addSubview(cover)

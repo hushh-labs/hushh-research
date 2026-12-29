@@ -271,27 +271,24 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
     tab swipes, appears only when the route exposes a back action, and never
     runs over a modal surface. Android preserves platform system-back behavior.
 30. Persistent signed-in top chrome uses `AmbientChromeMask` as its single
-    compositor. The top edge paints one pixel-anchored neutral canvas dissolve
-    (`44px` dissolve window anchored to the bottom of the visible mask: `22px`
-    across the lower half of the lowest active control or segmented tab row
-    plus a `22px` `--top-fade-active` trailing skirt below it), matched in
-    compact height and dissolve length on Agent `One` Chat; the bottom
-    navigation and Agent Bar float without a page-wide mask.
+    compositor. Scrolled content dissolves into the page's own color at both
+    edges. One curve in `app/globals.css` covers the top bar, Agent `One` Chat's
+    header, the bottom bars and the embedded composer: page color at 100, 88,
+    52, 14 and 0 percent, at 0, 24, 50, 76 and 100 percent of a span that starts
+    at the screen edge and ends `--edge-dissolve-feather` (`40px`) past the bars.
+    It adds no dark or light tint, shows nothing at rest at that edge, and
+    follows the live height of the bars with one `scaleY` transform. Do not
+    replace it with a mask on the scroller: that makes the whole screen an
+    offscreen layer on every frame. Contained lists in panes, sheets and dialogs
+    keep their own alpha mask, because the surface behind them varies. Every
+    floating control in these zones carries its own pill surface and hairline
+    border, so it stays readable over any content.
     The sampling engine remains limited to publishing the top surface tone for
     native system-bar icon contrast and must not recolor web chrome. Do not set
     global `--background` from a sample or add a route-local blur/tint recipe.
-    From `y = 0` through the native status-bar safe area and down to
-    `max(var(--top-inset, 0px), calc(100% - 44px))`, the mask stays 100% opaque
-    in the page's own base (`--app-layout-surface`, which is
-    `--app-grouped-background` in both themes) so scrolled content never ghosts
-    behind system status icons or between the top bar and attached tabs; never
-    mix the accent into that base. Web and iOS WKWebView pair the `44px`
-    raised-cosine dissolve with subtle glyph-softening diffusion, while
-    blur-free Android WebView runs a matched `100%`-to-`0%` raised-cosine
-    canvas dissolve across the exact same `44px` span. Plain and `bar-with-tabs`
-    shells both reserve the `22px` `--top-fade-active` clearance skirt so
-    resting first cards start crisply below the dissolve tail and move with
-    partial or full header collapse.
+    Plain and `bar-with-tabs` shells both reserve the `22px`
+    `--top-fade-active` clearance skirt, so resting first cards start crisply
+    below the bars. Never mix the accent into the page color.
     Tabbed managers may use
     a positive route-local body offset when they need additional reading space;
     they must not compensate with a second mask or route-local gradient.
