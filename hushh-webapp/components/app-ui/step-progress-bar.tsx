@@ -18,7 +18,8 @@ export function StepProgressBar() {
   const { isLoading } = useStepProgress();
   const refreshing = useSyncExternalStore(subscribeRefreshing, isRefreshing, () => false);
   const pathname = usePathname();
-  const active = (isLoading || refreshing) && !hasHeaderRim(pathname);
+  const active = isLoading || refreshing;
+  const onHeader = hasHeaderRim(pathname);
 
   useEffect(() => { markVisit(); }, [pathname]);
   useEffect(() => {
@@ -29,8 +30,8 @@ export function StepProgressBar() {
 
   return (
     <div
-      className="app-refresh-line"
-      data-active={active ? "" : undefined}
+      className={onHeader ? "sr-only" : "app-refresh-line"}
+      data-active={active && !onHeader ? "" : undefined}
       role="progressbar"
       aria-label="Refreshing"
       aria-hidden={active ? undefined : true}

@@ -696,17 +696,17 @@ export function AgentAttachmentLeadingControls({
       }
       return;
     }
-    oneFilesAbortRef.current?.abort();
-    oneFilesAbortRef.current = null;
-    wikiAbortRef.current?.abort();
-    wikiAbortRef.current = null;
-    setWikiAttachingId(null);
     if (closeResetTimerRef.current !== null) {
       window.clearTimeout(closeResetTimerRef.current);
     }
-    // Keep the current submenu's height through the exit.
+    // Reversing the exit keeps the submenu and its pending request together.
     closeResetTimerRef.current = window.setTimeout(() => {
       closeResetTimerRef.current = null;
+      oneFilesAbortRef.current?.abort();
+      oneFilesAbortRef.current = null;
+      wikiAbortRef.current?.abort();
+      wikiAbortRef.current = null;
+      setWikiAttachingId(null);
       setOneFilesView(false);
       setOneFilesError(null);
       setWikiView(false);

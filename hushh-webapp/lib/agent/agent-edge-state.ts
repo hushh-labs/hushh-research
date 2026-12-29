@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { use, useSyncExternalStore } from "react";
+import { StepLoadingContext } from "@/lib/progress/step-progress-context";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { isRefreshing, subscribeRefreshing } from "@/lib/progress/refresh-activity";
 
@@ -96,7 +97,8 @@ export function useAgentRimState({
     watchRefresh ? isRefreshing : inactive,
     inactive,
   );
-  const working = enabled && (active || refreshing || connection === "starting");
+  const taskActive = watchRefresh && use(StepLoadingContext);
+  const working = enabled && (active || refreshing || taskActive || connection === "starting");
   const paused = useSyncExternalStore(
     working ? subscribeVisibility : noSubscription,
     working ? hidden : inactive,

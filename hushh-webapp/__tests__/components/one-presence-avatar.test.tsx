@@ -313,6 +313,22 @@ describe("One mascot video", () => {
     expect(view.video("thinking").style.opacity).toBe("1");
   });
 
+  it("keeps an incoming frame ready when the previous fade ends during the minimum dwell", async () => {
+    const view = mount();
+    setViewport(true);
+    present(view.video("connected"));
+    view.pose("thinking");
+    present(view.video("thinking"));
+    await advance(fadeMs - 1);
+    view.pose("working");
+    present(view.video("working"));
+    await advance(1);
+    expect(view.current()).toBe("thinking");
+    await advance(minDwellMs);
+    expect(view.current()).toBe("working");
+    expect(view.still().style.opacity).toBe("0");
+  });
+
   it("shows a pose that never reports a frame after a short wait instead of staying on the old one", async () => {
     const view = mount();
     setViewport(true);
@@ -408,6 +424,9 @@ describe("One mascot video", () => {
     // If the active clip errors, the transparent still returns immediately to cover it.
     act(() => { fireEvent(idle, new Event("error")); });
     expect(view.still().style.opacity).toBe("1");
+    expect(view.still().style.transition).toBe("none");
+    expect(idle.style.opacity).toBe("0");
+    expect(idle.style.transition).toBe("none");
 
     // If every pose fails to decode, tear down all video elements and switch cleanly to still-only mode.
     for (const pose of ONE_PRESENCE_STATES) {

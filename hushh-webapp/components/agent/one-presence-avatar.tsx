@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import NextImage from "next/image";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import {
@@ -384,11 +384,14 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   // Retire the layers underneath once the new pose is fully opaque. They pause
   // on their first frame, ready to start again with no seek.
   const retireMs = shown === "connecting" ? connectingFadeInMs : fadeMs;
+  const retireTrail = useEffectEvent(() => {
+    setScene(scene => ({
+      ...scene, trail: [], ready: scene.ready.filter(pose => pose === scene.shown || pose === target),
+    }));
+  });
   useEffect(() => {
     if (!trail.length) return;
-    const timer = window.setTimeout(() => setScene(scene => ({
-      ...scene, trail: [], ready: scene.ready.filter(pose => pose === scene.shown),
-    })), retireMs);
+    const timer = window.setTimeout(() => retireTrail(), retireMs);
     return () => window.clearTimeout(timer);
   }, [retireMs, trail]);
 
@@ -403,7 +406,8 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
 
   // Until the shown clip has presented a real decoded frame (and has not errored),
   // the transparent still stays at opacity 1 on top, then fades out cleanly.
-  const presented = showVideo && scene.ready.includes(shown) && !unavailable.includes(shown);
+  const shownFailed = unavailable.includes(shown);
+  const presented = showVideo && scene.ready.includes(shown) && !shownFailed;
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
 
   return (
@@ -418,6 +422,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
         ? ONE_PRESENCE_STATES.map(pose => {
             const isShown = pose === shown;
             const underneath = !isShown && trail.includes(pose);
+            const failed = unavailable.includes(pose);
             const wanted = isShown || pose === target || underneath;
             const videoSrc = loaded.includes(pose)
               ? onePresenceAlphaVideoSrc(pose, videoFormat)
@@ -427,16 +432,16 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
                 key={pose}
                 pose={pose}
                 src={videoSrc}
-                playback={!active ? "held" : wanted ? "playing" : "parked"}
+                playback={!active || failed ? "held" : wanted ? "playing" : "parked"}
                 layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
                 style={{
-                  opacity: isShown ? 1 : 0,
+                  opacity: isShown && !failed ? 1 : 0,
                   zIndex: isShown ? 2 : underneath ? 1 : 0,
                   // The clips are transparent, so the arriving pose cannot cover the
                   // one below it. That one leaves in the second half of the same
                   // fade: no old arm behind the new pose, and never a thin moment.
                   // Over the still nothing fades in: the still fades out instead.
-                  transition: isShown && trail.some(p => scene.ready.includes(p) && !unavailable.includes(p))
+                  transition: failed ? "none" : isShown && trail.some(p => scene.ready.includes(p) && !unavailable.includes(p))
                     ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}`
                     : underneath ? `opacity ${retireMs / 2}ms ${easing} ${retireMs / 2}ms` : "none",
                 }}
@@ -462,7 +467,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
               ? {
                   zIndex: 3,
                   opacity: presented ? 0 : 1,
-                  transition: `opacity ${presented ? retireMs : fadeMs}ms ${easing}`,
+                  transition: shownFailed ? "none" : `opacity ${presented ? retireMs : fadeMs}ms ${easing}`,
                 }
               : undefined
           }

@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { useShortcutIconMotion } from "@hushh/morphy/ui/hooks/use-shortcut-icon-motion";
 import {
   ConnectorsShortcutIcon,
@@ -242,6 +243,14 @@ export function formatRelativeTime(timestamp: number): string {
   if (diffDays < 30) return `${Math.floor(diffDays / 7)}w`;
   const date = new Date(timestamp);
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function HistoryTime({ timestamp, subscribe }: {
+  timestamp: number;
+  subscribe: (listener: () => void) => () => void;
+}) {
+  const label = () => formatRelativeTime(timestamp);
+  return useSyncExternalStore(subscribe, label, label);
 }
 
 type ConversationGroupKey = "today" | "yesterday" | "previous7" | "previous30" | "earlier";
@@ -536,6 +545,31 @@ export function AgentHistorySidebar({
     );
   };
 
+  // One clock per visible list. Only labels whose text changes render again.
+  const timeListeners = useRef(new Set<() => void>());
+  const subscribeTime = useCallback((listener: () => void) => {
+    timeListeners.current.add(listener);
+    return () => { timeListeners.current.delete(listener); };
+  }, []);
+  useEffect(() => {
+    if (searchingMessages || (isMobileMode ? !drawerOpen : collapsed)) return;
+    let cancel: (() => void) | undefined;
+    let timer: number;
+    function refresh() {
+      if (isMotionActive()) {
+        cancel = afterMotion(refresh);
+        return;
+      }
+      timeListeners.current.forEach(update => update());
+      timer = window.setTimeout(refresh, 60_000);
+    }
+    timer = window.setTimeout(refresh, 0);
+    return () => {
+      cancel?.();
+      window.clearTimeout(timer);
+    };
+  }, [collapsed, drawerOpen, isMobileMode, searchingMessages]);
+
   // Opening replaces the workspace callbacks. Keep the painted list and dispatch
   // its events through the latest committed handlers.
   const rowActions = useRef({ onSelectConversation, submitRename });
@@ -550,7 +584,6 @@ export function AgentHistorySidebar({
     const pending = actionPendingId === conversation.id;
     const isRenaming = renameAllowed && renamingId === conversation.id;
     const timestamp = conversationTimestamp(conversation);
-    const timeLabel = formatRelativeTime(timestamp);
 
     if (collapsed && !isMobileMode) {
       return (
@@ -660,7 +693,7 @@ export function AgentHistorySidebar({
                 {title}
               </span>
 
-              {timeLabel ? (
+              {timestamp ? (
                 <time
                   data-agent-history-row-description
                   dateTime={new Date(timestamp).toISOString()}
@@ -668,10 +701,10 @@ export function AgentHistorySidebar({
                     "shrink-0 whitespace-nowrap text-one-caption tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
                     !isMobileMode &&
-                      "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
+                      "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 agent-history-reveal",
                   )}
                 >
-                  {timeLabel}
+                  <HistoryTime timestamp={timestamp} subscribe={subscribeTime} />
                 </time>
               ) : null}
               </span>
@@ -681,13 +714,13 @@ export function AgentHistorySidebar({
             <div
               className={cn(
                 isMobileMode
-                  ? "w-11 shrink-0 transition-opacity motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  ? "w-11 shrink-0 transition-opacity motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 agent-history-reveal"
                   : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
                 // Tab reaches it), and holds it while the menu is open.
                 !isMobileMode && !pending &&
-                  "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
+                  "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 agent-history-reveal",
               )}
             >
               {!canEdit(conversation) ? null : pending ? (
@@ -764,7 +797,7 @@ export function AgentHistorySidebar({
     );
   }, [
     activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
-    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId,
+    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId, subscribeTime,
   ]);
 
   const railMode = collapsed && !isMobileMode;

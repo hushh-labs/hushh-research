@@ -42,6 +42,16 @@ describe("page marks", () => {
     expect(found).toEqual([]);
   });
 
+  it("names the element that changes when a group contains something", () => {
+    const files = execFileSync("git", ["ls-files", "app/*.tsx", "components/*.tsx", "packages/*.tsx"], { encoding: "utf8" })
+      .trim().split("\n").filter((file) => !file.includes("__tests__"));
+    const helper = /(group|peer)-(has|first|last|only|odd|even)(-|\/|:)/;
+    expect(files.filter((file) => helper.test(readFileSync(file, "utf8")))).toEqual([]);
+    // Keyed on the class attribute, one such rule makes every class change count.
+    const styles = execFileSync("git", ["ls-files", "app/*.css", "components/*.css", "packages/*.css"], { encoding: "utf8" });
+    expect(styles.trim().split("\n").filter((file) => /^[^/*]*\[class~=/m.test(readFileSync(file, "utf8")))).toEqual([]);
+  });
+
   it("has a mark for every name the styles use", () => {
     const used = execFileSync("grep", ["-rhoE", 'data-page-marks~="[a-z-]+"', "app", "components", "packages", "--include=*.css"], { encoding: "utf8" });
     const names = new Set([...used.matchAll(/~="([a-z-]+)"/g)].map((match) => match[1]));

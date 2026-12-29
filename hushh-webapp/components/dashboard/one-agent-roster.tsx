@@ -668,7 +668,7 @@ function AgentGridItem({
   );
 }
 
-function AgentListRow({ mode }: { mode: OneAgentMode }) {
+function AgentListRow({ mode, last }: { mode: OneAgentMode; last: boolean }) {
   return (
     <Link
       href={mode.href}
@@ -717,10 +717,14 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
         aria-hidden
         className="relative z-10 h-4 w-4 text-[color:var(--app-tertiary-label)] transition-transform duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/agent-row:translate-x-0.5"
       />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute bottom-0 left-16 right-4 h-px bg-[color:var(--app-separator)] group-last/agent-row:hidden"
-      />
+      {/* A `:last-child` rule on a group restyles the whole page whenever any
+          element is added beside the tabs, so the list says which row is last. */}
+      {last ? null : (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute bottom-0 left-16 right-4 h-px bg-[color:var(--app-separator)]"
+        />
+      )}
       <MaterialRipple variant="blue" effect="fade" className="z-0" />
     </Link>
   );
@@ -1025,8 +1029,8 @@ export function OneAgentRosterBody({ model }: {
             data-testid="one-agents-list"
             className="group/agent-list overflow-hidden rounded-[20px] border border-[rgba(60,60,67,.10)] bg-white/95 shadow-[0_16px_42px_-28px_rgba(0,0,0,.12)] dark:border-white/[0.1] dark:bg-[#0A0A0C] dark:shadow-[0_12px_40px_-20px_rgba(0,0,0,0.85)]"
           >
-            {visibleModes.map((mode) => (
-              <AgentListRow key={mode.id} mode={mode} />
+            {visibleModes.map((mode, index) => (
+              <AgentListRow key={mode.id} mode={mode} last={index === visibleModes.length - 1} />
             ))}
           </div>
         )}

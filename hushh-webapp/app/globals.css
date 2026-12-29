@@ -6543,15 +6543,17 @@ body[data-page-marks~="voice-typing"] .one-siri-edge-glow .one-siri-edge-pools {
      /12 tint, and a bubble that `cn` repaints (an errored turn) drops out and
      keeps the default highlight on its new surface. Buttons and links are
      already user-select: none, so this reaches text people can select. */
+  /* Class names, never `[class~=]`: a descendant rule keyed on the class
+     attribute makes any class change on <html> recheck the whole page. */
   :is(
-      [class~="bg-[linear-gradient(145deg,var(--app-accent),var(--app-accent-deep))]"],
-      [class~="bg-[color:var(--app-accent)]"],
-      [class~="bg-[var(--app-accent)]"]
+      .bg-\[linear-gradient\(145deg\,var\(--app-accent\)\,var\(--app-accent-deep\)\)\],
+      .bg-\[color\:var\(--app-accent\)\],
+      .bg-\[var\(--app-accent\)\]
     )::selection,
   :is(
-      [class~="bg-[linear-gradient(145deg,var(--app-accent),var(--app-accent-deep))]"],
-      [class~="bg-[color:var(--app-accent)]"],
-      [class~="bg-[var(--app-accent)]"]
+      .bg-\[linear-gradient\(145deg\,var\(--app-accent\)\,var\(--app-accent-deep\)\)\],
+      .bg-\[color\:var\(--app-accent\)\],
+      .bg-\[var\(--app-accent\)\]
     )
     ::selection {
     background-color: var(--app-accent-selection-bg);
@@ -7813,6 +7815,16 @@ html.dark[data-page-marks~="calendar-board"] [data-app-shell-root="true"] [data-
   initial-value: 0;
 }
 @property --infinity-bottom-edge {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --infinity-mask-top-edge {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --infinity-mask-bottom-edge {
   syntax: "<number>";
   inherits: false;
   initial-value: 0;
@@ -9567,6 +9579,56 @@ html[data-accent="gold"] .dark .kai-bottom-nav-pill {
 }
 
 /* Standard interaction transitions for buttons, cards, links */
+/* What a group contains, written out. The `group-has-*` and `peer-has-*` helpers
+ * end in `*`, so one of them makes the browser recheck every element under any
+ * `:has()` parent on each change: a whole chat for one new message. Name the
+ * element that changes instead. Guarded by __tests__/lib/ui/page-marks.test.ts. */
+@layer utilities {
+  .group\/menu-item:has([data-sidebar="menu-action"]) [data-sidebar="menu-button"] {
+    padding-right: calc(var(--spacing) * 8);
+  }
+  .group\/input-group:has(> input) [data-slot="input-group-addon"][data-align="block-start"] {
+    padding-top: calc(var(--spacing) * 2.5);
+  }
+  .group\/input-group:has(> input) [data-slot="input-group-addon"][data-align="block-end"] {
+    padding-bottom: calc(var(--spacing) * 2.5);
+  }
+  .group\/input-group:has([data-slot="combobox-clear"]) .combobox-trigger {
+    display: none;
+  }
+  .group\/field:has([data-orientation="horizontal"]) [data-slot="field-description"] {
+    text-wrap: balance;
+  }
+  .group\/avatar-group:has([data-size="lg"]) [data-slot="avatar-group-count"] {
+    width: calc(var(--spacing) * 10);
+    height: calc(var(--spacing) * 10);
+  }
+  .group\/avatar-group:has([data-size="lg"]) [data-slot="avatar-group-count"] > svg {
+    width: calc(var(--spacing) * 5);
+    height: calc(var(--spacing) * 5);
+  }
+  .group\/avatar-group:has([data-size="sm"]) [data-slot="avatar-group-count"] {
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+  }
+  .group\/avatar-group:has([data-size="sm"]) [data-slot="avatar-group-count"] > svg {
+    width: calc(var(--spacing) * 3);
+    height: calc(var(--spacing) * 3);
+  }
+  @media (min-width: 40rem) {
+    .group\/alert-dialog-content[data-size="default"]:has([data-slot="alert-dialog-media"]) [data-slot="alert-dialog-title"] {
+      grid-column-start: 2;
+    }
+  }
+  .group:has([data-state="open"]) .agent-history-reveal {
+    opacity: 1;
+  }
+  .peer\/map:has([aria-label="Loading map preview"]) ~ .live-map-pill,
+  .peer\/map:has(> [role="region"]) ~ .live-map-pill {
+    display: none;
+  }
+}
+
 @layer utilities {
   /* System-wide press physics, kept under its historical name for the
      feature controls that carry it. A press is FLAT: an immediate opacity

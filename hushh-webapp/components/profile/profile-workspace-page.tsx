@@ -22,6 +22,8 @@ import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import {
   Suspense,
+  memo,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -30,6 +32,9 @@ import {
   useState,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { NavigationPromisesContext, PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
@@ -531,14 +536,17 @@ type ProfilePageProps = {
   onNativeMenuClose?: () => void;
 };
 
-function ProfilePageContent({
+const ProfilePageContent = memo(function ProfilePageContent({
+  registerSteps,
+  completeStep,
+  reset,
   presentation = "route",
   paneLocation,
   panePresentation,
   nativeControlsEligible = true,
   nativeMenuOpen = false,
   onNativeMenuClose,
-}: ProfilePageProps) {
+}: ProfilePageProps & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
   const [retainedConnectors, setRetainedConnectors] = useState<ConnectorsPanelPresentation>();
   const isPanePresentation = presentation !== "route";
   const [canShowPkmAgentLab, setCanShowPkmAgentLab] = useState(false);
@@ -576,7 +584,6 @@ function ProfilePageContent({
   const { personaState, refresh: refreshPersonaState } = usePersonaState();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken } = useVault();
   const pendingConsents = useConsentPendingSummaryCount();
-  const { registerSteps, completeStep, reset } = useStepProgress();
 
   const [showVaultUnlock, setShowVaultUnlock] = useState(false);
 
@@ -5718,7 +5725,7 @@ function ProfilePageContent({
       onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
     {page}
   </NativeProfilePresentation></>;
-}
+});
 
 function NotificationsPreferenceGroup() {
   return (
@@ -5757,8 +5764,36 @@ function ChatSendPreference() {
   );
 }
 
+const closedQuery = new URLSearchParams();
+
 export function ProfilePage(props: ProfilePageProps) {
-  return <Suspense fallback={null}><ProfilePageContent {...props} /></Suspense>;
+  const active = useVoiceSurfaceActive();
+  const closed = props.presentation === "pane"
+    ? !active
+    : props.presentation === "native-page" && !props.nativeMenuOpen;
+  const { registerSteps, completeStep, reset } = useStepProgress();
+  // Payment, consent and world model hooks each read Next navigation. Keep the
+  // same pane mounted while only subscribing to the live route when visible.
+  return (
+    <Suspense fallback={null}>
+      <LayoutRouterContext.Provider value={closed ? null : use(LayoutRouterContext)}>
+        <NavigationPromisesContext.Provider value={closed ? null : use(NavigationPromisesContext)}>
+          <PathnameContext.Provider value={closed ? ROUTES.HOME : use(PathnameContext)}>
+            <SearchParamsContext.Provider value={closed ? closedQuery : use(SearchParamsContext)}>
+              <ProfilePageContent
+                {...props}
+                panePresentation={closed ? undefined : props.panePresentation}
+                onNativeMenuClose={closed ? undefined : props.onNativeMenuClose}
+                registerSteps={registerSteps}
+                completeStep={completeStep}
+                reset={reset}
+              />
+            </SearchParamsContext.Provider>
+          </PathnameContext.Provider>
+        </NavigationPromisesContext.Provider>
+      </LayoutRouterContext.Provider>
+    </Suspense>
+  );
 }
 
 export default ProfilePage;

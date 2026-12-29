@@ -314,6 +314,8 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     const split = document.createElement("section");
     split.dataset.oneChatSplitSection = "true";
     split.innerHTML = `
+      <header class="agent-chat-header"></header>
+      <form data-agent-chat-composer-form="embedded"></form>
       <div data-one-transcript-viewport="true"><div role="region"></div></div>
       <div data-testid="puppy-transcript" data-puppy-chat-viewport="true"></div>
       <div data-infinity-scroll="true"></div>`;
@@ -323,6 +325,8 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     const dock = app.querySelector<HTMLElement>(".ambient-chrome-mask--bottom")!;
     app.append(split);
     document.body.append(app);
+    const header = split.querySelector<HTMLElement>("header")!;
+    const composer = split.querySelector<HTMLElement>("form")!;
     try {
       const scrollers = split.querySelectorAll<HTMLElement>('[role="region"], [data-testid], [data-infinity-scroll]');
       scrollers.forEach((node, index) => {
@@ -330,14 +334,16 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
         defineScrollGeometry(node, { scrollTop: index === 0 ? 600 : 0, scrollHeight: 1200, clientHeight: 600 });
         syncInfinityScrollElement(node);
       });
-      expect(split.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
-      expect(split.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
+      expect(header.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
+      expect(header.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
       expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
       split.dataset.agentSurfaceMode = "puppy";
       syncInfinityScrollElement(scrollers[1]!);
       syncInfinityScrollElement(scrollers[0]!);
       expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("1");
-      expect(split.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      expect(composer.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      // On the section these would restyle every message on each frame.
+      expect(split.getAttribute("style")).toBeNull();
     } finally {
       app.remove();
     }

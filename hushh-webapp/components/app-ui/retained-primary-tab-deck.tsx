@@ -25,6 +25,7 @@ import {
   RetainedTabActiveProvider,
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
+import { holdExtensionHeight } from "@/components/app-ui/top-bar-route-extension";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -242,6 +243,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const spacerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const wasActiveRef = useRef(active);
   const hasMountedRef = useRef(false);
@@ -285,6 +287,30 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
     observer.observe(root);
     return () => observer.disconnect();
   }, [active, scrollMode]);
+
+  // Child claims run first, so this holds the height of this tab's own header.
+  useLayoutEffect(() => {
+    const pane = scrollRef.current?.parentElement;
+    if (active && pane) holdExtensionHeight(pane);
+  }, [active]);
+
+  // The space above the content follows the screen that is open. A tab that
+  // slides away, or waits under a page, keeps its own, or its content jumps.
+  useLayoutEffect(() => {
+    const spacer = spacerRef.current;
+    if (!active || !spacer) return;
+    spacer.style.removeProperty("height");
+    if (typeof ResizeObserver === "undefined") return;
+    let settled = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      settled = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
+    });
+    observer.observe(spacer);
+    return () => {
+      observer.disconnect();
+      if (settled > 0) spacer.style.setProperty("height", `${settled}px`, "important");
+    };
+  }, [active]);
 
   useLayoutEffect(() => {
     const firstMount = !hasMountedRef.current;
@@ -369,7 +395,7 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
           className={scrollClassName}
         >
           {withTopSpacer ? (
-            <div data-app-shell-top-spacer="true" aria-hidden />
+            <div ref={spacerRef} data-app-shell-top-spacer="true" aria-hidden />
           ) : null}
           <div
             ref={contentRef}

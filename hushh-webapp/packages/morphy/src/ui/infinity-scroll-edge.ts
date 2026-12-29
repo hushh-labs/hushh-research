@@ -246,6 +246,19 @@ function measureEdge(scroller: HTMLElement): (() => void) | undefined {
   return () => applyEdge(scroller, target, clientHeight, { top, bottom, active, selfStage });
 }
 
+/**
+ * Only the header and an embedded composer draw these. The value is inherited,
+ * so on the section it restyled every message of the chat on each frame.
+ */
+function writeChatEdge(split: HTMLElement, owner: "shell" | "puppy", top: string, bottom: string): void {
+  const write = (selector: string, name: string, value: string) => {
+    const element = split.querySelector<HTMLElement>(selector);
+    if (element && element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+  };
+  write(":scope > .agent-chat-header", `--infinity-${owner}-top-edge`, top);
+  write('[data-agent-chat-composer-form="embedded"]', `--infinity-${owner}-bottom-edge`, bottom);
+}
+
 function applyEdge(
   scroller: HTMLElement,
   target: HTMLElement,
@@ -259,24 +272,10 @@ function applyEdge(
     if (chatSplit) {
       // Both transcripts stay mounted. Their scroll positions are independent,
       // and scrolling a nested card must never change the header or dock veil.
-      if (target.dataset.oneTranscriptViewport === "true") {
-        if (chatSplit.style.getPropertyValue("--infinity-shell-top-edge") !== top) {
-          chatSplit.style.setProperty("--infinity-shell-top-edge", top);
-        }
-        if (chatSplit.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
-          chatSplit.style.setProperty("--infinity-shell-bottom-edge", bottom);
-        }
-        if (chatSplit.dataset.agentSurfaceMode !== "puppy" && chatSplit.closest("[data-app-chat-active]")) {
-          syncDock(bottom);
-        }
-      } else if (target.dataset.puppyChatViewport === "true") {
-        if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
-          chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
-        }
-        if (chatSplit.style.getPropertyValue("--infinity-puppy-bottom-edge") !== bottom) {
-          chatSplit.style.setProperty("--infinity-puppy-bottom-edge", bottom);
-        }
-        if (chatSplit.dataset.agentSurfaceMode === "puppy" && chatSplit.closest("[data-app-chat-active]")) {
+      const puppy = target.dataset.puppyChatViewport === "true";
+      if (puppy || target.dataset.oneTranscriptViewport === "true") {
+        writeChatEdge(chatSplit, puppy ? "puppy" : "shell", top, bottom);
+        if ((chatSplit.dataset.agentSurfaceMode === "puppy") === puppy && chatSplit.closest("[data-app-chat-active]")) {
           syncDock(bottom);
         }
       }

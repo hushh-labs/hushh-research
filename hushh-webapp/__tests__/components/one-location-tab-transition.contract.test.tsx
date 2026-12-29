@@ -175,15 +175,14 @@ function pressTab(value: string) {
 }
 
 /**
- * The shared position variable is written to the tab strip element when one is
- * mounted, and only falls back to <html> when none is -- that scoping is what
- * keeps a drag from invalidating styles for the whole app every frame.
+ * The shared position variable is written to the tab strip element and nowhere
+ * else -- that scoping is what keeps a drag from invalidating styles for the
+ * whole app every frame.
  */
 function swipeVariable(tabSetId: string): string {
-  const owner =
-    document.querySelector<HTMLElement>(
-      `[data-top-shell-tab-set="${tabSetId}"]`,
-    ) ?? document.documentElement;
+  const owner = document.querySelector<HTMLElement>(
+    `[data-top-shell-tab-set="${tabSetId}"]`,
+  )!;
   return owner.style.getPropertyValue(
     `--top-shell-tab-swipe-${tabSetId}-position`,
   );
@@ -272,6 +271,9 @@ function LocationPager({
 }
 
 beforeEach(() => {
+  const strip = document.createElement("div");
+  strip.dataset.topShellTabSet = "location";
+  document.body.append(strip);
   embla.offset = 0;
   embla.target = 0;
   embla.slideCount = 3;
@@ -339,6 +341,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.querySelector("body > [data-top-shell-tab-set]")?.remove();
   if (scrollHeightDescriptor) {
     Object.defineProperty(
       HTMLElement.prototype,

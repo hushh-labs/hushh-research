@@ -70,9 +70,12 @@ const EXTENSION_HEIGHT_VAR = "--top-shell-extension-h";
 type ExtensionOwnerEntry = {
   id: string;
   width: TopBarRouteExtensionWidth;
+  /** Last measured height, kept by the owner so a return visit lays out once. */
+  measured: { current: number };
 };
 
 let hostElement: HTMLDivElement | null = null;
+let publishedHeightPx = 0;
 const ownerStack: ExtensionOwnerEntry[] = [];
 const listeners = new Set<() => void>();
 
@@ -124,7 +127,11 @@ function registerHost(element: HTMLDivElement | null) {
   notify();
 }
 
-function claimOwner(ownerId: string, width: TopBarRouteExtensionWidth) {
+function claimOwner(
+  ownerId: string,
+  width: TopBarRouteExtensionWidth,
+  measured: { current: number },
+) {
   const existing = ownerStack.findIndex((entry) => entry.id === ownerId);
   if (existing !== -1) {
     const current = ownerStack[existing]!;
@@ -133,7 +140,9 @@ function claimOwner(ownerId: string, width: TopBarRouteExtensionWidth) {
     }
     ownerStack.splice(existing, 1);
   }
-  ownerStack.push({ id: ownerId, width });
+  ownerStack.push({ id: ownerId, width, measured });
+  // Written before anything measures the page, so the reveal lays out once.
+  if (measured.current > 0 && hostElement) publishExtensionHeight(measured.current);
   notify();
 }
 
@@ -149,6 +158,11 @@ function publishExtensionHeight(heightPx: number) {
   const rounded = Math.max(0, Math.ceil(heightPx));
   const root = document.documentElement;
   const value = String(rounded) + "px";
+  publishedHeightPx = rounded;
+  const owner = getActiveOwnerEntry();
+  if (owner && rounded > 0) owner.measured.current = rounded;
+  const pane = document.querySelector<HTMLElement>("[data-retained-tab-pane]:not([hidden])");
+  if (pane) holdExtensionHeight(pane);
   if (root.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
     root.style.setProperty(EXTENSION_HEIGHT_VAR, value);
   }
@@ -156,6 +170,18 @@ function publishExtensionHeight(heightPx: number) {
     if (root.dataset.topShellHasExtension !== "true") root.dataset.topShellHasExtension = "true";
   } else if (root.dataset.topShellHasExtension !== undefined) {
     delete root.dataset.topShellHasExtension;
+  }
+}
+
+/**
+ * Give a kept tab its own copy of the header height. The value on `<html>` is
+ * inherited, so without a copy every tab change restyles the page that is
+ * leaving as well, and moves its content under the finger.
+ */
+export function holdExtensionHeight(pane: HTMLElement) {
+  const value = String(publishedHeightPx) + "px";
+  if (pane.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
+    pane.style.setProperty(EXTENSION_HEIGHT_VAR, value);
   }
 }
 
@@ -179,6 +205,7 @@ function remeasureHost(observedHeightPx?: number) {
  */
 export function TopBarRouteExtensionHost() {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
   const activeOwner = useSyncExternalStore(
     subscribe,
     getActiveOwnerSnapshot,
@@ -205,10 +232,12 @@ export function TopBarRouteExtensionHost() {
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver((entries) => measure(entries));
       observer.observe(node);
+      observerRef.current = observer;
     }
 
     return () => {
       observer?.disconnect();
+      observerRef.current = null;
       publishExtensionHeight(0);
       registerHost(null);
     };
@@ -220,7 +249,10 @@ export function TopBarRouteExtensionHost() {
       publishExtensionHeight(0);
       return;
     }
-    // The observer owns size changes. Equal-height swaps need no layout read.
+    // Observing again reports the real size after layout, without a forced read,
+    // so a remembered height that no longer fits is corrected before paint.
+    observerRef.current?.unobserve(node);
+    observerRef.current?.observe(node);
     if (typeof ResizeObserver === "undefined" || !document.documentElement.dataset.topShellHasExtension) {
       remeasureHost();
     }
@@ -261,6 +293,7 @@ export function TopBarRouteExtension({
   className,
 }: TopBarRouteExtensionProps) {
   const ownerId = useId();
+  const measuredRef = useRef(0);
   const surfaceActive = useVoiceSurfaceActive();
   const isActive = active && surfaceActive;
   const target = useSyncExternalStore(
@@ -279,7 +312,7 @@ export function TopBarRouteExtension({
       releaseOwner(ownerId);
       return;
     }
-    claimOwner(ownerId, width);
+    claimOwner(ownerId, width, measuredRef);
     return () => releaseOwner(ownerId);
   }, [isActive, ownerId, target, width]);
 

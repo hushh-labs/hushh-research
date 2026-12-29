@@ -38,7 +38,9 @@ function accounts() {
 
   const options = { envFiles, required: false, requireVaultPassphrase: false };
   const primary = resolveReviewerTestIdentity(options);
-  const first = pair(primary, "REVIEWER");
+  const primaryKey = primary.uidSourceKey || primary.passphraseSourceKey;
+  const first = pair(primary, primaryKey.startsWith("HUSHH_OPERATOR_PRIMARY_")
+    ? "HUSHH_OPERATOR_PRIMARY" : "REVIEWER");
   let counterpart;
   let second;
   try {

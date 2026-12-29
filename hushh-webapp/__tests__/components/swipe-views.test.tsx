@@ -58,7 +58,25 @@ const OPTIONS = [
   { value: "second", label: "Second" },
 ] as const;
 
+/** The pager writes the shared position on the tab strip, never on <html>. */
+const PROBED_STRIPS = ["actual", "continuous", "optimistic", "resize"];
+const stripPosition = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-top-shell-tab-set="${id}"]`)!
+    .style.getPropertyValue(topShellTabSwipePositionVariable(id));
+
 describe("SwipeViews", () => {
+  beforeEach(() => {
+    for (const id of PROBED_STRIPS) {
+      const strip = document.createElement("div");
+      strip.dataset.topShellTabSet = id;
+      document.body.append(strip);
+    }
+  });
+  afterEach(() => {
+    expect(document.documentElement.getAttribute("style") ?? "").not.toContain("tab-swipe");
+    document.querySelectorAll("body > [data-top-shell-tab-set]").forEach((strip) => strip.remove());
+  });
+
   it.each(["prop", "shell"] as const)("does not report a %s-owned tab choice back as another selection", source => {
     const changed = vi.fn(), committed = vi.fn();
     const view = render(<SwipeViews options={OPTIONS} tabSetId="route-choice" activeValue="first" onSelectionChange={changed} onSelectionCommit={committed}><div>First</div><div>Second</div></SwipeViews>);
@@ -240,10 +258,10 @@ describe("SwipeViews", () => {
       <div>Cards</div><div>Add</div><div>Sharing</div>
     </SwipeViews>);
     embla.listeners.get("pointerDown")?.();
-    expect(document.documentElement.style.getPropertyValue("--top-shell-tab-swipe-actual-position")).toBe("1");
+    expect(stripPosition("actual")).toBe("1");
     rendered = -480;
     embla.listeners.get("scroll")?.();
-    expect(document.documentElement.style.getPropertyValue("--top-shell-tab-swipe-actual-position")).toBe("1.2");
+    expect(stripPosition("actual")).toBe("1.2");
   });
 
   it("keeps pane identity mounted while route selection changes", () => {
@@ -537,18 +555,13 @@ describe("SwipeViews", () => {
     embla.listeners.get("scroll")?.();
     embla.listeners.get("pointerUp")?.();
 
-    const progressVariable = "--top-shell-tab-swipe-continuous-position";
-    expect(
-      document.documentElement.style.getPropertyValue(progressVariable),
-    ).toBe("0.45");
+    expect(stripPosition("continuous")).toBe("0.45");
 
     embla.selectedIndex = 1;
     embla.scrollProgress = 1;
     embla.listeners.get("settle")?.();
 
-    expect(
-      document.documentElement.style.getPropertyValue(progressVariable),
-    ).toBe("1");
+    expect(stripPosition("continuous")).toBe("1");
     expect(view.container.querySelector(".will-change-transform")).toBeTruthy();
   });
 
@@ -583,11 +596,7 @@ describe("SwipeViews", () => {
       </>
     );
 
-    expect(
-      document.documentElement.style.getPropertyValue(
-        "--top-shell-tab-swipe-optimistic-position",
-      ),
-    ).toBe("0.48");
+    expect(stripPosition("optimistic")).toBe("0.48");
     expect(screen.getByTestId("pager-owner")).toHaveTextContent("true");
     act(() => embla.listeners.get("settle")?.());
     expect(screen.getByTestId("pager-owner")).toHaveTextContent("false");
@@ -911,7 +920,7 @@ describe("SwipeViews", () => {
       target = -800;
       emitWidth(800);
       expect(embla.scrollTo).toHaveBeenCalledWith(0, true);
-      expect(document.documentElement.style.getPropertyValue(topShellTabSwipePositionVariable("resize"))).toBe("0");
+      expect(stripPosition("resize")).toBe("0");
     });
 
     it("retains a settled swipe during geometry repair before its route echo", () => {
