@@ -63,17 +63,19 @@ function growErrorMessage(error: unknown, fallback: string): string {
 export function notifyCircleAddResult(
   added: number,
   requested: number,
-  _fullMessage?: string,
+  fullMessage = added === 1
+    ? "Added to the Circle."
+    : `${added} people added to the Circle.`,
 ): void {
   const options = { className: connectTypography.toast };
   if (!added) {
     toast.warning("No people were added.", options);
     return;
   }
-  // Only toast when a bulk add partially succeeded; full adds update the roster visibly in place.
-  if (added < requested) {
-    toast.success(`Added ${added} of ${requested} people.`, options);
-  }
+  toast.success(
+    added < requested ? `Added ${added} of ${requested} people.` : fullMessage,
+    options,
+  );
 }
 
 /**

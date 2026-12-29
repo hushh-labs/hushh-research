@@ -164,6 +164,7 @@ export function CreateCircleFlow({ onCreated }: CreateCircleFlowProps = {}) {
         name: trimmed,
         kind,
       });
+      morphyToast.success(`${circle.name} created.`);
       openCircle(circle.id);
     } catch (caught) {
       if (!mountedRef.current) return;

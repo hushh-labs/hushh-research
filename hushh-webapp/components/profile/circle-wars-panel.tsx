@@ -225,6 +225,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
       setData(next);
       setClock(circleWarsClock(next));
       setOpen(false);
+      morphyToast.success("You joined Circle Wars");
       await load();
     } catch (cause) {
       if (!alive.current) return;

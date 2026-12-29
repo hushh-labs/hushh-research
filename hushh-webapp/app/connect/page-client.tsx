@@ -1855,17 +1855,16 @@ export default function ConnectPageClient() {
         CacheSyncService.onConnectionCapabilityMutated(userId);
         // A Circle roster open behind this sheet is now stale: the row that
         // said "Connect" should say "Requested". Re-read rather than patch.
-        // Outgoing requests flip the button directly from Connect -> Requested;
-        // only toast when redirecting to an unexpected incoming request.
-        if (!outgoing) {
-          toast.info(
-            "This person already asked to connect. Review their request.",
-            { className: connectTypography.toast },
-          );
+        toast.success(
+          outgoing
+            ? "Connection request sent"
+            : "This person already asked to connect. Review their request.",
+          { className: connectTypography.toast },
+        );
+        if (!outgoing)
           router.push(
             buildConsentCenterHref("pending", { requestId: request.id }),
           );
-        }
         return true;
       } catch (sendError) {
         if (!isCurrent()) return false;
@@ -1951,6 +1950,7 @@ export default function ConnectPageClient() {
             p.userId === connection.userId ? { ...p, relationship: "none" } : p,
           ),
         );
+        toast.success("Connection removed", { className: connectTypography.toast });
       } catch (removeError) {
         if (!isCurrent()) return;
         toast.error(
@@ -2415,6 +2415,10 @@ export default function ConnectPageClient() {
         const idToken = await user.getIdToken();
         if (decision === "accept") {
           await ConnectionsService.accept({ idToken, requestId: request.id });
+          toast.success(
+            `Connected with ${connectPersonName({ displayName: request.counterpartDisplayName }, "Connection")}`,
+            { className: connectTypography.toast },
+          );
         } else {
           await ConnectionsService.reject({ idToken, requestId: request.id });
         }

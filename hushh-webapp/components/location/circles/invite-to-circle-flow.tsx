@@ -341,12 +341,11 @@ export function InviteToCircleFlow({
       setSelected([]);
       if (result.added.length || result.invited.length) {
         const count = result.added.length + result.invited.length;
-        // Full adds update the inline outcome and roster directly; only toast on partial bulk outcomes.
-        if (result.skipped.length > 0) {
-          morphyToast.success(
-            `Added ${count} of ${selectedPeople.length} people.`,
-          );
-        }
+        morphyToast.success(
+          result.invited.length
+            ? `Invited ${count} ${count === 1 ? "person" : "people"}.`
+            : `Added ${count} ${count === 1 ? "person" : "people"}.`,
+        );
       } else {
         morphyToast.warning("Nobody was added.");
       }

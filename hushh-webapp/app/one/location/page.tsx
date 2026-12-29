@@ -9860,6 +9860,7 @@ export function OneLocationAgentPageContent({
           circle_kind: kind,
         });
         if (!existingCircleId) trackLocationFunnelStepCompleted("circle_created");
+        toast.success(existingCircleId ? "Circle updated." : `${circle.name} created.`);
         return circle;
       } catch (error) {
         throw new Error(
@@ -9945,6 +9946,11 @@ export function OneLocationAgentPageContent({
           targetType: "circle",
         });
         scheduleNamedCircleStateRefresh();
+        toast.success(
+          result.joined
+            ? `Joined ${result.circle.name}.`
+            : `${result.circle.name} is already in your Circles.`,
+        );
         return result;
       } catch (error) {
         throw new Error(
@@ -10276,6 +10282,7 @@ export function OneLocationAgentPageContent({
         });
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
+        toast.success("Member removed.");
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not remove this member."),
@@ -10377,7 +10384,7 @@ export function OneLocationAgentPageContent({
       }
       setBusy("circleMemberInvite");
       try {
-        await OneLocationService.acceptNamedCircleMemberInvite({
+        const circle = await OneLocationService.acceptNamedCircleMemberInvite({
           vaultOwnerToken,
           inviteId,
         });
@@ -10395,6 +10402,7 @@ export function OneLocationAgentPageContent({
           source: "one_location_circle_member_invite",
         });
         scheduleNamedCircleStateRefresh();
+        toast.success(`Joined ${circle.name}.`);
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not join the Circle."),

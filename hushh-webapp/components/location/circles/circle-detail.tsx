@@ -418,6 +418,7 @@ export function CircleDetail({ circleId }: CircleDetailProps) {
         circleId,
         memberUserId: target.userId,
       });
+      morphyToast.success(`Removed ${target.displayName}.`);
       setRemoveTarget(null);
       await load();
     } catch (caught) {

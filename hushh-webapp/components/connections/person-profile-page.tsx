@@ -892,6 +892,15 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       if (action === "accept" || action === "decline") {
         setViewerReloadToken((value) => value + 1);
       }
+      if (action === "connect" || action === "accept" || action === "remove") {
+        toast.success(
+          action === "connect"
+            ? "Connection request sent"
+            : action === "accept"
+              ? "Connection accepted"
+              : "Connection removed",
+        );
+      }
       return true;
     } catch (reason) {
       toast.error(oneLocationErrorMessage(reason, "Connection could not be updated. Try again."));
