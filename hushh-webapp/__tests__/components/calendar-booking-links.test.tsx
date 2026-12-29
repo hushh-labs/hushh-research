@@ -173,6 +173,10 @@ it("shows the guest plain times in their own zone: no Time zone box, no GMT suff
 });
 
 it("flips months without ever blanking the calendar, and reads a month only once", async () => {
+  // The booker blocks navigation before the current month. Keep the January return trip valid.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  vi.setSystemTime(new Date(2027, 0, 4, 12));
   fetchMock.mockImplementation(async (url: string) => response(String(url).includes("month=2027-02") ? nextMonth : page));
   render(<CalendarBooker />);
   await screen.findByLabelText(slot.date);

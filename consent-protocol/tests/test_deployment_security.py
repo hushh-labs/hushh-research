@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -702,6 +703,7 @@ class DeploymentBrokerTest(unittest.TestCase):
                 }
             ],
         }
+        started = datetime.now(UTC).isoformat()
         broker = {
             "id": 40,
             "run_attempt": 1,
@@ -713,8 +715,8 @@ class DeploymentBrokerTest(unittest.TestCase):
             "path": gate.BROKER_PATH,
             "repository": repo,
             "head_repository": repo,
-            "run_started_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2027-01-01T00:00:00Z",
+            "run_started_at": started,
+            "updated_at": started,
         }
         prefix = f"repos/{gate.REPOSITORY}"
         responses = {
@@ -969,7 +971,9 @@ class DeploymentBrokerTest(unittest.TestCase):
 
         env, request, _, broker, responses, policy = self.fixture()
         receipt = gate.produce_broker(env, responses.__getitem__, lambda _: ([], ""), policy=policy)
-        broker.update(status="completed", conclusion="success")
+        broker.update(
+            status="completed", conclusion="success", updated_at=datetime.now(UTC).isoformat()
+        )
         stream = io.BytesIO()
         with ZipFile(stream, "w") as archive:
             archive.writestr("deployment-security.json", json.dumps(receipt))
@@ -1051,9 +1055,11 @@ class DeploymentBrokerTest(unittest.TestCase):
                 gate.consume_broker(api, request, 40, policy)
             principal["id"] = 55
             job["steps"] = reported_steps
+            before_run = datetime.fromisoformat(broker["run_started_at"]) - timedelta(seconds=1)
             for row, key, value in [
                 (artifact, "digest", "sha256:" + "0" * 64),
                 (artifact, "expired", True),
+                (artifact, "created_at", before_run.isoformat()),
                 (job["steps"][0], "conclusion", "skipped"),
                 (job["steps"][0], "conclusion", "failure"),
                 (job["steps"][0], "conclusion", "cancelled"),
