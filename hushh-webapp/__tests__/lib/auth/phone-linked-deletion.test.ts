@@ -105,6 +105,15 @@ describe("confirmLinkedDeletion", () => {
     expect(owner.finalize).toHaveBeenCalledExactlyOnceWith(user);
   });
 
+  it("finishes with the number the server moved, without another code", async () => {
+    vi.spyOn(PhoneRecoveryService, "confirmLinkedDeletion").mockResolvedValue({ operation_id: "op-1", state: "admitted" });
+    const read = vi.spyOn(AccountIdentityService, "refreshCurrentUserIdentity").mockResolvedValue(verified as never);
+    const owner = ports();
+    await expect(confirmLinkedDeletion(input, owner)).resolves.toBe(user);
+    expect(read).toHaveBeenCalledExactlyOnceWith(user, { readOnly: true, requireSuccess: true });
+    expect(owner.finalize).toHaveBeenCalledExactlyOnceWith(user);
+  });
+
   it("keeps a lost response that still reads back pending unconfirmed, never refused", async () => {
     vi.useFakeTimers();
     vi.spyOn(PhoneRecoveryService, "confirmLinkedDeletion").mockRejectedValue(new TypeError("Failed to fetch"));
@@ -120,8 +129,8 @@ describe("confirmLinkedDeletion", () => {
     vi.spyOn(PhoneRecoveryService, "confirmLinkedDeletion").mockResolvedValue({ operation_id: "op-1", state: "refused", code: "PHONE_LINKED_ACCOUNT_NOT_FOUND" });
     vi.spyOn(AccountIdentityService, "claimCurrentUserPhone").mockRejectedValue(new ApiError("taken", 409, { code: "PHONE_TRANSFER_CONFIRMATION_REQUIRED" }));
     const failure = await confirmLinkedDeletion(input, ports()).catch(error => error);
-    expect(apiErrorCode(failure)).toBe("PHONE_LINKED_ACCOUNT_CHANGED");
-    expect(failure.message).not.toMatch(/deleted/i);
+    expect(apiErrorCode(failure)).toBe("PHONE_LINKED_ACCOUNT_NOT_FOUND");
+    expect(failure.message).not.toMatch(/deleted|verify/i);
   });
 
   it("keeps a lost phone-claim response unconfirmed after deletion admission", async () => {

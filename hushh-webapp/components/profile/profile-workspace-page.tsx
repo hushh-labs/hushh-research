@@ -574,7 +574,7 @@ function ProfilePageContent({
   const nativePortrait = useNativeProfilePortrait(applicationOwnerId ?? null, presentation === "native-page" && nativeMenuOpen);
   const voiceGetIdToken = useMemo(() => user?.getIdToken ? () => user.getIdToken() : null, [user]);
   const { personaState, refresh: refreshPersonaState } = usePersonaState();
-  const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken, lockVault } = useVault();
   const pendingConsents = useConsentPendingSummaryCount();
   const { registerSteps, completeStep, reset } = useStepProgress();
 
@@ -1978,8 +1978,13 @@ function ProfilePageContent({
         )
         .unwrap();
 
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      if (isCurrent()) router.replace(ROUTES.ONE_SETUP);
+      if (isCurrent()) {
+        // The reset ended this unlock's access on the server. Lock before
+        // leaving, so setup opens with one clean unlock instead of failing
+        // requests; the chat home owns first-run setup.
+        lockVault();
+        router.replace(ROUTES.HOME);
+      }
       return "reset";
     } catch (error) {
       console.error("Reset account error:", error);

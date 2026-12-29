@@ -108,7 +108,7 @@ export type PhoneVerificationFlowProps = {
   helperText?: ReactNode;
   phonePresentation?: "default" | "compact";
   style?: CSSProperties;
-  onStepChange?: (step: VerificationStep) => void;
+  onStepChange?: (step: VisiblePhoneStep) => void;
   onBackStepChange?: (handler: (() => boolean) | null) => void;
   onNavigationGuardChange?: (guard: (() => boolean) | null) => void;
   /** Optional owning destination fence. Never a provider credential. */
@@ -118,6 +118,8 @@ export type PhoneVerificationFlowProps = {
 };
 
 type VerificationStep = "phone" | "code" | "linked";
+/** What is on screen: a conflict covers the retained OTP step. */
+export type VisiblePhoneStep = VerificationStep | "conflict" | "delete";
 type StartVerificationOutcome =
   | "code_sent"
   | "auto_verified"
@@ -228,7 +230,11 @@ export function usePhoneVerificationFlow({
     inFlight: phoneFlowInFlightRef, setBusy, setConflict, setError: setOperationError,
     prepare: prepareLinkedDeletion, cancel: cancelLinkedDeletion, confirm: confirmLinkedDeletion,
     fallback: () => performPhoneRecovery(deletePreviousAccount, submittedPhoneNumber, current, phoneFlowInFlightRef, setBusy, setOperationError),
-    onDeleted: async verified => { await finishVerification(verified); } });
+    onDeleted: async verified => { await finishVerification(verified); },
+    // Deleted, but the number still needs one fresh code: go straight to its form.
+    onClaimRequired: () => { visit.smsTransport = false; advanceEntryRevision(); setVerificationCode(""); setCodeError(null); setConflict(null); changeStep("phone"); },
+    // Deletion can't happen here; keep the choices, with the spent proof retired.
+    onRefused: () => { advanceEntryRevision(); setTransferEligible(false); setConflict("choices"); } });
   const seededOwner = useRef(ownerKey);
   useEffect(() => {
     stepRef.current = step;
@@ -289,8 +295,10 @@ export function usePhoneVerificationFlow({
   }, [currentPhoneNumber, localPhoneNumber]);
 
   useEffect(() => {
-    onStepChange?.(step);
-  }, [onStepChange, step]);
+    // A conflict owns the screen while the OTP step is retained underneath, so
+    // it reports its own step: nothing outside may still ask for a code.
+    onStepChange?.(conflict === "delete" ? "delete" : conflict ? "conflict" : step);
+  }, [conflict, onStepChange, step]);
 
   const returnToPhoneNumber = useCallback(() => {
     if (!current()) return true;
@@ -855,7 +863,7 @@ export function usePhoneVerificationFlow({
         ) {
           setCodeError("That code isn't right. Check it and try again.");
         }
-        if (errorCode === "code-expired") {
+        if (errorCode === "code-expired" || errorCode === "PHONE_SESSION_RELEASED") {
           setVerificationCode("");
         }
         if (options.notify) {
