@@ -126,7 +126,7 @@ function LoginContent() {
     <>
       {canChooseFresh ? (
         <main className={authStyles.shell} style={{ minHeight: "calc(100dvh - var(--app-scroll-bottom-pad, 0px))" }}>
-        <div className={authStyles.frame}>
+        <div className={`${authStyles.frame} ${authStyles.pending}`}>
         {notice}
         <div className="flex gap-3">
           <Button type="button" data-voice-control-id="login_deletion_start_fresh"

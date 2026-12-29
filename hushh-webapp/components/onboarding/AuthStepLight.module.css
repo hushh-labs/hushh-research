@@ -282,3 +282,18 @@
   min-height: 44px;
   font-size: 14px;
 }
+
+/* Side by side, the notice floats above both columns instead of taking a cell. */
+@media (min-width: 800px) {
+  .notice {
+    position: absolute;
+    z-index: 4;
+    top: max(24px, calc(var(--app-safe-area-top-effective, 0px) + 24px));
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
+/* The finishing screen has one short column, so its message stays with its buttons. */
+.pending { display: flex; justify-content: center; }
+.pending .notice { position: static; transform: none; }
