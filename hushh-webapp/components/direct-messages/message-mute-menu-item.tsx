@@ -14,7 +14,6 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
-import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 type State = { scope: object; phase: "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
 
@@ -84,11 +83,7 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
       if (current()) {
         setState({ scope, phase: "ready", muted: value.muted, favorite: value.favorite, serverConfirmed: true });
         onMutedChangedRef.current?.(value.muted);
-        if (muted !== undefined) {
-          morphyToast.success(value.muted ? "Chat muted" : "Chat unmuted");
-        }
         if (favorite !== undefined && typeof value.favorite === "boolean") {
-          morphyToast.success(value.favorite ? "Added to favorites" : "Removed from favorites");
           favoriteChanged.current?.(value.favorite);
         }
         if (isWrite) saved.current?.();

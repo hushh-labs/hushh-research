@@ -79,12 +79,13 @@ function Availability({ date, start, end, timeZone, readDay, choose }: MeetingPr
   </div>;
 }
 
-export function MeetingTimeFields({ proposal, readDay, request, zone, busy, onReview, suggestedDate = "", buttonClassName = "justify-self-start rounded-[9px]", trailing }: {
+export function MeetingTimeFields({ proposal, readDay, request, zone, busy, onReview, onPropose, suggestedDate = "", buttonClassName = "justify-self-start rounded-[9px]", trailing }: {
   proposal?: MeetingProposal; readDay?: ReadMeetingDay;
   request?: FollowupRequest; zone: string; busy: boolean;
   onReview: (startAt: string, endAt: string, timeZone: string) => void;
   /** A day the request itself named, so the owner only has to pick the time. */
   suggestedDate?: string;
+  onPropose?: (startAt: string, endAt: string, timeZone: string) => void;
   buttonClassName?: string;
   /** The other answers to the same request, on Schedule's own row. */
   trailing?: ReactNode;
@@ -105,6 +106,18 @@ export function MeetingTimeFields({ proposal, readDay, request, zone, busy, onRe
     setError("");
   };
   const zones = [...new Set([zone, proposal?.timeZone, request?.time_zone, "UTC"].filter((value): value is string => Boolean(value)))];
+  const choose = (submit: typeof onReview) => {
+    if (!date || !start || !end || !timeZone) { setError("Choose the date, start, end and time zone first."); return; }
+    try {
+      const startAt = bookingInstant(date, start, timeZone);
+      const endAt = bookingInstant(date, end, timeZone);
+      if (Date.parse(startAt) <= Date.now()) { setError("Choose a future meeting time."); return; }
+      if (Date.parse(endAt) <= Date.parse(startAt)) { setError("The end has to be after the start."); return; }
+      const minutes = (Date.parse(endAt) - Date.parse(startAt)) / 60_000;
+      if (readDay && (minutes < 5 || minutes > 180)) { setError("Choose a meeting between 5 minutes and 3 hours."); return; }
+      submit(startAt, endAt, timeZone);
+    } catch { setError("Choose a valid meeting time."); }
+  };
   return <>
     <div className="grid grid-cols-2 gap-2">
       <label className={`${FIELD} col-span-2`}>Date<Input type="date" value={date} onClick={openPicker} onChange={event => { setDate(event.target.value); setError(""); }} /></label>
@@ -118,18 +131,11 @@ export function MeetingTimeFields({ proposal, readDay, request, zone, busy, onRe
     {readDay ? <Availability readDay={readDay} date={date} start={start} end={end} timeZone={timeZone}
       choose={(a, b) => { setStart(a); setEnd(b); setError(""); }} /> : null}
     {error ? <p role="alert" className={`${presentation.support} text-destructive`}>{error}</p> : null}
-    <div className="flex flex-wrap items-center justify-end gap-2">{trailing}<Button size="compact" className={buttonClassName} disabled={busy} onClick={() => {
-      if (!date || !start || !end || !timeZone) { setError("Choose the date, start, end and time zone first."); return; }
-      try {
-        const startAt = bookingInstant(date, start, timeZone);
-        const endAt = bookingInstant(date, end, timeZone);
-        if (Date.parse(startAt) <= Date.now()) { setError("Choose a future meeting time."); return; }
-        if (Date.parse(endAt) <= Date.parse(startAt)) { setError("The end has to be after the start."); return; }
-        const minutes = (Date.parse(endAt) - Date.parse(startAt)) / 60_000;
-        if (readDay && (minutes < 5 || minutes > 180)) { setError("Choose a meeting between 5 minutes and 3 hours."); return; }
-        onReview(startAt, endAt, timeZone);
-      } catch { setError("Choose a valid meeting time."); }
-    }}>Schedule</Button></div>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {trailing}
+      {onPropose ? <Button size="compact" variant="outline" disabled={busy} onClick={() => choose(onPropose)}>Propose time</Button> : null}
+      <Button size="compact" className={buttonClassName} disabled={busy} onClick={() => choose(onReview)}>Schedule</Button>
+    </div>
   </>;
 }
 
