@@ -456,21 +456,23 @@ export function startFramePacingProbe(options: { hud: boolean; experiments?: str
     sync.max_divergence_px = Math.max(sync.max_divergence_px, round(Math.abs(navY - composerY)));
   };
 
-  const closeWindow = (now: number) => {
+  const closeWindow = (now: number, settled = true) => {
     if (!current) return;
     current.endPerf = now;
     current.endEpoch = Date.now();
     // Read after the gesture, never inside it: a live collection's length
     // walks the tree once.
-    current.domNodes = document.getElementsByTagName("*").length;
+    if (settled) current.domNodes = document.getElementsByTagName("*").length;
     current = null;
     pointerUpAt = null;
     routeChangedAt = null;
-    updateStatus();
+    // A new touch closes the last window. Counting nodes or writing the status
+    // text then would restyle the page inside the start being measured.
+    if (settled) updateStatus();
   };
 
   const openWindow = (kind: WindowKind, now: number) => {
-    if (current) closeWindow(now);
+    if (current) closeWindow(now, false);
     current = {
       id: nextWindowId++,
       kind,
