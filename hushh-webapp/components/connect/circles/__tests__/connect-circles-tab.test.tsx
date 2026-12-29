@@ -107,6 +107,7 @@ import { VaultContext } from "@/lib/vault/vault-context";
 const VaultContextRef = { current: VaultContext as unknown };
 
 import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { circleChatHref } from "@/lib/circle-chat/routes";
 import { OneLocationService } from "@/lib/one-location/service";
 import {
   ConnectCirclesTab,
@@ -973,7 +974,7 @@ describe("somebody else acting on your Circle", () => {
   it("closes an open Circle when a repair read finds membership was removed", async () => {
     const intervalSpy = vi.spyOn(window, "setInterval");
     mocks.searchParams = new URLSearchParams(
-      "tab=circles&action=circle-detail&circleId=mine&circleChat=1",
+      "tab=circles&action=circle-detail&circleId=mine",
     );
     mocks.listCircles
       .mockResolvedValueOnce([circle("mine", "Friends", 2)])
@@ -994,6 +995,20 @@ describe("somebody else acting on your Circle", () => {
     expect(href).toContain("tab=circles");
     expect(href).not.toContain("circleId=");
     expect(href).not.toContain("circleChat=");
+  });
+
+  it("redirects a Circle message notification link straight to that Circle's chat", async () => {
+    const circleId = "11111111-1111-4111-8111-111111111111";
+    const target = circleChatHref(circleId);
+    expect(target).not.toBeNull();
+    mocks.searchParams = new URLSearchParams(new URL(target!, "https://one.hussh.ai").search);
+    render(<ConnectCirclesTab currentUserId="owner-user" isActive />);
+    await waitFor(() => {
+      expect(mocks.routerReplace).toHaveBeenCalledWith(
+        `/one/messages?lane=circles&circleId=${circleId}`,
+        { scroll: false },
+      );
+    });
   });
 
   it("re-reads when the shared Circle channel announces a change", async () => {

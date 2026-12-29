@@ -259,6 +259,27 @@ export function ConnectCirclesTab({
   const circleIdParam = String(
     searchParams.get(CONNECT_CIRCLE_ID_PARAM) || "",
   ).trim();
+  const circleChatIntent = searchParams.get("circleChat") === "1";
+  useEffect(() => {
+    if (
+      !isActive ||
+      action !== "circle-detail" ||
+      !circleIdParam ||
+      !circleChatIntent
+    ) {
+      return;
+    }
+    if (currentUserId) {
+      writeLastMessagesSelection(currentUserId, {
+        lane: "circles",
+        circleId: circleIdParam,
+      });
+    }
+    router.replace(
+      `${ROUTES.ONE_MESSAGES}?lane=circles&circleId=${encodeURIComponent(circleIdParam)}`,
+      { scroll: false },
+    );
+  }, [isActive, action, circleIdParam, circleChatIntent, currentUserId, router]);
   const chatSession = useMemo(
     () =>
       currentUserId && vaultOwnerToken && vault?.vaultKey && circleIdParam
@@ -1173,7 +1194,7 @@ export function ConnectCirclesTab({
               type="button"
               variant="blue"
               size="compact"
-              className="h-10 min-h-10 w-full rounded-full text-[14px] font-semibold text-white"
+              className="h-11 min-h-11 w-full rounded-full text-[14px] font-semibold text-white"
               showRipple
               onClick={() => go({ action: "create-circle" })}
               data-testid="connect-circle-create"
@@ -1185,7 +1206,7 @@ export function ConnectCirclesTab({
               type="button"
               variant="none"
               size="compact"
-              className="h-10 min-h-10 w-full rounded-full border border-[#D1D1D6] bg-white text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+              className="h-11 min-h-11 w-full rounded-full border border-[#D1D1D6] bg-white text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
               showRipple={false}
               onClick={() => go({ action: "join-circle" })}
               data-testid="connect-circle-join"
@@ -1258,7 +1279,7 @@ export function ConnectCirclesTab({
                 type="button"
                 variant="none"
                 size="compact"
-                className="mt-3 h-10 min-h-10 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
+                className="mt-3 h-11 min-h-11 rounded-full border border-[#D1D1D6] bg-white px-5 text-[14px] font-semibold text-black hover:bg-black/[0.04] dark:border-white/20 dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-white dark:hover:bg-white/[0.08]"
                 onClick={() => setCircleQuery("")}
                 data-testid="connect-circle-clear-search"
               >

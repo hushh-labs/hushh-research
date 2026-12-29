@@ -224,6 +224,8 @@ describe("OneLocationCircleInvitePageClient", () => {
   it("offers account-check retry instead of mistaking an unavailable identity for a phone requirement", async () => {
     mockSyncCurrentUser.mockResolvedValueOnce(null);
     render(<OneLocationCircleInvitePageClient />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load this invitation right now. Please try again.");
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Accept invitation" })).toBeEnabled();
     expect(mockClaimCircleInvite).not.toHaveBeenCalled();

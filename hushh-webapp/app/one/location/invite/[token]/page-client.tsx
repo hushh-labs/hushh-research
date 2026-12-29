@@ -383,7 +383,10 @@ export default function OneLocationCircleInvitePageClient({
               ) : null}
 
               {phoneCheckError ? (
-                <div role="alert" className="flex justify-center">
+                <div role="alert" className="flex flex-col items-center gap-3">
+                  <p data-location-type-role="row-description" className="text-center text-sm text-muted-foreground">
+                    Couldn&apos;t load this invitation right now. Please try again.
+                  </p>
                   <Button data-location-type-role="primary-action" size="standard" onClick={() => setPhoneCheckAttempt((attempt) => attempt + 1)} className="w-auto rounded-full px-6">Try again</Button>
                 </div>
               ) : auth.loading || checkingPhone ? (

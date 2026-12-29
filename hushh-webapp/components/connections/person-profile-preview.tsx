@@ -255,7 +255,7 @@ export function PersonProfilePreview() {
         networkTitle.current.focus({ preventScroll: true });
       }}
       onCloseAutoFocus={event => { event.preventDefault(); if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true }); }}>
-      <DialogHeader className="shrink-0 pr-10 text-left">
+      <DialogHeader className="shrink-0 pr-12 text-left">
         <DialogTitle
           ref={networkTitle}
           tabIndex={networkMode ? -1 : undefined}
@@ -269,7 +269,7 @@ export function PersonProfilePreview() {
         data-slot="dialog-close"
         aria-label="Back to previous screen"
         onClick={close}
-        className="ring-offset-background focus-visible:ring-ring absolute top-4 right-4 z-30 grid size-9 place-items-center rounded-full border border-transparent bg-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
+        className="ring-offset-background focus-visible:ring-ring absolute top-3 right-3 z-30 grid size-11 min-h-11 min-w-11 place-items-center rounded-full border border-transparent bg-transparent text-[color:var(--app-secondary-label)] transition-[color,background-color] duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
       >
         <X aria-hidden="true" className="size-4" />
       </button>
