@@ -189,19 +189,20 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Allow email alerts" })).toBeInTheDocument();
 
-    // Clicking Not now saves explicit opt-out on the server (revision 0 -> 1, all flags false)
-    // quietly (no toast) and closes the dialog.
+    // Clicking Not now closes the dialog immediately and persists explicit opt-out on the server
+    // (revision 0 -> 1, all flags false) quietly in the background (no toast).
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    await waitFor(() => {
-      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
-    });
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
 
-    const patchCall = mocks.fetch.mock.calls.find(
-      ([url, options]) =>
-        url === "/api/one/lifecycle-email-preferences" && options?.method === "PATCH",
-    );
-    expect(patchCall).toBeDefined();
-    expect(JSON.parse(patchCall![1].body)).toMatchObject({
+    let patchCall: [string, RequestInit] | undefined;
+    await waitFor(() => {
+      patchCall = mocks.fetch.mock.calls.find(
+        ([url, options]) =>
+          url === "/api/one/lifecycle-email-preferences" && options?.method === "PATCH",
+      ) as [string, RequestInit] | undefined;
+      expect(patchCall).toBeDefined();
+    });
+    expect(JSON.parse(String(patchCall![1].body))).toMatchObject({
       actionRemindersEnabled: false,
       nudgesAndGuidesEnabled: false,
       quietHoursEnabled: false,
@@ -214,7 +215,91 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
         !url.includes("/api/one/lifecycle-email-preferences") && options?.method !== "GET",
     );
     expect(marketingWrites).toHaveLength(0);
-    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe("1");
+    await waitFor(() => {
+      expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe(
+        "1",
+      );
+    });
+  });
+
+  it("closes immediately on Not now before a slow server save resolves, then persists in the background", async () => {
+    let resolvePatch!: (value: Response) => void;
+    mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          resolvePatch = resolve;
+        });
+      }
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return Promise.resolve(jsonResponse(defaultLifecycle));
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    render(<EmailOptInBanner />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+
+    // Dialog closes immediately while the server PATCH is still pending.
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    await waitFor(() => {
+      expect(
+        mocks.fetch.mock.calls.some(
+          ([url, options]) =>
+            url === "/api/one/lifecycle-email-preferences" && options?.method === "PATCH",
+        ),
+      ).toBe(true);
+    });
+    expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
+
+    await act(async () => {
+      resolvePatch(jsonResponse({ ...defaultLifecycle, revision: 1 }));
+    });
+    await waitFor(() => {
+      expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe(
+        "1",
+      );
+    });
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it("finishes persisting Not now in the background even if the user immediately navigates away", async () => {
+    let resolvePatch!: (value: Response) => void;
+    mocks.fetch.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes("/api/one/lifecycle-email-preferences") && options?.method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          resolvePatch = resolve;
+        });
+      }
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return Promise.resolve(jsonResponse(defaultLifecycle));
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    const view = render(<EmailOptInBanner />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+
+    await waitFor(() => {
+      expect(resolvePatch).toBeDefined();
+    });
+
+    // Navigate away immediately (unmounting EmailOffer while PATCH is in flight).
+    mocks.pathname = "/one/location";
+    view.rerender(<EmailOptInBanner />);
+
+    await act(async () => {
+      resolvePatch(jsonResponse({ ...defaultLifecycle, revision: 1 }));
+    });
+    await waitFor(() => {
+      expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBe(
+        "1",
+      );
+    });
   });
 
   it("never returns after Not now, sign out (clearing browser storage), and fresh sign in", async () => {
@@ -243,10 +328,10 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
     expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     await waitFor(() => {
-      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+      expect(serverLifecycle.revision).toBe(1);
     });
-    expect(serverLifecycle.revision).toBe(1);
     expect(serverLifecycle.enabled).toBe(false);
     expect(serverLifecycle.actionRemindersEnabled).toBe(false);
     expect(serverLifecycle.nudgesAndGuidesEnabled).toBe(false);
