@@ -24,10 +24,10 @@ import {
   MessageCircle,
   Image as ImageIcon,
   Loader2,
+  Plus,
   SearchIcon as Search,
   X,
 } from "@/components/icons";
-import { AgentPlusIcon } from "@/components/icons/agent-bar-icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -40,7 +40,6 @@ import {
   SheetDescription,
   SheetHeader,
   SheetTitle,
-  SheetTrigger,
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -86,6 +85,7 @@ import {
   pickNativeIosFiles,
 } from "@/lib/services/native-attachment-picker";
 import { cn } from "@/lib/utils";
+import styles from "./agent-attachment-composer.module.css";
 
 export type NativeAttachRequest = {
   seq: number;
@@ -215,7 +215,7 @@ export function AgentAttachmentLeadingControls({
   const oneFilesAbortRef = useRef<AbortController | null>(null);
   const wikiAbortRef = useRef<AbortController | null>(null);
   const closeResetTimerRef = useRef<number | null>(null);
-  const triggerPointerActivatedAtRef = useRef(0);
+  const triggerPointerDown = useRef(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -704,8 +704,7 @@ export function AgentAttachmentLeadingControls({
     if (closeResetTimerRef.current !== null) {
       window.clearTimeout(closeResetTimerRef.current);
     }
-    // Retain the active sub-view across the 110ms Popover / 190ms Sheet exit
-    // animation so closing from One Files or Personal Wiki never snaps height mid-exit.
+    // Keep the current submenu's height through the exit.
     closeResetTimerRef.current = window.setTimeout(() => {
       closeResetTimerRef.current = null;
       setOneFilesView(false);
@@ -743,63 +742,41 @@ export function AgentAttachmentLeadingControls({
       aria-label="Attach files or media"
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
+      ripple={false}
       disabled={disabled}
       onPointerDown={(event) => {
-        if (disabled) return;
-        if (event.pointerType === "mouse" && event.button !== 0) return;
-        if (event.button > 0) return;
-        // Dismiss any active soft keyboard synchronously BEFORE toggling the
-        // sheet (never inside React's state updater) so tapping + closes the
-        // keyboard cleanly instead of leaving or re-popping it.
-        triggerPointerActivatedAtRef.current = Date.now();
+        if (disabled || event.button > 0 || event.isPrimary === false) return;
+        triggerPointerDown.current = true;
         event.preventDefault();
         event.stopPropagation();
-        const nextOpen = !menuOpen;
-        if (nextOpen) {
-          dismissKeyboardForAttachment();
-          if (wikiOnly) {
-            void loadPersonalWikiPages();
-          }
-        }
-        setMenuOpen(nextOpen);
+        handleMenuOpenChange(!menuOpen);
       }}
+      onPointerCancel={() => { triggerPointerDown.current = false; }}
       onClick={(event) => {
         event.stopPropagation();
-        if (
-          event.detail > 0 &&
-          triggerPointerActivatedAtRef.current > 0 &&
-          Date.now() - triggerPointerActivatedAtRef.current < 450
-        ) {
-          event.preventDefault();
-          return;
-        }
-        if (!menuOpen) dismissKeyboardForAttachment();
+        if (event.detail > 0 && triggerPointerDown.current) event.preventDefault();
+        triggerPointerDown.current = false;
       }}
       className={cn(
-        "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 hover:text-foreground dark:text-white/85 dark:hover:text-white",
+        "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 transition-none hover:text-foreground dark:text-white/85 dark:hover:text-white",
         "disabled:cursor-not-allowed disabled:opacity-45",
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
-        <AgentPlusIcon
-          className={cn(
-            "size-4 transition-transform motion-reduce:transition-none",
-            menuOpen && "rotate-45",
-          )}
-          aria-hidden="true"
-        />
+        <Plus className={cn("size-4", styles.plus)} aria-hidden="true" />
       </span>
     </ShellActionSurface>
   );
 
   const inSubmenu = oneFilesView || wikiView || wikiOnly;
+  const limits = `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`;
 
   const normalizedWikiSearch = wikiSearch.trim().toLowerCase();
   const filteredCoreWikiIds = normalizedWikiSearch
@@ -1156,9 +1133,8 @@ export function AgentAttachmentLeadingControls({
 
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
-      {isMobile ? (
+      {hideTrigger ? (
         <Sheet open={menuOpen} onOpenChange={handleMenuOpenChange} modal>
-          {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
@@ -1180,7 +1156,7 @@ export function AgentAttachmentLeadingControls({
                   ? "Core memory files and encrypted wiki notes attach cleanly as Markdown."
                   : oneFilesView
                     ? "Encrypted files attach without re-uploading."
-                    : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`}
+                    : limits}
               </SheetDescription>
             </SheetHeader>
             <div className="mt-1">{menuBody}</div>
@@ -1188,14 +1164,28 @@ export function AgentAttachmentLeadingControls({
         </Sheet>
       ) : (
         <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
-          {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
+          <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
           <PopoverContent
-            data-testid="agent-chat-attach-popover"
+            data-testid={isMobile ? "agent-chat-attach-sheet" : "agent-chat-attach-popover"}
+            aria-label="Attach files or media"
             side="top"
             align={popoverAlign}
             sideOffset={10}
-            className="w-80 rounded-[20px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]"
+            swipeToDismiss={false}
+            onOpenAutoFocus={(event) => {
+              if (isMobile) event.preventDefault();
+            }}
+            className={cn(
+              styles.menu,
+              "w-80 max-w-[calc(100vw-1rem)] rounded-[24px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]",
+            )}
           >
+            {isMobile && !inSubmenu && (
+              <div className="px-3 py-2">
+                <h2 className="text-base font-semibold">Attach to One</h2>
+                <p className="text-xs text-muted-foreground">{limits}</p>
+              </div>
+            )}
             {menuBody}
           </PopoverContent>
         </Popover>

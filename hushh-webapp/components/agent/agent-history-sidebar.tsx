@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShortcutIconMotion } from "@hushh/morphy/ui/hooks/use-shortcut-icon-motion";
 import {
   ConnectorsShortcutIcon,
@@ -322,7 +322,10 @@ export function AgentHistorySidebar({
   const isMobileMode = mode === "mobile";
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
   const showPinnedPuppyStream = surface === "puppy";
-  const pinConflict = showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId);
+  const pinConflict = useMemo(
+    () => showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId),
+    [conversations, pinnedOneConversationId, showPinnedOneStream],
+  );
   const oneStreamActive = requestedOneStreamActive && !pinConflict;
   // Neutral on the default path, owned when the other agent is on screen.
   const listTitle = surface === "puppy" ? "Puppy chats" : "Chats";
@@ -380,11 +383,11 @@ export function AgentHistorySidebar({
   );
 
   const filteredConversations = useMemo(() => {
-    if (!trimmedQuery) return chatConversations;
+    if (searchingMessages || !trimmedQuery) return chatConversations;
     return chatConversations.filter((conversation) =>
       displayConversationLabel(conversation).toLowerCase().includes(trimmedQuery),
     );
-  }, [chatConversations, trimmedQuery]);
+  }, [chatConversations, searchingMessages, trimmedQuery]);
 
   const groupedConversations = useMemo(() => {
     const now = Date.now();
@@ -408,8 +411,11 @@ export function AgentHistorySidebar({
     }));
   }, [filteredConversations]);
 
-  const canEdit = (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
-    (row.is_main_chat === false && row.id !== pinnedOneConversationId));
+  const canEdit = useCallback(
+    (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
+      (row.is_main_chat === false && row.id !== pinnedOneConversationId)),
+    [readOnly, surface, pinnedOneConversationId],
+  );
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
   const renameTarget = renamingId && !disabled
@@ -431,15 +437,15 @@ export function AgentHistorySidebar({
     }
   }, [deleteTarget, deleteAllowed, clearMainTarget, clearMainAllowed, renamingId, renameAllowed]);
 
-  const startRename = (conversation: AgentChatConversation) => {
+  const startRename = useCallback((conversation: AgentChatConversation) => {
     setRenamingId(conversation.id);
     setRenameValue(displayConversationLabel(conversation));
-  };
+  }, []);
 
-  const cancelRename = () => {
+  const cancelRename = useCallback(() => {
     setRenamingId(null);
     setRenameValue("");
-  };
+  }, []);
 
   const submitRename = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -530,13 +536,21 @@ export function AgentHistorySidebar({
     );
   };
 
-  const renderConversationItem = (conversation: AgentChatConversation) => {
-    const title = displayConversationLabel(conversation);
+  // Opening replaces the workspace callbacks. Keep the painted list and dispatch
+  // its events through the latest committed handlers.
+  const rowActions = useRef({ onSelectConversation, submitRename });
+  useLayoutEffect(() => {
+    rowActions.current = { onSelectConversation, submitRename };
+  });
+
+  const renderConversationItem = useCallback((conversation: AgentChatConversation) => {
     const fullTitle = fullConversationLabel(conversation);
+    const title = clipTitleAtWord(fullTitle, CONVERSATION_TITLE_MAX_CHARS);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
     const isRenaming = renameAllowed && renamingId === conversation.id;
-    const timeLabel = formatRelativeTime(conversationTimestamp(conversation));
+    const timestamp = conversationTimestamp(conversation);
+    const timeLabel = formatRelativeTime(timestamp);
 
     if (collapsed && !isMobileMode) {
       return (
@@ -553,7 +567,7 @@ export function AgentHistorySidebar({
                 ? "bg-[color:var(--app-accent)] text-white shadow-sm"
                 : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]"
             )}
-            onClick={() => onSelectConversation(conversation.id)}
+            onClick={() => rowActions.current.onSelectConversation(conversation.id)}
             disabled={disabled || pending}
             aria-current={active ? "page" : undefined}
             title={fullTitle}
@@ -583,7 +597,7 @@ export function AgentHistorySidebar({
       >
         {isRenaming ? (
           <form
-            onSubmit={submitRename}
+            onSubmit={(event) => rowActions.current.submitRename(event)}
             className="flex items-center gap-1 rounded-[12px] bg-[color:var(--one-chat-raised)] p-1 ring-1 ring-[color:var(--one-chat-divider)]"
           >
             <Input
@@ -633,7 +647,7 @@ export function AgentHistorySidebar({
                 isMobileMode ? "min-h-11 py-2" : "min-h-9 py-2",
                 active ? "font-medium text-foreground" : "font-normal text-foreground/85 group-hover:text-foreground"
               )}
-              onClick={() => onSelectConversation(conversation.id)}
+              onClick={() => rowActions.current.onSelectConversation(conversation.id)}
               disabled={disabled || pending}
               aria-current={active ? "page" : undefined}
               title={fullTitle}
@@ -649,13 +663,7 @@ export function AgentHistorySidebar({
               {timeLabel ? (
                 <time
                   data-agent-history-row-description
-                  dateTime={(() => {
-                    const ts = conversationTimestamp(conversation);
-                    const parsed = ts ? new Date(ts) : null;
-                    return parsed && Number.isFinite(parsed.getTime())
-                      ? parsed.toISOString()
-                      : undefined;
-                  })()}
+                  dateTime={new Date(timestamp).toISOString()}
                   className={cn(
                     "shrink-0 whitespace-nowrap text-one-caption tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
@@ -754,9 +762,40 @@ export function AgentHistorySidebar({
         )}
       </div>
     );
-  };
+  }, [
+    activeConversationId, actionPendingId, renameAllowed, renamingId, renameValue, renameChanged,
+    collapsed, isMobileMode, disabled, canEdit, cancelRename, startRename, openMenuId,
+  ]);
 
   const railMode = collapsed && !isMobileMode;
+  const conversationList = useMemo(() => {
+    if (searchingMessages) return null;
+    if (railMode) {
+      return (
+        <div className="space-y-1" role="list" aria-label="Conversation history">
+          {filteredConversations.map(renderConversationItem)}
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-3">
+        {groupedConversations.map((group) => (
+          <div key={group.key}>
+            <div
+              data-agent-history-section-label
+              className="px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]"
+            >
+              {group.label}
+            </div>
+            <div className="space-y-px" role="list" aria-label={`${group.label} conversations`}>
+              {group.items.map(renderConversationItem)}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }, [searchingMessages, railMode, filteredConversations, groupedConversations, renderConversationItem]);
+
   const searchField = (
     <div className="relative min-w-0 flex-1">
       <Search
@@ -1196,41 +1235,7 @@ export function AgentHistorySidebar({
               {search.incomplete ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Some chats couldn’t be searched.</p> : null}
               {!search.pending && search.hasMore && !search.error ? <Button variant="ghost" className="min-h-11 w-full" onClick={search.more}>More results</Button> : null}
             </div>
-          ) : railMode ? (
-            <div
-              className="space-y-1"
-              role="list"
-              aria-label="Conversation history"
-            >
-              {filteredConversations.map((conversation) =>
-                renderConversationItem(conversation),
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {groupedConversations.map((group) => (
-                <div key={group.key}>
-                  <div
-                    data-agent-history-section-label
-                    className={cn(
-                      "px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]",
-                    )}
-                  >
-                    {group.label}
-                  </div>
-                  <div
-                    className="space-y-px"
-                    role="list"
-                    aria-label={`${group.label} conversations`}
-                  >
-                    {group.items.map((conversation) =>
-                      renderConversationItem(conversation),
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          ) : conversationList}
         </div>
         {onGetApp || onOpenConnectors ? (
           // Pinned below the list: it scrolls, these never do.
