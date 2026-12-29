@@ -50,7 +50,7 @@ describe("page marks", () => {
     document.querySelector("b")!.setAttribute("data-command-active", "true");
     await settle();
     expect(marks()).toEqual(["messages-command"]);
-    document.querySelector("b")!.removeAttribute("data-command-active");
+    document.querySelector("div")!.removeAttribute("data-messages-dock");
     await settle();
     expect(marks()).toEqual([]);
     search.mockRestore();

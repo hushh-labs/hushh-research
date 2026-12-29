@@ -57,9 +57,9 @@ export function startPageMarks(marks: Record<string, string>): void {
   let written: string[] = [];
   let carriers: Element[] = [];
   // An attribute counts only on an element that carries a mark, did, or surrounds
-  // one. Names like data-testid and data-state change all over the page.
+  // one, also when it just lost that name. data-testid and data-state change all over the page.
   const counts = (node: Node) =>
-    node instanceof Element && (carriers.includes(node) || node.matches(any) || node.matches(around));
+    node instanceof Element && (carriers.some((carrier) => node.contains(carrier)) || node.matches(any) || node.matches(around));
   const holds = (node: Node) =>
     node instanceof Element && (node.matches(any) || node.querySelector(any) !== null);
   const write = () => {

@@ -201,10 +201,11 @@ export function openPageSlide(href: string): PageSlide | null {
   const target = pathOf(href);
   const tab = TAB_BY_PATH[target];
   const canvas = getComputedStyle(document.body).backgroundColor;
+  // Read before the page below is shown, or the browser lays both out for the answer.
+  const width = Math.max(1, frame.clientWidth);
   const under = tab ? revealTab(deck, tab) : revealKept(page, href);
   if (!under) return null;
 
-  const width = Math.max(1, frame.clientWidth);
   const shade = document.createElement("div");
   shade.setAttribute("data-page-slide-shade", "");
   shade.setAttribute("aria-hidden", "true");
