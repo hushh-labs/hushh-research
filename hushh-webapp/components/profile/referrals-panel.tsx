@@ -239,7 +239,7 @@ export function useReferralsPanelModel(active = true) {
       } else await navigator.clipboard.writeText(link);
       if (!visit.live) return;
       setCopyOutcome({ link, copied: true });
-      morphyToast.success("Link copied");
+      morphyToast.success("Link copied.");
     } catch {
       if (!visit.live) return;
       setCopyOutcome({ link, copied: false });
@@ -260,7 +260,7 @@ export function useReferralsPanelModel(active = true) {
       }
       const delivery = await shareLink({ title: "Join me on Hushh", text: "Join me on Hushh",
         dialogTitle: "Share invitation", url: link }, () => visit.live);
-      if (delivery === "copied" && visit.live) morphyToast.success("Link copied");
+      if (delivery === "copied" && visit.live) morphyToast.success("Link copied.");
     } catch (error) {
       if (visit.live && !isShareCancellationError(error)) morphyToast.error("Could not share");
     }

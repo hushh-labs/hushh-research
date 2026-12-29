@@ -76,7 +76,7 @@ function GmailVerificationOnboardingSession({
       return;
     }
     setCopied(true);
-    toast.success("Prompt copied.");
+    toast.success("Copied.");
     window.setTimeout(() => setCopied(false), 2_000);
   };
 
