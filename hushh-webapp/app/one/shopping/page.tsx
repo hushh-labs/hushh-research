@@ -3,8 +3,8 @@
 import { ProductSearch } from "@/components/shopping/product-search";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 
-import { useEffect, useState } from "react";
-import { notFound } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { notFound, useSearchParams } from "next/navigation";
 import { shoppingComparisonEnabled } from "@/lib/shopping-availability";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -120,15 +120,22 @@ function OwnerComparison({
   );
 }
 
-export default function ShoppingPage() {
+function ShoppingContent() {
+  const params = useSearchParams();
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken, vaultKey } = useVault();
-  if (!shoppingComparisonEnabled()) return notFound();
+  if (params.get("view") === "catalog") {
+    return (
+      <PkmSettingsShell title="Shopping" titleVisuallyHidden>
+        <ProductSearch
+          key={userId + String(isVaultUnlocked)}
+          token={isVaultUnlocked ? vaultOwnerToken : null}
+        />
+      </PkmSettingsShell>
+    );
+  }
   return (
     <PkmSettingsShell title="Shopping" titleVisuallyHidden>
-      <ProductSearch key={userId + String(isVaultUnlocked)} token={isVaultUnlocked ? vaultOwnerToken : null} />
-      <details>
-        <summary>HD 600 comparison and optional account settings</summary>
       {userId && isVaultUnlocked && vaultOwnerToken && vaultKey ? (
         <OwnerComparison
           key={userId + vaultOwnerToken}
@@ -139,7 +146,15 @@ export default function ShoppingPage() {
       ) : (
         <ShoppingComparison accountState="offline" />
       )}
-      </details>
     </PkmSettingsShell>
+  );
+}
+
+export default function ShoppingPage() {
+  if (!shoppingComparisonEnabled()) return notFound();
+  return (
+    <Suspense fallback={null}>
+      <ShoppingContent />
+    </Suspense>
   );
 }

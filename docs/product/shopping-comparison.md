@@ -15,7 +15,7 @@ use its existing Private Browser. Browser access depends on the host deployment.
 A store outage or missing variant should produce a partial result or an explicit
 unavailable state. Only the same model and variant support an exact comparison.
 
-Open `/one/shopping` to run the catalog search directly. Choose Mobile Pixels,
+Open `/one/shopping?view=catalog` to run the catalog search directly. Choose Mobile Pixels,
 Keychron, Apos, Fellow, Hario USA or Allbirds. Only the product words are sent to
 the selected store. The optional spending limit is applied locally by the service.
 An owner token is required for the native search endpoint. Looking up a price
