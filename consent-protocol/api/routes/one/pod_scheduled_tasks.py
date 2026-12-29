@@ -19,6 +19,7 @@ from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
     SandboxScheduledDelivery,
     sandbox_scheduled_delivery_enabled,
 )
+from hushh_mcp.services.pod_scheduled_contracts import INBOX
 from hushh_mcp.services.pod_scheduled_delivery import ResidentScheduledDelivery
 from hushh_mcp.services.pod_scheduled_runtime import active_scheduled_tasks
 from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequest
@@ -227,7 +228,8 @@ async def list_tasks(
         except ScheduleRefused as exc:
             code = exc.code
         stage = "list"
-        tasks = await runtime.list()
+        # Older clients reject the entire list on an unknown capability.
+        tasks = [task for task in await runtime.list() if task["capability"] != INBOX]
         stage = "session_recheck"
         await caller_check()
         recurrence_available = code is None and recurrence_controls_available(

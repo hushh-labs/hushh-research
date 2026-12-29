@@ -14,6 +14,7 @@ from dataclasses import asdict
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import (
+    INBOX,
     ExistingSchedule,
     ScheduleAccess,
     ScheduledCapability,
@@ -298,6 +299,12 @@ class ScheduledTasks:
             row = rows.get(schedule_id)
             if row is None or row["revision"] != revision:
                 raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
+            if (
+                row["capability"] == INBOX
+                and INBOX not in self.capabilities
+                and operation not in {"pause", "cancel"}
+            ):
+                raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
             if row["state"] in {"cancelled", "completed"}:
                 raise ScheduleRefused("SCHEDULE_TERMINAL")
             if row["state"] == "cancelling":

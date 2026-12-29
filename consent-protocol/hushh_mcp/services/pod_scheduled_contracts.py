@@ -33,6 +33,7 @@ class ScheduleRefused(RuntimeError):
         super().__init__(code)
 
 
+INBOX = "agent_email.check_inbox.v1"
 ScheduleRepeat = Literal["once", "daily", "weekly", "monthly"]
 MonthlyRule = Literal["last_day"]
 MissedRunPolicy = Literal["skip", "run_latest_once"]
@@ -254,6 +255,13 @@ class _OccurrenceOverride(BaseModel):
     run_at: int | None = Field(gt=0, le=253402300799)
 
 
+class _PreparedMail(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    claim_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    summary: str = Field(min_length=1, max_length=2000, repr=False)
+    progress: dict = Field(repr=False)
+
+
 class _ScheduleRecord(BaseModel):
     """Validate recovered state before it can select an effect or delivery."""
 
@@ -291,6 +299,7 @@ class _ScheduleRecord(BaseModel):
         "needs_review",
     ]
     last_run: _RunReceipt | None
+    mail_result: _PreparedMail | None = Field(default=None, repr=False)
     checkpoint: ScheduledCheckpoint | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -301,6 +310,12 @@ class _ScheduleRecord(BaseModel):
             validate_monthly_rule(self.repeat, self.monthly_rule, self.first_run_at, zone)
         except (OverflowError, OSError):
             raise ValueError("Invalid recovered schedule date") from None
+        if self.mail_result and (
+            self.capability != INBOX
+            or self.checkpoint
+            or len(json.dumps(self.mail_result.progress, allow_nan=False)) >= 16384
+        ):
+            raise ValueError("Invalid mail result")
         if self.checkpoint is not None:
             validate_schedule_checkpoint(self.model_dump(), self.checkpoint)
         scopes = self.grant.get("scopes")
