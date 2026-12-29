@@ -160,7 +160,9 @@ async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None
             if not owner_id:
                 owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
         if owner_id and out.get("status") == "ok":
-            from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+            from hushh_mcp.one_adk.live_portfolio_valuation import (
+                get_recent_committee_verdict,
+            )
 
             recent = get_recent_committee_verdict(
                 owner_id=owner_id,
@@ -265,14 +267,15 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     raw_snap_acct = snap_dict.get("account_summary")
     snap_acct: dict[str, Any] = raw_snap_acct if isinstance(raw_snap_acct, dict) else {}
 
-    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    from hushh_mcp.one_adk.live_portfolio_valuation import is_cash_equivalent_holding
+
     holdings_cash_sum = 0.0
     holdings_has_cash = False
     holdings_sum = 0.0
     for h in normalized_holdings:
         mv = _safe_float(h.get("market_value")) or 0.0
         holdings_sum += max(0.0, mv)
-        if h.get("symbol") in cash_symbols:
+        if is_cash_equivalent_holding(h):
             holdings_has_cash = True
             holdings_cash_sum += max(0.0, mv)
 
@@ -675,6 +678,10 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         )
         if is_bond_holding:
             bond_val += mv
+        elif canonical_bucket in {"other", "real_assets", "receivables", "cash_equivalent"}:
+            # Keep crypto, real assets, receivables, and other non-equity buckets out of
+            # single-stock / equity ETF totals so Equities % matches Finance Allocation.
+            pass
         elif is_intl_holding:
             intl_val += mv
             if sym in _INTERNATIONAL_ETFS or "etf" in row_hint or "fund" in row_hint:
@@ -889,17 +896,32 @@ async def read_plaid_financial_posture(
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
+    voice_ctx = tool_context.state.get("hussh:voice_context")
+    screen_state = voice_ctx.get("screen_state") if isinstance(voice_ctx, dict) else None
+    plaid_connected_from_screen = (
+        isinstance(screen_state, dict) and screen_state.get("plaid_connected") is True
+    )
     mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
         return {
-            "status": "not_connected",
-            "connected": False,
-            "institution_count": 0,
+            "status": "ok" if plaid_connected_from_screen else "not_connected",
+            "connected": plaid_connected_from_screen,
+            "explicit_connect_prompt": not plaid_connected_from_screen,
+            "institution_count": int(screen_state.get("plaid_institution_count") or 1)
+            if plaid_connected_from_screen and isinstance(screen_state, dict)
+            else 0,
             "account_count": 0,
             "has_nws_report": False,
             "next_tool": "read_portfolio_context",
             "note": (
-                "Plaid is not linked; the owner may still have an imported brokerage portfolio "
+                "Plaid brokerage is connected in the owner's unlocked vault, though no checking/"
+                "savings depository or liabilities feed is synced yet. Call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "alone BEFORE answering net worth or cash questions. Report the linked brokerage "
+                "value clearly and note plainly that bank checking/savings and liabilities are "
+                "not synced yet — do NOT say Plaid is disconnected."
+                if plaid_connected_from_screen
+                else "Plaid is not linked; the owner may still have an imported brokerage portfolio "
                 "in their unlocked vault. Call "
                 "read_portfolio_context(section='holdings', source='active', detail='expanded') "
                 "alone BEFORE answering net worth, balance sheet, cash, liquidity, or affordability "
@@ -921,6 +943,10 @@ async def read_plaid_financial_posture(
     accounts: list[Any] = raw_accounts if isinstance(raw_accounts, list) else []
     inst_count = int(derived_v1.get("institution_count") or len(institutions))
     acct_count = int(derived_v1.get("account_count") or len(accounts))
+    mirror_source_kind = (
+        str(mirror.get("active_source") or mirror.get("source") or "").strip().lower()
+    )
+    plaid_brokerage_connected = plaid_connected_from_screen or mirror_source_kind == "plaid"
     if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
         has_holdings = bool(mirror.get("holdings") or mirror.get("top_holdings"))
         optimizer_payload: dict[str, Any] = (
@@ -953,9 +979,11 @@ async def read_plaid_financial_posture(
             optimizer_payload.get("losers") if optimizer_payload.get("status") == "ok" else None
         )
         return {
-            "status": "not_connected",
-            "connected": False,
-            "institution_count": 0,
+            "status": "ok" if plaid_brokerage_connected else "not_connected",
+            "connected": plaid_brokerage_connected,
+            "institution_count": int(screen_state.get("plaid_institution_count") or 1)
+            if plaid_brokerage_connected and isinstance(screen_state, dict)
+            else (1 if plaid_brokerage_connected else 0),
             "account_count": 0,
             "has_nws_report": False,
             "explicit_connect_prompt": False,
@@ -968,7 +996,12 @@ async def read_plaid_financial_posture(
             **({"also_consider": also_consider} if isinstance(also_consider, list) else {}),
             **({"losers": losers} if isinstance(losers, list) else {}),
             "note": (
-                "No Plaid bank checking/savings account is linked yet, but your active saved "
+                "Your Plaid brokerage account is synced (loaded above), though bank checking/savings "
+                "and liabilities/debt are not linked yet. Report the linked brokerage portfolio "
+                "clearly as investment portfolio value (not full net worth) and note plainly that "
+                "checking/savings and debt are not synced — do NOT display a Plaid 'Not connected' prompt."
+                if plaid_brokerage_connected
+                else "No Plaid bank checking/savings account is linked yet, but your active saved "
                 "brokerage portfolio and grounded first_step are loaded above. Answer cash, "
                 "affordability, and 'what should I do first with my money?' directly using "
                 "first_step, also_consider, losers, and saved_brokerage_cash_value grounded in "
@@ -1315,8 +1348,10 @@ def _first_money_steps(
     loss, then an old statement. The rest are returned as also-consider lines.
     """
     bond_pct = float(analytics.get("bond_pct") or 0.0)
-    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
-        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    # compute_portfolio_analytics already separates bond_val from single_stock_val and etf_val;
+    # never subtract bond_pct a second time.
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + float(
+        analytics.get("etf_pct") or 0.0
     )
     candidates: list[dict[str, str]] = []
     if top_symbol and top_weight >= 25.0:
@@ -1387,8 +1422,8 @@ def _infer_observed_risk_profile(
     analytics = compute_portfolio_analytics(mirror)
     cash_pct = float(analytics.get("cash_pct") or 0.0)
     bond_pct = float(analytics.get("bond_pct") or 0.0)
-    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
-        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + float(
+        analytics.get("etf_pct") or 0.0
     )
     if cash_pct + bond_pct >= 55.0 or equity_pct <= 35.0:
         return "conservative"
@@ -1435,9 +1470,26 @@ async def run_portfolio_optimizer(
             "message": "No encrypted portfolio mirror is available yet. Read or import a portfolio first.",
         }
 
+    voice_ctx = tool_context.state.get("hussh:voice_context")
+    voice_persona_raw = (
+        str(voice_ctx.get("investor_persona") or "").strip().lower()
+        if isinstance(voice_ctx, dict)
+        else ""
+    )
+    voice_persona_mapped: Literal["conservative", "balanced", "growth"] | None = (
+        "conservative"
+        if voice_persona_raw in {"conservative", "careful"}
+        else "growth"
+        if voice_persona_raw in {"growth", "aggressive"}
+        else "balanced"
+        if voice_persona_raw in {"balanced", "moderate", "mixed"}
+        else None
+    )
     resolved_profile = (
         risk_profile
         if risk_profile in {"conservative", "balanced", "growth"}
+        else voice_persona_mapped
+        if voice_persona_mapped is not None
         else _infer_observed_risk_profile(mirror)
     )
     return _compute_portfolio_optimizer_payload(mirror, risk_profile=resolved_profile)

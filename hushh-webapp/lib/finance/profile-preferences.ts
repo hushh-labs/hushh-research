@@ -1,5 +1,9 @@
 import { normalizeDetailedPersona } from "./detailed-persona";
-import { normalizeLossCapacity } from "./investing-persona";
+import {
+  normalizeIncomePreference,
+  normalizeLossCapacity,
+  normalizePrimaryGoal,
+} from "./investing-persona";
 import { normalizeAdvisorService } from "@/lib/advisor-review/matching";
 import type {
   HorizonAnchorChoice,
@@ -92,6 +96,14 @@ export function applyKaiPreferenceUpdates(
   if (params.updates.loss_capacity !== undefined) {
     preferences.loss_capacity = normalizeLossCapacity(
       params.updates.loss_capacity,
+    );
+  }
+  if (params.updates.primary_goal !== undefined) {
+    preferences.primary_goal = normalizePrimaryGoal(params.updates.primary_goal);
+  }
+  if (params.updates.income_preference !== undefined) {
+    preferences.income_preference = normalizeIncomePreference(
+      params.updates.income_preference,
     );
   }
   if (params.updates.detailed_assessment_v1 !== undefined) {

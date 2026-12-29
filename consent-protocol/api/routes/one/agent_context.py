@@ -427,7 +427,7 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
         **(
             {"investor_persona": investor_persona}
             if (investor_persona := bounded_text(payload.get("investor_persona"), 24).lower())
-            in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive"}
+            in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive", "mixed"}
             else {}
         ),
         "voice_state": bounded_text(payload.get("voice_state"), 32),
