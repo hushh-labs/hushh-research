@@ -82,7 +82,8 @@ describe("register-phone conflict runtime", () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.queryByText("Phone render failed")).toBeNull();
     expect(mocks.phoneClaimToken).not.toHaveBeenCalled();
-    expect(mocks.identityClaim).not.toHaveBeenCalled();
+    // The server confirms a live holder once; the conflict choices then stay.
+    expect(mocks.identityClaim).toHaveBeenCalledOnce();
     expect(mocks.phoneFinalize).not.toHaveBeenCalled();
     expect(mocks.phoneLinkConfirm).toHaveBeenCalledOnce();
     expect(mocks.routerReplace).not.toHaveBeenCalled();
@@ -127,7 +128,7 @@ describe("register-phone conflict runtime", () => {
     expect(destination.href).not.toContain("6505550101");
     expect(destination.href).not.toContain("123456");
   });
-  it.each([false, true])("settles linked deletion without reusing SMS or replaying an uncertain confirmation (lost ACK: %s)", async (lostAck) => {
+  it.each([[false, true], [true, true], [false, false]])("settles linked deletion once and never dead-ends (lost ACK: %s, number moved: %s)", async (lostAck, moved) => {
     const operation = "d2a5e0f0-8c5e-4f2c-9a51-3f0d6b5f9a11";
     const bodies: Record<string, unknown>[] = [];
     let claims = 0;
@@ -155,10 +156,7 @@ describe("register-phone conflict runtime", () => {
       if (path.endsWith(`/phone/linked-account/deletions/${operation}`)) {
         return Response.json({ operation_id: operation, state: reconciled ? "admitted" : "prepared" });
       }
-      if (path.endsWith("/phone/claim") && ++claims === 1) {
-        return Response.json({ success: true, user_id: "account-owner", phone_verified: true,
-          identity: { user_id: "account-owner", phone_number: "+16505550101", phone_verified: true } });
-      }
+      if (path.endsWith("/phone/claim")) claims += 1;
       return Response.json({ detail: { code: "PHONE_TRANSFER_CONFIRMATION_REQUIRED" } }, { status: 409 });
     });
     render(<AuthProvider><AgentRuntimeStateProvider><PhoneMandatePageContent /></AgentRuntimeStateProvider></AuthProvider>);
@@ -170,23 +168,36 @@ describe("register-phone conflict runtime", () => {
     fireEvent.submit(code.closest("form")!);
     fireEvent.click(await screen.findByRole("button", { name: "Delete my previous account" }));
     await screen.findByRole("heading", { name: "Delete the account linked to ••01?" });
+    // No code field is on this screen, so nothing may ask for a code.
+    expect(screen.queryByText("Enter your code")).toBeNull();
+    expect(screen.queryByText("One-time code")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
     const remove = screen.getByRole("button", { name: "Delete and continue" });
     expect(remove).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "I understand this can’t be undone." }));
+    mocks.identityRefresh.mockImplementation(async () => ({ user_id: "account-owner", phone_verified: moved, phone_number: moved ? "+16505550101" : null }));
     fireEvent.click(remove);
     if (lostAck) {
       const check = await screen.findByRole("button", { name: "Check again" }, { timeout: 5_000 });
       reconciled = true;
       fireEvent.click(check);
     }
-    await screen.findByText("Deletion requested. Verify this number again to continue.");
+    if (moved) {
+      await screen.findByRole("heading", { name: "Phone verified" }, { timeout: 5_000 });
+      expect(screen.queryByRole("button", { name: "Verify this number again" })).toBeNull();
+    } else {
+      await screen.findByText("That account is deleted. Send one more code to finish linking this number.");
+      expect(screen.getByRole("textbox", { name: "Phone number" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Enter your phone number" })).toBeVisible();
+    }
     expect(confirmations).toBe(1);
-    expect(claims).toBe(0);
+    // Only the provider conflict asks the server whether a deleted account left the number.
+    expect(claims).toBe(1);
     expect(bodies.find(body => String(body.path).endsWith("/deletions/confirm"))).toEqual({
       path: "/api/account/phone/linked-account/deletions/confirm", operation_id: operation,
       phone_number: "+16505550101", confirmed: true, phone_id_token: "phone-id-token",
     });
-    // The provider-conflict proof authorizes deletion only; linking needs fresh verification.
+    // The person enters one code; the server finishes the link under that proof.
     expect(mocks.phoneLinkConfirm).toHaveBeenCalledOnce();
     expect(mocks.phoneClaimToken).not.toHaveBeenCalled();
     expect(bodies.some(body => String(body.path).endsWith("/phone/recovery/continuations"))).toBe(false);

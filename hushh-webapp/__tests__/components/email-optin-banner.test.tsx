@@ -15,7 +15,7 @@ import {
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 import {
-  OneAppNotificationBanner,
+  OneNotificationPermissionDialog,
   resetOneAppNotificationBannerDismissal,
 } from "@/components/feed/feed-push-prompt";
 import { resetOnePermissionPromptGate } from "@/lib/notifications/one-permission-prompt-gate";
@@ -274,7 +274,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
 
     render(
       <>
-        <OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />
+        <OneNotificationPermissionDialog pathname="/one" />
         <EmailOptInBanner />
       </>,
     );
@@ -325,7 +325,7 @@ describe("EmailOptInBanner (one-time Apple/Muse centered permission modal)", () 
 
     render(
       <>
-        <OneAppNotificationBanner enabled={false} dialogEnabled pathname="/one" />
+        <OneNotificationPermissionDialog pathname="/one" />
         <EmailOptInBanner />
       </>,
     );

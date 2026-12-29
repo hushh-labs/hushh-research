@@ -8,8 +8,10 @@ import { SITE_URL } from "@/lib/seo/site";
 import { buildOrganizationGraph } from "@/lib/seo/structured-data";
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import { PAGE_MARKS_SCRIPT } from "@/lib/ui/page-marks";
 import "./globals.css";
 import "./surface-tokens.css";
+import "./boot-mark.css";
 import { RootLayoutClient } from "./layout-client";
 import {
   resolveAnalyticsMeasurementId,
@@ -94,6 +96,8 @@ export default function RootLayout({
           crossOrigin="anonymous"
         />
         <JsonLd data={buildOrganizationGraph()} />
+        {/* A plain script, so the page is marked before its first paint. */}
+        <script id="page-marks" dangerouslySetInnerHTML={{ __html: PAGE_MARKS_SCRIPT }} />
         {/* Accent no-FOUC: apply the persisted accent preference before first
             paint (default iOS Blue needs no attribute; gold sets data-accent).
             Body mirrors ACCENT_NO_FOUC_SCRIPT in lib/theme/accent.ts. */}

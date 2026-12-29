@@ -302,7 +302,7 @@ describe("contact invitation batches", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Copy invitation" }));
     await waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith("Invitation copied"),
+      expect(mocks.toast).toHaveBeenCalledWith("Copied."),
     );
     expect(mocks.copy).toHaveBeenCalledWith(
       controller([]).share,
@@ -327,7 +327,7 @@ describe("contact invitation batches", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Copy invitation" }));
     await waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith("Invitation copied"),
+      expect(mocks.toast).toHaveBeenCalledWith("Copied."),
     );
     expect(finish).not.toHaveBeenCalled();
     expect(state.clear).not.toHaveBeenCalled();

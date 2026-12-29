@@ -1,14 +1,22 @@
+import fs from "node:fs";
+import path from "node:path";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, beforeEach } from "vitest";
+import { PortfolioAllocationBreakdown } from "@/components/finance/charts/portfolio-allocation-breakdown";
 import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { classifyHoldingAssetBucket, isCryptoHolding } from "@/lib/finance/asset-classification";
 import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { resolveLocalPortfolioPosition } from "@/lib/finance/local-portfolio-position";
 import { buildPortfolioDataModel } from "@/lib/a2ui/vault-finance-hydration";
-import { deriveAgentTurnInvestorPersona } from "@/lib/finance/plaid-vault/agent-turn-nws";
+import {
+  deriveAgentTurnInvestorPersona,
+  extractAgentTurnSavedStockVerdicts,
+} from "@/lib/finance/plaid-vault/agent-turn-nws";
 import { priceHistoryRanges } from "@/lib/finance/price-history";
 import { projectFinance } from "@/lib/finance-sharing/contract";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import type { KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 
 describe("Finance UAT 15-Bug Regression Suite", () => {
   beforeEach(() => {
@@ -231,5 +239,74 @@ describe("Finance UAT 15-Bug Regression Suite", () => {
       { date: "2026-12-28", value: 120 },
     ];
     expect(priceHistoryRanges(pts)).toContain("1y");
+  });
+
+  it("Residual BUG-10: PortfolioAllocationBreakdown normalizes gross holdings to 100.0% ring when pending/margin reduces net total", () => {
+    const { container } = render(
+      <PortfolioAllocationBreakdown
+        data={[
+          { name: "Equities", value: 925394.2 },
+          { name: "Cash", value: 900226.92 },
+        ]}
+        totalValue={1752848.73}
+        currency="USD"
+        onSelectionChange={() => undefined}
+      />,
+    );
+    expect(container.textContent).not.toContain("Reported category amounts exceed the portfolio value.");
+    expect(container.textContent).not.toContain("52.8%");
+    expect(container.textContent).not.toContain("51.4%");
+    expect(container.textContent).toContain("50.7% of gross assets");
+    expect(container.textContent).toContain("49.3% of gross assets");
+    expect(screen.getByText(/Gross holdings total \$1,825,621\.12/i)).toBeTruthy();
+    expect(screen.getByText("Gross assets")).toBeTruthy();
+  });
+
+  it("Residual BUG-10: demo portfolio-template.json total_value matches account_summary.ending_value and holdings sum", () => {
+    const templatePath = path.join(process.cwd(), "public/demo-mode/portfolio-template.json");
+    const raw = JSON.parse(fs.readFileSync(templatePath, "utf8")) as PortfolioData;
+    const holdingsSum = Number(
+      (raw.holdings ?? []).reduce((sum, h) => sum + Number(h.market_value ?? 0), 0).toFixed(2),
+    );
+    expect(raw.total_value).toBeCloseTo(holdingsSum, 2);
+    expect(raw.account_summary?.ending_value).toBeCloseTo(holdingsSum, 2);
+  });
+
+  it("Residual BUG-08: extractAgentTurnSavedStockVerdicts merges vault + local decisions and prefers newest verdict", () => {
+    const out = extractAgentTurnSavedStockVerdicts(
+      {
+        analysis_history: {
+          AMZN: [
+            {
+              ticker: "AMZN",
+              decision: "buy",
+              final_statement: "Older buy statement",
+              timestamp: "2026-12-20T10:00:00Z",
+            },
+          ],
+          TSLA: [
+            {
+              ticker: "TSLA",
+              decision: "reduce",
+              final_statement: "Trim into strength",
+              timestamp: "2026-12-28T10:00:00Z",
+            },
+          ],
+        },
+      },
+      {
+        AMZN: {
+          decision: "hold",
+          summary: "Fresh Hold verdict after 69% analysis",
+          timestamp: "2026-12-29T07:10:00Z",
+        },
+      },
+    );
+    expect(out.AMZN).toEqual({
+      decision: "HOLD",
+      summary: "Fresh Hold verdict after 69% analysis",
+      updated_at: "2026-12-29T07:10:00Z",
+    });
+    expect(out.TSLA?.decision).toBe("SELL");
   });
 });

@@ -18,6 +18,7 @@ import { Progress } from "@/components/ui/progress";
 import { HelperText } from "@/components/app-ui/typography";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { StreamingCursor } from "@hushh/morphy/ui/streaming-cursor";
+import { useAgentRimState } from "@/lib/agent/agent-edge-state";
 import { cn } from "@/lib/utils";
 
 /** `waiting` is paused on the person (e.g. a review), neither running nor done. */
@@ -403,8 +404,23 @@ export const AppStreamEventList = memo(function AppStreamEventList({
   );
 });
 
+export function AgentThinkingRim({ active, fault }: { active: boolean; fault: boolean }) {
+  const state = useAgentRimState({ active, fault });
+  if (!state) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 rounded-[inherit]"
+      data-agent-state={state}
+    >
+      <span data-agent-edge="true">{state === "starting" && <span data-agent-edge-trail="true" />}</span>
+    </span>
+  );
+}
+
 export type AppStreamSectionProps = {
   title: string;
+  rim?: ReactNode;
   /** Compact visible summary pill (e.g. "Used 3 tools · 1.2s") while preserving `title` for a11y. */
   summaryTitle?: string;
   /** Optional mark shown beside the compact live summary pill. */
@@ -429,6 +445,7 @@ export type AppStreamSectionProps = {
 
 export function AppStreamSection({
   title,
+  rim,
   summaryTitle,
   summaryMark,
   headerTrailing,
@@ -446,7 +463,7 @@ export function AppStreamSection({
   appearance = "surface",
 }: AppStreamSectionProps) {
   const isPlain = appearance === "plain";
-  const hasRunningStep = items.some((item) => (item.status ?? "running") === "running");
+  const hasRunningStep = !rim && items.some((item) => (item.status ?? "running") === "running");
   const trigger = (
     <CollapsibleTrigger asChild>
       <button
@@ -459,6 +476,7 @@ export function AppStreamSection({
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}
       >
+        {isPlain ? rim : null}
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {isPlain ? (
             summaryMark ? (
@@ -507,12 +525,14 @@ export function AppStreamSection({
       <div
         className={cn(
           "group/trace",
+          !isPlain && rim && "relative [&>[data-agent-state]]:-inset-px",
           appearance === "plain"
             ? "bg-transparent"
             : "rounded-[16px] border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 p-1 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[color-mix(in_oklab,var(--background)_92%,white_8%)] dark:shadow-none",
           className,
         )}
       >
+        {!isPlain ? rim : null}
         {headerTrailing ? (
           <div className="flex items-center justify-between gap-2">
             {trigger}
@@ -652,6 +672,17 @@ export function AppStreamPanel({
   );
   const showActivity = progressItems.length > 0 &&
     (showActivityTrace || (!isStreaming && activityNeedsAttention));
+  const hasThinking = thinkingItems.length > 0 || Boolean(thinkingContent);
+  const rim = (
+    <AgentThinkingRim
+      active={isStreaming}
+      fault={
+        isError ||
+        (activityNeedsAttention && progressItems.some((item) => item.status === "error")) ||
+        thinkingItems.some((item) => item.status === "error")
+      }
+    />
+  );
   const activityOpen =
     (isStreaming && (!collapseSingleLiveStep || progressItems.length >= 2)) ||
     activityNeedsAttention;
@@ -727,6 +758,7 @@ export function AppStreamPanel({
               showActivityTrace ? (
                 <AppStreamSection
                   title="Activity"
+                  rim={hasThinking ? undefined : rim}
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
                   summaryMark={isStreaming && progressItems.length === 1 ? liveFocusStep?.mark : undefined}
                   appearance={activityAppearance}
@@ -755,11 +787,12 @@ export function AppStreamPanel({
           </div>
         ) : null}
 
-        {thinkingItems.length > 0 || thinkingContent ? (
+        {hasThinking ? (
           <AppStreamSection
             // Auto-open while reasoning streams and no answer has begun; smoothly
             // collapse once the answer arrives so it never covers the response.
             title={thinkingTitle}
+            rim={rim}
             // Its own glyph. Both sections defaulted to the Activity icon, so a
             // turn that reasoned rendered two stacked collapsibles with the same
             // icon, the same chevron and the same shell -- which reads as the
@@ -799,7 +832,10 @@ export function AppStreamPanel({
             <span>{responsePendingLabel}</span>
           </div>
         ) : showResponsePending ? (
-          <div className="flex items-center py-0.5">{responsePendingLabel}</div>
+          <div className="relative flex w-fit max-w-full items-center rounded-full px-2.5 py-0.5">
+            {!showActivity && !hasThinking ? rim : null}
+            {responsePendingLabel}
+          </div>
         ) : null}
 
         {hasResponse ? (

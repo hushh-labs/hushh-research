@@ -8,8 +8,9 @@ import { FEED_STATE_CHANGED_EVENT } from "@/lib/feed/feed-events";
 import { FEED_LIVE_POLL_INTERVAL_MS } from "@/lib/feed/use-feed-live-refresh";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { markPeriodicTaskRan, registerPeriodicTask } from "@/lib/perf/idle-scheduler";
+import { DirectMessagesResourceService } from "@/lib/services/direct-messages-resource-service";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
-import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
 type MessageCountUser = { uid: string; getIdToken: () => Promise<string> };
 
@@ -42,22 +43,30 @@ export function useDirectMessagesUnreadCount(
       }
       const requestedRevision = ++revision;
       const generation = snapshotVaultUnlockGeneration();
+      const epoch = snapshotVaultSessionEpoch();
+      const lease = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
       const current = () => active && requestedRevision === revision;
       inFlight = true;
       try {
         const idToken = await user.getIdToken();
         if (!current()) return;
         const count = await DirectMessagesService.unreadCount({ idToken });
-        if (!current() || count === published) return;
+        if (!current()) return;
         const publish = () => {
           if (!current()) return;
+          // A mutation can discard the copy even when the count is unchanged.
+          if (ownerId && lease && isVaultSessionEpochCurrent(epoch) &&
+              DirectMessagesResourceService.peek(ownerId)?.unreadCount !== count) {
+            DirectMessagesResourceService.writeUnreadCount(ownerId, lease, count);
+          }
+          if (count === published) return;
           published = count;
           setSnapshot({ session, count });
         };
         // Only a passive recount can wait. Initial reads and live changes are immediate.
         // The unlock check covers that wait alone. On a first read it would drop the
         // count of anyone who unlocks while it loads, and leave no badge until the next poll.
-        if (published === null || invalidateInFlight) publish();
+        if (published === null || count === published || invalidateInFlight) publish();
         else cancelPublication = afterMotion(() => {
           if (isVaultUnlockGenerationCurrent(generation)) publish();
         });
@@ -111,5 +120,6 @@ export function useDirectMessagesUnreadCount(
     };
   }, [ownerId, session, taskId, user]);
 
-  return snapshot?.session === session ? snapshot.count : null;
+  if (snapshot?.session === session) return snapshot.count;
+  return user && ownerId ? DirectMessagesResourceService.peek(ownerId)?.unreadCount ?? null : null;
 }

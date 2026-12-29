@@ -111,6 +111,9 @@ export type AgentRuntimeState = {
 };
 
 const AgentRuntimeStateContext = createContext<AgentRuntimeState | null>(null);
+// Changes only with sign-in, vault, route, persona and voice. The full state
+// also changes each time the open screen reports what it shows.
+const AppRuntimeStateContext = createContext<AppRuntimeState | null>(null);
 
 function deriveTier(params: {
   signedIn: boolean;
@@ -520,9 +523,11 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
   );
 
   return (
-    <AgentRuntimeStateContext.Provider value={value}>
-      {children}
-    </AgentRuntimeStateContext.Provider>
+    <AppRuntimeStateContext.Provider value={appRuntimeState}>
+      <AgentRuntimeStateContext.Provider value={value}>
+        {children}
+      </AgentRuntimeStateContext.Provider>
+    </AppRuntimeStateContext.Provider>
   );
 }
 
@@ -532,6 +537,14 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
  */
 export function useAgentRuntimeStateOptional(): AgentRuntimeState | null {
   return useContext(AgentRuntimeStateContext);
+}
+
+/**
+ * Read only the app part. A hidden Chat used to render again for every list
+ * Feed loaded, because it read the full state for this one field.
+ */
+export function useAppRuntimeStateOptional(): AppRuntimeState | null {
+  return useContext(AppRuntimeStateContext);
 }
 
 /**

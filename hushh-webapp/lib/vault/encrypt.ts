@@ -6,7 +6,7 @@
  * Encrypts data with vault key before sending to server.
  * Uses AES-256-GCM (same as consent-protocol backend).
  */
-import { bytesToBase64 } from "@/lib/vault/base64";
+import { base64ToBytes, bytesToBase64 } from "@/lib/vault/base64";
 
 export interface EncryptedPayload {
   ciphertext: string;
@@ -65,8 +65,7 @@ function safeBase64Decode(str: string): Uint8Array {
 
   // 3. Decode
   try {
-    const binaryString = atob(base64);
-    return Uint8Array.from(binaryString, c => c.charCodeAt(0));
+    return base64ToBytes(base64);
   } catch (_e) {
     console.error("Failed to decode Base64 string");
     throw new Error("Invalid Base64 string format");

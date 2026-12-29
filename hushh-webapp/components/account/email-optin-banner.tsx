@@ -45,10 +45,10 @@ function writeDismissed(ownerId: string | null): void {
 
 /**
  * One-time Apple/Muse-style centered email alert permission dialog matching
- * One's `Allow notifications?` modal (`OneAppNotificationBanner`).
+ * One's `Allow notifications?` modal (`OneNotificationPermissionDialog`).
  *
  * Keeps the Dashboard 100% clean (zero persistent top/bottom banner or header
- * clutter), shares the single-prompt-per-visit gate with `OneAppNotificationBanner`
+ * clutter), shares the single-prompt-per-visit gate with `OneNotificationPermissionDialog`
  * so prompts never stack, and persists both `Allow` and `Not now` on the server
  * so the dialog never returns after sign-out or on another device.
  */

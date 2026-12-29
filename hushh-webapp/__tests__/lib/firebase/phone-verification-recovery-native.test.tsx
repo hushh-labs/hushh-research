@@ -59,7 +59,8 @@ describe("@feature_auth_reliability @trace_loop native phone verification recove
     else {
       expect(deletion).toHaveBeenCalledOnce(); expect(transfer).not.toHaveBeenCalled();
       expect(screen.getByLabelText("Recovery outcome")).toHaveTextContent("PHONE_LINKED_CLAIM_REQUIRED");
-      expect(AccountIdentityService.claimCurrentUserPhone).not.toHaveBeenCalled();
+      // Only the provider conflict asks the server; the deletion never replays the proof.
+      expect(AccountIdentityService.claimCurrentUserPhone).toHaveBeenCalledOnce();
       expect(mocks.phoneFinalize).not.toHaveBeenCalled();
     }
     deletion.mockRestore();
@@ -108,8 +109,9 @@ describe("@feature_auth_reliability @trace_loop native phone verification recove
     expect(screen.getByLabelText("Recovery outcome")).toHaveTextContent("PHONE_LINKED_DELETION_SUPPORT_REQUIRED");
     expect(signal.aborted).toBe(false);
     expect(observe).not.toHaveBeenCalled();
+    mocks.identityRefresh.mockResolvedValue({ phone_verified: true, phone_number: "+12025550101" });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check deletion again" })); });
-    expect(screen.getByLabelText("Recovery outcome")).toHaveTextContent("PHONE_LINKED_CLAIM_REQUIRED");
+    expect(screen.getByLabelText("Recovery outcome")).toHaveTextContent("verified");
     expect(signal.aborted).toBe(true);
     expect(confirm).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledOnce();

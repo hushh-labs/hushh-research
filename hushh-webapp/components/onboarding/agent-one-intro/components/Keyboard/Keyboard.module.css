@@ -52,6 +52,7 @@
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   pointer-events: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -100,25 +101,30 @@
   transition: translate 0.16s cubic-bezier(0.3, 0.7, 0.3, 1); /* motion-gate: allow literal-duration -- exact designer keycap press duration */
 }
 
-.key:hover .cap {
-  translate: 0 4px;
+/* Only for a real pointer: on a touch screen `:hover` stays on after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .key:hover .cap {
+    translate: 0 4px;
+  }
+
+  .main:hover .face {
+    filter: brightness(0.88);
+  }
+
+  .key.small:hover .cap {
+    translate: 0 1.5px;
+  }
 }
 
-.main:hover .face {
-  filter: brightness(0.88);
-}
-
-.key:active .cap {
+.key:is(:active, [data-pressed]) .cap {
   translate: 0 10px;
   /* motion-gate: allow literal-duration -- exact designer keycap active duration */
   transition-duration: 0.05s;
+  /* A little way in already, so that the first frame after the touch shows the key going down. */
+  transition-delay: -0.012s;
 }
 
-.key.small:hover .cap {
-  translate: 0 1.5px;
-}
-
-.key.small:active .cap {
+.key.small:is(:active, [data-pressed]) .cap {
   translate: 0 4px;
 }
 

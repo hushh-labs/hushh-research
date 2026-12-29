@@ -1,4 +1,4 @@
-import { degrees, f1, roundHalfEven } from '../../../lib/num';
+import { degrees, f1 } from '../../../lib/num';
 
 /** The wave that runs through the cloth. `x` counts back from the mascot, so it is below 0. */
 export const WAVE = {
@@ -8,12 +8,10 @@ export const WAVE = {
   seconds: 2.3,
 } as const;
 
-/** In how many steps a movement along the wave is written down. */
-const STEPS = 12;
 const turn = (2 * Math.PI) / WAVE.length;
 
-/** Height of the wave at x, a part `t` (0 to 1) of one wave later. */
-export const waveY = (x: number, t = 0) => WAVE.height * Math.sin(turn * (x + WAVE.length * t));
+/** Height of the wave at x. */
+const waveY = (x: number) => WAVE.height * Math.sin(turn * x);
 
 const slope = (x: number) => WAVE.height * turn * Math.cos(turn * x);
 
@@ -37,26 +35,27 @@ export function waveCurve(x0: number, x1: number, offset: number, backward = fal
   return { start: `${f1(first)} ${f1(waveY(first) + offset)}`, curve };
 }
 
-/** How far one wave is when you follow the cloth itself. */
-export const WAVE_ARC = Array.from({ length: 2000 }, (_, i) =>
-  Math.hypot(
-    WAVE.length / 2000,
-    waveY((WAVE.length * (i + 1)) / 2000) - waveY((WAVE.length * i) / 2000),
-  ),
-).reduce((sum, step) => sum + step, 0);
+/** How much longer the way along the cloth is than the straight way. */
+export const WAVE_STRETCH =
+  Array.from({ length: 2000 }, (_, i) =>
+    Math.hypot(
+      WAVE.length / 2000,
+      waveY((WAVE.length * (i + 1)) / 2000) - waveY((WAVE.length * i) / 2000),
+    ),
+  ).reduce((sum, step) => sum + step, 0) / WAVE.length;
 
-/** One value for every step of a wave, joined for an SVG animation. */
-export const eachStep = (value: (t: number) => string) =>
-  Array.from({ length: STEPS + 1 }, (_, i) => value(i / STEPS)).join(';');
+/** The steepest the cloth gets. */
+export const WAVE_TILT = degrees(Math.atan(WAVE.height * turn));
 
-/** Something small that lies on the cloth at x: how it goes up and down, and how it tilts. */
-export function onTheWave(x: number) {
-  const tilt = (t: number) =>
-    roundHalfEven(degrees(Math.atan(WAVE.height * turn * Math.cos(turn * x + 2 * Math.PI * t))), 1);
+/**
+ * A straight piece from x0 to x1 whose two ends lie on the wave: how far its middle rises, and
+ * how far it leans at most (as an angle).
+ */
+export function pieceOnTheWave(x0: number, x1: number) {
+  const half = (turn * (x1 - x0)) / 2;
   return {
-    y: roundHalfEven(waveY(x), 2),
-    tilt: tilt(0),
-    heights: eachStep((t) => `0 ${roundHalfEven(waveY(x, t), 2)}`),
-    tilts: eachStep(tilt),
+    middle: (x0 + x1) / 2,
+    rise: WAVE.height * Math.cos(half),
+    lean: degrees(Math.atan((2 * WAVE.height * Math.sin(half)) / (x1 - x0))),
   };
 }

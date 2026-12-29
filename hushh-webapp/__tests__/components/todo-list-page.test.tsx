@@ -27,6 +27,7 @@ import {
   type TodoItem,
 } from "@/lib/services/todo-list-pkm-service";
 import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import * as todoService from "@/lib/services/todo-list-pkm-service";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
@@ -149,6 +150,7 @@ vi.mock("@/components/vault/vault-unlock-dialog", () => ({
 describe("TodoListPage row actions", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    advanceVaultSessionEpoch();
     mocks.native = false;
     mocks.nativeFailed = false;
     mocks.retireForWeb.mockReset().mockResolvedValue(true);
@@ -180,6 +182,26 @@ describe("TodoListPage row actions", () => {
       saveState: "saved",
       fullBlob: {},
     });
+  });
+
+  it("keeps a prior task visible without mutation controls during refresh and clears it on denial", async () => {
+    const task = buildTodo({ id: "prior-display", title: "Prior private task" });
+    vi.mocked(TodoListPkmService.load).mockResolvedValueOnce({ tasks: [task] });
+    const first = render(<TodoListPage />);
+    await screen.findByText(task.title);
+    first.unmount();
+    let fail!: (cause: unknown) => void;
+    vi.mocked(TodoListPkmService.load).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const again = render(<TodoListPage />);
+    expect(screen.getByText(task.title)).toBeVisible();
+    expect(screen.queryByText("Loading your list…")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Mark Prior private task as completed" })).toBeDisabled();
+    await act(async () => fail({ status: 403 }));
+    expect(screen.queryByText(task.title)).toBeNull();
+    again.unmount();
+    vi.mocked(TodoListPkmService.load).mockReturnValueOnce(new Promise(() => {}));
+    render(<TodoListPage />);
+    expect(screen.queryByText(task.title)).toBeNull();
   });
 
   it.each(["once", "daily", "monthly", "last-day-of-month"] as const)("confirms a %s agent run and reads its completed result from the details", async choice => {

@@ -67,18 +67,10 @@ export function setTopShellTabSwipeState(
     const tabStrip = document.querySelector<HTMLElement>(
       `[data-top-shell-tab-set="${CSS.escape(tabSetId)}"]`,
     );
-    const hiddenRetainedOwner =
-      !tabStrip &&
-      Boolean(
-        document.querySelector(
-          `[data-retained-tab-pane="${CSS.escape(tabSetId)}"][hidden]`,
-        ),
-      );
-    if (!hiddenRetainedOwner) {
-      const styleOwner = tabStrip ?? document.documentElement;
-      if (styleOwner.style.getPropertyValue(variable) !== value) {
-        styleOwner.style.setProperty(variable, value);
-      }
+    // Without a strip there is nothing to move. One that mounts later starts
+    // from the saved state, so <html> is never written as a stand-in.
+    if (tabStrip && tabStrip.style.getPropertyValue(variable) !== value) {
+      tabStrip.style.setProperty(variable, value);
     }
   }
 

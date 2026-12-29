@@ -10,6 +10,7 @@ import {
 } from "@/lib/one-location/one-location-state-events";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationMapPreferences } from "@/lib/one-location/types";
+import { useVaultUnlockGeneration } from "@/lib/one-location/use-vault-unlock-generation";
 
 export type OneLocationMapPreferencesView = {
   preferences: OneLocationMapPreferences | null;
@@ -17,6 +18,12 @@ export type OneLocationMapPreferencesView = {
   error: string | null;
   refresh: (options?: { invalidate?: boolean }) => Promise<void>;
   commit: (value: OneLocationMapPreferences) => void;
+};
+
+type ScopedMapPreferencesEntry = {
+  userId: string;
+  unlockGeneration: number;
+  value: OneLocationMapPreferences;
 };
 
 export function publishOneLocationMapPreferences(
@@ -33,12 +40,21 @@ export function publishOneLocationMapPreferences(
 export function useOneLocationMapPreferences(params: {
   userId: string | null | undefined;
   vaultOwnerToken: string | null | undefined;
+  isVaultUnlocked?: boolean;
 }): OneLocationMapPreferencesView {
   const userId = params.userId ?? null;
   const vaultOwnerToken = params.vaultOwnerToken ?? null;
-  const [preferences, setPreferences] = useState<OneLocationMapPreferences | null>(
-    () => (userId ? OneLocationMapPreferencesResource.readPresentation(userId) : null),
-  );
+  const isVaultUnlocked = params.isVaultUnlocked;
+  const vaultUnlockGeneration = useVaultUnlockGeneration();
+  const [preferencesEntry, setPreferencesEntry] =
+    useState<ScopedMapPreferencesEntry | null>(() => {
+      if (!userId || isVaultUnlocked === false) return null;
+      if (!vaultOwnerToken && isVaultUnlocked !== true) return null;
+      const cached = OneLocationMapPreferencesResource.readPresentation(userId);
+      return cached
+        ? { userId, unlockGeneration: vaultUnlockGeneration, value: cached }
+        : null;
+    });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -55,18 +71,30 @@ export function useOneLocationMapPreferences(params: {
 
   const refresh = useCallback(
     async (options?: { invalidate?: boolean }) => {
-      if (!userId || !vaultOwnerToken) return;
+      if (!userId || !vaultOwnerToken || isVaultUnlocked === false) return;
       const revision = ++refreshRevisionRef.current;
+      const generation = vaultUnlockGeneration;
       if (options?.invalidate) {
         OneLocationMapPreferencesResource.invalidate(userId);
       }
-      setLoading(true);
+      // Keep revisit/background reconciliation calm when memory already holds
+      // this session's confirmed preferences.
+      const hasPresentation = Boolean(
+        OneLocationMapPreferencesResource.readPresentation(userId),
+      );
+      if (!hasPresentation) {
+        setLoading(true);
+      }
       try {
         const next = await OneLocationMapPreferencesResource.load(userId, () =>
           OneLocationService.getMapPreferences(vaultOwnerToken),
         );
         if (!mountedRef.current || refreshRevisionRef.current !== revision) return;
-        setPreferences(next);
+        setPreferencesEntry({
+          userId,
+          unlockGeneration: generation,
+          value: next,
+        });
         setError(null);
       } catch (caught) {
         if (!mountedRef.current || refreshRevisionRef.current !== revision) return;
@@ -81,7 +109,7 @@ export function useOneLocationMapPreferences(params: {
         }
       }
     },
-    [userId, vaultOwnerToken],
+    [isVaultUnlocked, userId, vaultOwnerToken, vaultUnlockGeneration],
   );
 
   const commit = useCallback(
@@ -89,26 +117,69 @@ export function useOneLocationMapPreferences(params: {
       if (!userId) return;
       refreshRevisionRef.current += 1;
       publishOneLocationMapPreferences(userId, value);
-      setPreferences(value);
+      setPreferencesEntry({
+        userId,
+        unlockGeneration: vaultUnlockGeneration,
+        value,
+      });
       setError(null);
     },
-    [userId],
+    [userId, vaultUnlockGeneration],
   );
 
   useEffect(() => {
     refreshRevisionRef.current += 1;
-    if (!userId || !vaultOwnerToken) {
-      setPreferences(null);
+    if (!userId || isVaultUnlocked === false) {
+      setPreferencesEntry(null);
       setLoading(false);
       setError(null);
       return;
     }
-    setPreferences(OneLocationMapPreferencesResource.readPresentation(userId));
+    const presentation = OneLocationMapPreferencesResource.readPresentation(userId);
+    if (!vaultOwnerToken) {
+      // Preserve in-session memory preferences across silent token renewal
+      // (same owner + same unlock generation + resource not discarded), while
+      // clearing immediately when vault lock/sign-out discards the resource or
+      // advances the unlock generation.
+      setPreferencesEntry((current) => {
+        if (!presentation) return null;
+        if (
+          current &&
+          current.userId === userId &&
+          current.unlockGeneration === vaultUnlockGeneration
+        ) {
+          return {
+            userId,
+            unlockGeneration: vaultUnlockGeneration,
+            value: presentation,
+          };
+        }
+        return isVaultUnlocked === true
+          ? {
+              userId,
+              unlockGeneration: vaultUnlockGeneration,
+              value: presentation,
+            }
+          : null;
+      });
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    setPreferencesEntry(
+      presentation
+        ? {
+            userId,
+            unlockGeneration: vaultUnlockGeneration,
+            value: presentation,
+          }
+        : null,
+    );
     void refresh();
-  }, [refresh, userId, vaultOwnerToken]);
+  }, [isVaultUnlocked, refresh, userId, vaultOwnerToken, vaultUnlockGeneration]);
 
   useEffect(() => {
-    if (!userId || !vaultOwnerToken) return;
+    if (!userId || !vaultOwnerToken || isVaultUnlocked === false) return;
     return subscribeToOneLocationStateChanges((detail) => {
       if (
         detail.userId !== userId ||
@@ -122,10 +193,10 @@ export function useOneLocationMapPreferences(params: {
       );
       void refresh();
     });
-  }, [refresh, userId, vaultOwnerToken]);
+  }, [isVaultUnlocked, refresh, userId, vaultOwnerToken]);
 
   useEffect(() => {
-    if (!userId || !vaultOwnerToken) return;
+    if (!userId || !vaultOwnerToken || isVaultUnlocked === false) return;
     const reconcile = () => {
       if (
         typeof document !== "undefined" &&
@@ -162,7 +233,16 @@ export function useOneLocationMapPreferences(params: {
       document.removeEventListener("visibilitychange", reconcile);
       removeLifecycle();
     };
-  }, [refresh, userId, vaultOwnerToken]);
+  }, [isVaultUnlocked, refresh, userId, vaultOwnerToken]);
+
+  const preferences =
+    userId &&
+    isVaultUnlocked !== false &&
+    preferencesEntry &&
+    preferencesEntry.userId === userId &&
+    preferencesEntry.unlockGeneration === vaultUnlockGeneration
+      ? preferencesEntry.value
+      : null;
 
   return { preferences, loading, error, refresh, commit };
 }

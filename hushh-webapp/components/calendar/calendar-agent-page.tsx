@@ -50,6 +50,8 @@ import {
   markCalendarSetupOAuthReturn,
 } from "@/lib/calendar/calendar-oauth-journey";
 import { calendarConnection, calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
+import { useStaleResource } from "@/lib/cache/use-stale-resource";
+import { calendarReadSession, calendarStatusCacheKey, calendarStatusCopy, forgetCalendarCopies, storeCalendarStatusCopy } from "@/lib/calendar/calendar-schedule-resource";
 import {
   GoogleCalendarService,
   type CalendarDisconnectReview,
@@ -77,6 +79,15 @@ import { waitForOAuthPopup } from "@/lib/profile/drive-oauth-popup";
 import { CalendarConnectIcon } from "./calendar-connect-icon";
 
 const CALENDAR_OAUTH_POPUP_TIMEOUT_MS = 120_000;
+
+/** The last copy is only listened to here; `refresh` is the page's one status read. */
+const noRead = async () => null;
+/** Worth painting from: a Calendar was connected, so there is a Schedule to show. */
+const hasCalendar = (status: GoogleCalendarStatus | null) => Boolean(status && (calendarConnection(status).connected || status.accounts?.length));
+/** Which logins are held, and with what access. When this changes, nothing read before may be shown again. */
+const connectionIdentity = (status: GoogleCalendarStatus) => JSON.stringify([status.connected, status.status, status.google_email ?? null, status.access_level ?? null,
+  status.calendar_list_access ?? false, status.unsupported_account_count ?? 0, (status.accounts ?? []).map(account => [account.account_id, account.status, account.connected,
+    account.google_email, account.access_level, account.calendar_list_access, account.grant_generation ?? null, account.credential_id ?? null])]);
 
 type CalendarAgentPageProps = {
   journeyVariant?: "workspace" | "onboarding";
@@ -135,15 +146,23 @@ export function CalendarAgentPage({
   }>({ identity, value: null, error: null });
   const status = statusSnapshot.identity === identity ? statusSnapshot.value : null;
   const statusError = statusSnapshot.identity === identity ? statusSnapshot.error : null;
+  const liveStatusRef = useRef(status);
+  liveStatusRef.current = status;
+  // Moves only when a Calendar login really changed. A counter of status reads would re-read every tab on each visit.
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  // The last copy paints the Schedule while the status is read. It is never the connection itself: every
+  // decision and `onConnectionStateChange` below use `status`.
+  const statusCopy = useStaleResource<GoogleCalendarStatus | null>({ cacheKey: calendarStatusCacheKey(userId ?? ""), enabled: false, load: noRead }).data;
+  const paintedStatus = status ?? (userId && !connectionPending && journeyVariant === "workspace" && hasCalendar(statusCopy) ? statusCopy : null);
   // A verified connect/disconnect supersedes any earlier status request.
-  const setStatus = (value: GoogleCalendarStatus | ((current: GoogleCalendarStatus | null) => GoogleCalendarStatus)) => {
+  const setStatus = (value: GoogleCalendarStatus) => {
     statusRequestRef.current += 1;
-    setStatusSnapshot((current) => ({
-      identity,
-      error: null,
-      value: typeof value === "function"
-        ? value(current.identity === identity ? current.value : null) : value,
-    }));
+    if (userId) {
+      forgetCalendarCopies(userId);
+      if (hasCalendar(value)) storeCalendarStatusCopy(userId, value);
+    }
+    setConnectionRevision(current => current + 1);
+    setStatusSnapshot({ identity, error: null, value });
   };
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
@@ -154,6 +173,7 @@ export function CalendarAgentPage({
   const [disconnectReview, setDisconnectReview] = useState<CalendarDisconnectReview | null>(null);
   /** Open the removal dialog for one account, bound to that account as it is shown now. */
   const reviewDisconnect = (accountId = "default") => {
+    if (!status) return;
     setDisconnectAccountId(accountId);
     setDisconnectReview(calendarDisconnectReview(status, accountId));
     setDisconnectConfirmOpen(true);
@@ -196,11 +216,24 @@ export function CalendarAgentPage({
       error: null,
     }));
     try {
-      const idToken = await currentUser.getIdToken();
-      if (!isCurrent()) return null;
-      const next = await GoogleCalendarService.status(idToken, operationOwnerId);
-      if (!isCurrent()) return null;
+      let session = "";
+      let next!: GoogleCalendarStatus;
+      // An unlock, a token renewal or a removal elsewhere overtakes the answer: read it once more.
+      for (let read = 0; read < 2 && session !== calendarReadSession(); read++) {
+        session = calendarReadSession();
+        const idToken = await currentUser.getIdToken();
+        if (!isCurrent()) return null;
+        next = await GoogleCalendarService.status(idToken, operationOwnerId);
+        if (!isCurrent()) return null;
+      }
       if (next.private_agent_required || knownConnectorCustody(operationOwnerId) === true) preloadHostedGoogleConnect();
+      const before = liveStatusRef.current ?? calendarStatusCopy(operationOwnerId);
+      const settled = session === calendarReadSession();
+      if (before && connectionIdentity(before) !== connectionIdentity(next)) {
+        forgetCalendarCopies(operationOwnerId);
+        setConnectionRevision(current => current + 1);
+      }
+      if (settled && hasCalendar(next)) storeCalendarStatusCopy(operationOwnerId, next);
       setStatusSnapshot({ identity, value: next, error: null });
       return next;
     } catch (error) {
@@ -733,7 +766,7 @@ export function CalendarAgentPage({
       </AlertDialog></NativeCalendarReactOnly>
   );
 
-  const hasWorkspace = (connected || Boolean(status?.accounts?.length)) && journeyVariant === "workspace" && Boolean(user && userId && status);
+  const hasWorkspace = hasCalendar(paintedStatus) && journeyVariant === "workspace" && Boolean(user && userId);
   const nativeRoot: CalendarNativeSection[] = [{ key: "connection", rows: [
     { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
     ...(!status && statusError ? [{ key: "retry", label: "Try again", run: refresh }] : []),
@@ -758,9 +791,20 @@ export function CalendarAgentPage({
     void connect("manage", true, false, undefined, setup);
   };
 
-  if ((connected || Boolean(status?.accounts?.length)) && journeyVariant === "workspace" && user && userId && status) {
+  const retryConnection = () => {
+    void refresh().catch(() => toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast }));
+  };
+
+  if (hasWorkspace && user && userId && paintedStatus) {
+    // A failed check is said on the page. The copy stays, and its actions stay off until a check succeeds.
+    const statusNotice = statusError ? (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 pt-3">
+        <p className={`${presentationStyles.support} text-muted-foreground`}>{statusError}</p>
+        <CalendarCompactAction type="button" onClick={retryConnection}>Try again</CalendarCompactAction>
+      </div>
+    ) : null;
     return <NativeCalendarRoute frame={nativeFrame} model={nativeModel}>
-      <CalendarConnectedWorkspace userId={userId} status={status} busy={busy}
+      <CalendarConnectedWorkspace userId={userId} status={paintedStatus} connectionLive={status !== null} busy={busy}
         onConnect={(access, includeCalendarList) => { void connect(access, includeCalendarList); }}
         onAddAccount={() => { void connect("manage", true, true); }}
         ownerName={user.displayName}
@@ -771,16 +815,12 @@ export function CalendarAgentPage({
         onDisconnectAccount={reviewDisconnect}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
         onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; reviewDisconnect("default"); }}
-        connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
+        connectionNotice={statusNotice || popupWaitingNotice ? <>{statusNotice}{popupWaitingNotice}</> : null} getIdToken={() => user.getIdToken()} connectionRevision={connectionRevision} />
       {disconnectDialog}
       {unlockDialog}
       {transitionDialog}
     </NativeCalendarRoute>;
   }
-
-  const retryConnection = () => {
-    void refresh().catch(() => toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast }));
-  };
 
   return (
     <NativeCalendarRoute frame={nativeFrame} model={nativeModel}><AppPageShell ref={nativeFrame}

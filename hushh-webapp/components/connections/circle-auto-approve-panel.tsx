@@ -126,7 +126,6 @@ export function CircleAutoApprovePanel({
       setLabel("");
       setNlPolicyFilter("");
       setAdding(false);
-      morphyToast.success("Circle auto-approve rule saved.");
     } catch (error) {
       if (isCurrent()) {
         const message =
@@ -189,7 +188,6 @@ export function CircleAutoApprovePanel({
       await deletePodCircleRule(ruleId, { isCurrent });
       if (isCurrent()) {
         setRules((prev) => prev.filter((item) => item.ruleId !== ruleId));
-        morphyToast.success("Circle rule removed.");
       }
     } catch {
       if (isCurrent()) {

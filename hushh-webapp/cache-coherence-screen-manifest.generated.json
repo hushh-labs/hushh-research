@@ -6291,7 +6291,7 @@
       "route_contract_present": true,
       "evidence": {
         "cache_service": false,
-        "use_stale_resource": false,
+        "use_stale_resource": true,
         "device_cache": false,
         "secure_cache": false,
         "cache_sync": false,
@@ -6302,9 +6302,7 @@
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": [
-        "no local cache primitive detected in page/contract source"
-      ]
+      "findings": []
     },
     {
       "route": "/one/setup/cloud",
@@ -8234,5 +8232,5 @@
       ]
     }
   ],
-  "content_sha256": "1a57b85884ec6844dc432df25ef69a4ae5873a25e77e1b60a1fc567fa6566d9b"
+  "content_sha256": "a5094e300d1632299e07e9cbbf51396cc670ef399f98040f743a5658a85a9898"
 }

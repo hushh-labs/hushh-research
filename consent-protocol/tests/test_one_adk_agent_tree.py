@@ -4464,6 +4464,8 @@ class TestBackendDirectLocationReadTools:
 
         assert result["status"] == "ok"
         by_id = {row["id"]: row for row in result["circles"]}
+        for cid in ("c-sms-empty", "c-sms-one", "c-sms-two", "c-trusted", "c-family"):
+            assert "memberCount" not in by_id[cid]
         assert by_id["c-sms-empty"]["memberSummary"] == "No emergency contacts yet"
         assert by_id["c-sms-empty"]["otherMemberCount"] == 0
         assert by_id["c-sms-one"]["memberSummary"] == "1 emergency contact"
@@ -4482,6 +4484,45 @@ class TestBackendDirectLocationReadTools:
             "Only you · Owner",
             "4 people · Owner",
         ]
+
+    @pytest.mark.asyncio
+    async def test_list_my_location_circles_handles_pod_sms_circle_without_system_kind(self):
+        state = self._authorized_state()
+        pod_state = {
+            "circles": [
+                {
+                    "id": "c-sms",
+                    "name": "SMS Circle",
+                    "kind": "custom",
+                    "memberCount": 2,
+                    "role": "owner",
+                },
+                {
+                    "id": "c-solo",
+                    "name": "Contacts",
+                    "kind": "custom",
+                    "memberCount": 1,
+                    "role": "owner",
+                },
+            ]
+        }
+        with (
+            self._auth_patch(),
+            patch(
+                "hushh_mcp.one_adk.action_tools._pod_location_state",
+                new=AsyncMock(return_value=pod_state),
+            ),
+        ):
+            result = await list_my_location_circles(_tool_context(state))
+
+        assert result["status"] == "ok"
+        by_id = {row["id"]: row for row in result["circles"]}
+        assert "memberCount" not in by_id["c-sms"]
+        assert by_id["c-sms"]["memberSummary"] == "1 emergency contact"
+        assert by_id["c-sms"]["otherMemberCount"] == 1
+        assert "memberCount" not in by_id["c-solo"]
+        assert by_id["c-solo"]["memberSummary"] == "Only you"
+        assert by_id["c-solo"]["otherMemberCount"] == 0
 
     @pytest.mark.asyncio
     async def test_list_my_location_shares_reads_active_owner_grants(self):

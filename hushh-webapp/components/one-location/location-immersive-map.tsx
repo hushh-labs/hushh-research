@@ -3561,7 +3561,6 @@ export function LocationImmersiveMap({
     try {
       await focusSelfPoint(point, { animate: true, select: true });
       if (demoMode) {
-        toast.success("Centered on your device location.", { className: connectTypography.toast });
         return;
       }
       // Ghost Mode used to stop here, and that was the bug.

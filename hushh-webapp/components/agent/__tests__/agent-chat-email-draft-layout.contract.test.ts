@@ -168,7 +168,7 @@ describe("History caller authority", () => {
     await Promise.all([list, rename]);
     if (transition === "current") {
       expect(deps.setConversations).toHaveBeenCalled();
-      expect(deps.toast.success).toHaveBeenCalledWith("Agent chat renamed.");
+      expect(deps.toast.success).not.toHaveBeenCalled();
       expect(deps.dispatchAgentChatTitlesChanged).toHaveBeenCalledExactlyOnceWith("history-owner");
       expect(deps.historyListOwner.current).toEqual({ auth: admittedAuth, epoch: admittedEpoch });
     } else {
