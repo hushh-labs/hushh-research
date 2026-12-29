@@ -1,6 +1,7 @@
 "use client";
 
-import { v5 as uuidv5, validate as isUuid } from "uuid";
+import { v5 as uuidv5 } from "uuid";
+import { isDurableAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
 
 // A tab remembers only the opaque route. Unlock and owner-checked history
 // loading still decide whether there is a conversation to display.
@@ -15,7 +16,7 @@ export function selectedInAppChat(ownerId: string): string | null {
   try {
     const key = selectionKey(ownerId);
     const pointer = window.sessionStorage.getItem(key);
-    const selected = pointer && isUuid(pointer) ? pointer : null;
+    const selected = pointer && isDurableAgentConversationId(pointer) ? pointer : null;
     if (pointer !== selected) window.sessionStorage.removeItem(key);
     selectedByOwner.set(ownerId, selected);
     return selected;
@@ -30,8 +31,11 @@ export function rememberInAppChat(ownerId: string, conversationId: string | null
   try {
     const key = selectionKey(ownerId);
     // Local placeholders and notification slugs must never enter storage.
-    if (conversationId && isUuid(conversationId)) window.sessionStorage.setItem(key, conversationId);
-    else window.sessionStorage.removeItem(key);
+    if (conversationId && isDurableAgentConversationId(conversationId)) {
+      window.sessionStorage.setItem(key, conversationId);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
   } catch {
     // A restricted tab can still navigate using its in-memory selection.
   }

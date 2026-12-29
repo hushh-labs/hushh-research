@@ -22,6 +22,7 @@ import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { useVault } from "@/lib/vault/vault-context";
+import { isDurableAgentConversationId } from "@/lib/agent/agent-chat-turn-watch";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -31,11 +32,17 @@ function HomeContent() {
   const { replace } = router;
   const searchParams = useSearchParams();
   const redirectPath = searchParams.get("redirect") || "";
+  const requestedConversation = (searchParams.get("conversation") || "").trim();
+  const conversationReturnTo = isDurableAgentConversationId(requestedConversation)
+    ? `${ROUTES.HOME}?${new URLSearchParams({ conversation: requestedConversation }).toString()}`
+    : "";
   const inviteMarkers = searchParams.getAll("invite");
   const isOneInvitation =
     inviteMarkers.length === 1 && inviteMarkers[0] === "one" && !redirectPath;
   const loginReturnTo =
-    redirectPath || (isOneInvitation ? INVITE_TO_ONE_PATH : searchParams.get("return_to") ?? "");
+    redirectPath ||
+    conversationReturnTo ||
+    (isOneInvitation ? INVITE_TO_ONE_PATH : searchParams.get("return_to") ?? "");
   const loginUrl = loginReturnTo
     ? `${ROUTES.LOGIN}?redirect=${encodeURIComponent(loginReturnTo)}`
     : ROUTES.LOGIN;

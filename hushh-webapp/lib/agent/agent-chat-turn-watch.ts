@@ -19,9 +19,16 @@ export const AGENT_TURN_STOP_SENT_REASON = "hussh:agent-turn-stop-sent";
 export const AGENT_TURN_WATCH_WINDOW_MS = 310_000;
 
 const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
+const DURABLE_CONVERSATION_ID =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i;
 
 export function isAgentConversationId(value: unknown): value is string {
   return typeof value === "string" && CONVERSATION_ID.test(value);
+}
+
+/** Validated durable conversation id: hyphenated UUID or 32-hex server session id. */
+export function isDurableAgentConversationId(value: unknown): value is string {
+  return typeof value === "string" && DURABLE_CONVERSATION_ID.test(value);
 }
 
 type AttachedTurn = {
@@ -170,7 +177,7 @@ export function waitForWatchedAgentTurn(
 
 /** Ask the mounted chat to open a conversation (a notice's Open, a push tap). */
 export function requestOpenAgentConversation(ownerId: string, conversationId: string): void {
-  if (!ownerId || !isAgentConversationId(conversationId)) return;
+  if (!ownerId || !isDurableAgentConversationId(conversationId)) return;
   for (const listener of openListeners) listener({ ownerId, conversationId });
 }
 
