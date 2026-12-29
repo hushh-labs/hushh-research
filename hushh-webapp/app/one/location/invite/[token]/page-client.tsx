@@ -66,7 +66,7 @@ function InviterIdentity({ label }: { label: string }) {
   const match = label.match(/^(?:(.*?)\s*[-–—]\s*)?[*•●xX]{2,}\s*(\d{4})\s*$/u);
   return (
     <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-2 gap-y-1">
-      <span data-location-type-role="row-description" className="min-w-0 [overflow-wrap:anywhere]">{match ? match[1]?.trim() || "A trusted person" : label}</span>
+      <span data-location-type-role="row-description" className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">{match ? match[1]?.trim() || "A trusted person" : label}</span>
       {match ? <span data-location-type-role="row-description" className="inline-block whitespace-nowrap tabular-nums" aria-label={`Phone ending in ${match[2]}`}>•••• {match[2]}</span> : null}
     </span>
   );
@@ -184,12 +184,16 @@ export default function OneLocationCircleInvitePageClient({
     void AccountIdentityService.syncCurrentUser(auth.user)
       .then((identity) => {
         if (cancelled) return;
-        if (typeof identity?.phone_verified !== "boolean") {
+        const resolved =
+          typeof identity?.phone_verified === "boolean"
+            ? identity
+            : AccountIdentityService.peekCachedIdentity?.(auth.userId)?.data;
+        if (typeof resolved?.phone_verified !== "boolean") {
           setPhoneCheckError(true);
           return;
         }
         setPhoneVerificationRequired(
-          !AccountIdentityService.hasVerifiedPhone(identity),
+          !AccountIdentityService.hasVerifiedPhone(resolved),
         );
       })
       .catch((syncError) => {
@@ -301,37 +305,43 @@ export default function OneLocationCircleInvitePageClient({
     // visible viewport. The scroll root already fills the screen.
     <main data-location-type-scale="connect" data-location-type-context="flow" className="bg-background text-foreground">
       <div className="mx-auto flex w-full max-w-[720px] flex-col px-5 pb-10 pt-[max(48px,calc(env(safe-area-inset-top)+28px))] sm:px-6 sm:pt-[max(64px,calc(env(safe-area-inset-top)+40px))]">
-        <div className="space-y-6 rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-5 shadow-none sm:p-6">
-          <div className="flex items-start gap-4">
+        <div className="space-y-5 rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-5 shadow-none sm:p-6">
+          <div className="flex items-center gap-3">
             <div
-              className={`flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] ${headerTone.tile} ${headerTone.glyph}`}
+              className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[11px] ${headerTone.tile} ${headerTone.glyph}`}
             >
               {error ? (
-                <AlertTriangle className="h-[17px] w-[17px]" aria-hidden="true" />
+                <AlertTriangle className="h-[18px] w-[18px]" aria-hidden="true" />
               ) : claimed ? (
-                <CheckCircle2 className="h-[17px] w-[17px]" aria-hidden="true" />
+                <CheckCircle2 className="h-[18px] w-[18px]" aria-hidden="true" />
               ) : (
-                <MapPin className="h-[17px] w-[17px]" aria-hidden="true" />
+                <MapPin className="h-[18px] w-[18px]" aria-hidden="true" />
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <div data-location-type-role="row-description" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+              <div data-location-type-role="row-description" className="text-[12px] font-normal leading-4 tracking-normal text-muted-foreground">
                 Invitation
               </div>
-              <h1 data-location-type-role="flow-title" className="ui-text-agent-title mt-1">
+              <h1 data-location-type-role="flow-title" className="ui-text-agent-title mt-0.5">
                 Connect on One
               </h1>
-              <p className="ui-text-page-subtitle mt-3 text-muted-foreground">
-                {loading
-                  ? "Checking Invite to One link."
-                  : error
-                    ? error
-                    : claimed
-                      ? "You're connected on One."
-                      : <><InviterIdentity label={ownerLabel(invite)} /><span data-location-type-role="row-description" className="mt-1 block">invited you to connect.</span></>}
-              </p>
             </div>
           </div>
+
+          <p className="ui-text-page-subtitle text-muted-foreground">
+            {loading
+              ? "Checking Invite to One link."
+              : error
+                ? error
+                : claimed
+                  ? "You're connected on One."
+                  : (
+                    <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                      <InviterIdentity label={ownerLabel(invite)} />
+                      <span data-location-type-role="row-description">invited you to connect.</span>
+                    </span>
+                  )}
+          </p>
 
           {loading ? (
             <div className="space-y-3">
@@ -343,11 +353,15 @@ export default function OneLocationCircleInvitePageClient({
 
           {!loading && !invite ? (
             unavailable ? (
-              <div className="space-y-3">
-                <p data-location-type-role="row-description" className="text-sm text-muted-foreground">Ask the person who invited you for a new link.</p>
-                <Button asChild className="min-h-11 w-full rounded-full"><Link href={ROUTES.ONE_HOME}>Open One</Link></Button>
+              <div className="flex flex-col items-center gap-3">
+                <p data-location-type-role="row-description" className="text-center text-sm text-muted-foreground">Ask the person who invited you for a new link.</p>
+                <Button asChild size="standard" className="w-auto rounded-full px-6"><Link href={ROUTES.ONE_HOME}>Open One</Link></Button>
               </div>
-            ) : <Button data-location-type-role="primary-action" size="standard" onClick={() => setInviteLoadAttempt((attempt) => attempt + 1)} className="min-h-11 w-full rounded-full">Try again</Button>
+            ) : (
+              <div className="flex justify-center">
+                <Button data-location-type-role="primary-action" size="standard" onClick={() => setInviteLoadAttempt((attempt) => attempt + 1)} className="w-auto rounded-full px-6">Try again</Button>
+              </div>
+            )
           ) : null}
 
           {!loading && invite ? (
@@ -360,8 +374,6 @@ export default function OneLocationCircleInvitePageClient({
                 </p>
               ) : null}
 
-              <p data-location-type-role="row-description" className="text-[15px] leading-5 text-muted-foreground">Your location stays private until you choose to share it.</p>
-
               {claimError ? (
                 <div data-location-type-role="row-description"
                   className={`rounded-[var(--app-card-radius-compact)] p-4 text-[15px] leading-5 ${CLAIM_FAILURE_TONE.tile} ${CLAIM_FAILURE_TONE.glyph}`}
@@ -371,50 +383,55 @@ export default function OneLocationCircleInvitePageClient({
               ) : null}
 
               {phoneCheckError ? (
-                <div role="alert" className="space-y-2">
-                  <p data-location-type-role="row-description" className="text-sm text-muted-foreground">Couldn't check your account. Please try again.</p>
-                  <Button data-location-type-role="primary-action" size="standard" onClick={() => setPhoneCheckAttempt((attempt) => attempt + 1)} className="min-h-11 w-full rounded-full">Try again</Button>
+                <div role="alert" className="flex flex-col items-center gap-3">
+                  <p data-location-type-role="row-description" className="text-center text-sm text-muted-foreground">
+                    Couldn&apos;t load this invitation right now. Please try again.
+                  </p>
+                  <Button data-location-type-role="primary-action" size="standard" onClick={() => setPhoneCheckAttempt((attempt) => attempt + 1)} className="w-auto rounded-full px-6">Try again</Button>
                 </div>
               ) : auth.loading || checkingPhone ? (
-                <Button data-location-type-role="primary-action" disabled className="h-11 rounded-full">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                  {auth.loading ? "Checking sign in" : "Checking phone"}
-                </Button>
+                <div className="flex justify-center">
+                  <Button data-location-type-role="primary-action" size="standard" disabled className="w-auto rounded-full px-6">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                    {auth.loading ? "Checking sign in" : "Checking phone"}
+                  </Button>
+                </div>
               ) : phoneVerificationRequired ? (
-                <div className="space-y-2">
-                <Button asChild className="min-h-11 w-full rounded-full">
-                  <Link href={buildPhoneMandateRoute(invitePath)}>
-                    <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
-                    Accept invitation
-                  </Link>
-                </Button>
-                <p data-location-type-role="row-description" className="text-center text-[13px] text-muted-foreground">Verify your phone to accept this invitation.</p>
+                <div className="flex justify-center">
+                  <Button asChild size="standard" className="w-auto rounded-full px-6">
+                    <Link href={buildPhoneMandateRoute(invitePath)}>
+                      <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
+                      Accept invitation
+                    </Link>
+                  </Button>
                 </div>
               ) : !isVaultUnlocked || !vaultOwnerToken ? (
-                <div className="space-y-2">
-                <Button asChild className="min-h-11 w-full rounded-full">
-                  <Link href={buildProfileVaultRoute(invitePath)}>
-                    <ShieldCheck className="mr-2 h-4 w-4" aria-hidden="true" />
-                    Accept invitation
-                  </Link>
-                </Button>
-                <p data-location-type-role="row-description" className="text-center text-[13px] text-muted-foreground">Unlock your private place to continue.</p>
+                <div className="flex flex-col items-center gap-2">
+                  <Button asChild size="standard" className="w-auto rounded-full px-6">
+                    <Link href={buildProfileVaultRoute(invitePath)}>
+                      <ShieldCheck className="mr-2 h-4 w-4" aria-hidden="true" />
+                      Accept invitation
+                    </Link>
+                  </Button>
+                  <p data-location-type-role="row-description" className="text-center text-[13px] text-muted-foreground">Unlock your private place to continue.</p>
                 </div>
               ) : (
-                <Button data-location-type-role="primary-action"
-                  size="prominent"
-                  data-location-action-fit=""
-                  onClick={() => void handleClaim()}
-                  disabled={!canClaim || claiming}
-                  className="h-auto w-full rounded-full py-3"
-                >
-                  {claiming ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
-                  )}
-                  {claiming ? "Accepting invitation…" : "Accept invitation"}
-                </Button>
+                <div className="flex justify-center">
+                  <Button data-location-type-role="primary-action"
+                    size="standard"
+                    data-location-action-fit=""
+                    onClick={() => void handleClaim()}
+                    disabled={!canClaim || claiming}
+                    className="w-auto rounded-full px-6"
+                  >
+                    {claiming ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
+                    )}
+                    {claiming ? "Accepting invitation…" : "Accept invitation"}
+                  </Button>
+                </div>
               )}
             </div>
           ) : null}

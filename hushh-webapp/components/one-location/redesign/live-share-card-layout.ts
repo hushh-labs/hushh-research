@@ -27,7 +27,7 @@ export const LIVE_SHARE_HEADER_CLASSNAME =
  * so it is not allowed to be the 36px the denser list rows use.
  */
 export const LIVE_SHARE_ACTION_CLASSNAME =
-  "h-11 shrink-0 rounded-full px-4 text-[15px] font-semibold leading-5";
+  "shrink-0 rounded-full px-4 text-[14px] font-semibold leading-5";
 
 /**
  * A name is unbounded. It wraps rather than truncating: "Sharing with Priyan…"
@@ -61,7 +61,7 @@ export const LIVE_SHARE_FOOTER_ROW_CLASSNAME =
 
 /** Primary CTA: full width only when the 320px layout needs to stack. */
 export const LIVE_SHARE_PRIMARY_ACTION_CLASSNAME =
-  "h-11 min-h-11 w-full rounded-full bg-[color:var(--app-accent)] px-2.5 font-[family-name:var(--font-app-body)] text-[15px] font-semibold leading-5 tracking-[-0.01em] text-[color:var(--app-accent-fg)] transition-[background-color,transform] hover:bg-[color:var(--app-accent)]/90 min-[360px]:w-auto sm:px-5";
+  "w-full rounded-full bg-[color:var(--app-accent)] px-4 font-[family-name:var(--font-app-body)] text-[14px] font-semibold leading-5 tracking-[-0.01em] text-[color:var(--app-accent-fg)] transition-[background-color,transform] hover:bg-[color:var(--app-accent)]/90 min-[360px]:w-auto sm:px-5";
 
 /** Secondary CTA follows the same responsive width without competing visually. */
 export const LIVE_SHARE_SECONDARY_ACTION_CLASSNAME =

@@ -726,7 +726,7 @@ describe("SaveMySoul", () => {
 
   it("keeps the Location header contract", () => {
     expect(SOURCE).toContain('eyebrow="Location"');
-    expect(SOURCE).toContain('title="SMS"');
+    expect(SOURCE).toContain('title="Save My Soul"');
     expect(SOURCE).not.toContain("fixed inset-0");
     expect(SOURCE).not.toMatch(/\bz-\[\d+\]/);
     expect(SOURCE).not.toContain("100dvh");

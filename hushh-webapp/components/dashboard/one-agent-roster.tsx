@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import {
   CaretRightIcon,
@@ -980,6 +980,12 @@ export function OneAgentRosterBody({ model }: {
           id="one-agents-heading"
           data-profile-role="header"
           className="min-w-0 whitespace-nowrap"
+          style={
+            {
+              "--profile-type-header-size": "1.25rem",
+              "--profile-type-header-line": "1.3",
+            } as CSSProperties
+          }
         >
           Agents ({modes.length})
         </PageTitle>

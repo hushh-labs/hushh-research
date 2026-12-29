@@ -20,7 +20,7 @@ export const AppleTrashIcon = forwardRef<SVGSVGElement, CanonicalIconProps & { i
         className={cn(className, !inheritColor && "!text-[color:var(--app-destructive)]")}
         style={inheritColor ? style : { ...style, color: "var(--app-destructive)" }}
         data-canonical-icon="true"
-        data-trash-icon="true"
+        data-trash-icon={inheritColor ? undefined : "true"}
       />
     );
   },

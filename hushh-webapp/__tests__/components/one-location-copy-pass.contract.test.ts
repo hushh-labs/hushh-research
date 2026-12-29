@@ -216,12 +216,12 @@ describe("One Location — the Ask for location trail agrees with the screen", (
     );
     // …and the hub row that opens it names the same thing.
     expect(HUB_SOURCE).toContain(`title="${last}"`);
-    // Ask Step 2 drops the competing "Request Location" label on the recipient
-    // rail while Share Step 2 labels its rail "Sharing with" so Edit never floats.
+    // Share is a single merged screen without a separate "Sharing with" rail;
+    // Ask Step 2 drops the competing "Request Location" label on the recipient rail.
     expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Request Location"/,
     );
-    expect(HUB_SOURCE).toMatch(
+    expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Sharing with"/,
     );
   });
