@@ -146,6 +146,17 @@ verify_privileged_release_inputs(sys.argv[1], sys.argv[2])
 PY
 ```
 
+### Frontend and native changes first
+
+A change under `hushh-webapp/` that touches no API needs no backend image, no Private Pod deployment and no hosted run to show its result. Do not push it to find out whether it works.
+
+1. Run the web app here against the hosted Dev backend, or the local one if the change needs it. Repeat the exact action a person takes, both opening and closing, at `390px` and `1280px`.
+2. For a gesture, an animation or a native bar, build the bundle once with `npm run cap:build`, sync only the platform you test, and update the app in place on the leased phone or a simulator. On Android use the `perf` build type. Never uninstall, clear data or sign a person out to do this.
+3. Record the build, the device, three runs and the median. A desktop browser shows that the behavior is right. Only the phone shows that it is smooth.
+4. Push one finished batch. Hosted checks run beside this work and confirm it. They are not where a visible fault is first found.
+
+One bundle or native build runs at a time on a machine. Say plainly when a phone was not available and what that leaves unproven.
+
 ### Native restart playbook (agent-driven)
 
 1. Prefer hot reload. With `--reload`, backend edits restart the worker automatically.
