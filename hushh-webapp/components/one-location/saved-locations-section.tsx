@@ -1202,7 +1202,6 @@ export function SavedLocationsSection({
       setLocations(sortSavedLocationsForDisplay(next));
       setLocationsSession(displaySession);
       setExpandedId(null);
-      toast.success("Added to favorites.", { className: connectTypography.toast });
     } catch {
       if (isCurrentVaultSession(session)) toast.error("Couldn't add to favorites. Try again.", { className: connectTypography.toast });
     } finally {
