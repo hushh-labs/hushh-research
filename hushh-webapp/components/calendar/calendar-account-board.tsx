@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
@@ -584,7 +585,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return outcome;
   };
   const changeFailed = (failure: unknown, done: readonly string[] = []) => morphyToast.error(
-    [...done.map(line => `${line}.`), failure instanceof Error ? failure.message : "Calendar couldn't be changed. Try again."].join(" "),
+    [...done.map(line => `${line}.`), userSafeToastErrorMessage(failure, "Calendar couldn't be changed. Try again.")].join(" "),
     { className: presentationStyles.toast });
   const keepMeeting = async (kept: CalendarEventSummary, others: CalendarEventSummary[]) => {
     if (busy || actionBusy) return;

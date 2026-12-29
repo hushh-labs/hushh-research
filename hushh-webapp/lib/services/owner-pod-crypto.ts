@@ -18,6 +18,54 @@ export class OwnerPodError extends Error {
   }
 }
 
+export const OWNER_POD_CONNECTION_ERROR_MESSAGE =
+  "Your private agent could not be reached from this browser session. Check Hosting settings and try again.";
+
+export const OWNER_POD_CONNECTION_TOAST_MESSAGE =
+  "Can't reach your private agent. Check Hosting settings.";
+
+const OWNER_POD_ERROR_CODE_PATTERN =
+  /^(?:POD_DIRECT_UNAVAILABLE:|SELF_ENROLL_FAILED:|POD_ENROLLMENT_REQUIRES_OWNER_SESSION$|POD_ADMISSION_REFUSED:|BINDING_UNAVAILABLE:|ENDPOINT_UNAVAILABLE:)/;
+
+const RAW_MACHINE_CODE_PATTERN = /^[A-Z][A-Z0-9_]+(?::[^\s]+)?$/;
+
+/** Matches direct private-agent transport and enrollment errors that must never reach a person verbatim. */
+export function isOwnerPodConnectionError(
+  error: unknown,
+  message?: string,
+): boolean {
+  if (error instanceof OwnerPodError) return true;
+  const text =
+    typeof message === "string"
+      ? message
+      : typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "";
+  return OWNER_POD_ERROR_CODE_PATTERN.test(text.trim());
+}
+
+/** Return user-safe toast copy, replacing private-agent or bare machine codes with plain English. */
+export function userSafeToastErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  if (isOwnerPodConnectionError(error)) {
+    return OWNER_POD_CONNECTION_TOAST_MESSAGE;
+  }
+  const text =
+    typeof error === "string"
+      ? error.trim()
+      : error instanceof Error
+        ? error.message.trim()
+        : "";
+  if (!text || RAW_MACHINE_CODE_PATTERN.test(text)) {
+    return fallback;
+  }
+  return text;
+}
+
 // Only the self-enroll endpoint's documented 403 codes may reach Chat.
 const ENROLLMENT_REFUSALS = [
   "AUTH_INDEPENDENT_SIGN_IN_REQUIRED",

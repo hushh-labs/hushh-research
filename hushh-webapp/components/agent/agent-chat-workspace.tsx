@@ -1,4 +1,5 @@
 "use client";
+import { userSafeToastErrorMessage } from "@/lib/services/owner-pod-crypto";
 import { MemoryShareReview } from "@/components/agent/memory-share-review";
 import { isMemoryShare, memoryShareProposal, reviewedShare, stillSaved, type ShareSelection } from "@/lib/agent/memory-share";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
@@ -16523,7 +16524,7 @@ export function AgentChatWorkspace({
         })
       : Promise.reject(new Error("Unlock your vault to cancel this Calendar review. It may still be open."))
     ).then(cancelled, (error: unknown) =>
-      toast.error(error instanceof Error ? error.message : "Could not cancel this Calendar review.", {
+      toast.error(userSafeToastErrorMessage(error, "Could not cancel this Calendar review."), {
         className: calendarType.toast,
       }));
   };
