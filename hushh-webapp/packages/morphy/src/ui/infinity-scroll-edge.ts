@@ -150,11 +150,15 @@ export function resolveInfinityMaskTarget(
 }
 
 function registerForResize(scroller: HTMLElement): void {
-  if (!sharedResizeObserver || observedContainers.has(scroller)) return;
-  observedContainers.add(scroller);
-  sharedResizeObserver.observe(scroller);
+  if (!sharedResizeObserver) return;
+  if (!observedContainers.has(scroller)) {
+    observedContainers.add(scroller);
+    sharedResizeObserver.observe(scroller);
+  }
+  // Loaded content can replace the placeholder the scroller opened with.
   const firstChild = scroller.firstElementChild;
-  if (firstChild instanceof HTMLElement) {
+  if (firstChild instanceof HTMLElement && !observedContainers.has(firstChild)) {
+    observedContainers.add(firstChild);
     sharedResizeObserver.observe(firstChild);
     // A route's top spacer stays fixed when Suspense reveals taller content.
     // Observe both siblings once so either can change the scroll range.
@@ -355,7 +359,10 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
       for (const entry of entries) {
         const el = entry.target;
         if (!(el instanceof HTMLElement)) continue;
-        if (isScrollableElement(el)) {
+        if (!el.isConnected) {
+          sharedResizeObserver?.unobserve(el);
+          requestInfinityScrollScan();
+        } else if (isScrollableElement(el)) {
           syncInfinityScrollElement(el);
         } else if (
           el.parentElement instanceof HTMLElement &&
