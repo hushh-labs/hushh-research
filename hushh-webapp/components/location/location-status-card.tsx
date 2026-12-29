@@ -253,6 +253,7 @@ export function useSharingPostureControls({
       }
       setSosBlocking(false);
       setConfirmOffOpen(false);
+      if (outcome === "ok") morphyToast.success("Sharing with people is off.");
       return outcome;
     },
     [applyPatch],
