@@ -1,0 +1,591 @@
+/* Styles of FlowSetupStylePhone. Every rule only works inside .flow-setup-style-phone */
+.one-ui.flow-setup-style-phone {
+  color-scheme: light;
+  --blue: #1b4fa8;
+  --ring: rgb(27 79 168/0.2);
+  --news: #e2eaf7;
+  --line: #1b4fa8;
+}
+.one-ui.flow-setup-style-phone {
+  --col: 342px;
+  --t: 16px;
+  --tl: 22px;
+  --sl: 22px;
+  --b: 14px;
+  --bl: 20px;
+  --code: 24px;
+  --one: 48px;
+  --two: 64px;
+  --pad: 13px;
+  --gap: 10px;
+  --icon: 28px;
+  --tool: 24px;
+  --tick: 24px;
+  --small: 18px;
+  --end: 18px;
+  --dot: 22px;
+  --sw: 44px;
+  --sh: 26px;
+  --sec: 22px;
+  --in: 6px;
+  --box: 56px;
+  --cta: 62px;
+  --arr: 17px;
+  --face: 9px;
+  --under: 10px;
+  --lane: 97px;
+  --shut: 20px;
+}
+.one-ui.flow-setup-style-phone {
+  margin: 0;
+  background: #faf6f0;
+}
+.one-ui.flow-setup-style-phone * {
+  box-sizing: border-box;
+}
+.one-ui.flow-setup-style-phone a {
+  color: #353432;
+}
+.one-ui.flow-setup-style-phone a:hover {
+  color: #1d1d1f;
+}
+.one-ui.flow-setup-style-phone .grid {
+  background-image:
+    linear-gradient(rgb(63 38 16/var(--a-009)) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/var(--a-009)) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: -1px 0;
+}
+.one-ui.flow-setup-style-phone .grain {
+  background-image: url('../../../assets/paper-grain.png');
+  background-size: 200px 200px;
+}
+@keyframes breathe--flow-setup-style-phone {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.74;
+  }
+}
+/* the sign stands in for the letter o: it rolls in, stops upright, and blinks now and then */
+.one-ui.flow-setup-style-phone .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 1.7px, #4e4b47 1.7px 2.25px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.8px #1d1d1f;
+}
+.one-ui.flow-setup-style-phone .word .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 2.1px, #4e4b47 2.1px 2.8px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-text-stroke: 0.9px #1d1d1f;
+  padding: 0 0.08em;
+  margin: 0 -0.08em;
+}
+@keyframes wink--flow-setup-style-phone {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    transform: scaleY(1);
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    transform: scaleY(0.09);
+  }
+}
+.one-ui.flow-setup-style-phone .blink {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: wink--flow-setup-style-phone 5.4s ease-in-out 1.6s infinite;
+}
+.one-ui.flow-setup-style-phone main {
+  letter-spacing: -0.01em;
+}
+/* type: three sizes, one weight for each job */
+.one-ui.flow-setup-style-phone .t {
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 600;
+  color: #1d1d1f;
+} /* what a thing is called */
+.one-ui.flow-setup-style-phone .s {
+  font-size: var(--t);
+  line-height: var(--sl);
+  font-weight: 400;
+  color: #5b554d;
+} /* the sentence under the heading */
+.one-ui.flow-setup-style-phone .b {
+  font-size: var(--b);
+  line-height: var(--bl);
+  font-weight: 400;
+  color: #5b554d;
+} /* the details */
+.one-ui.flow-setup-style-phone .form {
+  width: var(--col);
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sec);
+  text-align: left;
+}
+.one-ui.flow-setup-style-phone .form.full {
+  height: 100%;
+  padding-bottom: var(--under);
+}
+.one-ui.flow-setup-style-phone .form .foot {
+  margin-top: auto;
+}
+.one-ui.flow-setup-style-phone .g {
+  display: flex;
+  flex-direction: column;
+  gap: var(--in);
+  margin: 0;
+  min-width: 0;
+}
+.one-ui.flow-setup-style-phone .g.wide {
+  gap: 12px;
+}
+.one-ui.flow-setup-style-phone .g.near {
+  gap: 2px;
+}
+.one-ui.flow-setup-style-phone .g p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.one-ui.flow-setup-style-phone .w {
+  flex: 1 1 0;
+  min-width: 0;
+  display: block;
+}
+.one-ui.flow-setup-style-phone .w > span {
+  display: block;
+}
+.one-ui.flow-setup-style-phone .w > .up {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+}
+/* a box with a clear line: fill it in, or choose it. In use, or chosen: the line turns blue. Still missing: cognac */
+.one-ui.flow-setup-style-phone .field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
+  height: var(--one);
+  margin: 0;
+  padding: 0 var(--pad);
+  border: 1.5px solid #8c6a2b;
+  border-radius: 12px;
+  background: #fffcf7;
+  color: #1d1d1f;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.one-ui.flow-setup-style-phone .field.two {
+  height: var(--two);
+}
+.one-ui.flow-setup-style-phone .field:hover {
+  border-color: #353432;
+}
+.one-ui.flow-setup-style-phone .field.lack {
+  border-color: #925527;
+  box-shadow: 0 0 0 1px #925527;
+}
+.one-ui.flow-setup-style-phone span.field:focus-within,
+.one-ui.flow-setup-style-phone .field.on {
+  border-color: var(--blue);
+  box-shadow:
+    0 0 0 1px var(--blue),
+    0 0 0 4px var(--ring);
+}
+.one-ui.flow-setup-style-phone a.field,
+.one-ui.flow-setup-style-phone button.field {
+  cursor: pointer;
+}
+.one-ui.flow-setup-style-phone a.field:active,
+.one-ui.flow-setup-style-phone button.field:active {
+  background: #f3eee4;
+}
+.one-ui.flow-setup-style-phone a.field:focus-visible,
+.one-ui.flow-setup-style-phone button.field:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 3px;
+}
+.one-ui.flow-setup-style-phone .field .end {
+  color: #353432;
+}
+.one-ui.flow-setup-style-phone .field input,
+.one-ui.flow-setup-style-phone .field textarea {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  font-family: inherit;
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 600;
+  letter-spacing: inherit;
+  color: #1d1d1f;
+}
+.one-ui.flow-setup-style-phone .field input::placeholder,
+.one-ui.flow-setup-style-phone .field textarea::placeholder {
+  color: #5b554d;
+  opacity: 1;
+  font-weight: 400;
+}
+/* one of a few: the same box, cut in equal parts */
+.one-ui.flow-setup-style-phone .tabs {
+  padding: 4px;
+  gap: 4px;
+  background: #fffcf7;
+}
+.one-ui.flow-setup-style-phone .tabs:hover {
+  border-color: #8c6a2b;
+}
+.one-ui.flow-setup-style-phone .tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-family: inherit;
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 400;
+  letter-spacing: inherit;
+  color: #5b554d;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s;
+}
+.one-ui.flow-setup-style-phone .tabs button:hover {
+  background: rgb(63 38 16/var(--a-05));
+}
+.one-ui.flow-setup-style-phone .tabs button:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 1px;
+}
+.one-ui.flow-setup-style-phone .tabs .sel,
+.one-ui.flow-setup-style-phone .tabs .sel:hover {
+  background: var(--blue);
+  color: #fff8ee;
+  font-weight: 600;
+}
+/* a small tool: only its icon. What a finger can press is larger than what is drawn */
+.one-ui.flow-setup-style-phone .tool {
+  position: relative;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #353432;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s;
+}
+.one-ui.flow-setup-style-phone .tool:hover {
+  color: #1d1d1f;
+  background: rgb(63 38 16/var(--a-045));
+}
+.one-ui.flow-setup-style-phone .tool:active {
+  background: rgb(63 38 16/var(--a-09));
+}
+.one-ui.flow-setup-style-phone .tool:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: -1px;
+}
+.one-ui.flow-setup-style-phone .tool::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.one-ui.flow-setup-style-phone .tool.nib {
+  position: absolute;
+  z-index: 5;
+}
+.one-ui.flow-setup-style-phone .tool .i {
+  width: var(--tool);
+  height: var(--tool);
+  padding: 1px;
+}
+.one-ui.flow-setup-style-phone .tool.in {
+  padding: 8px;
+  margin-right: -8px;
+  border-radius: 8px;
+}
+.one-ui.flow-setup-style-phone .note .tool.in {
+  margin-right: -5px;
+}
+.one-ui.flow-setup-style-phone .bubble {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border-radius: 12px 12px 12px 4px;
+  background: var(--news);
+  color: #1d1d1f;
+  text-wrap: pretty;
+}
+/* where you are */
+.one-ui.flow-setup-style-phone .steps {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  translate: -50% 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  gap: 6px;
+}
+.one-ui.flow-setup-style-phone .steps > * {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.one-ui.flow-setup-style-phone .steps .here {
+  color: #1d1d1f;
+}
+.one-ui.flow-setup-style-phone .steps span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.one-ui.flow-setup-style-phone .steps .bars {
+  width: 100%;
+  gap: 6px;
+}
+.one-ui.flow-setup-style-phone .steps span svg {
+  width: calc(var(--b) + 1px);
+  height: calc(var(--b) + 1px);
+}
+.one-ui.flow-setup-style-phone .steps .bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: #e7d7b6;
+  overflow: hidden;
+}
+.one-ui.flow-setup-style-phone .steps .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--blue);
+}
+.one-ui.flow-setup-style-phone .steps span svg {
+  color: var(--blue);
+}
+@keyframes fill--flow-setup-style-phone {
+  from {
+    scale: 0 1;
+  }
+}
+.one-ui.flow-setup-style-phone .bar .now {
+  transform-origin: 0 50%;
+  animation: fill--flow-setup-style-phone 0.7s cubic-bezier(0.3, 0.7, 0.3, 1) 0.25s backwards;
+}
+/* a link: the same letters as the words around it, underlined */
+.one-ui.flow-setup-style-phone .plain {
+  position: relative;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--blue);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.one-ui.flow-setup-style-phone .plain:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.one-ui.flow-setup-style-phone .plain.tap::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px -13px;
+}
+/* the CTA: the only thing that is raised. Black goes on, gold is the second way, cognac cannot be taken back, pale is not ready yet */
+.one-ui.flow-setup-style-phone .cta {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: var(--cta);
+  flex: none;
+  border-radius: 16px;
+  color: #fff8ee;
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.one-ui.flow-setup-style-phone button.cta {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.one-ui.flow-setup-style-phone .cta:hover {
+  color: #fff8ee;
+}
+.one-ui.flow-setup-style-phone .cta .side {
+  position: absolute;
+  inset: 11px 0 0;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #232324 0%, #1d1d1f 62%, #1d1d1f 100%);
+  box-shadow:
+    0 2px 3px rgb(29 29 31/var(--a-35)),
+    0 10px 16px -4px rgb(63 38 16/var(--a-34)),
+    0 26px 34px -16px rgb(63 38 16/var(--a-55));
+}
+.one-ui.flow-setup-style-phone .cta .face {
+  position: absolute;
+  inset: 0 0 10px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--face);
+  overflow: hidden;
+  background: linear-gradient(180deg, #55524e 0%, #2e2d2d 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgb(243 230 214/var(--a-42)),
+    inset 0 0 0 1px rgb(243 230 214/var(--a-1)),
+    inset 0 -1.5px 0 rgb(29 29 31/var(--a-35));
+  transition:
+    translate 0.16s cubic-bezier(0.3, 0.7, 0.3, 1),
+    filter 0.16s;
+}
+.one-ui.flow-setup-style-phone .cta .face::before {
+  content: '';
+  position: absolute;
+  inset: 5px 6px 6px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgb(29 29 31/var(--a-3)) 0%, rgb(29 29 31/var(--a-16)) 34%, rgb(29 29 31/var(--a-04)) 70%, rgb(29 29 31/0) 100%);
+  box-shadow: 0 1px 0 rgb(243 230 214/var(--a-14));
+}
+.one-ui.flow-setup-style-phone .cta .face > * {
+  position: relative;
+}
+.one-ui.flow-setup-style-phone .cta.go .face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 42%, rgb(243 230 214/0.2) 50%, transparent 58%) 130% 0/260% 100% no-repeat;
+  animation: gleam--flow-setup-style-phone 7s ease-in-out 1.6s infinite backwards;
+}
+@keyframes gleam--flow-setup-style-phone {
+  0% {
+    background-position: 130% 0;
+  }
+  26%,
+  100% {
+    background-position: -60% 0;
+  }
+}
+.one-ui.flow-setup-style-phone .cta .arr {
+  width: var(--arr);
+  height: var(--arr);
+  flex: none;
+  display: block;
+  margin-top: 1px;
+  transition: translate 0.22s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.one-ui.flow-setup-style-phone .cta:hover .face {
+  translate: 0 3px;
+}
+.one-ui.flow-setup-style-phone .cta:hover .arr {
+  translate: 4px 0;
+}
+.one-ui.flow-setup-style-phone .cta:active .face {
+  translate: 0 8px;
+  transition-duration: 0.05s;
+}
+.one-ui.flow-setup-style-phone .cta:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 4px;
+}
+.one-ui.flow-setup-style-phone .bubble,
+.one-ui.flow-setup-style-phone .field.long {
+  height: 90px;
+  padding: 10px var(--pad);
+}
+.one-ui.flow-setup-style-phone .bubble.s {
+  color: #1d1d1f;
+}
+.one-ui.flow-setup-style-phone .mid {
+  margin: 0;
+  text-align: center;
+}
+.one-ui.flow-setup-style-phone .steps {
+  top: 54px;
+  width: 232px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .one-ui.flow-setup-style-phone *,
+  .one-ui.flow-setup-style-phone *::before,
+  .one-ui.flow-setup-style-phone *::after {
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  .one-ui.flow-setup-style-phone .dot,
+  .one-ui.flow-setup-style-phone .rail,
+  .one-ui.flow-setup-style-phone .rail i,
+  .one-ui.flow-setup-style-phone .check i,
+  .one-ui.flow-setup-style-phone .cta .face,
+  .one-ui.flow-setup-style-phone .note,
+  .one-ui.flow-setup-style-phone .tabs .sel {
+    border: 1.5px solid;
+  }
+  .one-ui.flow-setup-style-phone .field.on,
+  .one-ui.flow-setup-style-phone .cta.go,
+  .one-ui.flow-setup-style-phone .tabs .sel {
+    outline: 3px solid;
+    outline-offset: 2px;
+  }
+}

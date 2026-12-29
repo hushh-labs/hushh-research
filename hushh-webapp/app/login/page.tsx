@@ -120,7 +120,11 @@ function LoginContent() {
       {showDeletionNotice && deletionNotice && (
         <div
           role="status"
-          className="mx-4 mt-5 max-w-[28rem] rounded-[var(--app-radius-md)] border border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] px-4 py-3 text-center type-footnote text-[color:var(--app-label)] sm:mx-auto"
+          className={
+            canChooseFresh
+              ? "mx-4 mt-5 max-w-[28rem] rounded-[var(--app-radius-md)] border border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] px-4 py-3 text-center type-footnote text-[color:var(--app-label)] sm:mx-auto"
+              : "fixed inset-x-4 top-4 z-20 mx-auto max-w-[28rem] rounded-[12px] bg-[#e2eaf7] px-4 py-3 text-center text-[14px] leading-[20px] text-[#1d1d1f]"
+          }
         >
           {deletionNotice.message}
         </div>

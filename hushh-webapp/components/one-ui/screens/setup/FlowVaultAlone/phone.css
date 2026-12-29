@@ -1,0 +1,620 @@
+/* Styles of FlowVaultAlonePhone. Every rule only works inside .flow-vault-alone-phone */
+.one-ui.flow-vault-alone-phone {
+  color-scheme: light;
+  --blue: #1b4fa8;
+  --ring: rgb(27 79 168/0.2);
+  --news: #e2eaf7;
+  --line: #1b4fa8;
+}
+.one-ui.flow-vault-alone-phone {
+  --col: 342px;
+  --t: 16px;
+  --tl: 22px;
+  --sl: 22px;
+  --b: 14px;
+  --bl: 20px;
+  --code: 24px;
+  --one: 48px;
+  --two: 64px;
+  --pad: 13px;
+  --gap: 10px;
+  --icon: 28px;
+  --tool: 24px;
+  --tick: 24px;
+  --small: 18px;
+  --end: 18px;
+  --dot: 22px;
+  --sw: 44px;
+  --sh: 26px;
+  --sec: 22px;
+  --in: 6px;
+  --box: 56px;
+  --cta: 62px;
+  --arr: 17px;
+  --face: 9px;
+  --under: 10px;
+  --lane: 97px;
+  --shut: 20px;
+}
+.one-ui.flow-vault-alone-phone {
+  margin: 0;
+  background: #faf6f0;
+}
+.one-ui.flow-vault-alone-phone * {
+  box-sizing: border-box;
+}
+.one-ui.flow-vault-alone-phone a {
+  color: #353432;
+}
+.one-ui.flow-vault-alone-phone a:hover {
+  color: #1d1d1f;
+}
+.one-ui.flow-vault-alone-phone .grid {
+  background-image:
+    linear-gradient(rgb(63 38 16/var(--a-009)) 1px, transparent 1px), linear-gradient(90deg, rgb(63 38 16/var(--a-009)) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: -1px 0;
+}
+.one-ui.flow-vault-alone-phone .grain {
+  background-image: url('../../../assets/paper-grain.png');
+  background-size: 200px 200px;
+}
+@keyframes breathe--flow-vault-alone-phone {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.74;
+  }
+}
+/* the sign stands in for the letter o: it rolls in, stops upright, and blinks now and then */
+.one-ui.flow-vault-alone-phone .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 1.7px, #4e4b47 1.7px 2.25px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.8px #1d1d1f;
+}
+.one-ui.flow-vault-alone-phone .word .draft {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 2.1px, #4e4b47 2.1px 2.8px), linear-gradient(#1d1d1f, #1d1d1f);
+  -webkit-text-stroke: 0.9px #1d1d1f;
+  padding: 0 0.08em;
+  margin: 0 -0.08em;
+}
+@keyframes wink--flow-vault-alone-phone {
+  0%,
+  30%,
+  37%,
+  70%,
+  76%,
+  79%,
+  86%,
+  100% {
+    transform: scaleY(1);
+  }
+  32.4%,
+  33.6%,
+  72.2%,
+  73.2%,
+  81.2%,
+  82.2% {
+    transform: scaleY(0.09);
+  }
+}
+.one-ui.flow-vault-alone-phone .blink {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: wink--flow-vault-alone-phone 5.4s ease-in-out 1.6s infinite;
+}
+.one-ui.flow-vault-alone-phone main {
+  letter-spacing: -0.01em;
+}
+/* type: three sizes, one weight for each job */
+.one-ui.flow-vault-alone-phone .t {
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 600;
+  color: #1d1d1f;
+} /* what a thing is called */
+.one-ui.flow-vault-alone-phone .s {
+  font-size: var(--t);
+  line-height: var(--sl);
+  font-weight: 400;
+  color: #5b554d;
+} /* the sentence under the heading */
+.one-ui.flow-vault-alone-phone .b {
+  font-size: var(--b);
+  line-height: var(--bl);
+  font-weight: 400;
+  color: #5b554d;
+} /* the details */
+/* icons: thin lines, nothing is filled */
+.one-ui.flow-vault-alone-phone .i {
+  box-sizing: border-box;
+  width: var(--icon);
+  height: var(--icon);
+  padding: 2px;
+  flex: none;
+  display: block;
+  color: var(--line);
+  stroke-width: 1.75;
+}
+.one-ui.flow-vault-alone-phone .i.small {
+  width: var(--small);
+  height: var(--small);
+  padding: 0;
+  stroke-width: 1.9;
+}
+.one-ui.flow-vault-alone-phone .end {
+  width: var(--end);
+  height: var(--end);
+  flex: none;
+  display: block;
+  color: #8c6a2b;
+  margin-right: -4px;
+}
+.one-ui.flow-vault-alone-phone .end.shut {
+  margin: 0;
+  color: #353432;
+}
+.one-ui.flow-vault-alone-phone .form {
+  width: var(--col);
+  max-width: calc(100% - 40px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sec);
+  text-align: left;
+}
+.one-ui.flow-vault-alone-phone .form.full {
+  height: 100%;
+  padding-bottom: var(--under);
+}
+.one-ui.flow-vault-alone-phone .form .foot {
+  margin-top: auto;
+}
+.one-ui.flow-vault-alone-phone .g {
+  display: flex;
+  flex-direction: column;
+  gap: var(--in);
+  margin: 0;
+  min-width: 0;
+}
+.one-ui.flow-vault-alone-phone .g.wide {
+  gap: 12px;
+}
+.one-ui.flow-vault-alone-phone .g.near {
+  gap: 2px;
+}
+.one-ui.flow-vault-alone-phone .g p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.one-ui.flow-vault-alone-phone .top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.one-ui.flow-vault-alone-phone .state {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: none;
+  color: #5b554d;
+}
+.one-ui.flow-vault-alone-phone .state svg {
+  align-self: center;
+  width: var(--small);
+  height: var(--small);
+  flex: none;
+  display: block;
+}
+.one-ui.flow-vault-alone-phone .miss {
+  color: #925527;
+}
+.one-ui.flow-vault-alone-phone .state svg {
+  color: var(--blue);
+}
+.one-ui.flow-vault-alone-phone .w {
+  flex: 1 1 0;
+  min-width: 0;
+  display: block;
+}
+.one-ui.flow-vault-alone-phone .w > span {
+  display: block;
+}
+.one-ui.flow-vault-alone-phone .w > .up {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+}
+/* a box with a clear line: fill it in, or choose it. In use, or chosen: the line turns blue. Still missing: cognac */
+.one-ui.flow-vault-alone-phone .field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
+  height: var(--one);
+  margin: 0;
+  padding: 0 var(--pad);
+  border: 1.5px solid #8c6a2b;
+  border-radius: 12px;
+  background: #fffcf7;
+  color: #1d1d1f;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.one-ui.flow-vault-alone-phone .field.two {
+  height: var(--two);
+}
+.one-ui.flow-vault-alone-phone .field:hover {
+  border-color: #353432;
+}
+.one-ui.flow-vault-alone-phone .field.lack {
+  border-color: #925527;
+  box-shadow: 0 0 0 1px #925527;
+}
+.one-ui.flow-vault-alone-phone span.field:focus-within,
+.one-ui.flow-vault-alone-phone .field.on {
+  border-color: var(--blue);
+  box-shadow:
+    0 0 0 1px var(--blue),
+    0 0 0 4px var(--ring);
+}
+.one-ui.flow-vault-alone-phone a.field,
+.one-ui.flow-vault-alone-phone button.field {
+  cursor: pointer;
+}
+.one-ui.flow-vault-alone-phone a.field:active,
+.one-ui.flow-vault-alone-phone button.field:active {
+  background: #f3eee4;
+}
+.one-ui.flow-vault-alone-phone a.field:focus-visible,
+.one-ui.flow-vault-alone-phone button.field:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 3px;
+}
+.one-ui.flow-vault-alone-phone .field .end {
+  color: #353432;
+}
+.one-ui.flow-vault-alone-phone .field input,
+.one-ui.flow-vault-alone-phone .field textarea {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  font-family: inherit;
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 600;
+  letter-spacing: inherit;
+  color: #1d1d1f;
+}
+.one-ui.flow-vault-alone-phone .field input::placeholder,
+.one-ui.flow-vault-alone-phone .field textarea::placeholder {
+  color: #5b554d;
+  opacity: 1;
+  font-weight: 400;
+}
+/* a small tool: only its icon. What a finger can press is larger than what is drawn */
+.one-ui.flow-vault-alone-phone .tool {
+  position: relative;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #353432;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s;
+}
+.one-ui.flow-vault-alone-phone .tool:hover {
+  color: #1d1d1f;
+  background: rgb(63 38 16/var(--a-045));
+}
+.one-ui.flow-vault-alone-phone .tool:active {
+  background: rgb(63 38 16/var(--a-09));
+}
+.one-ui.flow-vault-alone-phone .tool:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: -1px;
+}
+.one-ui.flow-vault-alone-phone .tool::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.one-ui.flow-vault-alone-phone .tool.nib {
+  position: absolute;
+  z-index: 5;
+}
+.one-ui.flow-vault-alone-phone .tool .i {
+  width: var(--tool);
+  height: var(--tool);
+  padding: 1px;
+}
+.one-ui.flow-vault-alone-phone .tool.in {
+  padding: 8px;
+  margin-right: -8px;
+  border-radius: 8px;
+}
+.one-ui.flow-vault-alone-phone .note .tool.in {
+  margin-right: -5px;
+}
+/* on or off */
+.one-ui.flow-vault-alone-phone .rail {
+  position: relative;
+  width: var(--sw);
+  height: var(--sh);
+  flex: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  padding: 3px;
+  border-radius: 99px;
+  display: flex;
+  cursor: pointer;
+  background: var(--blue);
+  box-shadow: none;
+  transition:
+    background 0.18s,
+    box-shadow 0.18s;
+  -webkit-tap-highlight-color: transparent;
+}
+.one-ui.flow-vault-alone-phone .rail::after {
+  content: '';
+  position: absolute;
+  inset: -9px 0;
+}
+.one-ui.flow-vault-alone-phone .rail i {
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--blue);
+  background: #fffcf7;
+  translate: calc(var(--sw) - var(--sh)) 0;
+  transition:
+    translate 0.18s cubic-bezier(0.3, 0.7, 0.3, 1),
+    background 0.18s;
+}
+.one-ui.flow-vault-alone-phone .rail svg {
+  width: 64%;
+  height: 64%;
+  display: block;
+}
+.one-ui.flow-vault-alone-phone .rail.off {
+  background: #fffcf7;
+  box-shadow: inset 0 0 0 1.5px #8c6a2b;
+}
+.one-ui.flow-vault-alone-phone .rail.off i {
+  translate: 0 0;
+  background: #8c6a2b;
+}
+.one-ui.flow-vault-alone-phone .rail.off svg {
+  visibility: hidden;
+}
+.one-ui.flow-vault-alone-phone .rail:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 3px;
+}
+.one-ui.flow-vault-alone-phone .rows .rail {
+  margin-left: -4px;
+}
+.one-ui.flow-vault-alone-phone .turn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+/* the CTA: the only thing that is raised. Black goes on, gold is the second way, cognac cannot be taken back, pale is not ready yet */
+.one-ui.flow-vault-alone-phone .cta {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: var(--cta);
+  flex: none;
+  border-radius: 16px;
+  color: #fff8ee;
+  font-size: var(--t);
+  line-height: var(--tl);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.one-ui.flow-vault-alone-phone button.cta {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.one-ui.flow-vault-alone-phone .cta:hover {
+  color: #fff8ee;
+}
+.one-ui.flow-vault-alone-phone .cta .side {
+  position: absolute;
+  inset: 11px 0 0;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #232324 0%, #1d1d1f 62%, #1d1d1f 100%);
+  box-shadow:
+    0 2px 3px rgb(29 29 31/var(--a-35)),
+    0 10px 16px -4px rgb(63 38 16/var(--a-34)),
+    0 26px 34px -16px rgb(63 38 16/var(--a-55));
+}
+.one-ui.flow-vault-alone-phone .cta .face {
+  position: absolute;
+  inset: 0 0 10px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--face);
+  overflow: hidden;
+  background: linear-gradient(180deg, #55524e 0%, #2e2d2d 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgb(243 230 214/var(--a-42)),
+    inset 0 0 0 1px rgb(243 230 214/var(--a-1)),
+    inset 0 -1.5px 0 rgb(29 29 31/var(--a-35));
+  transition:
+    translate 0.16s cubic-bezier(0.3, 0.7, 0.3, 1),
+    filter 0.16s;
+}
+.one-ui.flow-vault-alone-phone .cta .face::before {
+  content: '';
+  position: absolute;
+  inset: 5px 6px 6px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgb(29 29 31/var(--a-3)) 0%, rgb(29 29 31/var(--a-16)) 34%, rgb(29 29 31/var(--a-04)) 70%, rgb(29 29 31/0) 100%);
+  box-shadow: 0 1px 0 rgb(243 230 214/var(--a-14));
+}
+.one-ui.flow-vault-alone-phone .cta .face > * {
+  position: relative;
+}
+.one-ui.flow-vault-alone-phone .cta.go .face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 42%, rgb(243 230 214/0.2) 50%, transparent 58%) 130% 0/260% 100% no-repeat;
+  animation: gleam--flow-vault-alone-phone 7s ease-in-out 1.6s infinite backwards;
+}
+@keyframes gleam--flow-vault-alone-phone {
+  0% {
+    background-position: 130% 0;
+  }
+  26%,
+  100% {
+    background-position: -60% 0;
+  }
+}
+.one-ui.flow-vault-alone-phone .cta .arr {
+  width: var(--arr);
+  height: var(--arr);
+  flex: none;
+  display: block;
+  margin-top: 1px;
+  transition: translate 0.22s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.one-ui.flow-vault-alone-phone .cta:hover .face {
+  translate: 0 3px;
+}
+.one-ui.flow-vault-alone-phone .cta:hover .arr {
+  translate: 4px 0;
+}
+.one-ui.flow-vault-alone-phone .cta:active .face {
+  translate: 0 8px;
+  transition-duration: 0.05s;
+}
+.one-ui.flow-vault-alone-phone .cta:focus-visible {
+  outline: 3px solid #353432;
+  outline-offset: 4px;
+}
+/* not ready yet: the same key, pale and still pressed down. It comes up when the form is complete */
+.one-ui.flow-vault-alone-phone .cta.wait {
+  color: #706a64;
+  cursor: default;
+}
+.one-ui.flow-vault-alone-phone .cta.wait:hover {
+  color: #706a64;
+}
+.one-ui.flow-vault-alone-phone .cta.wait .side {
+  background: linear-gradient(180deg, #dac8a6 0%, #d0b890 60%, #bfa581 100%);
+  box-shadow: 0 8px 14px -6px rgb(63 38 16/var(--a-26));
+}
+.one-ui.flow-vault-alone-phone .cta.wait .face,
+.one-ui.flow-vault-alone-phone .cta.wait:hover .face,
+.one-ui.flow-vault-alone-phone .cta.wait:active .face {
+  translate: 0 6px;
+  background: linear-gradient(180deg, #f8f3eb 0%, #eee8da 55%, #e3d8c2 100%);
+  box-shadow:
+    inset 0 1.5px 0 #fffcf7,
+    inset 0 0 0 1px rgb(255 252 247/var(--a-5));
+}
+.one-ui.flow-vault-alone-phone .cta.wait .face::before {
+  background: linear-gradient(180deg, rgb(63 38 16/var(--a-075)) 0%, rgb(63 38 16/var(--a-015)) 45%, rgb(255 255 255/var(--a-34)) 100%);
+  box-shadow: none;
+}
+.one-ui.flow-vault-alone-phone .cta.wait:hover .arr {
+  translate: 0 0;
+}
+@keyframes rise--flow-vault-alone-phone {
+  0% {
+    translate: 0 7px;
+  }
+  55% {
+    translate: 0 -1.5px;
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+.one-ui.flow-vault-alone-phone .yes .cta .face {
+  animation: rise--flow-vault-alone-phone 0.42s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.one-ui.flow-vault-alone-phone .yes .cta.wait,
+.one-ui.flow-vault-alone-phone .no .cta.go,
+.one-ui.flow-vault-alone-phone .no .cta.rust {
+  display: none;
+}
+.one-ui.flow-vault-alone-phone .who {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.one-ui.flow-vault-alone-phone .who > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .one-ui.flow-vault-alone-phone *,
+  .one-ui.flow-vault-alone-phone *::before,
+  .one-ui.flow-vault-alone-phone *::after {
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  .one-ui.flow-vault-alone-phone .dot,
+  .one-ui.flow-vault-alone-phone .rail,
+  .one-ui.flow-vault-alone-phone .rail i,
+  .one-ui.flow-vault-alone-phone .check i,
+  .one-ui.flow-vault-alone-phone .cta .face,
+  .one-ui.flow-vault-alone-phone .note,
+  .one-ui.flow-vault-alone-phone .tabs .sel {
+    border: 1.5px solid;
+  }
+  .one-ui.flow-vault-alone-phone .field.on,
+  .one-ui.flow-vault-alone-phone .cta.go,
+  .one-ui.flow-vault-alone-phone .tabs .sel {
+    outline: 3px solid;
+    outline-offset: 2px;
+  }
+}
