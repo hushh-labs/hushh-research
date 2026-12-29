@@ -134,6 +134,7 @@ Usage:
   ./bin/hushh agents pr-inbox [--repo <owner/repo>] [--base <dev|uat|main>] [--author <login>] [--stale-days <n>] [--json|--text]
   ./bin/hushh agents ci-status [--pr <number>|--branch <name>] [--watch] [--interval <seconds>] [--timeout <seconds>] [--json|--text]
   ./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path> [--apply]
+  ./bin/hushh agents emergency-merge --pr <number> --sha <head> --reason <text> [--apply]
   ./bin/hushh agents ci-rerun --run-id <id> --expected-attempt <n> --sha <sha> [--failed|--all|--job-id <id>] [--json|--text]
   ./bin/hushh agents data-model-audit [--database-url-env <env-name>] [--pkm-aggregates] [--json|--text]
   ./bin/hushh agents audit [--json|--text]
@@ -593,6 +594,9 @@ run_agents() {
       ;;
     admin-merge)
       exec python3 "$REPO_ROOT/scripts/ci/queue_combined_result.py" owner-merge "${args[@]}"
+      ;;
+    emergency-merge)
+      exec python3 "$REPO_ROOT/scripts/ci/emergency_merge.py" merge "${args[@]}"
       ;;
     ci-rerun)
       exec python3 "$REPO_ROOT/.agents/skills/repo-operations/scripts/ci_rerun.py" "${args[@]}" "$format_flag"

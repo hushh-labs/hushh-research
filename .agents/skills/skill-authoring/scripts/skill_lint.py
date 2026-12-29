@@ -1042,7 +1042,7 @@ def validate_admin_release_contract(errors: list[str]) -> None:
     normalized_reference_text = " ".join(reference_text.split())
     required_phrases = [
         "The ordinary path is PR validation followed by the GitHub merge queue.",
-        "Required CI and combined-result validation always apply.",
+        "Required CI and combined-result validation apply to every route except the emergency merge in §3D.",
         "./bin/hushh agents admin-merge --pr <number> --sha <exact-head>",
         "no outstanding/withdrawn review objection",
         "Main Post-Merge Smoke Gate = success",
