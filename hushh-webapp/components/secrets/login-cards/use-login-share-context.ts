@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import type { LoginShareContext } from "@/lib/services/login-share-service";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
@@ -31,14 +32,9 @@ export function useLatest<T>(value: T) {
   return ref;
 }
 
-/** Re-render every `ms` so "9 min left" stays honest. */
+/** Re-render every `ms` so "9 min left" stays honest, on the app's shared clock. */
 export function useNow(ms = 15_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), ms);
-    return () => window.clearInterval(timer);
-  }, [ms]);
-  return now;
+  return useCoarseClock(ms);
 }
 
 /** Per-device memory of what a chat card already did, so a reload doesn't show a blank form again. Never values. */
