@@ -13301,14 +13301,15 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 
 /* Long-lived persistent stream performance: skip off-screen layout/paint for settled history rows.
    Disabled on native iOS WKWebView because WebKit lacks CSS overflow-anchor: scrolling UP into
-   unmeasured 88px intrinsic rows above the viewport caused synchronous height mutations and jank. */
+   unmeasured 88px intrinsic rows above the viewport caused synchronous height mutations and jank.
+   Android keeps it: Chromium holds the row on screen in place, and a keyboard change then
+   restyles only the rows on screen (1,940 elements instead of 6,634 in a long chat). */
 [data-agent-settled-row="true"] {
   content-visibility: auto;
   contain-intrinsic-size: auto 88px;
 }
 
-html.native-ios [data-agent-settled-row="true"],
-html.native-android [data-agent-settled-row="true"] {
+html.native-ios [data-agent-settled-row="true"] {
   content-visibility: visible;
   contain-intrinsic-size: none;
 }

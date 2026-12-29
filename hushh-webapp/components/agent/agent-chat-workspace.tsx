@@ -18372,7 +18372,9 @@ export function AgentChatWorkspace({
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
       loading={sidebarHistoryLoading}
-      disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
+      // A closed drawer is inert. Switching every hidden row off and on again
+      // would restyle the whole list at the moment a message is sent.
+      disabled={isPuppySurface || (mode === "mobile" && !isHistoryDrawerOpen) ? false : (!hasChatAccess || historyInteractionDisabled)}
       createNewDisabled={isPuppySurface ? puppyReadOnly : createNewChatDisabled}
       readOnly={isPuppySurface && puppyReadOnly}
       actionPendingId={historyActionPendingId}
