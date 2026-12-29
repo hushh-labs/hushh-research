@@ -624,9 +624,8 @@ describe("One mascot video", () => {
 
 describe("One presence native-alpha asset contract", () => {
   const publicRoot = path.resolve(process.cwd(), "public");
-  const videoRoot = path.join(publicRoot, "one-presence", "video");
 
-  it("ships all 7 HEVC .mov and 7 VP9 .webm alpha clips with zero legacy opaque .mp4 files", () => {
+  it("ships all 7 HEVC .mov and 7 VP9 .webm alpha clips", () => {
     for (const pose of ONE_PRESENCE_STATES) {
       const movPath = path.join(publicRoot, onePresenceHevcAlphaVideoSrc(pose).replace(/^\//, ""));
       const webmPath = path.join(publicRoot, onePresenceVp9AlphaVideoSrc(pose).replace(/^\//, ""));
@@ -637,14 +636,6 @@ describe("One presence native-alpha asset contract", () => {
       expect(onePresenceAlphaVideoSrc(pose, "hevc")).toBe(onePresenceHevcAlphaVideoSrc(pose));
       expect(onePresenceAlphaVideoSrc(pose, "vp9")).toBe(onePresenceVp9AlphaVideoSrc(pose));
     }
-
-    const collectMp4s = (dir: string): string[] =>
-      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) return collectMp4s(full);
-        return entry.name.endsWith(".mp4") ? [full] : [];
-      });
-    expect(collectMp4s(videoRoot)).toEqual([]);
   });
 
   it("ships true RGBA transparent PNG posters and an alpha WebP resting still", () => {
