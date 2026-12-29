@@ -29,7 +29,11 @@ _PART_NAMES = re.compile(
 def _relevant_listing(product: str, title: str, kind: str) -> bool:
     if _PART_NAMES.search(product):
         return True
-    return not (_PART_NAMES.search(title) or kind.lower() in {"internal", "spare part", "spare parts", "replacement part", "replacement parts"})
+    return not (
+        _PART_NAMES.search(title)
+        or kind.lower()
+        in {"internal", "spare part", "spare parts", "replacement part", "replacement parts"}
+    )
 
 
 async def search_offers(product: str, catalog: str, budget_cents: int | None = None) -> dict:
