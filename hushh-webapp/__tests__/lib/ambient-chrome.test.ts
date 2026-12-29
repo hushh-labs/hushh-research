@@ -530,4 +530,21 @@ describe("ambient chrome", () => {
     expect(elementsFromPoint).toHaveBeenCalledTimes(1);
     stop();
   });
+
+  it("samples again for a theme change, never for a keyboard class", async () => {
+    document.body.innerHTML = `<div data-ambient-chrome-mask="top"></div>`;
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [] });
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    const stop = createAmbientChromeEngine();
+    const root = document.documentElement;
+    try {
+      frames.mockClear();
+      root.classList.toggle("kb-open");
+      await Promise.resolve();
+      expect(frames).not.toHaveBeenCalled();
+      root.classList.toggle("dark");
+      await Promise.resolve();
+      expect(frames).toHaveBeenCalledTimes(1);
+    } finally { stop(); root.classList.remove("kb-open", "dark"); }
+  });
 });

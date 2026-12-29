@@ -796,6 +796,7 @@ export type OneAgentRosterProps = {
   capabilityStatusById: Record<string, CapabilityStatus>;
   userId?: string | null;
   messagesUnreadCount?: number | null;
+  readsPaused?: boolean;
   mailAttentionCount?: number | null;
   goalsActionCount?: number | null;
   displayName?: string | null;
@@ -805,11 +806,12 @@ export function useOneAgentRosterModel({
   capabilityStatusById,
   userId,
   messagesUnreadCount = null,
+  readsPaused = false,
   mailAttentionCount = null,
   goalsActionCount = null,
 }: OneAgentRosterProps) {
   const cachedMetrics = useCachedAgentMetrics(userId);
-  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) });
+  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) && !readsPaused });
   const privateMail = usePrivateMailSession();
   const connectedPrivateMailboxes = useMemo(
     () =>

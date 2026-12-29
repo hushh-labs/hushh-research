@@ -319,9 +319,8 @@ function setKeyboardHeight(px: number, open: boolean = px > 0, resizes = false):
   else {
     for (const host of kbHosts) if (host !== root) host.style.removeProperty("--kb-height");
     kbHosts.clear();
-    kbHosts.add(root);
   }
-  for (const host of kbHosts) {
+  for (const host of clamped > 0 ? kbHosts : [root]) {
     if (host.style.getPropertyValue("--kb-height") !== nextHeight) {
       host.style.setProperty("--kb-height", nextHeight);
     }

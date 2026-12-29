@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -42,7 +43,7 @@ async function mount() {
   });
 }
 
-const inset = () => document.documentElement.style.getPropertyValue("--kb-height");
+const inset = (host = document.documentElement) => host.style.getPropertyValue("--kb-height");
 const liveInset = () => document.documentElement.style.getPropertyValue("--kb-live-height");
 
 function emitNativeKeyboard(detail: {
@@ -405,12 +406,12 @@ describe("KeyboardInsetManager on native", () => {
       input.focus();
       expect(fx.innerCol.dataset.kbLive).toBeUndefined();
       // The dialog moves on from here with the keyboard, not after it has settled.
-      expect(inset()).toBe("378px");
+      expect(inset(dialog)).toBe("378px");
       keyboardFrame("progress", 280, true);
       expect(fx.slot.dataset.kbLive).toBeUndefined();
       keyboardFrame("end", 378, true);
       expect(fx.transcript.scrollTop).toBe(1109);
-      expect(inset()).toBe("378px");
+      expect(inset(dialog)).toBe("378px");
     } finally { dialog.remove(); fx.remove(); }
   });
 
@@ -569,13 +570,13 @@ describe("KeyboardInsetManager on native", () => {
         emitNativeKeyboard({ phase: "start", heightDp: 0, targetDp: 340, open: true, animated: true });
         emitNativeKeyboard({ phase: "progress", heightDp: 180, targetDp: 340, open: true, animated: true });
       });
-      expect(inset()).toBe("340px");
+      expect(inset(dialog)).toBe("340px");
       for (const el of [dialog, sheet, fixedBar, fx.shell, fx.stack, fx.slot, fx.navSlot]) {
         expect(el.getAttribute("data-kb-live")).toBeNull();
         expect(el.getAttribute("data-kb-open")).toBeNull();
       }
       act(() => emitNativeKeyboard({ phase: "end", heightDp: 340, targetDp: 340, open: true, animated: false }));
-      expect(inset()).toBe("340px");
+      expect(inset(dialog)).toBe("340px");
 
       dialogInput.blur();
       act(() => {
@@ -700,5 +701,39 @@ describe("KeyboardInsetManager on native", () => {
     expect(inset()).toBe("0px");
     expect(liveInset()).toBe("");
     expect(document.documentElement.classList.contains("kb-open")).toBe(false);
+  });
+
+  it("gives the height to the sheet being typed in and leaves the page behind it alone", async () => {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div data-kb-fixture data-app-shell-root><input id="page-field" /><div data-slot="sheet-content"><input id="docked" /></div></div>
+      <div data-kb-fixture data-slot="sheet-content" id="sheet"><input id="sheet-field" /></div>`);
+    const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+    const sheet = document.getElementById("sheet")!;
+    const height = () => sheet.style.getPropertyValue("--kb-height");
+    try {
+      await mount();
+      const before = inset();
+      field("sheet-field").focus();
+      keyboardFrame("start", 0, true);
+      expect([height(), inset()]).toEqual(["378px", before]);
+      // Moving to the page keeps the sheet where it is, and both follow the close.
+      field("page-field").focus();
+      expect([height(), inset()]).toEqual(["378px", "378px"]);
+      keyboardFrame("start", 378, false);
+      expect([height(), inset()]).toEqual(["", "0px"]);
+      // A panel docked inside the app is part of the page.
+      field("docked").focus();
+      keyboardFrame("start", 0, true);
+      expect([height(), inset()]).toEqual(["", "378px"]);
+    } finally { document.querySelectorAll("[data-kb-fixture]").forEach(node => node.remove()); }
+  });
+
+  it("ends every page-wide keyboard rule in a name only its own element carries", () => {
+    // The browser restyles whatever matches the last part of the selector.
+    const selectors = [...readFileSync("app/globals.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+      .matchAll(/([^{}]*html[^{}]*\.kb-open[^{}]*)\{/g)].flatMap(match => match[1]!.split(/,(?![^()]*\))/));
+    const broad = selectors.map(one => one.trim().split(/[\s>~+]+/).at(-1)!)
+      .filter(last => /^(div|span|section|button|input|\*)\b/.test(last) || last === "*" || last.startsWith("[data-slot"));
+    expect(broad).toEqual([]);
   });
 });
