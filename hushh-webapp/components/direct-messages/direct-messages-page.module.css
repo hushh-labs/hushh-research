@@ -1716,6 +1716,11 @@ article[data-message-role="peer"] .messageCluster {
   color: var(--chat-text);
 }
 .page[data-chat-open="true"] { grid-template-columns: var(--app-messages-sidebar-width) minmax(0, 1fr); }
+@media (min-width: 1024px) {
+  .page[data-contact-info-open="true"] {
+    grid-template-columns: var(--app-messages-sidebar-width) minmax(0, 1fr) 320px;
+  }
+}
 .page[data-chat-lane="circles"] > .inbox,
 .page[data-chat-lane="circles"] > .thread { display: none; }
 .page :global([data-circle-messages-pane]) {
@@ -2097,6 +2102,199 @@ article[data-message-role] .messageActions .messageActionButton {
   font-size: var(--one-type-caption-size);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+.contactInfoDrawer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  border-left: 1px solid var(--chat-line);
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  overflow: hidden;
+}
+@media (max-width: 1023px) {
+  .contactInfoDrawer {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    border-left: 0;
+  }
+}
+.contactInfoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--messages-header-size);
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--chat-line);
+}
+.contactInfoHeader h2 {
+  margin: 0;
+  font-size: var(--one-type-title-size);
+  font-weight: 600;
+  color: var(--chat-text);
+}
+.contactInfoClose {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chat-surface-2);
+  color: var(--chat-muted);
+}
+.contactInfoClose:hover,
+.contactInfoClose:focus-visible {
+  color: var(--chat-text);
+  background: var(--chat-row-active);
+}
+.contactInfoBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 18px 150px;
+  overflow-y: auto;
+}
+.contactInfoIdentity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.contactInfoAvatar {
+  width: 64px;
+  height: 64px;
+}
+.contactInfoIdentity h3 {
+  margin: 4px 0 0;
+  font-size: var(--one-type-title-size);
+  font-weight: 600;
+  color: var(--chat-text);
+}
+.contactInfoIdentity p {
+  margin: 0;
+  font-size: var(--one-type-caption-size);
+  color: var(--chat-muted);
+}
+.contactInfoQuickActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.contactInfoPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--chat-line);
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+}
+.contactInfoPill[data-active="true"] {
+  border-color: transparent;
+  background: var(--chat-blue-tint);
+  color: var(--chat-accent);
+}
+.contactInfoTabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--chat-surface-2);
+}
+.contactInfoTab {
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chat-muted);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+}
+.contactInfoTab[data-active="true"] {
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  box-shadow: 0 1px 4px rgba(20, 22, 40, 0.12);
+}
+.contactInfoList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.contactInfoEmpty {
+  margin: 12px 0;
+  text-align: center;
+  font-size: var(--one-type-caption-size);
+  color: var(--chat-muted);
+}
+.contactInfoItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--chat-line);
+  border-radius: 14px;
+  background: var(--chat-surface);
+  color: var(--chat-text);
+  text-align: left;
+  font-size: var(--one-type-body-size);
+}
+.contactInfoItem:hover,
+.contactInfoItem:focus-visible {
+  background: var(--chat-surface-2);
+}
+.contactInfoItemLabel {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contactInfoItem time {
+  flex-shrink: 0;
+  font-size: var(--one-type-caption-size);
+  color: var(--chat-muted);
+  font-variant-numeric: tabular-nums;
+}
+.contactInfoFooter {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--chat-line);
+  display: flex;
+  justify-content: center;
+}
+.contactInfoDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-destructive, #ff3b30);
+  font-size: var(--one-type-body-size);
+  font-weight: 600;
+}
+.contactInfoDelete:hover,
+.contactInfoDelete:focus-visible {
+  background: color-mix(in srgb, var(--app-destructive, #ff3b30) 10%, transparent);
 }
 .attachmentMenu {
   width: min(392px, calc(100vw - 28px));
