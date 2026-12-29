@@ -6820,7 +6820,7 @@
         "route_refresh_completed"
       ],
       "realtime_policy": "not realtime",
-      "reviewer_fixture": "/one/shopping",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fshopping",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -6834,10 +6834,9 @@
         "api_service": false,
         "hushh_loader": false,
         "sse_or_streaming": false,
-        "native_beacon": false
+        "native_beacon": true
       },
       "findings": [
-        "review native route beacon coverage",
         "no local cache primitive detected in page/contract source"
       ]
     },
@@ -8280,5 +8279,5 @@
       ]
     }
   ],
-  "content_sha256": "380aa9a2b2883f2848be398364654e030983ed1f9f9f937b10e2d2a293adda4d"
+  "content_sha256": "93c0a40cee0ed8aa5bf11f02052e370ce293fbb88bdbed714d6f1efd3bb5e994"
 }
