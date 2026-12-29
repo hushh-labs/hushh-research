@@ -2,8 +2,8 @@
 import Logic from './logic.phone';
 import { to } from '../../../nav';
 import { src } from '../../../lib/values';
-import skateboard from '../../../assets/skateboard.webp';
-import oneMascot from '../../../assets/one-mascot.png';
+import skateboard from '../../../media/skateboard.webp';
+import oneMascot from '../../../media/one-mascot.png';
 import Carousel4PhoneFlag1 from './Carousel4PhoneFlag1';
 import Carousel4PhoneFlag2 from './Carousel4PhoneFlag2';
 import Carousel4PhoneFlag3 from './Carousel4PhoneFlag3';

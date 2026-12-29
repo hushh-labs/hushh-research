@@ -52,7 +52,7 @@
   background-position: -1px 0;
 }
 .one-ui.flow1-login-phone .grain {
-  background-image: url('../../../assets/paper-grain.png');
+  background-image: url('../../../media/paper-grain.png');
   background-size: 200px 200px;
 }
 @keyframes breathe--flow1-login-phone {

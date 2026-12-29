@@ -3,9 +3,9 @@
  * It makes each screen look the same in any app: whatever the app says about buttons, links, line heights, box sizes or
  * dark mode stops at the edge of .one-ui. The styles of a screen are stronger than this file, so they win.
  */
-@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-400.woff2") format("woff2"); font-weight: 400; font-style: normal; }
-@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-600.woff2") format("woff2"); font-weight: 600; font-style: normal; }
-@font-face { font-family: "Plus Jakarta Sans"; src: url("./assets/fonts/plus-jakarta-sans-700.woff2") format("woff2"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./media/fonts/plus-jakarta-sans-400.woff2") format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./media/fonts/plus-jakarta-sans-600.woff2") format("woff2"); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("./media/fonts/plus-jakarta-sans-700.woff2") format("woff2"); font-weight: 700; font-style: normal; }
 
 .one-ui { all: initial; display: block; height: 100%; color-scheme: light; }
 

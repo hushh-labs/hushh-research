@@ -2,10 +2,10 @@
 import Logic from './logic.desktop';
 import { to } from '../../../nav';
 import { src } from '../../../lib/values';
-import splashFlags from '../../../assets/splash-flags.webp';
-import skateboard from '../../../assets/skateboard.webp';
-import oneMascot from '../../../assets/one-mascot.png';
-import splashKnot from '../../../assets/splash-knot.webp';
+import splashFlags from '../../../media/splash-flags.webp';
+import skateboard from '../../../media/skateboard.webp';
+import oneMascot from '../../../media/one-mascot.png';
+import splashKnot from '../../../media/splash-knot.webp';
 import IntroDesktopKeyboard from './IntroDesktopKeyboard';
 import IntroDesktopLettering from './IntroDesktopLettering';
 import './desktop.css';

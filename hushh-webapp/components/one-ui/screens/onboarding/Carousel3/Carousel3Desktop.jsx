@@ -2,8 +2,8 @@
 import Logic from './logic.desktop';
 import { to } from '../../../nav';
 import { src } from '../../../lib/values';
-import skateboard from '../../../assets/skateboard.webp';
-import oneMascot from '../../../assets/one-mascot.png';
+import skateboard from '../../../media/skateboard.webp';
+import oneMascot from '../../../media/one-mascot.png';
 import Carousel3DesktopFlag1 from './Carousel3DesktopFlag1';
 import Carousel3DesktopFlag2 from './Carousel3DesktopFlag2';
 import Carousel3DesktopFlag3 from './Carousel3DesktopFlag3';
