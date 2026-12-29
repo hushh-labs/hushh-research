@@ -54,13 +54,13 @@ def test_one_chat_keeps_tool_progress_in_activity_cards() -> None:
     assert "Do not announce a profile" in instruction
 
 
-def test_one_cautions_financial_figures_without_a_live_source() -> None:
-    """A financial/tax figure answered without portfolio data or a cited source
-    must come with a caveat, so a 401(k) limit or similar number is never stated
-    as current and precise with nothing behind it."""
+def test_one_requires_a_source_and_year_for_financial_figures() -> None:
+    """A financial/tax figure answered without portfolio data must carry a named
+    source and the year it applies to, so a 401(k) limit or similar number is
+    never stated as current with nothing behind it."""
     instruction = load("one").system_instruction
     assert (
-        "say they are general information, not personalized advice, and may be out of date"
+        "name the source (google_search for the citation) and the year they apply to"
         in instruction
     )
 
