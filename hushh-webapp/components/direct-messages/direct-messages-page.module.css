@@ -2311,10 +2311,79 @@ article[data-message-role] .messageActions .messageActionButton {
 .fileMessageCard span { display: block; font-size: 12px; line-height: 18px; color: var(--chat-muted); }
 .fileMessageCard button { flex: none; display: grid; place-items: center; width: var(--messages-control-size); min-height: var(--messages-control-size); color: var(--chat-accent); text-decoration: none !important; }
 .fileMessageCard span { overflow-wrap: anywhere; }
-.recordingControls { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-end; gap: 4px; }
-.recordingControls > span { margin-inline-end: auto; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recordingDiscardButton { display: grid; place-items: center; width: var(--messages-control-size); height: var(--messages-control-size); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--chat-muted); }
-.recordingDiscardButton:hover { color: var(--app-destructive); }
+.recordingControls {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 4px;
+}
+.recordingStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+  font-size: var(--one-type-body-size);
+  white-space: nowrap;
+}
+.recordingDot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--app-destructive, #ff3b30);
+  animation: dmRecordingPulse 1.2s ease-in-out infinite;
+}
+.recordingDot[data-paused="true"] {
+  animation: none;
+  opacity: 0.45;
+}
+@keyframes dmRecordingPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recordingDot { animation: none; }
+}
+.recordingStatusLabel {
+  color: var(--chat-text);
+  font-weight: 600;
+}
+.recordingTimer {
+  color: var(--chat-muted);
+  font-variant-numeric: tabular-nums;
+}
+.recordingDiscardButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chat-muted);
+  font-size: var(--one-type-body-size);
+  font-weight: 500;
+}
+.recordingDiscardButton:hover,
+.recordingDiscardButton:focus-visible {
+  color: var(--chat-text);
+  background: var(--chat-surface-2);
+}
+.recordingSendPill {
+  width: auto !important;
+  min-width: auto !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 14px;
+  gap: 6px;
+  border-radius: 999px;
+  font-size: var(--one-type-body-size);
+  font-weight: 600;
+}
 .recordingDiscardIcon { width: 14px; height: 14px; }
 .recordingPauseButton:hover:not(:focus-visible) { outline: none; }
 .recordingStopIcon { width: 14px; height: 14px; }
