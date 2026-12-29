@@ -1180,7 +1180,12 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       | {
           interrupted?: unknown;
           turnComplete?: unknown;
-          modelTurn?: { parts?: Array<{ inlineData?: { data?: unknown; mimeType?: unknown } }> };
+          modelTurn?: {
+            parts?: Array<{
+              text?: unknown;
+              inlineData?: { data?: unknown; mimeType?: unknown };
+            }>;
+          };
         }
       | undefined;
     if (!serverContent || typeof serverContent !== "object") return;
@@ -1202,6 +1207,14 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
               typeof inlineData.mimeType === "string" && inlineData.mimeType
                 ? inlineData.mimeType
                 : OUTPUT_MIME,
+            turn_id: this.activeTurnId,
+          });
+        } else if (typeof part?.text === "string" && part.text.trim().length > 0) {
+          this.ensureModelTurnStarted();
+          this.emitFrame({
+            type: "transcript.output",
+            text: part.text,
+            final: false,
             turn_id: this.activeTurnId,
           });
         }
@@ -1295,6 +1308,19 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
           ...(subject ? { display_name: subject } : {}),
           ...(actionId ? { action_id: actionId } : {}),
         },
+      });
+      return;
+    }
+
+    // An email draft names no action. Its card is in chat, so the draft goes on there.
+    if (kind === "prompt" && payload.kind === "gmail_email_draft") {
+      this.emitFrame({
+        type: "client_step.request",
+        step_id: `pod_dir_${++this.traceSeq}`,
+        turn_id: this.activeTurnId,
+        kind: "continue_mail_draft_in_chat",
+        payload: { request: cleanText(payload.instruction) },
+        timeout_s: 30,
       });
       return;
     }

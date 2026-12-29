@@ -872,8 +872,9 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           # deploy-uat accepts only a green scope=all run on the exact uat commit, so
-          # a release train's product lanes run there once instead of here as well.
-          STAGING_TRAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'uat' && startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
+          # a promotion's product lanes run there once instead of here as well. PR Base
+          # Policy has already refused these names if they carry work that is not on dev.
+          STAGING_TRAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'uat' && (startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'ops/promote-dev-to-uat')) && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.auth_health }}
           NON_AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.non_auth_health }}

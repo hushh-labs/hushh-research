@@ -119,7 +119,7 @@ const showFreeTime = async () => {
   }
   const free = within(await screen.findByRole("region", { name: "Free time" }));
   // Fixture openings are fixed instants, so on some machines they fall outside local working hours.
-  const all = free.queryByRole("button", { name: "Show all hours" });
+  const all = free.queryByRole("button", { name: "All hours" });
   if (all) fireEvent.click(all);
   return free;
 };
@@ -306,6 +306,32 @@ describe("three-account Calendar board", () => {
 
   describe("a private agent with several Calendar accounts", () => {
     beforeEach(() => { mocks.privateOwner = true; });
+
+    it("prefills the verified interval and checks edited times against the same day without writing", async () => {
+      const proposal = { date: "2030-10-14", start: "22:45", end: "23:00", timeZone: "Asia/Kolkata" };
+      const evidence = [{ sourceId: "msg", quote: "14 Oct 2030, 22:45–23:00 (Asia/Kolkata)", on: "2030-10-12" }];
+      const card = { id: "thread", person: "Alex", action: { sourceId: "msg" }, evidence, obligations: [
+        { id: "a", title: "Check the sync", status: "open", kind: "reply", requestType: "meeting_request", evidence,
+          due: { date: "2030-10-13" }, meetingProposal: proposal },
+      ] };
+      const mailbox = { accountId: "mail-slot", email: "second@example.com", credentialId: "grant", status: "connected", capabilities: { read: true } };
+      const lane = { mailbox, brief: { account: "mail-slot", attention: [card] } };
+      mocks.mailSession.mockReturnValue({ owner: "owner", private: true, decisionsReady: true, accounts: [mailbox], readableLanes: [lane], mailItems: [] });
+      mocks.boardDay.mockImplementation(async ({ date, timeZone }) => ({ ...board, date, time_zone: timeZone,
+        complete: true, conflicts_complete: true, shared_free_windows: [{ start_at: "2030-10-14T17:00:00Z", end_at: "2030-10-14T17:30:00Z" }] }));
+      render(page());
+      fireEvent.click(await screen.findByText("Check the sync"));
+      const sheet = within(await screen.findByRole("dialog", { name: "Check the sync" }));
+      expect(sheet.getByLabelText("Date")).toHaveValue(proposal.date);
+      expect(sheet.getByLabelText("Start")).toHaveValue(proposal.start);
+      expect(sheet.getByLabelText("End")).toHaveValue(proposal.end);
+      expect(await sheet.findByText("You’re free at that time.")).toBeVisible();
+      const reads = mocks.boardDay.mock.calls.length;
+      fireEvent.change(sheet.getByLabelText("Start"), { target: { value: "21:00" } });
+      expect(sheet.queryByText("You’re free at that time.")).toBeNull();
+      expect(mocks.boardDay.mock.calls).toHaveLength(reads);
+      expect(mocks.reviewBoardBooking).not.toHaveBeenCalled();
+    });
 
     it("reuses the active Mail read and isolates each ask by account and owner", async () => {
       const evidence = [{ sourceId: "msg", quote: "Can we meet?", on: "2030-10-14" }];
@@ -506,10 +532,9 @@ describe("three-account Calendar board", () => {
     const offered = () => free.getAllByRole("button").filter(button => button.hasAttribute("data-opening")).map(button => Number(button.dataset.opening));
     const starts = (...times: string[]) => times.map(time => Date.parse(at(time)));
     expect(offered()).toEqual(starts("16:30", "17:00", "17:30"));
-    fireEvent.click(free.getByRole("button", { name: "Show all hours" }));
-    fireEvent.click(free.getByRole("button", { name: /^Show all \d+ slots$/ }));
+    fireEvent.click(free.getByRole("button", { name: "All hours" }));
     expect(offered()).toEqual(starts("16:30", "17:00", "17:30", "18:00", "18:30"));
-    fireEvent.click(free.getByRole("button", { name: "Show weekday hours" }));
+    fireEvent.click(free.getByRole("button", { name: "Weekday hours" }));
     expect(offered()).toHaveLength(3);
   });
 

@@ -149,7 +149,7 @@ describe("advisor source integrity", () => {
     mocks.load.mockResolvedValue(conflicting);
     await expect(readSavedFinance(context, { kind: "plaid", snapshotId: null }, true)).rejects.toThrow();
   });
-  it("reviews the owner's canonical linked accounts once and keeps full advisor sharing strict", async () => {
+  it("reviews and shares the owner's canonical linked accounts cleanly while still rejecting invalid duplicates", async () => {
     const link = (item_id: string) => ({ item_id, access_token: "fixture-only", institution: FIRST_PLATYPUS, products: ["investments"] });
     const selected = { sources: { active_source: "plaid" } };
     const plaid = { kind: "plaid", snapshotId: null } as const;
@@ -163,16 +163,20 @@ describe("advisor source integrity", () => {
     expect(Object.keys(relink.holdings_v1!).length).toBe(2 * Object.keys(single.holdings_v1!).length);
     expect(reviewed.payload).toEqual(original.payload);
     expect(reviewed.model.hero.totalValue).toBe(original.model.hero.totalValue);
-    await expect(readSavedFinance(context, plaid, true)).rejects.toThrow("cannot be shared completely");
+    const advisorShared = await readSavedFinance(context, plaid, true);
+    expect(advisorShared.portfolio.holdings?.length).toBe(original.model.canonicalModel.positions.length);
+    expect(advisorShared.model.hero.totalValue).toBe(original.model.hero.totalValue);
 
     const invalid = structuredClone(relink);
     const duplicate = Object.values(invalid.holdings_v1!).find(row => row.item_id === "later")!;
     duplicate.iso_currency_code = "EUR";
     mocks.load.mockResolvedValue(invalid);
     await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be verified");
+    await expect(readSavedFinance(context, plaid, true)).rejects.toThrow("could not be verified");
     duplicate.iso_currency_code = "USD";
     duplicate.item_id = "earlier"; // The same account_id belongs only to the later item.
     await expect(readPortfolioReviewInput(context, plaid)).rejects.toThrow("could not be verified");
+    await expect(readSavedFinance(context, plaid, true)).rejects.toThrow("could not be verified");
   });
   it("refuses a nonduplicate position lost in normalization and an ambiguous source identity", async () => {
     const plaid = { kind: "plaid", snapshotId: null } as const;

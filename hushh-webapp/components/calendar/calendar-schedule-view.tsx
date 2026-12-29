@@ -164,13 +164,11 @@ function periodBucket(ms: number, zone: string): "Morning" | "Afternoon" | "Even
 
 function FreeTime({ props, events, openings, complete, accountId, scoped, onBack }: { props: CalendarScheduleViewProps; events: CalendarEventSummary[]; openings: CalendarOpening[]; complete: boolean; accountId: string | null; scoped: CalendarBoardAccount[]; onBack: () => void }) {
   const [minutes, setMinutes] = useState<number>(30);
-  const [allHours, setAllHours] = useState(false);
-  const [showAllGrid, setShowAllGrid] = useState(false);
+  const [hours, setHours] = useState<"next" | "weekday" | "all">("next");
   const { now, zone, date, today } = props;
-  const slots = useMemo(() => complete ? openingSlots(openings, minutes, now, zone, allHours) : [], [complete, openings, minutes, now, zone, allHours]);
-  // Early mornings, evenings and weekends stay one tap away, and are offered only when they hold an opening.
-  const outside = useMemo(() => complete && openingSlots(openings, minutes, now, zone, true).length > openingSlots(openings, minutes, now, zone).length, [complete, openings, minutes, now, zone]);
-  const recommended = slots.slice(0, 3);
+  const weekday = useMemo(() => complete ? openingSlots(openings, minutes, now, zone) : [], [complete, openings, minutes, now, zone]);
+  const all = useMemo(() => complete ? openingSlots(openings, minutes, now, zone, true) : [], [complete, openings, minutes, now, zone]);
+  const slots = hours === "all" ? all : hours === "weekday" ? weekday : (weekday.length ? weekday : all).slice(0, 3);
   const groups = [
     ["Morning", slots.filter(slot => periodBucket(slot.start, zone) === "Morning")],
     ["Afternoon", slots.filter(slot => periodBucket(slot.start, zone) === "Afternoon")],
@@ -181,7 +179,6 @@ function FreeTime({ props, events, openings, complete, accountId, scoped, onBack
   const selectedDateLabel = date === today
     ? `Today · ${dateText(date, { weekday: "short", day: "numeric", month: "short" })}`
     : dateText(date, { weekday: "long", day: "numeric", month: "short" });
-  const hasMoreGrid = slots.length > 3;
   return <section className={styles.free} aria-label="Free time" data-calendar-free-time>
     <header className={styles.freeHead}>
       <h2>Free time</h2>
@@ -195,37 +192,21 @@ function FreeTime({ props, events, openings, complete, accountId, scoped, onBack
       <div className={styles.freeStickyDate}>
         <div className={styles.freeDateLabel}>
           <span>{selectedDateLabel}</span>
-          {slots.length ? <small style={{ fontWeight: 500, color: "var(--s-muted)" }}>{slots.length} {slots.length === 1 ? "slot" : "slots"}</small> : null}
+          {hours !== "next" && slots.length ? <small style={{ fontWeight: 500, color: "var(--s-muted)" }}>{slots.length} {slots.length === 1 ? "slot" : "slots"}</small> : null}
         </div>
         <div className={styles.durationSwitch} role="group" aria-label="Meeting length">{DURATIONS.map(({ value, label }) => <button key={value} type="button" aria-pressed={value === minutes} onClick={() => setMinutes(value)}>{label}</button>)}</div>
+        {all.length ? <div role="group" aria-label="Available hours" className={styles.hours}>
+          {(["next", "weekday", "all"] as const).map(value => <button type="button" key={value} aria-pressed={hours === value}
+            onClick={() => setHours(value)}>{value === "next" ? "Next openings" : value === "weekday" ? "Weekday hours" : "All hours"}</button>)}
+        </div> : null}
       </div>
       {!complete ? <p className={styles.empty} role="status">Availability is incomplete until every account is checked.</p>
         : slots.length ? <>
-          {hasMoreGrid && !showAllGrid ? <div className={styles.recommended}>
-            <h3>Next openings</h3>
-            {recommended.map(slot => <div key={slot.start} className={styles.recRow}>
-              <span className={styles.recCopy}>
-                <span>{rangeLabel(slot.start, slot.end, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase())}</span>
-                <small>{periodBucket(slot.start, zone)}</small>
-              </span>
-              <button type="button" className={styles.recBookBtn} data-opening={slot.start} aria-haspopup="dialog" disabled={props.disabled}
-                onClick={click => props.onBook(slot, accountId, click.currentTarget)}>Book</button>
-            </div>)}
-          </div> : null}
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", marginTop: "12px" }}>
-            {hasMoreGrid ? <button type="button" className={styles.expandAllSlots} style={{ marginTop: 0 }} aria-expanded={showAllGrid} onClick={() => setShowAllGrid(v => !v)}>
-              {showAllGrid ? "Hide full grid" : `Show all ${slots.length} slots`}
-            </button> : null}
-            {outside ? <button type="button" className={styles.backLink} onClick={() => setAllHours(value => !value)}>{allHours ? "Show weekday hours" : "Show all hours"}</button> : null}
-          </div>
-          {showAllGrid || !hasMoreGrid ? groups.filter(([, list]) => list.length).map(([name, list]) => <div key={name} className={styles.slotGroup}><h3>{name}</h3>
+          {groups.filter(([, list]) => list.length).map(([name, list]) => <div key={name} className={styles.slotGroup}>{hours !== "next" ? <h3>{name}</h3> : null}
             <div className={styles.slotGrid}>{list.map(slot => <button key={slot.start} type="button" className={styles.slot} data-opening={slot.start} aria-haspopup="dialog" disabled={props.disabled}
-              onClick={click => props.onBook(slot, accountId, click.currentTarget)}>{rangeLabel(slot.start, slot.end, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase())}</button>)}</div></div>) : null}
+              onClick={click => props.onBook(slot, accountId, click.currentTarget)}>{rangeLabel(slot.start, slot.end, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase())}</button>)}</div></div>)}
         </>
-          : <>
-            <p className={styles.empty}>{props.date < props.today ? "Choose today or a later date." : outside && !allHours ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}</p>
-            {outside ? <button type="button" className={styles.backLink} onClick={() => setAllHours(value => !value)}>{allHours ? "Show weekday hours" : "Show all hours"}</button> : null}
-          </>}
+          : <p className={styles.empty}>{props.date < props.today ? "Choose today or a later date." : hours === "weekday" ? "No openings in weekday hours, 9 am to 6 pm." : "No openings this long."}</p>}
       {busy.length ? <details className={styles.busy}><summary>Busy times</summary><ul>{busy.map(event => <li key={occurrenceKey(event)}><button type="button" onClick={click => props.onOpenEvent(event, click.currentTarget)}>
         <span>{event.title}<small>{[meetingProvider(event) || event.location, scoped.length > 1 ? event.account_email : ""].filter(Boolean).join(" · ")}</small></span><span>{rangeLabel(eventInterval(event)!.start, eventInterval(event)!.end, zone)}</span></button></li>)}</ul></details> : null}
     </div>
@@ -252,9 +233,9 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const multiAccount = scoped.length > 1;
   const dayEvents = useMemo(() => scopedDayEvents(board, props.scope), [board, props.scope]);
   const meetings = useMemo(() => dayEvents.filter(event => isCountedBoardEvent(event) && !isAllDayEvent(event) && eventInterval(event)), [dayEvents]);
-  // Holidays sit in the banner. All-day meetings stay listed; office, focus and birthday entries do not.
+  // Holidays stay in the banner. The timeline contains timed meetings only.
   const holiday = dayEvents.find(event => boardOccasionKind(event) === "holiday");
-  const otherItems = dayEvents.filter(event => isAllDayEvent(event) && isCountedBoardEvent(event));
+
   const bounds = dayBounds(date, zone);
   const rangeEvents = useMemo(() => sortByStart(dedupeOccurrences(
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
@@ -353,7 +334,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} /> : null}
       {period !== "free" ? <header className={styles.dateHeader}>
         <h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
-        {date === today ? <span className={styles.dateSubtitle}>{dateText(date, { weekday: "long", day: "numeric", month: "long" })}</span> : null}
+
       </header> : null}
       {props.rangeError && !props.range ? <div className={styles.state} data-tone="warn" role="status"><p>Booked days could not be checked.</p></div> : null}
       {!board && period !== "free" ? addButton : null}
@@ -367,11 +348,6 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           {scoped.some(account => account.unreadable_calendars.length) ? <div className={styles.state} role="status"><p>Event details are not shared for {scoped.flatMap(account => account.unreadable_calendars).map(calendar => calendar.name || calendar.id).join(", ")}. Their busy time is still checked.</p></div> : null}
           {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} onBack={() => props.onPeriod("day")} />
             : <section className={styles.agenda} aria-label="Selected day agenda">
-              {otherItems.length ? <div className={styles.allDayRow}>
-                <span className={styles.allDayLabel}>All day</span>
-                <ul className={styles.allDay} aria-label="All-day meetings">{otherItems.map(event => <li key={occurrenceKey(event)}>
-                  <button type="button" className={styles.chipButton} onClick={click => props.onOpenEvent(event, click.currentTarget)}>{event.title}</button></li>)}</ul>
-              </div> : null}
               <div className={styles.dayLayout}>
                 <div className={styles.dayMain}>
                   <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}

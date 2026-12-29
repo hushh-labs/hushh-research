@@ -67,6 +67,21 @@ Use these axes in order. A green gate does not clear a PR if any blocker remains
 - readable standalone code that is not reachable from a real use case
 - contributor claims that describe a different subsystem than the diff actually changes
 
+## 9. First Principles
+
+Ask only the questions the diff can affect. Report a finding only with the file and line, the input or state that triggers it, and what a person would notice. "Could be faster" without a growing input or a repeated path is not a finding.
+
+- **Reason:** What broken behavior or need does the PR prove? Is this the smallest change that fixes it at the owning layer, or a patch beside an existing owner?
+- **Time:** What grows with the person's data (messages, mail, memories, tasks)? Does a request, render or poll read all of it, query inside a loop, or repeat work another caller already started?
+- **Space:** Is every new queue, map, cache, log and buffer bounded, and released when its job, session or sign-in ends?
+- **Caching:** Do known rows show at once with one refresh behind them? Does every write clear the affected cache, and can an older response overwrite newer data? Use [cache coherence](../../../../docs/development/contracts/cache-coherence.md).
+- **Overlap:** What happens on a double tap, a retry, a dropped connection, or two devices at once?
+- **Design system:** Does the change use the shared shell, spacing, motion and controls, or add one screen's own copy? Use the [frontend design system](../../frontend-design-system/SKILL.md).
+- **Native feel:** Does the first frame respond to touch? Is movement limited to `transform` and `opacity`, without layout reads during a gesture? Use the [render performance charter](../../../../docs/development/mobile/render-performance-charter.md).
+- **Proof:** Which check fails without this change? For a visible change, is there a real picture on phone and desktop, light and dark? Say plainly when device proof is missing.
+
+An unbounded read or loop on a request path, stale data overwriting newer data, or decrypted data kept after lock is a blocker. A missing measurement is a question to the author, not a blocker.
+
 ## Decision Rule
 
 - Block merge if any high-severity finding remains.

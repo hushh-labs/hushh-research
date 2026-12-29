@@ -65,7 +65,7 @@
 .fromOneTitle { font-size: 14px; margin: 8px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .fromOneDetail { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
 .fromOneActions { flex-shrink: 0; flex-wrap: wrap; }
-.followHead { flex-wrap: wrap; gap: 4px 24px; margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--ins-line); }
+.followHead { flex-wrap: wrap; gap: 4px 24px; margin-top: 16px; }
 .fromOneActions .secondary { background: var(--ins-soft) !important; }
 
 /* Pill actions. The Morphy button brings the press ripple; these set the reference colours over it. */
@@ -106,13 +106,11 @@
 .tile svg { grid-row: span 2; align-self: center; }
 .tileTitle { font-weight: 700; font-size: 14px; }
 .tileCount { color: var(--ins-muted); font-size: 12px; line-height: 17px; }
-.week {
-  display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 60px; padding: 10px 18px; border-radius: 18px;
-  background: var(--ins-week); color: var(--ins-week-title); text-align: start; cursor: pointer;
-}
-.week svg { flex: none; color: var(--ins-week-icon); }
-.weekCopy { display: grid; gap: 2px; flex: 1; min-width: 0; }
-.weekLine { font-size: 12px; line-height: 17px; color: var(--ins-week-sub); overflow-wrap: anywhere; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters button { background: var(--ins-card); color: var(--ins-ink); border-radius: 999px; min-height: 38px; font-size: 14px; font-weight: 600; padding: 0 12px; }
+.filters button[aria-pressed="true"] { background: var(--app-accent); color: var(--app-accent-fg, white); }
+.filters button:active { opacity: .7; }
+@media (max-width: 430px) { .filters button { min-height: 44px; padding: 0 9px; font-size: 12px; } }
 
 .past { display: grid; gap: 12px; min-width: 0; }
 .pastHead {
@@ -177,7 +175,7 @@
 .pill[data-tone="rose"] { background: var(--ins-rose-bg); color: var(--ins-rose-ink); }
 .status { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
 
-.card:focus-visible, .tile:focus-visible, .week:focus-visible, .openLink:focus-visible, .seeAll:focus-visible {
+.card:focus-visible, .tile:focus-visible, .openLink:focus-visible, .seeAll:focus-visible {
   outline: 2px solid var(--ins-blue);
   outline-offset: 2px;
 }
@@ -185,7 +183,6 @@
 @media (hover: hover) {
   .tile[data-kind="notes"]:hover { background: var(--ins-notes-hover); }
   .tile[data-kind="recordings"]:hover { background: var(--ins-recordings-hover); }
-  .week:hover { background: var(--ins-week-hover); }
   .card:hover { background: var(--ins-soft); }
 }
 
@@ -206,7 +203,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tile, .week, .card, .search input { transition: none; }
+  .tile, .card, .search input { transition: none; }
 }
 
 /* The banner's task count opens the list behind it. It keeps the summary's own type. */

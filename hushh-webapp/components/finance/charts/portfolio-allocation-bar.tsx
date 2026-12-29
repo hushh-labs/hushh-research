@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/chart";
 import { cn } from "@/lib/utils";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { allocationColor } from "@/lib/finance/allocation-colors";
 
 import { formatSavedPortfolioMoneyAdaptive as formatCurrency } from "@/lib/finance/market-value-format";
@@ -56,10 +57,16 @@ export function PortfolioAllocationBar({
       (entry) => Number.isFinite(entry.value) && entry.value > 0,
     );
     const mappedValue = eligible.reduce((sum, entry) => sum + entry.value, 0);
+    const denominator = totalValue ?? mappedValue;
+    const roundedPcts = allocateRoundedPercentages(
+      eligible.map((entry) => entry.value),
+      1,
+      denominator > 0 ? denominator : undefined,
+    );
     const nextSegments = eligible.map((entry, index) => ({
       ...entry,
       key: toChartKey(entry.name, index),
-      percent: (totalValue ?? mappedValue) > 0 ? (entry.value / (totalValue ?? mappedValue)) * 100 : 0,
+      percent: roundedPcts[index] ?? (denominator > 0 ? (entry.value / denominator) * 100 : 0),
     }));
     const nextConfig = Object.fromEntries(
       nextSegments.map((entry) => [

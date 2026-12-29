@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { replyReviewHash } from "@/lib/mail/mail-attachments";
 import { deleteMailDraft, openSavedDraft, readSavedDraft, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
-import { keepForSending } from "@/lib/mail/mail-held-sends";
+import { keepForSending, wordsOf } from "@/lib/mail/mail-held-sends";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -216,4 +216,12 @@ describe("sending", () => {
     expect(sent().saved).toEqual(saved);
     expect(bound).not.toBe(await replyReviewHash("owner", box, "ignored", { ...draft, delegate: true }));
   });
+});
+
+it("remembers an email that stayed in Drafts without its text", async () => {
+  const email = { to: "ann@example.com", subject: "Lunch", body: "See you\nat noon" };
+  const words = await wordsOf(box, email);
+  expect(words).toMatch(/^[0-9a-f]{64}$/);
+  expect(await wordsOf(box, { ...email, body: "See you at  noon " })).toBe(words);
+  expect(await wordsOf(box, { ...email, body: "See you at one" })).not.toBe(words);
 });

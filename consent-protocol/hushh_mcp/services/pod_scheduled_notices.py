@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from typing import Literal
 
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused, occurrence_id
@@ -63,6 +64,8 @@ class ScheduledRunNotices:
         if not run or not run.get("finished_at"):
             return
         state = run["state"]
+        outcome: Literal["completed", "failed"] | None = None
+        transition: Literal["finished", "review"]
         if state == "needs_review":
             if last.get("id") != occurrence or not self.journal.view(row).get("review_available"):
                 return
@@ -73,8 +76,10 @@ class ScheduledRunNotices:
             pending_handle = next(iter(row["checkpoint"]["pending"]))
             transition = "review"
             marker = hashlib.sha256(pending_handle.encode()).hexdigest()[:32]
-        elif state in {"completed", "failed"}:
-            transition, marker = "finished", occurrence
+        elif state == "completed":
+            transition, marker, outcome = "finished", occurrence, "completed"
+        elif state == "failed":
+            transition, marker, outcome = "finished", occurrence, "failed"
         else:
             return
         await self._send(
@@ -83,6 +88,7 @@ class ScheduledRunNotices:
                 occurrence_id=occurrence,
                 transition_id=marker,
                 transition=transition,
+                outcome=outcome,
                 settled_at=run["finished_at"],
             )
         )
@@ -113,7 +119,7 @@ class ScheduledRunNotices:
             response = await asyncio.to_thread(
                 PodHubClient().post,
                 NOTICE_PATH,
-                json=notice.model_dump(),
+                json=notice.model_dump(exclude_none=True),
                 allow_redirects=False,
             )
         except PodHubUnavailable:

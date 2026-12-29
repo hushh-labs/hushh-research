@@ -1320,6 +1320,7 @@ class DebateEngine:
         synthesis_agent: Any = None,
         user_context: Optional[Dict[str, Any]] = None,
         advisor_thesis: Optional[Dict[str, Any]] = None,
+        on_stage_event: Any = None,
     ) -> tuple[DebateResult, Dict[str, Any]]:
         """Execute the live ADK 2.15 AlphaAgents committee on `gemini-4-hydrogen`."""
         resolved_owner = str(owner_id or self.user_id or "debate-owner").strip()
@@ -1348,6 +1349,7 @@ class DebateEngine:
             synthesis_agent=synthesis_agent,
             user_context=effective_user_ctx,
             advisor_thesis=raw_advisor_thesis,
+            on_stage_event=on_stage_event,
         )
         if payload.get("status") != "ok":
             from hushh_mcp.operons.finance.fetchers import RealtimeDataUnavailable

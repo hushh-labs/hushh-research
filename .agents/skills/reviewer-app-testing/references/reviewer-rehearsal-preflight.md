@@ -24,7 +24,7 @@ Before Chromium, verify reviewer identity and mutation authority. For exchanges,
 5. After any local rehearsal, run `bash scripts/env/reviewer_mode.sh disable`
    and restart the backend.
 6. A repeated `vault_error` is an identity/wrapper parity failure. Never work
-   around it by writing the passphrase to a local env file. Use the reconciliation
+   around it by swapping the passphrase in a local env file. Use the reconciliation
    audit below; it can repoint only the canonical UID, only when the existing
    Secret Manager passphrase already authenticates the selected account wrapper.
 

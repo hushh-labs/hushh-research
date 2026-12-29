@@ -1523,7 +1523,17 @@ def test_direct_fcm_paths_enforce_messages_and_requests_and_stage_dark(monkeypat
 
 
 def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
-    """Guard QA Issue #5: every title fits 1 iPhone line (<=28), every body <=2 lines (<=68)."""
+    """Guard iPhone lock-screen budget (title <=28, body <=68), zero dashes, and zero internal jargon across Groups A-F."""
+    from api.consent_listener import build_consent_push_content
+    from hushh_mcp.one_adk.turn_completion import ONE_REPLY_BODY, ONE_REPLY_TITLE
+    from hushh_mcp.services.agent_event_umbrella import EVENT_WAKE_POLICIES
+    from hushh_mcp.services.drive_share_notification_worker import (
+        DOCUMENT_SHARE_NOTIFICATION_COPY,
+    )
+    from hushh_mcp.services.feed_attention_push import (
+        FEED_ATTENTION_BODY,
+        FEED_ATTENTION_TITLE,
+    )
     from hushh_mcp.services.one_daily_habit_push_service import (
         _CHECKPOINT_SUBAGENT_COPY,
         DAYPART_SLOT_ROTATION,
@@ -1534,16 +1544,40 @@ def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
         select_winback_pitch,
     )
 
+    banned_jargon = (
+        "world model",
+        "memory vault",
+        "privacy grants",
+        "scheduled run",
+        "this run",
+        "next steps",
+        "decrypt",
+        "disposed",
+        "something for you",
+        "portfolio pulse",
+    )
+
     def _assert_budget(label: str, title: str, body: str) -> None:
         assert 1 <= len(title) <= 28, f"{label} title too long ({len(title)}): {title!r}"
         assert 1 <= len(body) <= 68, f"{label} body too long ({len(body)}): {body!r}"
         for dash in ("\u2014", "\u2013"):
             assert dash not in title, f"{label} title contains disallowed dash: {title!r}"
             assert dash not in body, f"{label} body contains disallowed dash: {body!r}"
+        combined = f"{title} {body}".lower()
+        for phrase in banned_jargon:
+            assert phrase not in combined, (
+                f"{label} contains banned jargon {phrase!r}: {combined!r}"
+            )
 
     for slot_name, candidates in DAYPART_SLOT_ROTATION.items():
         for cand in candidates:
             _assert_budget(f"daypart:{slot_name}:{cand.trigger_key}", cand.title, cand.body)
+            if cand.untouched_title and cand.untouched_body:
+                _assert_budget(
+                    f"daypart_untouched:{slot_name}:{cand.trigger_key}",
+                    cand.untouched_title,
+                    cand.untouched_body,
+                )
             if cand.subagent_key == "memory":
                 assert cand.deep_link == "/one/pkm"
 
@@ -1560,8 +1594,10 @@ def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
 
     for signals in (
         {"meetings_today": 2, "pending_actions": 3},
+        {"meetings_today": 1, "pending_actions": 1},
         {"meetings_today": 1, "pending_actions": 0},
         {"meetings_today": 0, "pending_actions": 4},
+        {"meetings_today": 15, "pending_actions": 22},
     ):
         cand = select_daypart_candidate(
             slot_name="morning_brief",
@@ -1574,6 +1610,43 @@ def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
         assert cand is not None
         _assert_budget(f"dynamic_morning:{signals}", cand.title, cand.body)
 
+    # Mail & Finance automatically switch copy for untouched vs active users
+    mail_untouched = select_daypart_candidate(
+        slot_name="mid_morning_action",
+        muted_subagents={"files", "connect"},
+        daily_pitched_subagents=set(),
+        touched_subagents=set(),
+        local_date=date(2026, 12, 26),
+    )
+    mail_touched = select_daypart_candidate(
+        slot_name="mid_morning_action",
+        muted_subagents={"files", "connect"},
+        daily_pitched_subagents=set(),
+        touched_subagents={"mail"},
+        local_date=date(2026, 12, 26),
+    )
+    assert mail_untouched is not None and mail_untouched.title == "Tired of sorting emails?"
+    assert mail_touched is not None and mail_touched.title == "Inbox piling up?"
+
+    finance_untouched = select_daypart_candidate(
+        slot_name="midday_intelligence",
+        muted_subagents={"memory", "career"},
+        daily_pitched_subagents=set(),
+        touched_subagents=set(),
+        local_date=date(2026, 12, 26),
+    )
+    finance_touched = select_daypart_candidate(
+        slot_name="midday_intelligence",
+        muted_subagents={"memory", "career"},
+        daily_pitched_subagents=set(),
+        touched_subagents={"finance"},
+        local_date=date(2026, 12, 26),
+    )
+    assert (
+        finance_untouched is not None and finance_untouched.title == "Want a private money check?"
+    )
+    assert finance_touched is not None and finance_touched.title == "How are your stocks doing?"
+
     all_keys = {p.subagent_key for p in SUBAGENT_WINBACK_CATALOG}
     _, fb_title, fb_body, _ = select_winback_pitch(
         stage="24h",
@@ -1582,6 +1655,199 @@ def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
         last_pitched_subagent=None,
     )
     _assert_budget("winback_fallback", fb_title, fb_body)
+
+    # Group E: Drive share + Private Q&A / Umbrella events
+    for event_type, (title, body) in DOCUMENT_SHARE_NOTIFICATION_COPY.items():
+        _assert_budget(f"drive_share:{event_type}", title, body)
+    for event_type, spec in EVENT_WAKE_POLICIES.items():
+        _assert_budget(f"umbrella:{event_type}", spec.default_title, spec.default_body)
+
+    # Group F: Attention, One Reply, and Consent Requests
+    _assert_budget("feed_attention", FEED_ATTENTION_TITLE, FEED_ATTENTION_BODY)
+    _assert_budget("one_reply", ONE_REPLY_TITLE, ONE_REPLY_BODY)
+    c_title, c_body, _, _ = build_consent_push_content(
+        "owner-1",
+        {"request_id": "r1", "action": "REQUESTED", "requester_label": "Kushal"},
+    )
+    _assert_budget("consent_request", c_title, c_body)
+    r_title, r_body, _, _ = build_consent_push_content(
+        "owner-1",
+        {
+            "request_id": "r1",
+            "action": "REQUESTED",
+            "requester_label": "Kushal",
+            "delivery_reason": "final_reminder",
+        },
+    )
+    _assert_budget("consent_final_reminder", r_title, r_body)
+
+
+@pytest.mark.asyncio
+async def test_morning_brief_hydrates_live_zero_pii_signals_and_tolerates_missing_tables():
+    """Batched Morning Brief signal lookup counts local-day meetings and unread feed items safely."""
+    from hushh_mcp.services.one_daily_habit_push_service import (
+        _load_pending_signals_for_users,
+        select_daypart_candidate,
+    )
+
+    tz_ist = resolve_user_timezone(preferred_time_zone="Asia/Kolkata", preferred_source="manual")
+    now_utc = datetime(2026, 12, 26, 3, 0, tzinfo=timezone.utc)  # 08:30 IST on 2026-12-26
+    local_day = date(2026, 12, 26)
+
+    class _FakeConn:
+        def __init__(self, *, tables_present: bool) -> None:
+            self.tables_present = tables_present
+            self.queries: list[tuple[str, tuple]] = []
+
+        async def fetchval(self, sql: str, *args):
+            return self.tables_present
+
+        async def fetch(self, sql: str, *args):
+            self.queries.append((sql, args))
+            if "calendar_event_index" in sql:
+                return [
+                    # Two timed meetings on 2026-12-26 IST
+                    {
+                        "user_id": "u1",
+                        "start_at": datetime(2026, 12, 26, 5, 0, tzinfo=timezone.utc),
+                    },
+                    {
+                        "user_id": "u1",
+                        "start_at": datetime(2026, 12, 26, 11, 30, tzinfo=timezone.utc),
+                    },
+                    # Next local day (2026-12-27 00:30 IST) -> excluded
+                    {
+                        "user_id": "u1",
+                        "start_at": datetime(2026, 12, 26, 19, 0, tzinfo=timezone.utc),
+                    },
+                ]
+            if "feed_events" in sql:
+                return [{"user_id": "u1", "cnt": 3}]
+            return []
+
+    conn = _FakeConn(tables_present=True)
+    signals = await _load_pending_signals_for_users(
+        conn,
+        morning_targets={"u1": (tz_ist, local_day)},
+        now=now_utc,
+    )
+    assert signals == {"u1": {"meetings_today": 2, "pending_actions": 3}}
+    cal_sql = next(q for q, _ in conn.queries if "calendar_event_index" in q)
+    assert "COALESCE(all_day, FALSE) = FALSE" in cal_sql
+    assert "COALESCE(is_recurring_master, FALSE) = FALSE" in cal_sql
+    feed_sql, feed_args = next((q, a) for q, a in conn.queries if "feed_events" in q)
+    assert "dismissed_at IS NULL" in feed_sql
+    assert "event_type = ANY($3::text[])" in feed_sql
+    assert "consent_requested" in feed_args[2]
+    assert "calendar_connected" not in feed_args[2]
+
+    cand = select_daypart_candidate(
+        slot_name="morning_brief",
+        muted_subagents=set(),
+        daily_pitched_subagents=set(),
+        touched_subagents=set(),
+        local_date=local_day,
+        pending_signals=signals["u1"],
+    )
+    assert cand is not None
+    assert cand.title == "2 meetings, 3 open items"
+    assert cand.body == "Tap for a 30-second rundown before your day gets busy."
+
+    # Partial test schema without calendar_event_index / feed_events safely degrades to empty dict
+    empty = await _load_pending_signals_for_users(
+        _FakeConn(tables_present=False),
+        morning_targets={"u1": (tz_ist, local_day)},
+        now=now_utc,
+    )
+    assert empty == {}
+
+
+def test_scheduled_routine_and_non_ready_copy_never_overclaims_completion(monkeypatch):
+    """Proof test: failed/review routines, legacy routines, and non-ready profile checks stay honest."""
+    import json
+
+    from hushh_mcp.services import push_notifications as push_mod
+    from hushh_mcp.services import scheduled_run_notice as notice_mod
+    from hushh_mcp.services import system_push_delivery as sys_push
+
+    monkeypatch.setattr(notice_mod, "_current_dev_placement", lambda *_a, **_k: True)
+
+    sched_id = "schedule_" + "a" * 32
+    occ_uuid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    trans_id = "c" * 32
+
+    cases = [
+        (
+            "failed",
+            json.dumps([sched_id, "finished", trans_id, "pod-1", "failed"]),
+            "Routine didn't finish",
+            "A routine hit an issue. Tap to check what happened.",
+            "finished",
+            "failed",
+        ),
+        (
+            "review",
+            json.dumps([sched_id, "review", trans_id, "pod-1"]),
+            "Routine needs approval",
+            "Your routine is waiting for your OK. Tap to review.",
+            "review",
+            None,
+        ),
+        (
+            "completed",
+            json.dumps([sched_id, "finished", trans_id, "pod-1", "completed"]),
+            "Your routine finished",
+            "Tap to see what One wrapped up for you.",
+            "finished",
+            "completed",
+        ),
+        (
+            "legacy_without_outcome",
+            json.dumps([sched_id, "finished", trans_id, "pod-1"]),
+            "Routine update",
+            "Tap to check your routine's latest status in Tasks.",
+            "finished",
+            None,
+        ),
+    ]
+    for label, revision, expected_title, expected_body, expected_trans, expected_outcome in cases:
+        event = {
+            "source_kind": notice_mod.NOTICE_KIND,
+            "source_id": occ_uuid,
+            "source_revision": revision,
+            "recipient_user_id": "owner-1",
+        }
+        source = notice_mod.scheduled_run_notice_source(None, event)
+        assert source is not None, label
+        payload = sys_push._notification(None, event, source)
+        assert payload["title"] == expected_title, label
+        assert payload["body"] == expected_body, label
+        assert len(payload["title"]) <= 28 and len(payload["body"]) <= 68, label
+        assert payload["data"]["transition"] == expected_trans, label
+        assert payload["data"].get("outcome") == expected_outcome, label
+
+    # World Model non-ready outcomes ('partial' / 'attention') must not claim everything is ready.
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        push_mod,
+        "send_user_data_push",
+        lambda uid, **kwargs: captured.append(kwargs) or 1,
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.background_push_disabled",
+        lambda: False,
+    )
+    push_mod.send_world_model_ready_push("owner-1", draft_id="d1", outcome="partial")
+    assert captured[-1]["title"] == "Profile check needs review"
+    assert "need your review" in captured[-1]["body"]
+
+    # Advisor review updates stay accurate across proposals, reschedules, and cancellations.
+    push_mod.send_advisor_review_push("owner-1", review_id="r1", role="owner")
+    assert captured[-1]["title"] == "Update from your advisor"
+    assert "updated your review or meeting" in captured[-1]["body"]
+    push_mod.send_advisor_review_push("advisor-1", review_id="r1", role="advisor")
+    assert captured[-1]["title"] == "Update on a client review"
+    assert "has a new update" in captured[-1]["body"]
 
 
 def test_currency_redaction_and_deep_link_prefix_boundary():

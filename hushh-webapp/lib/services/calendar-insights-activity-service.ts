@@ -8,7 +8,7 @@ import { ApiService } from "./api-service";
 import { boardBookingPayload } from "@/lib/calendar/calendar-board-booking";
 
 type ActivityMode = "activity" | "archive" | "combined";
-type ActivityPage = { account_id: string; events: Omit<InsightEvent, "account_id">[]; complete: boolean; memory_complete: boolean; next_offset: number | null; schedule_only?: boolean };
+type ActivityPage = { account_id: string; events: Omit<InsightEvent, "account_id">[]; complete: boolean; page_limited?: boolean; memory_complete: boolean; next_offset: number | null; schedule_only?: boolean };
 type CombinedActivityPayload = { account_id: string; activity: ActivityPage; archive: ActivityPage };
 
 function hydrateActivityPage(

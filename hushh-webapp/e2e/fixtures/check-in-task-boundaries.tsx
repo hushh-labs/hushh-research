@@ -16,7 +16,10 @@ export const OneLocationService = {
     distanceMeters: 24, latitude: 37.4276, longitude: -122.1697,
   }],
   listPlaceRatingSummaries: async () => [],
-  extendNearbyPresence: async () => { document.body.dataset.extended = "true"; return presence(); },
+  extendNearbyPresence: async ({ incrementMinutes }: { incrementMinutes: number }) => {
+    document.body.dataset.extended = String(incrementMinutes);
+    return presence();
+  },
   checkoutNearby: async () => ({ presence: null, attendees: [], checkedOut: true }),
 };
 export const useRouter = () => ({ push: noop });

@@ -239,7 +239,7 @@ describe("AgentTurnStreamPanel", () => {
         status: "ok", sourceRefs: ["mail:1"], metadataOnly: true, truncated: false }}
       isStreaming={false} />);
     expect(screen.queryByText("Checking your email…")).not.toBeInTheDocument();
-    const summaryButton = screen.getByRole("button", { name: /Used 2 tools · 0\.4s/i });
+    const summaryButton = screen.getByRole("button", { name: /Checked 2 sources · 0\.4s/i });
     expect(summaryButton).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summaryButton);
     expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
@@ -587,8 +587,8 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    // A finished turn keeps Activity one tap away under the persistent tool count pill.
-    fireEvent.click(screen.getByRole("button", { name: /Used 1 tool/i }));
+    // A finished turn keeps Activity one tap away under the persistent source count pill.
+    fireEvent.click(screen.getByRole("button", { name: /Checked 1 source/i }));
     expect(screen.getByText("Finance")).toBeInTheDocument();
     expect(screen.getByText("Finance specialist consulted.")).toBeInTheDocument();
     expect(screen.queryByText("agent_kai")).not.toBeInTheDocument();
@@ -638,7 +638,7 @@ describe("AgentTurnStreamPanel", () => {
       />,
     );
 
-    const summary = screen.getByRole("button", { name: /Used 2 tools · 1\.2s/i });
+    const summary = screen.getByRole("button", { name: /Checked 2 sources · 1\.2s/i });
     expect(summary).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /Always expand/i })).not.toBeInTheDocument();
 
@@ -679,7 +679,7 @@ describe("AgentTurnStreamPanel", () => {
       />,
     );
 
-    const summary = screen.getByRole("button", { name: /Used 1 tool · 0\.6s/i });
+    const summary = screen.getByRole("button", { name: /Checked 1 source · 0\.6s/i });
     expect(summary).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summary);
     expect(screen.getByText("Needs Google Calendar access.")).toBeInTheDocument();
@@ -703,7 +703,7 @@ describe("AgentTurnStreamPanel", () => {
         isStreaming={false}
       />,
     );
-    expect(screen.queryByRole("button", { name: /Used 1 tool/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Used 1 tool|Checked 1 source/i })).not.toBeInTheDocument();
     expect(screen.getByText("Here are your connections.")).toBeInTheDocument();
 
     const activeStep = { ...doneStep, status: "running" as const, message: "Checking connections." };

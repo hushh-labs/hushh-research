@@ -819,6 +819,8 @@ export async function prepareStockDebate({
       effectiveRiskProfile = "conservative";
     } else if (statedPersona && statedPersona.kind === "balanced") {
       effectiveRiskProfile = "balanced";
+    } else if (statedPersona && statedPersona.kind === "mixed") {
+      effectiveRiskProfile = "balanced";
     } else if (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced") {
       effectiveRiskProfile = inferRiskProfileFromPortfolioContext(
         portfolioContext,
@@ -833,11 +835,13 @@ export async function prepareStockDebate({
         ? ((portfolioContext.source_metadata as Record<string, unknown>).source_type as PortfolioSource)
         : undefined);
     const investorPersonaLabel =
-      effectiveRiskProfile === "aggressive"
-        ? "Growth-oriented"
-        : effectiveRiskProfile === "conservative"
-          ? "Careful"
-          : "Balanced";
+      statedPersona?.kind === "mixed"
+        ? "Mixed preferences"
+        : effectiveRiskProfile === "aggressive"
+          ? "Growth-oriented"
+          : effectiveRiskProfile === "conservative"
+            ? "Careful"
+            : "Balanced";
     const syncedPreferences =
       context?.preferences &&
       typeof context.preferences === "object" &&

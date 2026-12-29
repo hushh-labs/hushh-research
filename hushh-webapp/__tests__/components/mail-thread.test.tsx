@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { MailThread } from "@/components/gmail/mail-thread";
 import { MailFollowupsService, type MailConversationPage } from "@/lib/services/mail-followups-service";
+
+const sent = vi.hoisted(() => ({ tell: (_box: { connection: string }, _answering: string) => {} }));
+vi.mock("@/lib/mail/mail-held-sends", () => ({ onReplySent: (tell: typeof sent.tell) => { sent.tell = tell; return () => undefined; } }));
 
 const box = { account: "a", connection: "slot-a", address: "sam@example.test" };
 const conversation = vi.spyOn(MailFollowupsService, "conversation");
@@ -229,6 +232,16 @@ it("summarizes once when asked, hides and shows it again, and says why when it c
   expect(summary).toHaveBeenCalledTimes(2);
 });
 
+it("offers Summarize wherever an email opens, except where it is turned off", async () => {
+  const page = { truncated: false, earlier: [], items: [message("m1")] };
+  const view = show(page, {});
+  expect(await screen.findByRole("button", { name: "Summarize" })).toBeVisible();
+  view.unmount();
+  show(page, { canSummarize: false });
+  expect(await screen.findByText("Words of m1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Summarize" })).toBeNull();
+});
+
 it("forwards the words and files with no one in To, and names a file that could not come", async () => {
   const held = { id: `att_${"a".repeat(24)}`, name: "Plan.pdf", mime: "application/pdf", size: 5, sha256: "0".repeat(64) };
   vi.spyOn(MailFollowupsService, "document").mockResolvedValueOnce(bytes("plans")).mockRejectedValueOnce(new Error("offline"));
@@ -243,4 +256,19 @@ it("forwards the words and files with no one in To, and names a file that could 
   expect(sent.quote).toMatch(/^-{10} Forwarded message -{9}\nFrom: Sender m1\n[^]*\n\nWords of m1$/);
   expect(sent.about).toBe("Map.png could not be attached. Film.mov was not attached. This file is larger than 3 MB.");
   expect(attach).toHaveBeenCalledOnce();
+});
+
+it("shows a reply once it is sent, keeps what is open, and ignores other conversations", async () => {
+  show({ truncated: false, earlier: [], items: [message("m1"), message("m2")] });
+  expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
+  act(() => { sent.tell(box, "another"); sent.tell({ ...box, connection: "slot-b" }, "m2"); });
+  expect(conversation).toHaveBeenCalledTimes(1);
+  // A failed read leaves the conversation as it was.
+  conversation.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => { sent.tell(box, "m2"); });
+  expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
+  conversation.mockResolvedValueOnce({ truncated: false, earlier: [], items: [message("m1"), message("m2"), message("m3")] });
+  await act(async () => { sent.tell(box, "m2"); });
+  expect(await toggle("m3")).toHaveAttribute("aria-expanded", "true");
+  expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
 });

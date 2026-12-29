@@ -84,6 +84,8 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
@@ -531,6 +533,7 @@ import {
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
   clearAgentChatHistoryCache,
+  AgentChatHistoryInvalidatedError,
   isAgentChatHistorySnapshotCurrent,
   type AgentChatHistorySnapshot,
 } from "@/lib/agent/agent-chat-history-cache";
@@ -2769,6 +2772,8 @@ export function AgentChatWorkspace({
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [emailDrafts, setEmailDrafts] = useState<OpenEmailDraft[]>([]);
   const emailDraftsRef = useRef(emailDrafts);
+  /** The request in progress was typed in Mail. The first draft it opens leads back there. */
+  const askedInMailRef = useRef(false);
   /** The only way the open emails change, so a send or a new answer never reads an older list. */
   const updateEmailDrafts = useCallback((change: (drafts: OpenEmailDraft[]) => OpenEmailDraft[]) => {
     emailDraftsRef.current = change(emailDraftsRef.current);
@@ -5576,8 +5581,9 @@ export function AgentChatWorkspace({
     }
     if (rewrites?.cardId && rewrites.cardId !== opened.cardId) markChatCardAnswered(applicationOwnerId, rewrites.cardId);
     const reply = messagesRef.current.find(({ id, role }) => id === opened.anchorMessageId && role === "assistant");
-    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? false, from: reply ? replyIds(reply) : [], ...opened,
+    const draft = newEmailDraft({ fromMail: rewrites?.fromMail ?? askedInMailRef.current, from: reply ? replyIds(reply) : [], ...opened,
       slot, openedAt: openedNow(drafts) });
+    askedInMailRef.current = false;
     // The newest one is what "make it shorter" is about, so it goes last.
     updateEmailDrafts((current) => [...current.filter((item) => item.key !== rewrites?.key), draft]);
     return true;
@@ -6375,12 +6381,14 @@ export function AgentChatWorkspace({
         return;
       }
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: emailDraftInstruction });
       consumeHandoff(handoff.id);
       return;
     }
     if (handoff.reason === "user_requested" && transcript) {
       historyRestoreEpochRef.current += 1;
+      askedInMailRef.current = handoff.fromMail ?? false;
       setQueuedHandoffPrompt({ text: transcript });
       consumeHandoff(handoff.id);
       return;
@@ -7403,24 +7411,36 @@ export function AgentChatWorkspace({
             isAgentTurnWatched(applicationOwnerId, currentSelectedId || "");
           await applySnapshot(effectiveCached);
           if (!restoreCurrent()) return;
-          if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) throw new Error("Chat history was invalidated.");
-          retainedCache = true;
-          setHistoryReadyForSlot(true);
-          setIsLoadingHistory(false);
-          // A fresh settled thread needs no network request. Watched turns
-          // remain visibly pending while their existing recovery reads settle.
-          if (!needsRefresh) return;
+          if (isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) {
+            retainedCache = true;
+            setHistoryReadyForSlot(true);
+            setIsLoadingHistory(false);
+            // A fresh settled thread needs no network request. Watched turns
+            // remain visibly pending while their existing recovery reads settle.
+            if (!needsRefresh) return;
+          }
         }
-        const next = await warmAgentChatHistoryCache({
-          userId: applicationOwnerId,
-          vaultOwnerToken,
-          vaultKey: vaultKeyRef.current ?? "",
-          force: Boolean(effectiveCached),
-        });
-        // List warming may finish before its transcript fetch. Join that
-        // service-owned flight so background reconciliation publishes new text.
-        await applySnapshot(next, Boolean(effectiveCached));
-        if (restoreCurrent() && isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) setHistoryReadyForSlot(true);
+        // A consent change clears this cache at any moment, often right after
+        // unlock. The chat itself is fine, so read it again before giving up.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            const next = await warmAgentChatHistoryCache({
+              userId: applicationOwnerId,
+              vaultOwnerToken,
+              vaultKey: vaultKeyRef.current ?? "",
+              force: Boolean(effectiveCached),
+            });
+            // List warming may finish before its transcript fetch. Join that
+            // service-owned flight so background reconciliation publishes new text.
+            await applySnapshot(next, Boolean(effectiveCached));
+            if (!restoreCurrent()) return;
+            if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, next)) throw new AgentChatHistoryInvalidatedError();
+            setHistoryReadyForSlot(true);
+            break;
+          } catch (error) {
+            if (!(error instanceof AgentChatHistoryInvalidatedError) || attempt === 3 || !restoreCurrent()) throw error;
+          }
+        }
       } catch {
         if (restoreCurrent() && !retainedCache) {
           historyLoadKeyRef.current = null;
@@ -8776,6 +8796,10 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
+  // An invite or request arrives by itself, also while history is missing, so it is no sign the chat loaded.
+  const conversationOnScreen = messages.some((message) => message.id !== "agent-greeting" &&
+    !getOneStreamEventPayload(message.specialistDirective ?? null) &&
+    !getPendingConsentRequestPayload(message.specialistDirective ?? null));
   const modelSwitch = useModelSwitchNotice({
     ownerId: isVaultUnlocked ? applicationOwnerId : null,
     threadId: openingConversationId ?? conversationId,
@@ -12695,9 +12719,16 @@ export function AgentChatWorkspace({
             lastTransition: useAgentVoiceState.getState().lastTransition,
           });
           const cachedFinancial = applicationOwnerId && isVaultUnlocked
-            ? CacheService.getInstance().get<FinancialDomain>(
+            ? (CacheService.getInstance().get<FinancialDomain>(
                 CACHE_KEYS.DOMAIN_DATA(applicationOwnerId, "financial"),
-              )
+              ) ??
+              (PkmDomainResourceService.peek({
+                userId: applicationOwnerId,
+                domain: "financial",
+              })?.data?.data as FinancialDomain | undefined) ??
+              (KaiFinancialResourceService.peek(applicationOwnerId)?.data
+                ?.financialDomain as FinancialDomain | undefined) ??
+              null)
             : null;
           const plaidCount = cachedFinancial
             ? Object.keys(vaultConnections(cachedFinancial)).length
@@ -16306,6 +16337,11 @@ export function AgentChatWorkspace({
   };
 
   handoffPromptSubmitRef.current = async (prompt: string, meeting?: MeetingSelection, timeZoneOverride?: string) => {
+    // Asked on another screen, but still a send: chat opens at the question and shows the answer.
+    transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = transcriptMessages[transcriptMessages.length - 1]?.id ?? null;
+    scrollToSubmittedTurnRef.current = true;
     enqueuePrompt(prompt, undefined, { calendarMeeting: meeting, timeZoneOverride });
   };
 
@@ -16396,7 +16432,7 @@ export function AgentChatWorkspace({
     (!historyReadyForSlot || isLoadingHistory) && !slotHistoryFailed;
   const sidebarHistoryLoading = !isPuppySurface &&
     (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
-  const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
+  const restoringFirstChat = waitingForHistory && !conversationOnScreen && !voiceActive &&
     !chatOnboarding.pending;
   const calendarConnectDirective =
     pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
@@ -17064,7 +17100,7 @@ export function AgentChatWorkspace({
         </StructuredExperienceErrorBoundary>
       </div>
     ));
-  // Offered only while a draft that Mail's Overview opened is on screen.
+  // Offered only while a draft that was asked for in Mail is on screen.
   const renderMailReturn = () =>
     mailReturnDraft ? (
       <div className="pt-2">
@@ -19845,7 +19881,9 @@ export function AgentChatWorkspace({
 
                   // A smooth jump after Send emits intermediate scroll events
                   // far from the bottom. They are not reader gestures.
-                  if (transcriptProgrammaticScrollRef.current && scrollTop >= previousScrollTop - 2) {
+                  // A wheel or touch ends this state itself, so what moves here is
+                  // the glide, or rows above taking their real height.
+                  if (transcriptProgrammaticScrollRef.current) {
                     const target = transcriptProgrammaticTargetRef.current;
                     if (target === null || Math.abs(scrollTop - Math.min(target, maxScrollTop)) <= 3)
                       clearTranscriptProgrammaticScroll();
@@ -20821,7 +20859,7 @@ export function AgentChatWorkspace({
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
-              {slotHistoryFailed && !isPuppySurface && (!hasStartedConversation || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
+              {slotHistoryFailed && !isPuppySurface && (!conversationOnScreen || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
                 <p>{calendarRestorePending
                   ? "Your conversation could not be restored. Your Calendar selection is retained."
                   : "Your conversation could not be restored."}</p>

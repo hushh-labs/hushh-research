@@ -4,7 +4,7 @@ import { emailHtmlToText } from "@/lib/mail/email-html";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock,
-  Copy, ExternalLink, MoreVertical, Pencil, Users, X,
+  Copy, MoreVertical, Pencil, Users, X,
 } from "@/components/icons";
 import { DialogTitle } from "@/components/ui/dialog";
 import {
@@ -31,7 +31,6 @@ import { REMINDER_CHOICES, reminderChoice, setReminderChoice } from "@/lib/calen
 import { readScheduleRange, readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
 import { CacheService } from "@/lib/services/cache-service";
 import { clashesFor } from "@/lib/calendar/calendar-timeline-model";
-import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
@@ -215,7 +214,7 @@ export function CalendarMeetingInspector({
   const conferenceUrl = event.conference_url || podDetail?.conference_url || null;
   const provider = meetingProvider({ ...event, conference_url: conferenceUrl, conference_name: event.conference_name || podDetail?.conference_name || null });
   const description = event.description || podDetail?.description || "";
-  const htmlLink = safeMeetingUrl(event.html_link || podDetail?.html_link);
+
   const organizer = useMemo(
     () =>
       event.organizer ||
@@ -525,11 +524,6 @@ export function CalendarMeetingInspector({
               <DropdownMenuItem onSelect={() => void copyDetails()}>
                 <Copy aria-hidden size={14} className="mr-2" />Copy meeting details
               </DropdownMenuItem>
-              {safeMeetingUrl(htmlLink) ? (
-                <DropdownMenuItem onSelect={() => window.open(htmlLink!, "_blank", "noopener,noreferrer")}>
-                  <ExternalLink aria-hidden size={14} className="mr-2" />Open in Google Calendar
-                </DropdownMenuItem>
-              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
           <button

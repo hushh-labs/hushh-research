@@ -32,7 +32,7 @@ type AdvisorMetaLike = {
   ready?: boolean;
 };
 
-const NUMERIC_FEE_RATE_RE = /(?:\d+(?:\.\d+)?\s*%|\$\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*(?:flat|\/hr|hourly|retainer|year|yr|quarter|mo|plan|review|session))/i;
+const NUMERIC_FEE_RATE_RE = /(?:\d+(?:\.\d+)?\s*(?:%|bps|basis\s+points?)|\$\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*(?:[-–]\s*\$?\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*)?(?:flat|\/hr|hourly|retainer|year|yr|quarter|mo|plan|review|session))/i;
 
 /**
  * Normalize persona labels from UI ("Growth-oriented", "Careful", "Balanced")

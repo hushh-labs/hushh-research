@@ -74,6 +74,7 @@ const SEND_REFUSALS: Readonly<Record<string, string>> = {
   GMAIL_MAILBOX_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_SOURCE_CHANGED: "This email changed. Open the follow-up again.",
+  GMAIL_BUSY: "Gmail is busy. Nothing was sent. Try again in a minute.",
   GMAIL_SEND_EXPIRED: "This took too long, so it was not sent. You can send it again.",
   GMAIL_DELIVERY_INVALID: "Review the recipients and try again.",
   GMAIL_DRAFT_GONE: "This draft was sent or deleted in Gmail. Nothing was sent now.",

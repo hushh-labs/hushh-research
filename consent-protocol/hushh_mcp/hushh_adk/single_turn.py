@@ -7,12 +7,14 @@ does not grow a second provider or retry implementation for small model calls.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import time
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from typing import Any
+from typing import Any, TypeVar
 
 from google.adk.agents import LlmAgent
 from google.genai import types
@@ -30,6 +32,7 @@ from hushh_mcp.runtime_providers.gemini_config import (
 from hushh_mcp.runtime_providers.json_schema import bind_validated_output_schema
 from hushh_mcp.runtime_providers.json_schema import normalize_json_schema as _json_schema
 
+Answer = TypeVar("Answer")
 _SINGLE_TURN_REQUEST_LABELS: ContextVar[dict[str, str] | None] = ContextVar(
     "single_turn_request_labels", default=None
 )
@@ -317,10 +320,39 @@ def decode_single_turn_output(text: str, schema: Any) -> Any:
     return _decode(text, schema)
 
 
+async def first_answer(
+    call: Callable[[float], Awaitable[Answer]], *, seconds: float, second_after: float
+) -> Answer:
+    """The first good answer of at most two calls inside one deadline.
+
+    ``call`` receives the seconds it may take. The second starts when the first is slow or
+    failed. Only for a gene, which has no tools: asking it again changes nothing.
+    """
+    started = time.monotonic()
+    calls = [asyncio.ensure_future(call(seconds))]
+    try:
+        await asyncio.wait(calls, timeout=second_after)
+        if not calls[0].done() or calls[0].exception() is not None:
+            calls.append(
+                asyncio.ensure_future(call(max(1.0, seconds - (time.monotonic() - started))))
+            )
+        failure: Exception | None = None
+        for answer in asyncio.as_completed(calls):
+            try:
+                return await answer
+            except Exception as error:  # noqa: BLE001 - the other call may still answer
+                failure = error
+        raise failure or RuntimeError("no answer")
+    finally:
+        for one in calls:
+            one.cancel()
+
+
 __all__ = [
     "FREE_JSON",
     "bind_single_turn_request_labels",
     "build_single_turn_agent",
     "decode_single_turn_output",
+    "first_answer",
     "run_single_turn",
 ]

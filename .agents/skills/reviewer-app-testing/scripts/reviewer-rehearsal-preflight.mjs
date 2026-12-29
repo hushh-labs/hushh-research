@@ -22,6 +22,22 @@ function secretManagerValue(project, secret) {
   ).trim();
 }
 
+// Two-account runs use the developer's own pair: a complete process pair, then
+// ignored local env files. Shared cloud values are never read for them.
+// Values stay in this process and are never printed or written.
+export function loadReviewerCounterpart({ identityModule, envFiles, primaryUid }) {
+  const uid = configuredValue(process.env.REVIEWER_COUNTERPART_UID);
+  const passphrase = configuredValue(process.env.REVIEWER_COUNTERPART_VAULT_PASSPHRASE);
+  if (Boolean(uid) !== Boolean(passphrase)) {
+    throw new Error("The second reviewer account needs both UID and passphrase; refusing to mix accounts.");
+  }
+  const counterpart = identityModule.resolveReviewerCounterpartIdentity({ envFiles, required: true });
+  if (counterpart.reviewerUid === primaryUid) {
+    throw new Error("The two reviewer accounts must be different.");
+  }
+  return counterpart;
+}
+
 async function loadIdentityModule(repoRoot) {
   return import(
     pathToFileURL(
@@ -43,9 +59,13 @@ export async function prepareReviewerRehearsal({
   appOrigin = normalizedOrigin(process.env.REVIEWER_APP_ORIGIN),
   repoRoot = defaultRepoRoot,
   secretProject = configuredValue(process.env.REVIEWER_SECRET_PROJECT),
+  counterpart = process.env.REVIEWER_COUNTERPART_REQUIRED === "true",
 } = {}) {
   const identityModule = await loadIdentityModule(repoRoot);
   const authMode = resolveReviewerAuthMode(process.env.REVIEWER_AUTH_MODE);
+  if (counterpart && secretProject) {
+    throw new Error("Two-account runs use your own local accounts. Unset REVIEWER_SECRET_PROJECT.");
+  }
   if (authMode === "operator_issued_token") {
     const origin = new URL(appOrigin);
     if (origin.protocol !== "https:" || origin.origin !== appOrigin || !configuredValue(process.env.REVIEWER_UID)) {
@@ -119,6 +139,11 @@ export async function prepareReviewerRehearsal({
   if (!configuredValue(identity.reviewerUid) || !configuredValue(identity.reviewerVaultPassphrase)) {
     throw new Error("Canonical reviewer identity did not resolve to usable values.");
   }
+  if (counterpart) {
+    loadReviewerCounterpart({
+      identityModule, envFiles: identityOptions.envFiles, primaryUid: identity.reviewerUid,
+    });
+  }
 
   const response = await fetch(`${appOrigin}/api/app-config/review-mode`, {
     headers: { Accept: "application/json", "Cache-Control": "no-store" },
@@ -138,6 +163,7 @@ export async function prepareReviewerRehearsal({
   return {
     appOrigin,
     identitySource,
+    accounts: counterpart ? 2 : 1,
     mutationPolicy:
       process.env.REVIEWER_ALLOW_SHARED_MUTATIONS === "true"
         ? "explicit_mutation_authorized"
@@ -153,7 +179,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     const result = await prepareReviewerRehearsal();
     process.stdout.write(
-      `[reviewer-app-testing] PREFLIGHT PASS origin=${new URL(result.appOrigin).host} identity=${result.identitySource} mutation_policy=${result.mutationPolicy}\n`,
+      `[reviewer-app-testing] PREFLIGHT PASS origin=${new URL(result.appOrigin).host} identity=${result.identitySource} accounts=${result.accounts ?? 1} mutation_policy=${result.mutationPolicy}\n`,
     );
   }
 }

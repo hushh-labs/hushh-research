@@ -880,6 +880,8 @@ export function PlaidConnectorChatCard({
       if (!mounted.current) return;
       if (outcome.needsRelink.length > 0) {
         setStatusMessage("One or more institutions need re-authentication.");
+      } else if (outcome.failed > 0) {
+        setStatusMessage("Could not refresh all bank records. Try again.");
       } else if (outcome.refreshed > 0) {
         setStatusMessage("Balances refreshed and saved to your vault.");
         setBusyAction(null);

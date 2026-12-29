@@ -263,7 +263,7 @@ export function FinanceMoneySummaryCard({
             </div>
             <ShellActionSurface
               variant="pill"
-              className="min-h-10 shrink-0 text-xs font-semibold"
+              className="min-h-11 shrink-0 text-xs font-semibold"
               data-testid="finance-home-open-portfolio"
               onClick={() => openOneMarketHref(buildKaiMarketRoute("portfolio"))}
             >
@@ -305,7 +305,7 @@ export function FinanceMoneySummaryCard({
           variant="blue-gradient"
           effect="fill"
           size="sm"
-          className="min-h-10 shrink-0 rounded-full px-4 text-xs font-semibold"
+          className="min-h-11 shrink-0 rounded-full px-4 text-xs font-semibold"
           onClick={() =>
             openOneMarketHref(isVaultUnlocked ? ROUTES.KAI_IMPORT : buildKaiMarketRoute("portfolio"))
           }
