@@ -1143,6 +1143,14 @@ jobs:
           echo "All UI contract steps verified."
 
       # ---- Advisory Checks (non-blocking; strictly after required verdicts) ----
+      - name: Open security advisories (information only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .agents/skills/dependency-security-hygiene/scripts/open_advisories.py --github
+
       - name: Destination sync guidance (advisory)
         if: github.event_name == 'pull_request' && github.base_ref != 'dev'
         continue-on-error: true
