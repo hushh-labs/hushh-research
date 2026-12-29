@@ -22,14 +22,21 @@ import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import {
   Suspense,
+  memo,
+  use,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { NavigationPromisesContext, PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
@@ -531,14 +538,18 @@ type ProfilePageProps = {
   onNativeMenuClose?: () => void;
 };
 
-function ProfilePageContent({
+const ProfilePageContent = memo(function ProfilePageContent({
+  registerSteps,
+  completeStep,
+  reset,
   presentation = "route",
   paneLocation,
   panePresentation,
   nativeControlsEligible = true,
   nativeMenuOpen = false,
   onNativeMenuClose,
-}: ProfilePageProps) {
+  closed,
+}: ProfilePageProps & { closed: boolean } & Pick<ReturnType<typeof useStepProgress>, "registerSteps" | "completeStep" | "reset">) {
   const [retainedConnectors, setRetainedConnectors] = useState<ConnectorsPanelPresentation>();
   const isPanePresentation = presentation !== "route";
   const [canShowPkmAgentLab, setCanShowPkmAgentLab] = useState(false);
@@ -574,9 +585,8 @@ function ProfilePageContent({
   const nativePortrait = useNativeProfilePortrait(applicationOwnerId ?? null, presentation === "native-page" && nativeMenuOpen);
   const voiceGetIdToken = useMemo(() => user?.getIdToken ? () => user.getIdToken() : null, [user]);
   const { personaState, refresh: refreshPersonaState } = usePersonaState();
-  const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken, isVaultUnlocked, getVaultOwnerToken, lockVault } = useVault();
   const pendingConsents = useConsentPendingSummaryCount();
-  const { registerSteps, completeStep, reset } = useStepProgress();
 
   const [showVaultUnlock, setShowVaultUnlock] = useState(false);
 
@@ -1978,8 +1988,13 @@ function ProfilePageContent({
         )
         .unwrap();
 
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      if (isCurrent()) router.replace(ROUTES.ONE_SETUP);
+      if (isCurrent()) {
+        // The reset ended this unlock's access on the server. Lock before
+        // leaving, so setup opens with one clean unlock instead of failing
+        // requests; the chat home owns first-run setup.
+        lockVault();
+        router.replace(ROUTES.HOME);
+      }
       return "reset";
     } catch (error) {
       console.error("Reset account error:", error);
@@ -5343,7 +5358,7 @@ function ProfilePageContent({
       </AlertDialog>
     </AppPageShell>
   );
-  if (presentation !== "native-page") return page;
+  if (presentation !== "native-page") return <CatchUpLater closed={closed}>{page}</CatchUpLater>;
   const legalParent = profileLegalParentForPresentation(panePresentation?.history);
   const nativeLegal = projectNativeProfileLegal(activeDetail === "privacy" || activeDetail === "terms" ? activeDetail : null,
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
@@ -5711,7 +5726,7 @@ function ProfilePageContent({
       onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
     {page}
   </NativeProfilePresentation></>;
-}
+});
 
 function NotificationsPreferenceGroup() {
   return (
@@ -5750,8 +5765,46 @@ function ChatSendPreference() {
   );
 }
 
+const closedQuery = new URLSearchParams();
+
+/**
+ * A closed pane catches up in the background, so a status that changes while
+ * another tab opens never costs that tab a frame. Open, it is always live.
+ */
+export function CatchUpLater({ closed, children }: { closed: boolean; children: ReactNode }) {
+  const later = useDeferredValue(children);
+  return closed ? later : children;
+}
+
 export function ProfilePage(props: ProfilePageProps) {
-  return <Suspense fallback={null}><ProfilePageContent {...props} /></Suspense>;
+  const active = useVoiceSurfaceActive();
+  const closed = props.presentation === "pane"
+    ? !active
+    : props.presentation === "native-page" && !props.nativeMenuOpen;
+  const { registerSteps, completeStep, reset } = useStepProgress();
+  // Payment, consent and world model hooks each read Next navigation. Keep the
+  // same pane mounted while only subscribing to the live route when visible.
+  return (
+    <Suspense fallback={null}>
+      <LayoutRouterContext.Provider value={closed ? null : use(LayoutRouterContext)}>
+        <NavigationPromisesContext.Provider value={closed ? null : use(NavigationPromisesContext)}>
+          <PathnameContext.Provider value={closed ? ROUTES.HOME : use(PathnameContext)}>
+            <SearchParamsContext.Provider value={closed ? closedQuery : use(SearchParamsContext)}>
+              <ProfilePageContent
+                {...props}
+                closed={closed}
+                panePresentation={closed ? undefined : props.panePresentation}
+                onNativeMenuClose={closed ? undefined : props.onNativeMenuClose}
+                registerSteps={registerSteps}
+                completeStep={completeStep}
+                reset={reset}
+              />
+            </SearchParamsContext.Provider>
+          </PathnameContext.Provider>
+        </NavigationPromisesContext.Provider>
+      </LayoutRouterContext.Provider>
+    </Suspense>
+  );
 }
 
 export default ProfilePage;

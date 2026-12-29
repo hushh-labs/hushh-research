@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from "@/components/icons";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
@@ -329,7 +330,7 @@ type MuseBlockRowProps = {
   onChatAction?: (prompt: string) => void;
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
-  onTouchHold?: (text: string) => void;
+  onTouchHold?: (text: string, trigger: HTMLElement) => void;
   /** The last block of a reply that is still being written. */
   writing?: boolean;
   showCursor?: boolean;
@@ -353,7 +354,7 @@ function MuseBlockRow({
   showCursor = false,
   footer,
 }: MuseBlockRowProps) {
-  const holdProps = useTouchLongPress(onTouchHold ? () => onTouchHold(block.plainText) : undefined);
+  const holdProps = useTouchLongPress(onTouchHold ? trigger => onTouchHold(block.plainText, trigger) : undefined);
 
   return (
     <div
@@ -436,7 +437,7 @@ export function MuseReplyBlocks({
   onChatAction?: (prompt: string) => void;
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
-  onTouchHold?: (text: string) => void;
+  onTouchHold?: (text: string, trigger: HTMLElement) => void;
   footer?: ReactNode;
 }) {
   const blocks = splitAssistantReplyBlocks(text);
@@ -475,7 +476,7 @@ export function MuseReplyBlocks({
   );
 }
 
-export function useTouchLongPress(onHold?: () => void) {
+export function useTouchLongPress(onHold?: (trigger: HTMLElement) => void) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const originRef = useRef({ x: 0, y: 0 });
   const openedRef = useRef(false);
@@ -500,14 +501,16 @@ export function useTouchLongPress(onHold?: () => void) {
     window.matchMedia("(hover: none), (pointer: coarse), (max-width: 639px)").matches;
 
   return {
+    tabIndex: -1,
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
       if (event.pointerType === "mouse" && !isMobileHoldViewport()) return;
       cancel();
       openedRef.current = false;
       originRef.current = { x: event.clientX, y: event.clientY };
+      const trigger = event.currentTarget;
       timerRef.current = setTimeout(() => {
         openedRef.current = true;
-        onHold();
+        onHold(trigger);
       }, 500);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
@@ -522,7 +525,7 @@ export function useTouchLongPress(onHold?: () => void) {
       if (!isMobileHoldViewport()) return;
       event.preventDefault();
       cancel();
-      onHold();
+      onHold(event.currentTarget);
     },
     onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {
       if (openedRef.current) {
@@ -535,13 +538,14 @@ export function useTouchLongPress(onHold?: () => void) {
 }
 
 export type LongPressTarget = {
+  trigger: HTMLElement;
   text: string;
   role: "user" | "assistant";
 };
 
 export function MessageLongPressSheet({
-  target,
-  onClose,
+  target: request,
+  onExitComplete,
   onReply,
   rating = null,
   onRate,
@@ -549,8 +553,8 @@ export function MessageLongPressSheet({
   retryDisabled = false,
   onDelete,
 }: {
-  target: LongPressTarget | null;
-  onClose: () => void;
+  target: LongPressTarget;
+  onExitComplete: () => void;
   onReply?: (text: string) => void;
   rating?: "up" | "down" | null;
   onRate?: (rating: "up" | "down" | null) => void;
@@ -558,24 +562,46 @@ export function MessageLongPressSheet({
   retryDisabled?: boolean;
   onDelete?: () => void;
 }) {
-  const [selecting, setSelecting] = useState(false);
+  const [dismissed, setDismissed] = useState<LongPressTarget | null>(null);
+  const [selection, setSelection] = useState<LongPressTarget | null>(null);
   const [selectionError, setSelectionError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const liked = rating === "up";
   const disliked = rating === "down";
+  const onClose = () => setDismissed(request);
+  const { target, closing, rootRef, panelRef } = useExitPresence(
+    dismissed === request ? null : request,
+    {
+      scope: request.role,
+      preset: "dialog",
+      onExitComplete: () => {
+        // A tap through the fading layer may already have moved focus elsewhere.
+        if (request.trigger.isConnected && (document.activeElement === document.body ||
+            rootRef.current?.contains(document.activeElement))) {
+          request.trigger.focus({ preventScroll: true });
+        }
+      },
+    },
+  );
+  const selecting = selection === request;
+  useLayoutEffect(() => {
+    // Activity can discard an interrupted close without running its normal
+    // focus restoration. Release the row's target in both cases.
+    if (!target) onExitComplete();
+  }, [target, onExitComplete]);
+
+  useLayoutEffect(() => {
+    if (target && !closing && !selecting) panelRef.current?.focus({ preventScroll: true });
+  }, [target, closing, selecting, panelRef]);
 
   useEffect(() => {
-    if (!target) {
-      setSelecting(false);
-      setSelectionError("");
-      return;
-    }
+    if (closing) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") setDismissed(request);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [target, onClose]);
+  }, [request, closing]);
 
   useEffect(() => {
     if (selecting && textareaRef.current) {
@@ -629,11 +655,17 @@ export function MessageLongPressSheet({
 
   return createPortal(
     <div
+      ref={rootRef}
+      inert={closing}
+      aria-hidden={closing || undefined}
+      style={{ pointerEvents: closing ? "none" : undefined }}
       data-testid="one-message-long-press-sheet"
       className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/55 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
       onClick={onClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={selecting ? "Select message text" : "Message actions"}
@@ -648,7 +680,7 @@ export function MessageLongPressSheet({
                 type="button"
                 aria-label="Back to message actions"
                 onClick={() => {
-                  setSelecting(false);
+                  setSelection(null);
                   setSelectionError("");
                 }}
                 className="relative grid h-11 w-11 touch-manipulation place-items-center overflow-hidden rounded-full text-muted-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07] hover:text-foreground"
@@ -737,7 +769,7 @@ export function MessageLongPressSheet({
                 type="button"
                 onClick={() => {
                   setSelectionError("");
-                  setSelecting(true);
+                  setSelection(request);
                 }}
                 className="relative flex min-h-11 w-full touch-manipulation items-center gap-3.5 overflow-hidden rounded-[0.625rem] px-3 py-2 text-left text-sm text-foreground transition-[color,background-color,opacity] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-80 hover:bg-foreground/[0.07]"
               >

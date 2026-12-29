@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { onTestFinished, beforeEach, describe, expect, it, vi } from "vitest";
+import { VaultContext } from "@/lib/vault/vault-context";
 import { DirectMessagesRoute } from "@/components/direct-messages/direct-messages-route";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import { DirectMessagesResourceService } from "@/lib/services/direct-messages-resource-service";
 import { CacheService } from "@/lib/services/cache-service";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
@@ -10,15 +12,20 @@ const mocks = vi.hoisted(() => ({
   user: { uid: "viewer", getIdToken: vi.fn().mockResolvedValue("auth") },
 }));
 const router = { replace: mocks.replace, push: mocks.push };
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(mocks.query), useRouter: () => router }));
+vi.mock("@/lib/services/vault-service", () => ({ VaultService: { checkVault: async () => false } }));
+vi.mock("@/components/vault/vault-unlock-dialog", () => ({
+  VaultUnlockDialog: ({ open, title }: { open: boolean; title: string }) =>
+    open ? <div role="dialog" aria-label={title} /> : null,
+}));
+vi.mock("next/navigation", () => ({ usePathname: () => "/one/messages", useSearchParams: () => new URLSearchParams(mocks.query), useRouter: () => router }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: mocks.user, userId: mocks.user?.uid ?? null, loading: false }) }));
 vi.mock("@/lib/services/direct-messages-service", () => ({ DirectMessagesService: { routeSelection: (...args: unknown[]) => mocks.routeSelection(...args) } }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getIdTokenWithRetry: async () => "auth" } }));
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: vi.fn() } }));
 vi.mock("@/components/system/route-suspense-fallback", () => ({ RouteSuspenseFallback: () => <div>Loading</div> }));
-vi.mock("@/components/direct-messages/direct-messages-page", () => ({ DirectMessagesPage: ({ selection, onSelect, onClearSelection }: { selection: { ref: string } | null; onSelect: (selection: { kind: "conversation"; ref: string }) => void; onClearSelection: () => void }) => {
+vi.mock("@/components/direct-messages/direct-messages-page", () => ({ DirectMessagesPage: ({ selection, resolvingSelection, onSelect, onClearSelection }: { resolvingSelection?: boolean; selection: { ref: string } | null; onSelect: (selection: { kind: "conversation"; ref: string }) => void; onClearSelection: () => void }) => {
   mocks.renders.push([mocks.user.uid, selection?.ref || null]);
-  return <><div data-testid="messages">{JSON.stringify(selection)}</div>
+  return <><div data-testid="messages" aria-busy={resolvingSelection}>{JSON.stringify(selection)}</div>
     <button onClick={() => onSelect({ kind: "conversation", ref: "thread-a" })}>Open A</button>
     <button onClick={() => onSelect({ kind: "conversation", ref: "thread-b" })}>Open B</button>
     <button onClick={onClearSelection}>Cancel opening</button></>;
@@ -28,6 +35,41 @@ describe("DirectMessagesRoute", () => {
   beforeEach(() => CacheService.getInstance().clear());
   beforeEach(() => { mocks.push.mockReset(); publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer"); });
   beforeEach(() => { window.history.replaceState(null, "", "/one/messages"); window.sessionStorage.clear(); mocks.query = ""; mocks.replace.mockReset(); mocks.routeSelection.mockReset(); mocks.user.uid = "viewer"; mocks.renders.length = 0; });
+  it("uses shared vault setup without mounting chats or resolving a token before unlock", async () => {
+    mocks.query = "token=dm1.private";
+    const route = (isVaultUnlocked: boolean) => (
+      <VaultContext.Provider value={{ isVaultUnlocked } as never}>
+        <DirectMessagesRoute />
+      </VaultContext.Provider>
+    );
+    const view = render(route(false));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(mocks.renders).toHaveLength(0);
+    expect(mocks.routeSelection).not.toHaveBeenCalled();
+    mocks.routeSelection.mockResolvedValueOnce({ token: "dm1.private", kind: "conversation", ref: "private" });
+    view.rerender(route(true));
+    await waitFor(() => expect(screen.getByTestId("messages")).toHaveTextContent("private"));
+    view.rerender(route(false));
+    expect(screen.queryByTestId("messages")).toBeNull();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("shows an idle route as presentation only until the live token resolves", async () => {
+    const session = DirectMessagesResourceService.beginRouteRequest("viewer");
+    DirectMessagesResourceService.writeRoute("viewer", session, { token: "dm1.saved", kind: "conversation", ref: "old" });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600_000);
+    onTestFinished(() => { clock.mockRestore(); });
+    mocks.query = "token=dm1.saved";
+    let finish!: (value: unknown) => void;
+    mocks.routeSelection.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<DirectMessagesRoute />);
+    expect(screen.getByTestId("messages")).toHaveTextContent("old");
+    expect(screen.getByTestId("messages")).toHaveAttribute("aria-busy", "true");
+    await waitFor(() => expect(mocks.routeSelection).toHaveBeenCalledTimes(1));
+    await act(async () => finish({ token: "dm1.saved", kind: "conversation", ref: "new" }));
+    expect(screen.getByTestId("messages")).toHaveTextContent("new");
+    expect(screen.getByTestId("messages")).toHaveAttribute("aria-busy", "false");
+  });
   it("restores the bare inbox", () => {
     render(<DirectMessagesRoute />);
     expect(screen.getByTestId("messages")).toHaveTextContent("null");

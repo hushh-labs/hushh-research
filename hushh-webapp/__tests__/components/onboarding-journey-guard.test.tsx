@@ -875,4 +875,24 @@ describe("OnboardingJourneyGuard", () => {
       expect(replace).toHaveBeenCalledWith("/?return_to=%2Fone");
     });
   });
+
+  // Guards the Dashboard: Profile opens over it, and used to build it again on every open and close.
+  it("keeps the page it covers when Profile opens and closes", async () => {
+    pathnameValue = "/one";
+    window.history.replaceState(null, "", "/one");
+    isPersistentSetupResolvedMock.mockReturnValue(true);
+    render(
+      <OnboardingJourneyGuard>
+        <input aria-label="on the page" />
+      </OnboardingJourneyGuard>,
+    );
+    const field = await screen.findByLabelText("on the page");
+    for (const url of ["/one?profile_pane=1", "/one", "/one?profile_pane=1"]) {
+      act(() => {
+        window.history.replaceState(null, "", url);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(screen.getByLabelText("on the page")).toBe(field);
+    }
+  });
 });

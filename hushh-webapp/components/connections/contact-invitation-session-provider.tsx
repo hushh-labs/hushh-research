@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -23,11 +23,14 @@ export function ContactInvitationSessionProvider({
   const owner = userId;
   const controller = useContactInvitationSession(owner, pathname ?? "");
   const googleController = useGoogleContactSyncSession(owner, pathname ?? "");
+  const invitations = useMemo(() => ({ owner, controller }), [owner, controller]);
+  const googleSync = useMemo(
+    () => ({ owner, controller: googleController }),
+    [owner, googleController],
+  );
   return (
-    <ContactInvitationSessionContext.Provider value={{ owner, controller }}>
-      <GoogleContactSyncSessionContext.Provider
-        value={{ owner, controller: googleController }}
-      >
+    <ContactInvitationSessionContext.Provider value={invitations}>
+      <GoogleContactSyncSessionContext.Provider value={googleSync}>
         {children}
       </GoogleContactSyncSessionContext.Provider>
     </ContactInvitationSessionContext.Provider>

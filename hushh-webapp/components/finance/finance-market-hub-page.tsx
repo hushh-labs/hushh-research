@@ -1,7 +1,7 @@
 "use client";
 
 import { NativeFinanceReactOnly, NativeFinanceRoute } from "./native-finance-workspace";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import type { FlowState } from "@/components/finance/finance-flow";
+import { afterMotion, isMotionActive } from "@hushh/morphy/physics/motion-activity";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
@@ -23,40 +24,66 @@ import {
   resolveRegisteredTopShellTabValue,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
+import { useTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import { KaiPreviewRouter } from "@/components/finance/views/finance-preview-router";
 import { KaiMarketHomeProvider } from "@/components/finance/shared/finance-market-home-context";
 import { scheduleFinanceWorkspaceWarmup } from "@/lib/finance/finance-workspace-warmup";
 import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
-import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
+import { scrollAppToTop, useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 
+const portfolioLoading = (
+  <div className="flex min-h-64 w-full items-center justify-center">
+    <HushhLoader variant="inline" label="Loading portfolio workspace..." />
+  </div>
+);
+const stocksLoading = (
+  <div className="flex min-h-64 w-full items-center justify-center">
+    <HushhLoader variant="inline" label="Loading stocks workspace..." />
+  </div>
+);
+
 const LazyKaiFlow = dynamic(
   () => import("@/components/finance/finance-flow").then((mod) => mod.KaiFlow),
-  {
-    loading: () => (
-      <div className="flex min-h-64 w-full items-center justify-center">
-        <HushhLoader variant="inline" label="Loading portfolio workspace..." />
-      </div>
-    ),
-  },
+  { loading: () => portfolioLoading },
 );
 
 const LazyKaiAnalysisPageContent = dynamic(
   () => import("@/app/one/finance/analysis/page").then((mod) => mod.KaiAnalysisPageContent),
-  {
-    loading: () => (
-      <div className="flex min-h-64 w-full items-center justify-center">
-        <HushhLoader variant="inline" label="Loading stocks workspace..." />
-      </div>
-    ),
-  },
+  { loading: () => stocksLoading },
 );
 
 const FINANCE_TAB_DEFINITION = TOP_SHELL_TAB_REGISTRY.finance;
 type PortfolioTab = (typeof FINANCE_TAB_DEFINITION.tabs)[number]["value"];
+
+// Embla owns the pager through settle, independently of Morphy springs.
+// Only cold panels need to subscribe to those ownership changes.
+function ColdFinancePanel({ active, onReady, children }: {
+  active: boolean;
+  onReady: (ready: true) => void;
+  children: ReactNode;
+}) {
+  const { pagerOwned } = useTopShellTabSwipeState(FINANCE_TAB_DEFINITION.id);
+  useEffect(() => {
+    if (pagerOwned) return;
+    let cancel: (() => void) | undefined;
+    const mount = () => {
+      if (isMotionActive()) cancel = afterMotion(mount);
+      else onReady(true);
+    };
+    const timer = active ? undefined : window.setTimeout(mount, 1200);
+    if (active) mount();
+    return () => {
+      window.clearTimeout(timer);
+      cancel?.();
+    };
+  }, [active, onReady, pagerOwned]);
+
+  return active ? children : null;
+}
 
 /** Canonical query-tabbed Finance workspace. */
 export function KaiMarketHubPage() {
@@ -86,23 +113,9 @@ export function KaiMarketHubPage() {
     activeTab === "portfolio" ? "checking" : "dashboard",
   );
   const [visibleTab, setVisibleTab] = useState<PortfolioTab>(activeTab);
+  useScrollReset(visibleTab, { afterLayout: true });
   const [portfolioMounted, setPortfolioMounted] = useState<boolean>(activeTab === "portfolio");
   const [analysisMounted, setAnalysisMounted] = useState<boolean>(activeTab === "analysis");
-
-  useEffect(() => {
-    if (visibleTab === "portfolio" || activeTab === "portfolio") {
-      setPortfolioMounted(true);
-    }
-    if (visibleTab === "analysis" || activeTab === "analysis") {
-      setAnalysisMounted(true);
-    }
-    if ((portfolioMounted && analysisMounted) || typeof window === "undefined") return;
-    const idleTimer = window.setTimeout(() => {
-      setPortfolioMounted(true);
-      setAnalysisMounted(true);
-    }, 1200);
-    return () => window.clearTimeout(idleTimer);
-  }, [activeTab, analysisMounted, portfolioMounted, visibleTab]);
 
   // The tab this page last asked the router for. A soft navigation reaches
   // `useSearchParams` a round trip AFTER the pane has moved, so `activeTab`
@@ -118,7 +131,6 @@ export function KaiMarketHubPage() {
     beginRouteTransition(
       destination.href,
       () => {
-        scrollAppToTop();
         resetKaiBottomChromeVisibility();
         router.replace(destination.href);
       },
@@ -132,6 +144,7 @@ export function KaiMarketHubPage() {
   // pager's self-heal reading the old tab as the selection and dragging the
   // pane back to it.
   const selectTab = (tab: PortfolioTab) => {
+    scrollAppToTop();
     setVisibleTab(tab);
     navigateToTab(tab);
   };
@@ -147,7 +160,6 @@ export function KaiMarketHubPage() {
   useEffect(() => {
     requestedTabRef.current = null;
     setVisibleTab(activeTab);
-    scrollAppToTop();
     resetKaiBottomChromeVisibility();
   }, [activeTab]);
 
@@ -246,12 +258,20 @@ export function KaiMarketHubPage() {
                 vaultOwnerToken={vaultOwnerToken ?? ""}
                 onStateChange={setFlowState}
               />
-            ) : null}
+            ) : (
+              <ColdFinancePanel active={visibleTab === "portfolio"} onReady={setPortfolioMounted}>
+                {portfolioLoading}
+              </ColdFinancePanel>
+            )}
           </AppPageContentRegion>
         </div>
         <div className={`mx-auto w-full min-w-0 max-w-full ${financeStyles.workspace}`}>
           <AppPageContentRegion>
-            {analysisMounted ? <LazyKaiAnalysisPageContent /> : null}
+            {analysisMounted ? <LazyKaiAnalysisPageContent /> : (
+              <ColdFinancePanel active={visibleTab === "analysis"} onReady={setAnalysisMounted}>
+                {stocksLoading}
+              </ColdFinancePanel>
+            )}
           </AppPageContentRegion>
         </div>
       </SwipeViews>

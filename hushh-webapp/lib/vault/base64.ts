@@ -20,6 +20,9 @@ export function bytesToBase64(bytes: Uint8Array<ArrayBufferLike>): string {
  */
 export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   if (!base64) return new Uint8Array(new ArrayBuffer(0));
+  // The browser's own decoder, where it has one, never holds up a frame.
+  const native = (Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }).fromBase64;
+  if (native) return native.call(Uint8Array, base64);
   const binary = atob(base64);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i += 1) {

@@ -37,3 +37,4 @@ export const shouldDisableExternalTelemetryForAutomation = () => true;
 export const shouldSkipFirstWelcomeForAutomation = () => true;
 export const shouldSkipAmbientIdentityHydrationForAutomation = () => true;
 export const shouldSkipReviewerBackgroundWritesForAutomation = () => true;
+export const readOnlyReviewerBridge = () => null;

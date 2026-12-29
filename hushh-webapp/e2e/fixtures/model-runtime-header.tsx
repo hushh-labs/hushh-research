@@ -43,6 +43,7 @@ function HeaderFixture() {
     <section
       data-one-chat-split-section={variant.welcomeName !== undefined ? "true" : undefined}
       data-agent-surface-mode={surface}
+      data-chat-header-layout={plan.centered ? "portrait" : "compact"}
       data-cloud-model={model}
       className="relative flex h-dvh min-w-0 flex-col overflow-hidden"
     >

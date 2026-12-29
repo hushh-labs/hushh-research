@@ -42,8 +42,10 @@
 .upper {
   left: -8%;
   right: -8%;
-  top: -88%;
+  top: 0;
   height: 82%;
+  /* 88% of the eye, in heights of the lid: open. Moving it never lays out or repaints the face. */
+  translate: 0 -107.317%;
   border-bottom: 0.9px solid #5a2a06;
   border-radius: 0 0 50% 50% / 0 0 38% 38%;
   box-shadow: 0 0.6px 1.2px rgba(70, 28, 0, 0.55);
@@ -85,7 +87,7 @@
   79%,
   86%,
   100% {
-    top: -88%;
+    translate: 0 -107.317%;
   }
   32.4%,
   33.6%,
@@ -93,7 +95,7 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 0;
+    translate: 0 0;
   }
 }
 
@@ -106,7 +108,7 @@
   79%,
   86%,
   100% {
-    top: 100%;
+    translate: 0 0;
   }
   32.4%,
   33.6%,
@@ -114,6 +116,6 @@
   73.2%,
   81.2%,
   82.2% {
-    top: 66%;
+    translate: 0 -56.667%;
   }
 }

@@ -2,6 +2,27 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$#" -eq 1 ] && [ "$1" = "--test-accounts" ]; then
+  exec python3 - "$SCRIPT_DIR/operator-test-surfaces.env.example" "${HOME:?}/.config/hushh/operator-test-surfaces.env" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+os.umask(0o077)
+template, target = map(Path, sys.argv[1:])
+try:
+    contents = template.read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as output:
+        output.write(contents)
+except FileExistsError:
+    sys.exit("Test account file already exists. Refusing to overwrite it.")
+except OSError:
+    sys.exit("Could not create the private test account file.")
+print("Created ~/.config/hushh/operator-test-surfaces.env")
+PY
+fi
+
 REPO_ROOT="$(git -C "$SCRIPT_DIR/../.." rev-parse --show-toplevel)"
 source "$SCRIPT_DIR/runtime_profile_lib.sh"
 
@@ -9,6 +30,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   scripts/env/bootstrap.sh [--mode <local|uat|dev|prod>] [--profile <local|uat|dev|prod>]
+  scripts/env/bootstrap.sh --test-accounts
 
 Description:
   Canonical contributor bootstrap for the monorepo.
@@ -19,6 +41,7 @@ Description:
   - runs the environment doctor for the selected profile
 
 Notes:
+  - --test-accounts only creates the private test account file if absent.
   - Default mode is local so contributor bootstrap aligns with the
     local-first runtime contract.
   - Use --mode uat when you intentionally want the fastest frontend-only

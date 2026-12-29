@@ -557,7 +557,7 @@ branches or deploys applications.
 ### `main`
 
 1. Require pull requests before merge.
-2. Require the `CI Status Gate` status check.
+2. Require the `CI Status Gate` status check in the `main owner validated merge` rule. Only an organization admin may pass it, through a PR, with the [emergency merge](../../../.agents/skills/repo-operations/references/admin-release-sop.md#3d-emergency-merge-past-a-failed-or-stuck-check).
 3. Require current combined-result validation; branch age alone is advisory.
 4. Require conversation resolution before merge.
 5. Enable merge queue for `main`.
@@ -570,7 +570,7 @@ branches or deploys applications.
 
 Current operating note:
 
-- `enforce_admins` should stay enabled
+- `enforce_admins` should stay enabled; the emergency merge does not lift the conversation, force-push or deletion rules
 - repository `allow_auto_merge` should stay enabled; it allows queue placement and does not waive checks
 - DCO is enforced in CI, not via a separate GitHub branch-protection primitive
 - verify the live setting with `../../../scripts/ci/verify-main-branch-protection.sh`
@@ -584,7 +584,7 @@ Current operating note:
   remove the classic human-only writer filter only after the reviewed Main policy
   lands and native PR, review, CI, protected-change and owner guards pass readback.
   GitHub's queue writer can then land the verified result. Raw pushes remain blocked.
-- Required CI, ordinary review or owner approval, and current combined-result proof apply. A merge is
+- Outside the emergency merge, required CI, ordinary review or owner approval, and current combined-result proof apply. A merge is
   source-only and never authorizes deployment.
 
 ### Retired release branches

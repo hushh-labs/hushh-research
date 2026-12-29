@@ -49,7 +49,7 @@ INITIAL_CONTACTS_COLUMNS = {
 
 # Only insertions can opt into the single-question greeting. The two
 # retired questions are already skipped, including for older clients.
-_FIRST_CHAT = json.dumps(
+FIRST_CHAT_ONBOARDING = json.dumps(
     normalize_one_chat_onboarding(
         {"version": 1, "firstChat": True, "status": "in_progress", "skipped": ["focus", "tone"]}
     )
@@ -423,7 +423,7 @@ class VaultKeysService:
                 # Only a newly inserted account has an authoritative incomplete
                 # root setup fact. Never backfill legacy nullable rows.
                 "setup_completed": False,
-                "one_chat_onboarding": _FIRST_CHAT,
+                "one_chat_onboarding": FIRST_CHAT_ONBOARDING,
                 "vault_key_hash": None,
                 "primary_method": "passphrase",
                 "primary_wrapper_id": "default",
@@ -1303,7 +1303,7 @@ class VaultKeysService:
         now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
 
         key_data = {
-            "first_chat": _FIRST_CHAT,
+            "first_chat": FIRST_CHAT_ONBOARDING,
             "user_id": user_id_clean,
             "vault_status": "active",
             "vault_key_hash": vault_key_hash_clean,

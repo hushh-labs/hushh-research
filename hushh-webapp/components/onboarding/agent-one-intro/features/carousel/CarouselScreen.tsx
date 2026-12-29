@@ -1,18 +1,27 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { Headline } from '../../components/Headline/Headline';
 import { Keyboard, type OtherKey } from '../../components/Keyboard/Keyboard';
 import type { KeySlot } from '../../components/Keyboard/layouts';
 import { Screen } from '../../components/Screen/Screen';
-import { CAROUSEL, SLIDES } from '../../content';
+import { CAROUSEL, SLIDES, type Slide } from '../../content';
 import type { Device } from '../../device';
 import { LEAVE_MS, RIDE } from './Ride/measures';
-import { Ride, type Way } from './Ride/Ride';
+import { Ride, riddenFor, type Line } from './Ride/Ride';
 import styles from './CarouselScreen.module.css';
 
 /** What the next slide has to know to go on with the same ride. */
 export interface Handover {
-  way: Way;
+  /** The moment of the round the ride has come to. */
   from: number;
+  /** Seconds since the ride began. */
+  moment: number;
 }
 
 interface CarouselScreenProps {
@@ -29,9 +38,19 @@ interface CarouselScreenProps {
    */
   onFinish?: (() => void) | undefined;
   motionEnabled?: boolean | undefined;
+  motionPaused?: boolean | undefined;
 }
 
 const STEP_SLOTS = ['step1', 'step2', 'step3', 'step4'] as const satisfies readonly KeySlot[];
+
+/** `out`: riding off after "Get started". `gone`: off the screen. `back`: called back on the way. */
+type Leave = 'no' | 'out' | 'gone' | 'back';
+
+function slideAt(step: number): Slide {
+  const slide = SLIDES[step - 1];
+  if (!slide) throw new Error(`There is no slide ${step}`);
+  return slide;
+}
 
 /** Four slides that tell in plain words what One does for you. */
 export function CarouselScreen({
@@ -43,35 +62,61 @@ export function CarouselScreen({
   onSkip,
   onFinish,
   motionEnabled = true,
+  motionPaused = false,
 }: CarouselScreenProps) {
   const { seconds, start, inViewUntil } = RIDE[device];
   const belt = useRef<HTMLDivElement>(null);
-  const [lap, setLap] = useState(0);
-  const [isLeaving, setIsLeaving] = useState(false);
+  const [leave, setLeave] = useState<Leave>('no');
+  const finishedAt = useRef<number>(undefined);
 
-  // The ride goes on from where the last slide left it, as long as One is still in view.
-  const goesOn = lap === 0 && handover !== undefined && handover.from < inViewUntil;
-  const { way, from } = goesOn ? handover : { way: 'new' as const, from: start };
+  // One ride goes on through all four slides as long as One is still in view. Only when it is
+  // not, One rolls in again.
+  const [ride, setRide] = useState<{ number: number; step: number; line: Line; gone?: Line }>({
+    number: 0,
+    step,
+    line: { id: 0, slide: slideAt(step), moment: 0 },
+  });
+  if (ride.step !== step) {
+    const slide = slideAt(step);
+    if (handover !== undefined && handover.from < inViewUntil) {
+      const line = { id: ride.line.id + 1, slide, moment: handover.moment };
+      setRide({ ...ride, step, line, gone: ride.line });
+    } else {
+      setRide({ number: ride.number + 1, step, line: { id: 0, slide, moment: 0 } });
+      setLeave('no');
+    }
+  }
+
+  const slide = slideAt(step);
+
+  const finish = () => {
+    if (!onFinish) {
+      // There is no next screen, so One comes round again.
+      setLeave('no');
+      setRide({ number: ride.number + 1, step, line: { id: 0, slide, moment: 0 } });
+      return;
+    }
+    // One stays away while the next screen opens, and an impatient tap does not open it twice.
+    setLeave('gone');
+    if (finishedAt.current !== undefined && performance.now() - finishedAt.current < LEAVE_MS) return;
+    finishedAt.current = performance.now();
+    onFinish();
+  };
+  const finishAfterLeave = useEffectEvent(finish);
 
   useEffect(() => {
-    if (!isLeaving) return;
-    const timer = setTimeout(() => {
-      setIsLeaving(false);
-      if (onFinish) onFinish();
-      else setLap((count) => count + 1);
-    }, LEAVE_MS);
+    if (leave !== 'out') return;
+    const timer = setTimeout(() => finishAfterLeave(), LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [isLeaving, onFinish]);
-
-  const slide = SLIDES[step - 1];
-  if (!slide) throw new Error(`There is no slide ${step}`);
+  }, [leave]);
 
   const advance = (target: number) => {
-    if (isLeaving || target < 1 || target > SLIDES.length || target === step) return;
-    const ridden = Number(belt.current?.getAnimations?.()[0]?.currentTime ?? 0) / 1000;
+    if (target < 1 || target > SLIDES.length || target === step) return;
+    if (leave === 'out' || leave === 'gone') setLeave('back');
+    const moment = riddenFor(belt.current);
     onStep(target, {
-      way: target > step ? 'next' : 'back',
-      from: Math.round(((ridden + from) % seconds) * 100) / 100,
+      from: Math.round(((moment + start) % seconds) * 100) / 100,
+      moment,
     });
   };
   const goTo = (target: number) => (event: MouseEvent) => {
@@ -79,19 +124,16 @@ export function CarouselScreen({
     event.preventDefault();
     advance(target);
   };
-  const leave = (event: MouseEvent) => {
+  const handleStart = (event: MouseEvent) => {
     event.preventDefault();
-    if (isLeaving) return;
-    if (!motionEnabled && onFinish) {
-      onFinish();
-      return;
-    }
-    setIsLeaving(true);
+    // A second tap does not wait for One.
+    if (leave === 'out' || leave === 'gone' || (!motionEnabled && onFinish)) finish();
+    else setLeave('out');
   };
   const handleSkip = (event: MouseEvent) => {
     event.preventDefault();
-    if (isLeaving) return;
-    onSkip?.();
+    if (leave === 'out' || leave === 'gone') finish();
+    else onSkip?.();
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowLeft' && step > 1) advance(step - 1);
@@ -116,20 +158,19 @@ export function CarouselScreen({
     <Screen
       device={device}
       motionEnabled={motionEnabled}
+      motionPaused={motionPaused}
       role="region"
       ariaLabel="Meet Agent One"
       onKeyDown={handleKeyDown}
     >
       <div className={styles.stage}>
         <Ride
-          key={lap}
+          key={ride.number}
           device={device}
-          slide={slide}
-          before={SLIDES[step - 2]}
-          after={SLIDES[step]}
-          way={way}
-          from={from}
-          isLeaving={isLeaving}
+          line={ride.line}
+          gone={ride.gone}
+          leave={leave}
+          onBack={() => setLeave('no')}
           beltRef={belt}
         />
       </div>
@@ -141,7 +182,7 @@ export function CarouselScreen({
             ? {
                 words: CAROUSEL.finish,
                 href: '#start',
-                onClick: leave,
+                onClick: handleStart,
                 voiceControlId: 'onboarding_claim_one',
               }
             : { words: CAROUSEL.next, href: hrefOf(step + 1), onClick: goTo(step + 1) }
@@ -150,6 +191,7 @@ export function CarouselScreen({
         othersLabel="Move through the screens"
       >
         <Headline
+          key={slide.id}
           id={slide.id}
           device={device}
           variant="slide"

@@ -137,6 +137,11 @@
 @media (min-width: 640px) { .sheetWide.sheetWide { max-width: min(72rem, calc(100% - 2rem)); } }
 /* The actions stay in reach while a long day scrolls. */
 .sheetWide .sheetFooter { position: sticky; bottom: -1.5rem; z-index: 5; margin: 1rem -1.5rem -1.5rem; padding: .75rem 1.5rem; border-top: 1px solid var(--iv-line); background: var(--iv-paper); }
+@media (max-width: 767px) {
+  .sheetWide.sheetWide { width: calc(100vw - 16px); max-width: 550px; padding: 18px 14px 14px; }
+  .sheetWide .sheetFooter { margin: 12px -14px -14px; padding: 10px 14px; bottom: -14px; }
+  .sheetWide .sheetTitle { margin-bottom: 10px; }
+}
 .sheetTitle { margin: 0 2.5rem 1rem 0; font-size: var(--one-type-title-size); line-height: 24px; font-weight: 650; letter-spacing: -.02em; }
 .sheetBody { display: grid; gap: .9rem; min-width: 0; }
 .sheetFooter { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: 1.25rem; }

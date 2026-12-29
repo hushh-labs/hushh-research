@@ -3,7 +3,7 @@
 import { CacheService, CACHE_KEYS } from "./cache-service";
 import { WalletService, type WalletCardPresentation, type WalletArtworkRejection } from "@/lib/services/wallet-service";
 import { AUTH_SESSION_VERIFICATION_REQUIRED_EVENT, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { snapshotVaultUnlockGeneration, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { currentPkmSourceEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 
@@ -18,7 +18,7 @@ const cache = () => CacheService.getInstance();
 const same = (a: Scope, b: Scope | null) => Boolean(b && a.ownerId === b.ownerId && a.authGeneration === b.authGeneration && a.epoch === b.epoch && a.source === b.source && a.revision === b.revision);
 function scope(userId: string): Scope | null {
   const owner = snapshotValidatedAuthSessionOwner();
-  return owner?.userId === userId ? { ownerId: userId, authGeneration: owner.generation, epoch: snapshotVaultSessionEpoch(), source: currentPkmSourceEpoch(userId, ["wallet"]), revision } : null;
+  return owner?.userId === userId ? { ownerId: userId, authGeneration: owner.generation, epoch: snapshotVaultUnlockGeneration(), source: currentPkmSourceEpoch(userId, ["wallet"]), revision } : null;
 }
 function project(rows: WalletCardPresentation[]): WalletCardPresentation[] {
   return rows.map(row => {
@@ -30,7 +30,12 @@ function subscribe() {
   if (subscribed || typeof window === "undefined") return;
   subscribed = true;
   const clear = () => { revision++; inflight.clear(); cache().invalidatePattern(PREFIX); };
-  subscribeVaultSessionEpoch(clear);
+  let unlocked = snapshotVaultUnlockGeneration();
+  // A silent token renewal is the same unlocked session. The cards stay.
+  subscribeVaultSessionEpoch(() => {
+    if (unlocked === (unlocked = snapshotVaultUnlockGeneration())) return;
+    clear();
+  });
   window.addEventListener(AUTH_SESSION_VERIFICATION_REQUIRED_EVENT, clear);
   subscribeToPkmDomainChanges(detail => { if (detail.domain === "wallet") { revision++; inflight.delete(detail.userId); cache().invalidate(CACHE_KEYS.WALLET_PRESENTATIONS(detail.userId)); } });
   cache().subscribe(event => {
@@ -38,7 +43,15 @@ function subscribe() {
   });
 }
 
-/** Browser memory only. No vault credentials, full PAN, CVV or domain records. */
+/** Cards from an earlier run belong to this session once its vault opened them.
+ * Their picture grants have expired, so `load()` still reads the wallet again. */
+export function reviveWalletPresentations(userId: string, data: unknown): WalletPresentationSnapshot | null {
+  subscribe();
+  const now = scope(userId);
+  return now ? { ...(data as WalletPresentationSnapshot), ...now, artworkExpiresAt: 0, pendingArtworkIds: [] } : null;
+}
+
+/** Sealed on the device by `last-copy-store`. No vault credentials, full PAN, CVV or domain records. */
 export class WalletPresentationResource {
   static peek(userId: string): WalletPresentationSnapshot | null {
     subscribe();

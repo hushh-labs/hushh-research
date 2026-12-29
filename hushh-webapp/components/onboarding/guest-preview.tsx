@@ -41,7 +41,7 @@ function usePreviewMotionPreference() {
       document.removeEventListener("visibilitychange", syncVisibility);
     };
   }, []);
-  return !reducedMotion && visible;
+  return { reducedMotion, visible };
 }
 
 /** Presentation only. No account, membership, connector or sharing writes. */
@@ -68,7 +68,8 @@ export function GuestPreview({
   const headingRef = useRef<HTMLDivElement>(null);
   const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
-  const motionEnabled = usePreviewMotionPreference();
+  const { reducedMotion, visible } = usePreviewMotionPreference();
+  const motionEnabled = !reducedMotion && visible;
 
   useEffect(() => {
     onReadyChange?.(step === 4);
@@ -150,7 +151,8 @@ export function GuestPreview({
           step={step}
           handover={handover}
           headingRef={introHeadingRef}
-          motionEnabled={motionEnabled}
+          motionEnabled={!reducedMotion}
+          motionPaused={!visible}
           onStep={moveTo}
           onFinish={onStart}
         />

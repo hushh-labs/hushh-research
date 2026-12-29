@@ -58,6 +58,7 @@ import {
   type AgentActivityIcon,
 } from "@/components/agent/agent-turn-stream-panel";
 import { MailRowsProvider, mailRowsOf } from "@/components/agent/mail-answer-rows";
+import { AgentThinkingRim } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
@@ -92,6 +93,7 @@ import type { FinanceShareContext } from "@/lib/services/finance-sharing-service
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
@@ -709,11 +711,33 @@ export const AgentBubble = memo(function AgentBubble({
   const hasAttachedTurnCards = Boolean(
     followUpsSection || hasTurnCard || turnPanelOpportunities || hasStructuredListExport,
   );
-  const [longPressTarget, setLongPressTarget] = useState<LongPressTarget | null>(null);
+  const [longPressTarget, setLongPressTarget] = useState<(LongPressTarget & {
+    authGeneration: number | null;
+    unlockGeneration: number;
+    hadVaultKey: boolean;
+    conversationId?: string | null;
+    messageId: string;
+  }) | null>(null);
+  // Remove the entire presence owner on revocation, even during an exit.
+  // Silent token renewal alone does not end the current unlock.
+  if (longPressTarget && (
+    longPressTarget.authGeneration !== authSessionGeneration ||
+    longPressTarget.unlockGeneration !== snapshotVaultUnlockGeneration() ||
+    (longPressTarget.hadVaultKey && !vaultKey) ||
+    longPressTarget.conversationId !== conversationId ||
+    longPressTarget.messageId !== message.id ||
+    message.receiptRedacted || message.consentAccessEnded
+  )) setLongPressTarget(null);
+  const openLongPress = (text: string, trigger: HTMLElement) => {
+    if (!isVaultSessionEpochCurrent(vaultSessionEpoch) || authSessionGeneration !== getAuthSessionGeneration()) return;
+    setLongPressTarget({
+      text, trigger, role: message.role, messageId: message.id, conversationId,
+      authGeneration: authSessionGeneration, unlockGeneration: snapshotVaultUnlockGeneration(),
+      hadVaultKey: Boolean(vaultKey),
+    });
+  };
   const userTouchHoldProps = useTouchLongPress(
-    isUser && userMessageText
-      ? () => setLongPressTarget({ text: userMessageText, role: "user" })
-      : undefined,
+    isUser && userMessageText ? trigger => openLongPress(userMessageText, trigger) : undefined,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const userActionButtons = showUserActions ? (
@@ -821,6 +845,7 @@ export const AgentBubble = memo(function AgentBubble({
       <Collapsible
         open={thoughtExpandedInline}
         onOpenChange={setThoughtExpandedInline}
+        data-agent-thought-rim="true"
         className="mb-1"
       >
         <div className="flex items-center justify-between gap-2">
@@ -837,13 +862,11 @@ export const AgentBubble = memo(function AgentBubble({
                 "group relative inline-flex min-h-7 [@media(pointer:coarse)]:min-h-11 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
-              {isThinkingStreaming ? (
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-                />
-              ) : null}
-              <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
+              <AgentThinkingRim
+                active={isStreaming}
+                fault={streamEvents.some((event) => event.status === "error")}
+              />
+              <span>
                 {isThinkingStreaming ? "Thinking…" : "Thought process"}
               </span>
               {isThinkingStreaming && activeHeading ? (
@@ -920,10 +943,12 @@ export const AgentBubble = memo(function AgentBubble({
     });
   })();
 
+  // Undefined until first use. On dismissal, null clears the payload and
+  // lets the mounted sheet finish its close animation and restore focus.
   const [progressiveEditorReq, setProgressiveEditorReq] =
-    useState<A2uiProgressiveEditorRequest | null>(null);
+    useState<A2uiProgressiveEditorRequest | null>();
   const [deliverablePreview, setDeliverablePreview] =
-    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>();
   const [ephemeralCode, setEphemeralCode] = useState<RevealedEphemeralCode | null>(null);
   const [inlineA2uiNotice, setInlineA2uiNotice] = useState<{
     tone: "ok" | "err";
@@ -1260,7 +1285,7 @@ export const AgentBubble = memo(function AgentBubble({
                       onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
                       onTouchHold={
                         !isStreaming && !isError
-                          ? (text) => setLongPressTarget({ text, role: "assistant" })
+                          ? openLongPress
                           : undefined
                       }
                       footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
@@ -1307,7 +1332,7 @@ export const AgentBubble = memo(function AgentBubble({
                   onDeleteMessage={!isStreaming && !isError ? onDeleteMessage : undefined}
                   onTouchHold={
                     !isStreaming && !isError
-                      ? (text) => setLongPressTarget({ text, role: "assistant" })
+                      ? openLongPress
                       : undefined
                   }
                   footer={memoryRemovals.length ? <MemoryRemovalLines lines={memoryRemovals} /> : undefined}
@@ -1523,26 +1548,30 @@ export const AgentBubble = memo(function AgentBubble({
             {inlineA2uiNotice.text}
           </p>
         ) : null}
-        <A2uiProgressiveEditorSheet
-          request={progressiveEditorReq}
-          onClose={() => setProgressiveEditorReq(null)}
-          onSubmit={handleProgressiveEditorSubmit}
-        />
-        <FilesMediaPreviewSheet
-          target={deliverablePreview}
-          onClose={() => setDeliverablePreview(null)}
-          onDownload={
-            deliverablePreview?.entry.id
-              ? (entry) => {
-                  void downloadChatAttachment({
-                    fileId: entry.id!,
-                    fileName: entry.name,
-                    download: true,
-                  });
-                }
-              : undefined
-          }
-        />
+        {progressiveEditorReq !== undefined ? (
+          <A2uiProgressiveEditorSheet
+            request={progressiveEditorReq}
+            onClose={() => setProgressiveEditorReq(null)}
+            onSubmit={handleProgressiveEditorSubmit}
+          />
+        ) : null}
+        {deliverablePreview !== undefined ? (
+          <FilesMediaPreviewSheet
+            target={deliverablePreview}
+            onClose={() => setDeliverablePreview(null)}
+            onDownload={
+              deliverablePreview?.entry.id
+                ? (entry) => {
+                    void downloadChatAttachment({
+                      fileId: entry.id!,
+                      fileName: entry.name,
+                      download: true,
+                    });
+                  }
+                : undefined
+            }
+          />
+        ) : null}
         {advisorPickerState && isAdvisorSessionCurrent(advisorPickerState) ? (
           <InlineAdvisorRequestFlow
             key={`${advisorPickerState.owner.userId}:${advisorPickerState.openedEpoch}`}
@@ -1573,28 +1602,30 @@ export const AgentBubble = memo(function AgentBubble({
             onClose={() => setActiveAdvisorRequest(null)}
           />
         ) : null}
-        <MessageLongPressSheet
-          target={longPressTarget}
-          onClose={() => setLongPressTarget(null)}
-          onReply={(text) => {
-            const detail: OneChatReplyMessageDetail = {
-              messageId: message.id,
-              role: message.role,
-              text,
-              conversationId: conversationId ?? null,
-            };
-            if (onReplyMessage) {
-              onReplyMessage(detail);
-            } else {
-              dispatchOneChatReplyMessage(detail);
-            }
-          }}
-          rating={rating}
-          onRate={!isUser && !isStreaming && !isError ? onRate : undefined}
-          onRetry={!isUser && !isStreaming && !isError ? onRetry : undefined}
-          retryDisabled={retryDisabled}
-          onDelete={onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
-        />
+        {longPressTarget ? (
+          <MessageLongPressSheet
+            target={longPressTarget}
+            onExitComplete={() => setLongPressTarget(current => current === longPressTarget ? null : current)}
+            onReply={(text) => {
+              const detail: OneChatReplyMessageDetail = {
+                messageId: message.id,
+                role: message.role,
+                text,
+                conversationId: conversationId ?? null,
+              };
+              if (onReplyMessage) {
+                onReplyMessage(detail);
+              } else {
+                dispatchOneChatReplyMessage(detail);
+              }
+            }}
+            rating={rating}
+            onRate={!isUser && !isStreaming && !isError ? onRate : undefined}
+            onRetry={!isUser && !isStreaming && !isError ? onRetry : undefined}
+            retryDisabled={retryDisabled}
+            onDelete={onDeleteMessage ? () => onDeleteMessage(message.id) : undefined}
+          />
+        ) : null}
       </div>
     </div>
   );

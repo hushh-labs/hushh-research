@@ -1507,6 +1507,99 @@ def test_team_native_authority_has_no_personal_bypass_or_strict_guard_exception(
     assert not state["writes"]
 
 
+def test_emergency_override_admits_only_org_admins_through_a_pr_and_reverses(module):
+    """Guards the live override: exact actor, three branches, CI required at every step, no foreign edits."""
+    import copy
+    from unittest.mock import patch
+    import prepared_branch_governance as prepared
+
+    on, _, read_teams_and_users, _, _ = _native_review_fixture(module)
+    on["authorization"] = {"native_teams": True, "org_admin_emergency_bypass": True}
+    off = copy.deepcopy(on)
+    off["authorization"]["org_admin_emergency_bypass"] = False
+    absent = copy.deepcopy(on)
+    del absent["authorization"]["org_admin_emergency_bypass"]
+    admin = {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}
+    ci = [{"context": "CI Status Gate", "app_id": 15368}]
+    branches = ("main", "dev", "uat")
+    for branch in (*branches, "uat-isolated"):
+        actors = module.main_owner_admin_ruleset(on, read=read_teams_and_users, branch=branch)["bypass_actors"]
+        assert actors == ([admin] if branch in branches else [])
+        for policy in (off, absent):
+            assert module.main_owner_admin_ruleset(policy, read=read_teams_and_users, branch=branch)["bypass_actors"] == []
+    for rule in module.protected_pipeline_review_rulesets(on, read=read_teams_and_users):
+        assert (admin in rule["bypass_actors"]) is ("refs/heads/main" in rule["conditions"]["ref_name"]["include"])
+
+    states, inventory, writes = {}, [], []
+
+    def install(rule):
+        inventory.append({"id": len(inventory) + 1, "name": rule["name"]})
+        states[f"repos/{module.REPO}/rulesets/{len(inventory)}"] = copy.deepcopy(rule)
+
+    install(module.main_review_ruleset(off, read=read_teams_and_users))
+    for rule in module.protected_pipeline_review_rulesets(off, read=read_teams_and_users):
+        install(rule)
+    for branch in branches:
+        install(module.main_owner_admin_ruleset(off, read=read_teams_and_users, branch=branch))
+        name = (off["main"]["merge_queue_ruleset_name"] if branch == "main"
+                else off["branch_flow"]["prepared_branches"][branch]["merge_queue_ruleset_name"])
+        install({"name": name, "target": "branch", "enforcement": "active",
+                 "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
+                 "bypass_actors": [module.pipeline_team_actor(read_teams_and_users)],
+                 "rules": [{"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]})
+        states[f"repos/{module.REPO}/branches/{branch}/protection/required_status_checks"] = {
+            "strict": False, "checks": copy.deepcopy(ci)}
+
+    def read(args):
+        path = args[1]
+        if path.endswith("/rulesets?per_page=100"):
+            return copy.deepcopy(inventory)
+        if path.endswith("/protection"):
+            return {"enforce_admins": {"enabled": True},
+                    "required_status_checks": copy.deepcopy(states[path + "/required_status_checks"])}
+        return copy.deepcopy(states[path]) if path in states else read_teams_and_users(args)
+
+    def ci_is_required_for_everyone_else():
+        for branch in branches:
+            classic = states[f"repos/{module.REPO}/branches/{branch}/protection/required_status_checks"]["checks"]
+            rule = next(row for row in states.values() if row.get("name") == f"{branch} owner validated merge")
+            assert classic == ci or any(r["type"] == "required_status_checks" for r in rule["rules"])
+            # The classic copy leaves only after the named rule admits the admins.
+            assert classic == ci or any(a["actor_type"] == "OrganizationAdmin" for a in rule["bypass_actors"])
+
+    def write(path, body, method):
+        writes.append((path, method))
+        states[path] = copy.deepcopy(body)
+        for actor in states[path].get("bypass_actors", []):
+            if actor["actor_type"] == "OrganizationAdmin":
+                actor["actor_id"] = None  # GitHub ignores this ID and may not return it.
+        ci_is_required_for_everyone_else()
+
+    before = copy.deepcopy(states)
+    with patch.object(prepared, "_write", side_effect=write):
+        planned = module.reconcile_org_admin_bypass(on, read=read)
+        inherited = [path for path, row in states.items() if "inherited" in row.get("name", "")]
+        assert planned == len(states) - len(inherited) and not writes
+        assert module.reconcile_org_admin_bypass(on, read=read, apply=True) == planned
+        for path, old in before.items():
+            assert {k: v for k, v in states[path].items() if k not in {"bypass_actors", "checks"}} == {
+                k: v for k, v in old.items() if k not in {"bypass_actors", "checks"}}
+        assert all(states[path] == before[path] for path in inherited)
+        assert module.reconcile_org_admin_bypass(on, read=read, apply=True) == 0
+        assert module.reconcile_org_admin_bypass(off, read=read, apply=True) == planned
+        assert states == before
+        writes.clear()
+        target = next(path for path, row in states.items() if row.get("name") == "uat owner validated merge")
+        states[target]["bypass_actors"] = [{**admin, "bypass_mode": "always"}]
+        try:
+            module.reconcile_org_admin_bypass(on, read=read, apply=True)
+        except SystemExit as error:
+            assert "changed elsewhere" in str(error)
+        else:
+            raise AssertionError("A wider exception was accepted")
+        assert not writes
+
+
 def test_native_review_patterns_and_owner_bypass_are_exact(module) -> None:
     import os
     import subprocess

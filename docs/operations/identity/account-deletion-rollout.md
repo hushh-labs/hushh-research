@@ -1676,7 +1676,11 @@ the binding again under the holder's exclusive lifecycle locks. A refusal return
 by the erasure (release fence, private-agent cleanup, phone transfer, stale
 binding) commits nothing and is final for that operation; a raised outcome is
 settled only from the committed full-account tombstone and is never dispatched
-again. An explicit OTP claim no longer treats a holder with a committed
+again. An admitted deletion links the number to the requester in the same request,
+under the proof that authorized it, before cleanup wakes. If that link fails, the
+receipt stays admitted and the person sends one more code. A number still held by a
+deleted account's retained Firebase sign-in is claimed through `/phone/claim` with
+fresh real SMS proof; no Firebase identity changes. An explicit OTP claim no longer treats a holder with a committed
 full-account deletion as an owner; background hydration and provisional
 phone-orphan intents never release a binding. Erasure of either account detaches
 consumed receipts instead of cascading them: the erased owner's raw id is cleared

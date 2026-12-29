@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./helpers/test";
 import { createServer, type Server } from "node:http";
 import fs from "node:fs";
 import path from "node:path";

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { useExitPresence } from "@hushh/morphy/ui/hooks/use-exit-presence";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -243,37 +244,11 @@ export function TodoAddItemSheet({
   );
 
   if (presentation === "pane") {
-    return open ? (
-      <FocusScope
-        loop
-        trapped
-        asChild
-        onUnmountAutoFocus={(event) => {
-          if (onCloseAutoFocus) {
-            event.preventDefault();
-            onCloseAutoFocus();
-          }
-        }}
-      >
-        <section
-          role="dialog"
-          aria-labelledby={titleId}
-          data-state="open"
-          data-todo-editor-pane
-          data-one-type-scale="16-14-12"
-          className={styles.pane}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.defaultPrevented) {
-              event.preventDefault();
-              event.stopPropagation();
-              back();
-            }
-          }}
-        >
-          {form}
-        </section>
-      </FocusScope>
-    ) : null;
+    return (
+      <TodoEditorPane titleId={titleId} back={back} onCloseAutoFocus={onCloseAutoFocus}>
+        {open ? form : null}
+      </TodoEditorPane>
+    );
   }
 
   return (
@@ -293,5 +268,81 @@ export function TodoAddItemSheet({
         {form}
       </SheetContent>
     </Sheet>
+  );
+}
+
+// Keep the last rendered form during exit while the draft owner still clears
+// its state on close. The preview unmounts this entire editor on session loss.
+function TodoEditorPane({ titleId, back, onCloseAutoFocus, children }: {
+  titleId: string;
+  back: () => boolean;
+  onCloseAutoFocus?: () => void;
+  children: ReactElement | null;
+}) {
+  const restoreFocus = useRef(false);
+  const { target, closing, rootRef } = useExitPresence(children, {
+    scope: titleId,
+    preset: "fade",
+    onExitComplete: () => { restoreFocus.current = true; },
+  });
+
+  // A reversal reuses the input, so its mount-only autoFocus will not run.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!closing && root && !root.contains(document.activeElement)) {
+      root.querySelector("input")?.focus({ preventScroll: true });
+    }
+  }, [closing, rootRef]);
+
+  useEffect(() => {
+    if (closing) {
+      if (document.activeElement instanceof HTMLElement && rootRef.current?.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      return;
+    }
+    // Wait for the trap to release. A tap through the pane may already have
+    // focused another control, which must keep focus.
+    if (!target && restoreFocus.current && document.activeElement === document.body) {
+      onCloseAutoFocus?.();
+    }
+    restoreFocus.current = false;
+  }, [target, closing, rootRef, onCloseAutoFocus]);
+
+  if (!target) return null;
+  return (
+    <FocusScope
+      loop={!closing}
+      trapped={!closing}
+      asChild
+      onUnmountAutoFocus={event => event.preventDefault()}
+    >
+      <div
+        ref={rootRef}
+        role="dialog"
+        aria-labelledby={titleId}
+        aria-hidden={closing || undefined}
+        inert={closing}
+        style={closing ? { pointerEvents: "none" } : undefined}
+        data-state={closing ? "closed" : "open"}
+        data-todo-editor-pane
+        data-one-type-scale="16-14-12"
+        className={styles.pane}
+        onSubmitCapture={event => {
+          if (!closing) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onKeyDown={event => {
+          if (!closing && event.key === "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            event.stopPropagation();
+            back();
+          }
+        }}
+      >
+        {target}
+      </div>
+    </FocusScope>
   );
 }
