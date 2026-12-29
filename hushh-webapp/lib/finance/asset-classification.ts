@@ -104,6 +104,39 @@ export const REAL_ASSET_TICKERS = new Set([
   "COMT",
 ]);
 
+export const CRYPTO_TICKERS = new Set([
+  "BTC",
+  "CUR:BTC",
+  "CURBTC",
+  "BTC-USD",
+  "ETH",
+  "CUR:ETH",
+  "CURETH",
+  "ETH-USD",
+  "SOL",
+  "CUR:SOL",
+  "CURSOL",
+  "SOL-USD",
+  "XRP",
+  "ADA",
+  "DOGE",
+  "AVAX",
+  "MATIC",
+  "LTC",
+  "BCH",
+  "USDT",
+  "USDC",
+  "WBTC",
+  "IBIT",
+  "FBTC",
+  "GBTC",
+  "ETHE",
+  "BITO",
+]);
+
+const CRYPTO_TEXT_RE =
+  /\b(?:crypto|cryptocurrency|bitcoin|ethereum|digital\s+asset|stablecoin)\b/i;
+
 const CASH_TEXT_RE =
   /\b(?:cash|money\s+market|sweep|settlement\s+fund|brokerage\s+cash|cash\s+equivalent|u\.?s\.?\s+dollar)\b/i;
 const RECEIVABLES_TEXT_RE =
@@ -125,6 +158,23 @@ export interface AssetClassificationInput {
   asset_class?: string | null;
   sector?: string | null;
   is_cash_equivalent?: boolean | null;
+}
+
+export function isCryptoHolding(input: AssetClassificationInput): boolean {
+  const sym = String(input.symbol || "").trim().toUpperCase();
+  const bareSym = sym.startsWith("CUR:") ? sym.slice(4) : sym;
+  if (CRYPTO_TICKERS.has(sym) || CRYPTO_TICKERS.has(bareSym)) {
+    return true;
+  }
+  const descriptor = [
+    input.asset_type,
+    input.asset_class,
+    input.sector,
+    input.name,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ");
+  return CRYPTO_TEXT_RE.test(descriptor);
 }
 
 export function classifyHoldingAssetBucket(
@@ -150,6 +200,10 @@ export function classifyHoldingAssetBucket(
 
   if (RECEIVABLES_TEXT_RE.test(descriptor)) {
     return "receivables";
+  }
+
+  if (isCryptoHolding(input)) {
+    return "other";
   }
 
   if (FIXED_INCOME_TICKERS.has(sym) || FIXED_INCOME_TEXT_RE.test(descriptor)) {

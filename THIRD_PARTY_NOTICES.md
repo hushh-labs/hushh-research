@@ -7,7 +7,7 @@ Regenerate it with `python3 scripts/licenses/generate_third_party_notices.py`.
 
 ## Frontend npm packages
 
-Package count: 1241
+Package count: 1235
 
 ### License summary
 
@@ -15,12 +15,12 @@ Package count: 1241
 - `(MIT AND Zlib)`: 4
 - `(MPL-2.0 OR Apache-2.0)`: 1
 - `0BSD`: 3
-- `Apache-2.0`: 141
+- `Apache-2.0`: 140
 - `Apache-2.0 AND LGPL-3.0-or-later`: 3
 - `Apache-2.0 AND LGPL-3.0-or-later AND MIT`: 1
 - `BlueOak-1.0.0`: 12
 - `BSD-2-Clause`: 12
-- `BSD-3-Clause`: 26
+- `BSD-3-Clause`: 21
 - `CC-BY-4.0`: 1
 - `CC0-1.0`: 1
 - `EPL-2.0`: 1
@@ -225,9 +225,6 @@ Package count: 1241
 - `@jridgewell/sourcemap-codec` `1.5.5` — MIT
 - `@jridgewell/trace-mapping` `0.3.31` — MIT
 - `@js-sdsl/ordered-map` `4.4.2` — MIT
-- `@lit-labs/ssr-dom-shim` `1.5.1` — BSD-3-Clause
-- `@lit/reactive-element` `2.1.2` — BSD-3-Clause
-- `@material/web` `2.4.1` — Apache-2.0
 - `@mermaid-js/parser` `2.0.1` — MIT
 - `@napi-rs/canvas` `1.0.13` — MIT
 - `@napi-rs/canvas-android-arm64` `1.0.13` — MIT
@@ -908,9 +905,6 @@ Package count: 1241
 - `lightningcss-win32-arm64-msvc` `1.32.0` — MPL-2.0
 - `lightningcss-win32-x64-msvc` `1.32.0` — MPL-2.0
 - `limiter` `1.1.5` — MIT
-- `lit` `3.3.2` — BSD-3-Clause
-- `lit-element` `4.2.2` — BSD-3-Clause
-- `lit-html` `3.3.2` — BSD-3-Clause
 - `locate-path` `6.0.0` — MIT
 - `lodash` `4.18.1` — MIT
 - `lodash-es` `4.18.1` — MIT

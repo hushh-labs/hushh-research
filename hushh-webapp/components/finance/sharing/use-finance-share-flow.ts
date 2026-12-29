@@ -16,6 +16,8 @@ import {
 } from "@/lib/finance-sharing/contract";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import { readSavedFinance } from "@/lib/finance-sharing/saved-source";
+import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
+import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 import {
   FinanceSharingService,
   pendingFinanceShare,
@@ -85,7 +87,7 @@ export function useFinanceShareFlow({
     return () => cancelAnimationFrame(frame);
   }, [editStep, open, step]);
   const [selection, setSelection] = useState<FinanceSelection>({
-    sections: ["allocation", "performance"],
+    sections: [],
     holdingSymbols: [],
     showAmounts: false,
     note: "",
@@ -132,6 +134,7 @@ export function useFinanceShareFlow({
   const [manage, setManage] = useState(false);
   const [accessEnded, setAccessEnded] = useState(false);
   const prepared = useRef<PreparedFinanceShare | null>(null);
+  const reviewedQuotes = useRef<Record<string, PublicStockQuote> | null>(null);
   const inFlight = useRef(false);
   const requestGeneration = useRef(0);
   const pathname = usePathname();
@@ -163,6 +166,7 @@ export function useFinanceShareFlow({
     inFlight.current = false;
     focusEditStep.current = false;
     prepared.current = null;
+    reviewedQuotes.current = null;
     setPreview(null);
     setConfig(null);
     setSelected(initialShare ? [initialShare.recipient] : []);
@@ -179,7 +183,7 @@ export function useFinanceShareFlow({
     setAccessEnded(false);
     setSelection(
       initialShare?.config.selection ?? {
-        sections: ["allocation", "performance"],
+        sections: [],
         holdingSymbols: [],
         showAmounts: false,
         note: "",
@@ -252,11 +256,12 @@ export function useFinanceShareFlow({
               return false;
             }
             if (
-              viewerPhoneTail4 &&
-              personPhoneTail4 &&
-              viewerPhoneTail4 === personPhoneTail4 &&
               viewerName &&
-              personName === viewerName
+              personName === viewerName &&
+              (
+                (viewerPhoneTail4 && personPhoneTail4 && viewerPhoneTail4 === personPhoneTail4) ||
+                (!viewerPhoneTail4 && person.isFinanceAdvisor !== true)
+              )
             ) {
               return false;
             }
@@ -368,7 +373,12 @@ export function useFinanceShareFlow({
         throw new Error("Choose at least one section to share.");
       if (!durationValid) throw new Error("Choose a valid access duration.");
       if (!expiryAllowed) throw new Error("Choose when access ends.");
-      const saved = await readSavedFinance(context, source, false, { requireActiveSource });
+      const liveQuotes = getCachedPublicStockQuotesSnapshot();
+      reviewedQuotes.current = liveQuotes;
+      const saved = await readSavedFinance(context, source, false, {
+        requireActiveSource,
+        liveQuotes,
+      });
       const next = projectFinance(saved.model, selection, source);
       if (!context.isCurrent() || requestGeneration.current !== generation)
         return;
@@ -405,7 +415,10 @@ export function useFinanceShareFlow({
     try {
       if (!prepared.current) {
         if (verifiedAdvisorsOnly && !allAdvisors) throw new Error("Choose a verified advisor.");
-        const saved = await readSavedFinance(context, cfg.source, false, { requireActiveSource });
+        const saved = await readSavedFinance(context, cfg.source, false, {
+          requireActiveSource,
+          liveQuotes: reviewedQuotes.current,
+        });
         const current = projectFinance(saved.model, cfg.selection, cfg.source);
         if (
           saved.sourceFence !== cfg.sourceFence ||

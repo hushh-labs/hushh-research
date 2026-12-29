@@ -493,23 +493,23 @@ export function DebateStreamView({
     if (decision) return null;
     const r1Done = AGENTS.every((a) => round1States[a]?.stage === "complete");
     if (!r1Done) return null;
-    const normalizeVote = (raw?: string): "BUY" | "HOLD" | "REDUCE" | null => {
+    const normalizeVote = (raw?: string): "BUY" | "HOLD" | "SELL" | null => {
       const v = String(raw || "").trim().toLowerCase();
       if (["buy", "bullish", "undervalued", "outperform", "strong_buy"].includes(v)) return "BUY";
-      if (["sell", "reduce", "bearish", "overvalued", "underperform"].includes(v)) return "REDUCE";
-      if (["hold", "neutral", "fair", "fairly_valued"].includes(v)) return "HOLD";
+      if (["sell", "reduce", "bearish", "overvalued", "underperform", "avoid"].includes(v)) return "SELL";
+      if (["hold", "neutral", "fair", "fairly_valued", "watch"].includes(v)) return "HOLD";
       return null;
     };
     const votes = AGENTS.map((a) => normalizeVote(round1States[a]?.recommendation)).filter(
-      (v): v is "BUY" | "HOLD" | "REDUCE" => v !== null,
+      (v): v is "BUY" | "HOLD" | "SELL" => v !== null,
     );
     if (!votes.length) return null;
-    const counts = { BUY: 0, HOLD: 0, REDUCE: 0 };
+    const counts = { BUY: 0, HOLD: 0, SELL: 0 };
     for (const v of votes) counts[v] += 1;
-    let label: "BUY" | "HOLD" | "REDUCE" = "HOLD";
+    let label: "BUY" | "HOLD" | "SELL" = "HOLD";
     if (counts.HOLD > votes.length / 2) label = "HOLD";
-    else if (counts.BUY > counts.REDUCE && counts.BUY >= counts.HOLD) label = "BUY";
-    else if (counts.REDUCE > counts.BUY && counts.REDUCE >= counts.HOLD) label = "REDUCE";
+    else if (counts.BUY > counts.SELL && counts.BUY >= counts.HOLD) label = "BUY";
+    else if (counts.SELL > counts.BUY && counts.SELL >= counts.HOLD) label = "SELL";
     const firstSummary = [
       round1States.fundamental?.text,
       round1States.valuation?.text,
@@ -530,7 +530,7 @@ export function DebateStreamView({
     }
     const r1Done = AGENTS.every((a) => round1States[a]?.stage === "complete");
     if (r1Done && activeRound === 1) {
-      return "Specialists finished, preparing your plain-English verdict...";
+      return "Research checks complete — writing your plain-English verdict...";
     }
     const r2Done = AGENTS.every((a) => round2States[a]?.stage === "complete");
     if (r2Done && activeRound >= 2) {
@@ -538,11 +538,11 @@ export function DebateStreamView({
     }
     const r1ActiveCount = AGENTS.filter((a) => round1States[a]?.stage === "active").length;
     if (activeRound === 1 && r1ActiveCount > 0) {
-      return "Round 1 · Checking company health, market trend, and fair value in parallel...";
+      return "Checking company health, recent news, and fair value...";
     }
     return activeRound === 1
-      ? "Round 1 · Starting parallel specialist checks..."
-      : "Round 2 · Refining specialist findings...";
+      ? "Starting company health, news, and valuation checks..."
+      : "Double-checking valuation and key risks...";
   }, [round1States, round2States, activeRound, decision, kaiThinking]);
 
   const [currentRunId, setCurrentRunId] = useState<string | null>(runId ?? null);
@@ -1419,7 +1419,7 @@ export function DebateStreamView({
                       {activeRound > round ? (
                         <Icon icon={CheckCircle2} size={10} className="mr-0.5" />
                       ) : null}
-                      R{round}
+                      Step {round}
                     </span>
                   ))}
                 </div>
@@ -1449,7 +1449,7 @@ export function DebateStreamView({
                   "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide",
                   preliminaryVerdict.label === "BUY"
                     ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : preliminaryVerdict.label === "REDUCE"
+                    : preliminaryVerdict.label === "SELL"
                       ? "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300"
                       : "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
                 )}

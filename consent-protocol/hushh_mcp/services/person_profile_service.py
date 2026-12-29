@@ -364,12 +364,19 @@ class PersonProfileService:
                         )
                 except (TypeError, ValueError):
                     pass
+            from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+            raw_fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
             advisor_details = {
                 "crd": str(raw_details.get("crd") or "").strip() or None,
                 "regulator": str(raw_details.get("regulator") or "").strip() or "SEC / FINRA",
                 "firmName": str(raw_details.get("firmName") or "").strip() or None,
                 "locality": str(raw_details.get("locality") or "").strip() or None,
-                "feeSummary": " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV",
+                "feeSummary": format_numeric_fee_summary(
+                    raw_fee_summary,
+                    name=str(row.get("display_name") or "").strip() or None,
+                    fee_structure=fee_list,
+                ),
                 "servicesOffered": [
                     str(s).strip()
                     for s in (raw_details.get("servicesOffered") or [])

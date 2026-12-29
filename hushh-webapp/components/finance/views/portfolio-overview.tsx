@@ -5,6 +5,7 @@ import { ArrowRight, Briefcase, PieChart, Settings2, Upload } from "@/components
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PortfolioValueCard } from "@/components/finance/cards/portfolio-value-card";
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { allocationColor } from "@/lib/finance/allocation-colors";
 import { cn } from "@/lib/utils";
 import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
@@ -122,6 +123,13 @@ function PortfolioMixPreview({ model, currency }: { model: DashboardViewModel; c
   const total = model.hero.totalValue;
   const allocated = allocations.reduce((sum, { value }) => sum + value, 0);
   const showWeights = Number.isFinite(total) && total > 0 && allocated <= total * 1.001;
+  const roundedPcts = showWeights
+    ? allocateRoundedPercentages(
+        allocations.map(({ value }) => value),
+        1,
+        total,
+      )
+    : [];
   return (
     <span className={styles.portfolioExploreDetail}>
       {allocations.length === 0 ? "Allocation unavailable" : (
@@ -134,13 +142,13 @@ function PortfolioMixPreview({ model, currency }: { model: DashboardViewModel; c
             </span>
           ) : null}
           <span className={styles.portfolioMixFacts}>
-            {allocations.slice(0, 3).map(({ name, value }, index) => (
+            {allocations.map(({ name, value }, index) => (
               <span key={index} className={cn(styles.portfolioExploreFact, index > 0 && styles.portfolioWideOnly)}>
                 <span className={styles.portfolioMixCategory}>
                   <span className={styles.allocationDot} style={{ backgroundColor: allocationColor(name) }} aria-hidden="true" />
                   {name}
                 </span>
-                <strong>{showWeights ? `${(value / total * 100).toFixed(1)}%` : formatSavedPortfolioMoney(value, currency)}</strong>
+                <strong>{showWeights ? `${(roundedPcts[index] ?? (value / total * 100)).toFixed(1)}%` : formatSavedPortfolioMoney(value, currency)}</strong>
               </span>
             ))}
           </span>

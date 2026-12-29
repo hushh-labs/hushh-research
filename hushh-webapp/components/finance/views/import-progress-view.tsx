@@ -75,8 +75,7 @@ function useImportProgress(stage: keyof typeof stageLabels) {
 
 function fileSizeLabel(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes >= 100) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${Math.max(1, Math.round(bytes))} B`;
 }
 

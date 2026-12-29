@@ -695,7 +695,7 @@ export function AppStreamPanel({
       : undefined;
   const finishedSummaryTitle =
     !isStreaming && progressItems.length > 0 && showActivityTrace
-      ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
+      ? `Checked ${progressItems.length} ${progressItems.length === 1 ? "source" : "sources"}${
           totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
         }${summaryDomains.length > 0 && progressItems.length >= 2 ? ` · ${summaryDomains.join(", ")}` : ""}`
       : undefined;

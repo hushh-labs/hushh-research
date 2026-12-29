@@ -18,6 +18,7 @@ import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events"
 import { portfolioDownsideFacts } from "./portfolio-analysis-facts";
 import type { DashboardViewModel } from "./dashboard-data-mapper";
 import { overviewFacts } from "./portfolio-display-facts";
+import { allocateRoundedPercentages } from "@/lib/finance/allocation-rounding";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 
 function largestPosition(model?: DashboardViewModel) {
@@ -233,20 +234,27 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
                 <span className="size-[3.75rem] rounded-full bg-card" />
               </div>
               <dl className="min-w-32 flex-1 space-y-2">
-                {mix.map(({ name, value, color }) => (
-                  <div key={name} className="flex items-center justify-between gap-2">
-                    <dt className="flex min-w-0 items-center gap-2 ui-text-row-description">
-                      <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
-                      <span className="truncate" title={name}>{name}</span>
-                    </dt>
-                    <dd className="shrink-0 ui-text-row-label-emphasized tabular-nums">
-                      <span className="font-normal text-muted-foreground">
-                        {formatSavedPortfolioMoney(value, portfolioCurrency)} ·{" "}
-                      </span>
-                      <span>{(value / mixTotal * 100).toFixed(1)}%</span>
-                    </dd>
-                  </div>
-                ))}
+                {(() => {
+                  const mixRounded = allocateRoundedPercentages(
+                    mix.map((item) => item.value),
+                    1,
+                    mixTotal,
+                  );
+                  return mix.map(({ name, value, color }, index) => (
+                    <div key={name} className="flex items-center justify-between gap-2">
+                      <dt className="flex min-w-0 items-center gap-2 ui-text-row-description">
+                        <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
+                        <span className="truncate" title={name}>{name}</span>
+                      </dt>
+                      <dd className="shrink-0 ui-text-row-label-emphasized tabular-nums">
+                        <span className="font-normal text-muted-foreground">
+                          {formatSavedPortfolioMoney(value, portfolioCurrency)} ·{" "}
+                        </span>
+                        <span>{(mixRounded[index] ?? (value / mixTotal * 100)).toFixed(1)}%</span>
+                      </dd>
+                    </div>
+                  ));
+                })()}
               </dl>
             </div>
           ) : (

@@ -159,7 +159,10 @@ export function projectFinance(model: DashboardViewModel, selection: FinanceSele
     const usable = typeof base === "number" && base > 0;
     // Percent-only projections contain rebased observations, never dollar values.
     projection.performance = {
-      balanceChangePct: usable && history.length >= 2 ? (history[history.length - 1]!.value / base - 1) * 100 : null,
+      balanceChangePct:
+        usable && history.length >= 2
+          ? (history[history.length - 1]!.value / base - 1) * 100
+          : null,
       unit: selection.showAmounts ? "USD" : "percent",
       history: usable ? history.map(row => ({ date: row.date, value: selection.showAmounts ? row.value : (row.value / base - 1) * 100 })) : [],
       ...(selection.showAmounts ? { total: amount(total) } : {}),

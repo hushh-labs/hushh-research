@@ -882,6 +882,7 @@ export function A2uiSurfaceView({
   if (isHydratedFinanceSurface(surface)) {
     return (
       <A2uiHydratedFinanceSurface
+        surfaceId={surfaceId}
         surface={surface}
         portfolioConversationId={portfolioConversationId}
         render={renderSurfaceBody}
@@ -892,14 +893,16 @@ export function A2uiSurfaceView({
 }
 
 function A2uiHydratedFinanceSurface({
+  surfaceId,
   surface,
   portfolioConversationId,
   render,
 }: {
+  surfaceId?: string;
   surface: A2uiSurface;
   portfolioConversationId?: string;
   render: (hydrated: A2uiSurface) => ReactNode;
 }) {
-  const hydratedSurface = useA2uiVaultFinanceHydration(surface, portfolioConversationId);
+  const hydratedSurface = useA2uiVaultFinanceHydration(surface, portfolioConversationId, surfaceId);
   return <>{render(hydratedSurface)}</>;
 }
