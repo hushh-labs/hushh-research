@@ -1,3 +1,5 @@
+import { afterMotion, isMotionActive } from "../physics/motion-activity";
+
 export type AmbientChromeEdge = "top" | "bottom";
 export type Rgb = [number, number, number];
 type Oklch = [number, number, number];
@@ -493,7 +495,7 @@ export function requestAmbientChromeSample(): void {
 /**
  * Synchronously settles both ambient masks inside an active View Transition
  * callback so top/bottom tone attributes never fire a delayed second rAF pass
- * mid-crossfade.
+ * mid-crossfade. A registered gesture takes precedence over a synchronous flush.
  */
 export function flushAmbientChromeSampleSync(): void {
   engineFlushSampleSync?.();
@@ -503,7 +505,11 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   if (!enabled || typeof window === "undefined") return () => {};
   const root = document.documentElement;
   const springs = new Map<AmbientChromeEdge, AmbientColorSpring>();
-  let frame = 0;
+  let frame: number | null = null;
+  let routeSettleTimer: number | null = null;
+  let cancelMotionWait: (() => void) | null = null;
+  let deferred = false;
+  let hadFullBleed = false;
   let scrollRoot: Element | null = null;
   let scrollIdleTimer: number | null = null;
 
@@ -542,7 +548,33 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     }
   };
 
+  const hasFullBleedSurface = () =>
+    Boolean(document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`));
+
+  // afterMotion also wakes after 120 ms during a long gesture. Keep one
+  // cancellable waiter and check again on the frame that would read layout.
+  const deferForMotion = () => {
+    if (!isMotionActive()) return false;
+    deferred = true;
+    if (routeSettleTimer !== null) {
+      window.clearTimeout(routeSettleTimer);
+      routeSettleTimer = null;
+    }
+    cancelMotionWait ??= afterMotion(() => {
+      cancelMotionWait = null;
+      if (!deferForMotion() && scrollIdleTimer === null) requestSample();
+    });
+    return true;
+  };
+
   const sample = () => {
+    if (deferForMotion()) return;
+    if (deferred) {
+      if (scrollIdleTimer !== null) return;
+      deferred = false;
+      bindScrollRoot();
+      hadFullBleed = hasFullBleedSurface();
+    }
     const masks = Array.from(
       document.querySelectorAll(`[${AMBIENT_CHROME_MASK_ATTR}]`),
     );
@@ -574,16 +606,16 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     }
   };
   const requestSample = () => {
-    if (frame) return;
+    if (frame !== null || deferForMotion()) return;
     frame = window.requestAnimationFrame(() => {
-      frame = 0;
+      frame = null;
       sample();
     });
   };
   engineFlushSampleSync = () => {
-    if (frame) {
+    if (frame !== null) {
       window.cancelAnimationFrame(frame);
-      frame = 0;
+      frame = null;
     }
     sample();
   };
@@ -601,17 +633,6 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     scrollRoot = next;
     scrollRoot?.addEventListener("scroll", wakeFromScroll, { passive: true });
   };
-  bindScrollRoot();
-
-  // Cold chrome needs contrast before first paint. A retained shell already
-  // has the theme fallback. In either case, sample late content once when
-  // the route settles, without eight consecutive rounds of hit testing.
-  const warmReveal =
-    root.dataset.ambientChromePrimed === "true" &&
-    document.querySelector("[data-retained-tab-pane]") &&
-    !document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`);
-  if (!warmReveal) sample();
-
   // Capture phase also observes the document scroll path on desktop and any
   // route that swaps its scroll root after the shell first mounts.
   window.addEventListener("scroll", wakeFromScroll, {
@@ -629,7 +650,6 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   // takes its first style, layout and paint; the hit-tests and computed-style
   // reads would land inside that frame. Wait out the enter beat instead and
   // sample the settled page.
-  let routeSettleTimer: number | null = null;
   const scheduleSettledSample = () => {
     if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
     routeSettleTimer = window.setTimeout(() => {
@@ -637,13 +657,24 @@ export function createAmbientChromeEngine(enabled = true): () => void {
       requestSample();
     }, AMBIENT_ROUTE_SETTLE_SAMPLE_MS);
   };
-  scheduleSettledSample();
-  let hadFullBleed = false;
-  engineRequestSample = () => {
+  if (!deferForMotion()) {
     bindScrollRoot();
-    const hasFullBleed = Boolean(
-      document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`),
-    );
+
+    // Cold chrome needs contrast before first paint. A retained shell already
+    // has the theme fallback. In either case, sample late content once when
+    // the route settles, without eight consecutive rounds of hit testing.
+    hadFullBleed = hasFullBleedSurface();
+    const warmReveal =
+      root.dataset.ambientChromePrimed === "true" &&
+      document.querySelector("[data-retained-tab-pane]") &&
+      !hadFullBleed;
+    if (!warmReveal) sample();
+    scheduleSettledSample();
+  }
+  engineRequestSample = () => {
+    if (deferForMotion() || deferred) return;
+    bindScrollRoot();
+    const hasFullBleed = hasFullBleedSurface();
     if (
       root.dataset.ambientChromePrimed === "true" &&
       !hasFullBleed &&
@@ -663,7 +694,8 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     window.removeEventListener("scroll", wakeFromScroll, { capture: true });
     window.removeEventListener("resize", requestSample);
     observer.disconnect();
-    if (frame) window.cancelAnimationFrame(frame);
+    cancelMotionWait?.();
+    if (frame !== null) window.cancelAnimationFrame(frame);
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
   };

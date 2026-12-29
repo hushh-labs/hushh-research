@@ -9,6 +9,7 @@ import {
   createInfinityScrollEdgeEngine,
   requestInfinityScrollScan,
   resolveInfinityMaskTarget,
+  scanInfinityScrollContainers,
   syncInfinityScrollElement,
 } from "@hushh/morphy/ui/infinity-scroll-edge";
 
@@ -34,6 +35,86 @@ function defineScrollGeometry(
 }
 
 describe("Infinity Display scroll-edge alpha mask engine", () => {
+  it("batches edge reads after long and restarted motion, including scroll and content changes", () => {
+    vi.useFakeTimers();
+    let resize!: (target: Element) => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this);
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const host = document.createElement("div");
+    host.innerHTML = "<div data-infinity-scroll><p></p></div><div data-infinity-scroll></div>";
+    document.body.append(host);
+    const first = host.firstElementChild as HTMLElement;
+    const second = host.lastElementChild as HTMLElement;
+    const order: string[] = [];
+    let height = 600;
+    for (const el of [first, second]) {
+      Object.defineProperties(el, {
+        scrollTop: { get: () => { order.push("top"); return 0; } },
+        scrollHeight: { get: () => { order.push("height"); return height; } },
+        clientHeight: { get: () => { order.push("client"); return 600; } },
+      });
+    }
+    const dispose = createInfinityScrollEdgeEngine();
+    vi.advanceTimersByTime(32);
+    order.length = 0;
+    const scans = vi.spyOn(document, "querySelectorAll");
+    const styles = vi.spyOn(window, "getComputedStyle");
+    const setProperty = first.style.setProperty.bind(first.style);
+    const writes = vi.spyOn(first.style, "setProperty").mockImplementation((...args) => {
+      order.push("write");
+      setProperty(...args);
+    });
+    const counts = () => ({
+      scans: scans.mock.calls.length,
+      computedStyles: styles.mock.calls.length,
+      geometryReads: order.filter((op) => op !== "write").length,
+    });
+    const end = beginMotion();
+    let finish = () => {};
+    try {
+      first.dispatchEvent(new Event("scroll"));
+      resize(first.firstElementChild!);
+      scanInfinityScrollContainers();
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersByTime(200); // beyond afterMotion's starvation timeout
+      requestInfinityScrollScan();
+      vi.advanceTimersByTime(32);
+      end();
+      finish = beginMotion(); // another transition before the queued frame
+      vi.advanceTimersByTime(32);
+      const moving = counts();
+      order.length = 0;
+      scans.mockClear();
+      styles.mockClear();
+      height = 1200;
+      finish();
+      vi.advanceTimersByTime(32);
+      expect({ moving, settled: counts() }).toEqual({
+        moving: { scans: 0, computedStyles: 0, geometryReads: 0 },
+        settled: { scans: 1, computedStyles: 1, geometryReads: 6 },
+      });
+      expect(order.slice(0, 6)).toEqual(["top", "height", "client", "top", "height", "client"]);
+      expect(first.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+      expect(second.style.getPropertyValue("--infinity-bottom-edge")).toBe("1");
+    } finally {
+      dispose();
+      end();
+      finish();
+      scans.mockRestore();
+      styles.mockRestore();
+      writes.mockRestore();
+      host.remove();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("coalesces discovery through movement and cancels a deferred scan on disposal", () => {
     vi.useFakeTimers();
     const stop = createInfinityScrollEdgeEngine();

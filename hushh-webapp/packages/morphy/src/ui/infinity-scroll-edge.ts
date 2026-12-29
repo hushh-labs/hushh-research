@@ -35,6 +35,8 @@ const cachedStates = new WeakMap<HTMLElement, CachedEdgeState>();
 let activeScanRaf: number | null = null;
 let cancelDeferredScan: (() => void) | null = null;
 const pendingScanRoots = new Set<ParentNode | "activePane">();
+const pendingScrollers = new Set<HTMLElement>();
+const pendingResizes = new Set<HTMLElement>();
 let observedContainers = new WeakSet<HTMLElement>();
 let sharedResizeObserver: ResizeObserver | null = null;
 
@@ -193,6 +195,16 @@ function releaseDock(): void {
 }
 
 export function syncInfinityScrollElement(scroller: HTMLElement): void {
+  if (isMotionActive()) {
+    pendingScrollers.add(scroller);
+    scheduleInfinityScan();
+    return;
+  }
+  measureEdge(scroller)?.();
+}
+
+// Read all scroll ranges before a mask write can invalidate the next layout.
+function measureEdge(scroller: HTMLElement): (() => void) | undefined {
   if (!scroller.isConnected || !isScrollableElement(scroller)) return;
   const resolved = resolveInfinityMaskTarget(scroller);
   if (!resolved) {
@@ -200,7 +212,7 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     // fullscreen Chat root delegates to the transcript and must not clear it.
     if (dockMask && scroller.dataset.appScrollRoot === "true" &&
         !scroller.closest("[hidden], [data-app-chat-active]")) {
-      releaseDock();
+      return releaseDock;
     }
     return;
   }
@@ -231,6 +243,16 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
+  return () => applyEdge(scroller, target, clientHeight, { top, bottom, active, selfStage });
+}
+
+function applyEdge(
+  scroller: HTMLElement,
+  target: HTMLElement,
+  clientHeight: number,
+  state: CachedEdgeState,
+): void {
+  const { top, bottom, active, selfStage } = state;
   const syncShellEdgeChrome = () => {
     if (clientHeight <= 0) return;
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
@@ -284,7 +306,7 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     return;
   }
 
-  cachedStates.set(target, { top, bottom, active, selfStage });
+  cachedStates.set(target, state);
   target.style.setProperty("--infinity-top-edge", top);
   target.style.setProperty("--infinity-bottom-edge", bottom);
   syncShellEdgeChrome();
@@ -321,10 +343,33 @@ const CANDIDATE_SCROLL_SELECTOR = [
 
 export function scanInfinityScrollContainers(root?: ParentNode | null): void {
   if (typeof document === "undefined") return;
-  const scope = root ?? document;
-  const nodes = scope.querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR);
-  for (const node of nodes) {
-    syncInfinityScrollElement(node);
+  if (isMotionActive()) {
+    requestInfinityScrollScan(root);
+    return;
+  }
+  syncBatch(new Set((root ?? document).querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR)));
+}
+
+function syncBatch(scrollers: Set<HTMLElement>): void {
+  const writes: Array<() => void> = [];
+  for (const scroller of scrollers) {
+    const write = measureEdge(scroller);
+    if (write) writes.push(write);
+  }
+  for (const write of writes) write();
+}
+
+function collectResizes(resizes: Set<HTMLElement>, scrollers: Set<HTMLElement>): void {
+  for (const el of resizes) {
+    if (!el.isConnected) {
+      sharedResizeObserver?.unobserve(el);
+      observedContainers.delete(el);
+      pendingScanRoots.add(document);
+    } else if (isScrollableElement(el)) {
+      scrollers.add(el);
+    } else if (el.parentElement) {
+      scrollers.add(el.parentElement);
+    }
   }
 }
 
@@ -333,32 +378,41 @@ export function requestInfinityScrollScan(root?: ParentNode | null): void {
   scheduleInfinityScan(root ?? document);
 }
 
-function scheduleInfinityScan(root: ParentNode | "activePane"): void {
+function scheduleInfinityScan(root?: ParentNode | "activePane"): void {
   if (typeof window === "undefined") return;
-  pendingScanRoots.add(root);
+  if (root) pendingScanRoots.add(root);
   if (activeScanRaf !== null || cancelDeferredScan) return;
-  const flush = () => {
-    activeScanRaf = null;
-    // pointerup precedes click. Resolve the destination after the tab commit.
-    if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
-      pendingScanRoots.add(document.querySelector("[data-retained-tab-pane]:not([hidden])") ?? document);
-    }
-    const roots = pendingScanRoots.has(document) ? [document] : Array.from(pendingScanRoots);
-    pendingScanRoots.clear();
-    for (const scope of roots) {
-      if (scope !== "activePane") scanInfinityScrollContainers(scope);
-    }
-  };
-  activeScanRaf = window.requestAnimationFrame(() => {
-    if (!isMotionActive()) return flush();
-    // Only defer discovery. Live scroll edge updates still follow the finger.
-    // Resolve the destination at flush, even after a rapid second selection.
-    activeScanRaf = null;
+  activeScanRaf = window.requestAnimationFrame(flushInfinityScan);
+}
+
+function flushInfinityScan(): void {
+  activeScanRaf = null;
+  // afterMotion can time out mid-gesture, or a new spring can start before
+  // this frame. Always recheck before discovery, style or geometry reads.
+  if (isMotionActive()) {
     cancelDeferredScan = afterMotion(() => {
       cancelDeferredScan = null;
-      activeScanRaf = window.requestAnimationFrame(flush);
+      scheduleInfinityScan();
     });
-  });
+    return;
+  }
+
+  collectResizes(pendingResizes, pendingScrollers);
+  pendingResizes.clear();
+  // pointerup precedes click. Resolve the destination after the tab commit.
+  if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
+    pendingScanRoots.add(document.querySelector("[data-retained-tab-pane]:not([hidden])") ?? document);
+  }
+  const roots = pendingScanRoots.has(document) ? [document] : pendingScanRoots;
+  for (const scope of roots) {
+    if (scope === "activePane") continue;
+    for (const node of scope.querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR)) {
+      pendingScrollers.add(node);
+    }
+  }
+  pendingScanRoots.clear();
+  syncBatch(pendingScrollers);
+  pendingScrollers.clear();
 }
 
 export function createInfinityScrollEdgeEngine(enabled = true): () => void {
@@ -369,21 +423,18 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
   observedContainers = new WeakSet<HTMLElement>();
   if (typeof ResizeObserver !== "undefined") {
     sharedResizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const el = entry.target;
-        if (!(el instanceof HTMLElement)) continue;
-        if (!el.isConnected) {
-          sharedResizeObserver?.unobserve(el);
-          requestInfinityScrollScan();
-        } else if (isScrollableElement(el)) {
-          syncInfinityScrollElement(el);
-        } else if (
-          el.parentElement instanceof HTMLElement &&
-          isScrollableElement(el.parentElement)
-        ) {
-          syncInfinityScrollElement(el.parentElement);
-        }
+      for (const { target } of entries) {
+        if (target instanceof HTMLElement) pendingResizes.add(target);
       }
+      if (isMotionActive()) {
+        scheduleInfinityScan();
+        return;
+      }
+      const scrollers = new Set<HTMLElement>();
+      collectResizes(pendingResizes, scrollers);
+      pendingResizes.clear();
+      if (pendingScanRoots.size) scheduleInfinityScan();
+      syncBatch(scrollers);
     });
   }
 
@@ -412,6 +463,7 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     passive: true,
   });
   window.addEventListener("resize", onResize, { passive: true });
+  window.addEventListener("orientationchange", onResize, { passive: true });
   document.addEventListener("focusin", onInteractionSettle, { passive: true });
   document.addEventListener("pointerup", onInteractionSettle, { passive: true });
 
@@ -420,6 +472,7 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
   return () => {
     document.removeEventListener("scroll", onScrollCapture, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener("orientationchange", onResize);
     document.removeEventListener("focusin", onInteractionSettle);
     document.removeEventListener("pointerup", onInteractionSettle);
     if (activeScanRaf !== null) {
@@ -429,6 +482,8 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     cancelDeferredScan?.();
     cancelDeferredScan = null;
     pendingScanRoots.clear();
+    pendingScrollers.clear();
+    pendingResizes.clear();
     releaseDock();
     sharedResizeObserver?.disconnect();
     sharedResizeObserver = null;
