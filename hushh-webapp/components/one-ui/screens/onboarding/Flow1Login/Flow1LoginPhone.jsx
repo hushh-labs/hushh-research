@@ -355,11 +355,10 @@ export default class Flow1LoginPhone extends Logic {
                 {showGoogle || showMicrosoft || (!emailExpanded && recoveryProvider) ? (
                   <div className="foot two-ways" data-auth-provider-actions="">
                     {showGoogle ? (
-                      <a
+                      <button
+                        type="button"
                         className={`cta rose${busy ? ' wait' : ''}`}
-                        role="button"
-                        href={to('Flow2PhoneNumber')}
-                        aria-disabled={busy || undefined}
+                        disabled={busy}
                         data-voice-control-id="auth_google"
                         onClick={this.handleGoogle}
                       >
@@ -378,15 +377,14 @@ export default class Flow1LoginPhone extends Logic {
                           </span>
                           <span>Continue with Google</span>
                         </span>
-                      </a>
+                      </button>
                     ) : null}
 
                     {showMicrosoft ? (
-                      <a
+                      <button
+                        type="button"
                         className={`cta rose${busy ? ' wait' : ''}`}
-                        role="button"
-                        href={to('Flow2PhoneNumber')}
-                        aria-disabled={busy || undefined}
+                        disabled={busy}
                         data-voice-control-id="auth_microsoft"
                         onClick={this.handleMicrosoft}
                       >
@@ -402,7 +400,7 @@ export default class Flow1LoginPhone extends Logic {
                           </span>
                           <span>Continue with Microsoft</span>
                         </span>
-                      </a>
+                      </button>
                     ) : null}
 
                     {!emailExpanded && recoveryProvider && recoveryProvider !== 'apple' ? (
@@ -423,11 +421,10 @@ export default class Flow1LoginPhone extends Logic {
 
             {showApple ? (
               <div style={{ position: 'relative', zIndex: '4', width: '342px', maxWidth: 'calc(100% - 48px)', margin: '0', flex: 'none' }}>
-                <a
+                <button
+                  type="button"
                   className={`cta go${busy ? ' wait' : ''}`}
-                  role="button"
-                  href={to('Flow2PhoneNumber')}
-                  aria-disabled={busy || undefined}
+                  disabled={busy}
                   data-voice-control-id="auth_apple"
                   onClick={this.handleApple}
                 >
@@ -441,7 +438,7 @@ export default class Flow1LoginPhone extends Logic {
                     </svg>
                     <span>Continue with Apple</span>
                   </span>
-                </a>
+                </button>
                 {!emailExpanded && recoveryProvider === 'apple' ? (
                   <button
                     type="button"

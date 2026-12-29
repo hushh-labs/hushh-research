@@ -271,8 +271,19 @@ describe("AuthStep signed-out destination", () => {
 describe("AuthStep layout contract", () => {
   it("uses the shared welcome artwork on sign-in", () => {
     const source = readFileSync(join(process.cwd(), "components/onboarding/AuthStep.tsx"), "utf8");
-    expect(source).toContain("data-auth-illustration");
-    expect(source).toContain("data-auth-content-block");
+    const loginPhone = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx"),
+      "utf8",
+    );
+    const loginDesktop = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx"),
+      "utf8",
+    );
+    expect(source).toContain('name="Flow1Login"');
+    for (const screenSource of [loginPhone, loginDesktop]) {
+      expect(screenSource).toContain("<OneSign />");
+      expect(screenSource).toContain("data-auth-content-block");
+    }
   });
   it("returns to the canonical onboarding parent instead of browser history", () => {
     const source = readFileSync(
@@ -317,37 +328,79 @@ describe("AuthStep layout contract", () => {
 
   it("keeps the auth presentation responsive and recovery controls reachable", () => {
     const source = readFileSync(join(process.cwd(), "components/onboarding/AuthStep.tsx"), "utf8");
-    const css = readFileSync(join(process.cwd(), "components/onboarding/AuthStepLight.module.css"), "utf8");
+    const loginPhone = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx"),
+      "utf8",
+    );
+    const loginDesktop = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx"),
+      "utf8",
+    );
+    const phoneCss = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/phone.css"),
+      "utf8",
+    );
+    const desktopCss = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/desktop.css"),
+      "utf8",
+    );
 
-    expect(source).toContain('from "./AuthStepLight.module.css"');
+    expect(source).toContain("<ScreenFrame");
+    expect(source).toContain('name="Flow1Login"');
+    expect(source).toContain("overflow-y-auto");
     expect(source).not.toContain('from "./AuthStep.module.css"');
-    expect(css).not.toContain("scale(");
-    expect(css).toContain("overflow-y: auto");
-    expect(css).toMatch(/min-width:\s*800px/);
-    expect(css).toContain("grid-template-columns");
+    expect(phoneCss).not.toContain("scale(");
+    expect(desktopCss).not.toContain("scale(");
     expect(source).toContain('providerAttempt?.phase === "attention_required"');
     expect(source).toContain("disabled={providerBusy}");
-    expect(source).toContain("data-auth-provider-actions");
-    expect(source).toContain("data-auth-supporting-content");
+    for (const screenSource of [loginPhone, loginDesktop]) {
+      expect(screenSource).toContain("disabled={busy}");
+      expect(screenSource).toContain("data-auth-provider-actions");
+      expect(screenSource).toContain("data-auth-supporting-content");
+    }
   });
 
   it("keeps the legal footer and links in the auth flow", () => {
-    const source = readFileSync(join(process.cwd(), "components/onboarding/AuthStep.tsx"), "utf8");
-    expect(source).toContain("className={lightStyles.footer}");
-    expect(source).toContain('data-voice-control-id="auth_terms"');
-    expect(source).toContain('data-voice-control-id="auth_privacy"');
+    const loginPhone = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx"),
+      "utf8",
+    );
+    const loginDesktop = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx"),
+      "utf8",
+    );
+    for (const screenSource of [loginPhone, loginDesktop]) {
+      expect(screenSource).toContain("data-auth-supporting-content");
+      expect(screenSource).toContain('data-voice-control-id="auth_terms"');
+      expect(screenSource).toContain('data-voice-control-id="auth_privacy"');
+    }
   });
 
   it("links Terms and Privacy to their full pages instead of opening a popup", () => {
     const source = readFileSync(join(process.cwd(), "components/onboarding/AuthStep.tsx"), "utf8");
+    const loginPhone = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginPhone.jsx"),
+      "utf8",
+    );
+    const loginDesktop = readFileSync(
+      join(process.cwd(), "components/one-ui/screens/onboarding/Flow1Login/Flow1LoginDesktop.jsx"),
+      "utf8",
+    );
 
-    // Same-tab navigation through next/link: the pre-auth screen holds no
-    // state worth keeping, Back returns to sign-in, and in the native static
-    // export the route is bundled so the link never leaves the app.
-    expect(source).toContain('import Link from "next/link";');
-    expect(source).toMatch(/<Link\s+href=\{ROUTES\.TERMS\}\s+data-voice-control-id="auth_terms"/);
-    expect(source).toMatch(/<Link\s+href=\{ROUTES\.PRIVACY\}\s+data-voice-control-id="auth_privacy"/);
+    // Same-tab navigation to the public legal pages: Flow1Login renders plain
+    // anchor tags whose hrefs come from AuthStep, while click/voice route in-app.
+    expect(source).toContain("termsHref={ROUTES.TERMS}");
+    expect(source).toContain("privacyHref={ROUTES.PRIVACY}");
     expect(source).not.toContain('target="_blank"');
+    for (const screenSource of [loginPhone, loginDesktop]) {
+      expect(screenSource).toMatch(
+        /<a className="plain" href=\{termsHref\} data-voice-control-id="auth_terms"/,
+      );
+      expect(screenSource).toMatch(
+        /<a className="plain" href=\{privacyHref\} data-voice-control-id="auth_privacy"/,
+      );
+      expect(screenSource).not.toContain('target="_blank"');
+    }
     // Voice takes the same route as a tap.
     expect(source).toContain("router.push(ROUTES.TERMS)");
     expect(source).toContain("router.push(ROUTES.PRIVACY)");
