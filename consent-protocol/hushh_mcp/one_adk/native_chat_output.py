@@ -64,6 +64,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_verified_advisors_surface,
     validate_surface_message,
 )
+from hushh_mcp.one_adk.shopping_result import checked_shopping_result
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.calendar_event_facts import clashes
 from hushh_mcp.services.chat_key import current_chat_key_markers
@@ -2337,6 +2338,11 @@ def encode_native_chat_output(
         if response.name == FOLLOW_UP_TOOL_NAME:
             if shown := shown_next_steps(response.response):
                 parts.append({"functionResponse": {"name": FOLLOW_UP_TOOL_NAME, "response": shown}})
+            continue
+        if checked_shopping_result(response):
+            parts.append({"functionResponse": {
+                "name": "compare_hd600_offers", "response": {"status": "checked"}
+            }})
             continue
         if response.name == FILE_OFFER_TOOL_NAME:
             if offers_file(response):
